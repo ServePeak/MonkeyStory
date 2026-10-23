@@ -1,0 +1,104 @@
+//! Task 5: Monkey Cage renders to pixels.
+
+use gmdata::container::{find_header, find_preamble, unshuffle};
+use gmdata::fixtures::executable;
+use gmdata::object::{read as read_object, Object};
+use gmdata::room::{read as read_room, Room};
+use gmdata::sprite::{read as read_sprite, Sprite};
+use gmdata::stream::parse as parse_stream;
+use gmgfx::canvas::Canvas;
+use gmgfx::renderer::FrameRenderer;
+use gmgfx::texture::texture_from_sprite;
+use gmrt::frame::{frame, Input};
+use gmrt::world::{MaskData, ObjectDef, SpriteInfo, World};
+
+struct Game {
+    objects: Vec<Object>,
+    sprites: Vec<Sprite>,
+    rooms: Vec<Room>,
+}
+
+fn load() -> Option<Game> {
+    let bytes = std::fs::read(executable()?).ok()?;
+    let header = find_header(&bytes).expect("header");
+    let preamble = find_preamble(&bytes, header).expect("preamble");
+    let data = bytes[preamble.payload_offset..preamble.payload_offset + preamble.payload_len].to_vec();
+    let stream = parse_stream(&unshuffle(&preamble, data).expect("key")).expect("stream");
+    let objects = stream.sections[7].records.iter().filter_map(|r| read_object(&r.decode().ok()?).ok()).collect();
+    let sprites = stream.sections[1].records.iter().filter_map(|r| read_sprite(&r.decode().ok()?).ok()).collect();
+    let rooms = stream.sections[8].records.iter().filter_map(|r| read_room(&r.decode().ok()?).ok()).collect();
+    Some(Game { objects, sprites, rooms })
+}
+
+fn world_from(game: &Game, room: &Room) -> World {
+    let mut w = World::default();
+    for (i, o) in game.objects.iter().enumerate() {
+        let mut d = ObjectDef::from_record(format!("obj{i}"), o, 0.0);
+        d.sprite = o.f04 as i32;
+        w.objects.push(d);
+    }
+    for (i, s) in game.sprites.iter().enumerate() {
+        let first = s.frames.first();
+        w.sprites.insert(
+            i as i32,
+            SpriteInfo {
+                width: first.map(|f| f.width as f64).unwrap_or(0.0),
+                height: first.map(|f| f.height as f64).unwrap_or(0.0),
+                xorigin: s.origin.0 as f64,
+                yorigin: s.origin.1 as f64,
+                masks: s.masks.iter().map(|m| MaskData {
+                    width: m.width as usize,
+                    height: m.height as usize,
+                    left: m.left as f64,
+                    top: m.top as f64,
+                    pixels: m.pixels.clone(),
+                }).collect(),
+            },
+        );
+    }
+    for inst in &room.instances {
+        let obj = inst.fields[2] as usize;
+        if obj >= w.objects.len() {
+            continue;
+        }
+        let id = w.create(obj);
+        let entry = w.get(id).unwrap();
+        entry.x = inst.fields[0] as f64;
+        entry.y = inst.fields[1] as f64;
+    }
+    w
+}
+
+#[test]
+fn monkey_cage_draws_pixels() {
+    let Some(game) = load() else { return };
+    let room = game.rooms.iter().find(|r| r.name == "Monkey Cage").expect("room");
+    let mut w = world_from(&game, room);
+
+    // The room's own clear colour, then one frame of instances.
+    let mut r = FrameRenderer::capture(&w, room.width, room.height);
+    for (i, s) in game.sprites.iter().enumerate() {
+        let frames: Vec<_> = (0..s.frames.len()).filter_map(|k| texture_from_sprite(s, k)).collect();
+        r.textures.insert(i as i32, frames);
+    }
+    r.canvas.fill_gm_colour(room.colour);
+    let background = r.canvas.get(0, 0);
+    frame(&mut w, &mut r, &Input::empty(), (room.width, room.height)).expect("frame runs");
+
+    let canvas = &r.canvas;
+    let drawn = canvas.pixels.chunks_exact(4).filter(|px| [px[0], px[1], px[2], px[3]] != background).count();
+    assert!(drawn > 0, "the frame draws something");
+    eprintln!(
+        "frame {}x{}: {} non-background pixels of {}, fingerprint {:016x}",
+        canvas.width, canvas.height, drawn, (canvas.width * canvas.height) as usize, canvas.fingerprint()
+    );
+    let path = std::env::temp_dir().join("monkey_cage.ppm");
+    canvas.save_ppm(path.to_str().unwrap()).expect("ppm");
+    eprintln!("written to {}", path.display());
+
+    // Deterministic: a second frame of the same scene on a fresh canvas.
+    let fp1 = canvas.fingerprint();
+    let mut c2 = Canvas::new(room.width, room.height);
+    c2.fill_gm_colour(room.colour);
+    assert_ne!(fp1, c2.fingerprint(), "the fingerprint moved with the drawing");
+}

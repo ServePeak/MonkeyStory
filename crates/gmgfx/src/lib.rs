@@ -1,0 +1,7 @@
+//! Drawing: a CPU rasterizer that is the reference, and the draw list the GPU
+//! backend must match.
+
+pub mod canvas;
+pub mod draw;
+pub mod renderer;
+pub mod texture;

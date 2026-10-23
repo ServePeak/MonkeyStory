@@ -17,6 +17,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "gmgfx"
+version = "0.1.0"
+dependencies = [
+ "gmdata",
+ "gmrt",
+ "gmvm",
+ "thiserror",
+]
+
+[[package]]
 name = "gmrt"
 version = "0.1.0"
 dependencies = [

@@ -1,0 +1,88 @@
+//! Blitting: origin, scale, alpha and the two blend modes the game uses.
+//!
+//! Nearest-neighbour sampling, because the data is pixel art at integer scales
+//! and anything smoother would not match the runner's D3D point filtering.
+
+use crate::canvas::Canvas;
+use crate::texture::Texture;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Blend {
+    /// Source over destination, using the source alpha.
+    Normal,
+    /// Channel-wise addition, saturating.
+    Add,
+}
+
+/// Draw a texture with its top-left at `(dest_x, dest_y)` and the given scale.
+pub fn blit(dst: &mut Canvas, tex: &Texture, dest_x: f64, dest_y: f64, xscale: f64, yscale: f64, blend: Blend) {
+    if tex.width == 0 || tex.height == 0 || xscale == 0.0 || yscale == 0.0 {
+        return;
+    }
+    let w = (tex.width as f64 * xscale.abs()).round().max(1.0) as i64;
+    let h = (tex.height as f64 * yscale.abs()).round().max(1.0) as i64;
+    let x0 = dest_x.round() as i64;
+    let y0 = dest_y.round() as i64;
+    for dy in 0..h {
+        for dx in 0..w {
+            let tx = ((dx as f64 / w as f64) * tex.width as f64) as u32;
+            let ty = ((dy as f64 / h as f64) * tex.height as f64) as u32;
+            let src = tex.pixel(tx.min(tex.width.saturating_sub(1)), ty.min(tex.height.saturating_sub(1)));
+            let (x, y) = (x0 + dx, y0 + dy);
+            if !dst.in_bounds(x, y) {
+                continue;
+            }
+            match blend {
+                Blend::Normal => {
+                    if src[3] == 0 {
+                        continue;
+                    }
+                    if src[3] == 255 {
+                        dst.set(x, y, src);
+                    } else {
+                        let d = dst.get(x, y);
+                        let a = src[3] as u32;
+                        let ia = 255 - a;
+                        let mix = |s: u8, d: u8| ((s as u32 * a + d as u32 * ia) / 255) as u8;
+                        dst.set(x, y, [mix(src[0], d[0]), mix(src[1], d[1]), mix(src[2], d[2]), 255]);
+                    }
+                }
+                Blend::Add => {
+                    let d = dst.get(x, y);
+                    let add = |s: u8, d: u8| s.saturating_add(d);
+                    dst.set(x, y, [add(src[0], d[0]), add(src[1], d[1]), add(src[2], d[2]), 255]);
+                }
+            }
+        }
+    }
+}
+
+/// Draw a sub-rectangle of a texture, as `draw_sprite_part` does.
+pub fn blit_part(
+    dst: &mut Canvas,
+    tex: &Texture,
+    left: u32,
+    top: u32,
+    width: u32,
+    height: u32,
+    dest_x: f64,
+    dest_y: f64,
+    blend: Blend,
+) {
+    if width == 0 || height == 0 {
+        return;
+    }
+    let mut clipped = Texture {
+        width,
+        height,
+        pixels: vec![0; (width as usize) * (height as usize) * 4],
+    };
+    for y in 0..height {
+        for x in 0..width {
+            let src = tex.pixel(left + x, top + y);
+            let i = ((y * width + x) * 4) as usize;
+            clipped.pixels[i..i + 4].copy_from_slice(&src);
+        }
+    }
+    blit(dst, &clipped, dest_x, dest_y, 1.0, 1.0, blend);
+}

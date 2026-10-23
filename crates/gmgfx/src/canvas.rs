@@ -1,0 +1,116 @@
+//! A frame buffer with the primitives the runner draws with.
+//!
+//! Pixels are 32-bit as the data stores them, in a `Vec<u8>` of BGRA order: the
+//! byte order is what the sprite bitmaps carry, and Task 5's fingerprint is what
+//! would change if this is wrong.
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Canvas {
+    pub width: u32,
+    pub height: u32,
+    /// BGRA, four bytes per pixel, row-major.
+    pub pixels: Vec<u8>,
+}
+
+impl Canvas {
+    pub fn new(width: u32, height: u32) -> Self {
+        Canvas {
+            width,
+            height,
+            pixels: vec![0; width as usize * height as usize * 4],
+        }
+    }
+
+    /// Fill the whole canvas with a colour given as GM's BGR integer
+    /// (0xC0C0C0 is silver).
+    pub fn fill_gm_colour(&mut self, bgr: u32) {
+        let b = (bgr & 0xFF) as u8;
+        let g = ((bgr >> 8) & 0xFF) as u8;
+        let r = ((bgr >> 16) & 0xFF) as u8;
+        for px in self.pixels.chunks_exact_mut(4) {
+            px[0] = b;
+            px[1] = g;
+            px[2] = r;
+            px[3] = 0xFF;
+        }
+    }
+
+    pub fn in_bounds(&self, x: i64, y: i64) -> bool {
+        x >= 0 && y >= 0 && (x as u32) < self.width && (y as u32) < self.height
+    }
+
+    pub fn set(&mut self, x: i64, y: i64, px: [u8; 4]) {
+        if !self.in_bounds(x, y) {
+            return;
+        }
+        let i = ((y as u32 * self.width + x as u32) * 4) as usize;
+        self.pixels[i..i + 4].copy_from_slice(&px);
+    }
+
+    pub fn get(&self, x: i64, y: i64) -> [u8; 4] {
+        if !self.in_bounds(x, y) {
+            return [0, 0, 0, 0];
+        }
+        let i = ((y as u32 * self.width + x as u32) * 4) as usize;
+        [self.pixels[i], self.pixels[i + 1], self.pixels[i + 2], self.pixels[i + 3]]
+    }
+
+    /// Write the canvas as a binary PPM, which needs no encoder to inspect.
+    pub fn save_ppm(&self, path: &str) -> std::io::Result<()> {
+        use std::io::Write;
+        let mut out = Vec::with_capacity(self.pixels.len() / 4 * 3 + 32);
+        out.extend_from_slice(format!("P6\n{} {}\n255\n", self.width, self.height).as_bytes());
+        for px in self.pixels.chunks_exact(4) {
+            // PPM is RGB; the canvas stores BGRA.
+            out.push(px[2]);
+            out.push(px[1]);
+            out.push(px[0]);
+        }
+        std::fs::File::create(path)?.write_all(&out)
+    }
+
+    /// A cheap stable fingerprint of the buffer, for frame comparisons.
+    pub fn fingerprint(&self) -> u64 {
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        for b in &self.pixels {
+            h ^= *b as u64;
+            h = h.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        h
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_canvas_is_black_and_the_room_colour_can_fill_it() {
+        let mut c = Canvas::new(4, 3);
+        assert_eq!(c.pixels.len(), 4 * 3 * 4);
+        c.fill_gm_colour(0x00C0_C0C0);
+        assert_eq!(c.get(0, 0), [0xC0, 0xC0, 0xC0, 0xFF]);
+        assert_eq!(c.get(3, 2), [0xC0, 0xC0, 0xC0, 0xFF]);
+    }
+
+    #[test]
+    fn set_and_get_round_trip_and_out_of_bounds_is_a_no_op() {
+        let mut c = Canvas::new(2, 2);
+        c.set(1, 1, [1, 2, 3, 4]);
+        assert_eq!(c.get(1, 1), [1, 2, 3, 4]);
+        c.set(-1, 0, [9, 9, 9, 9]);
+        c.set(2, 0, [9, 9, 9, 9]);
+        assert_eq!(c.get(-1, 0), [0, 0, 0, 0]);
+        assert_eq!(c.get(2, 0), [0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn the_fingerprint_is_stable_and_sensitive() {
+        let mut a = Canvas::new(2, 2);
+        a.fill_gm_colour(0xFFFFFF);
+        let mut b = a.clone();
+        assert_eq!(a.fingerprint(), b.fingerprint());
+        b.set(0, 0, [0, 0, 0, 255]);
+        assert_ne!(a.fingerprint(), b.fingerprint());
+    }
+}
