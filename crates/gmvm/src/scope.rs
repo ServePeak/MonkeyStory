@@ -42,6 +42,11 @@ impl Scope {
         }
     }
 
+    /// Push a frame with pre-bound values; script calls use it for `argumentN`.
+    pub fn push_frame(&mut self, values: BTreeMap<String, Value>) {
+        self.locals.push(values);
+    }
+
     pub fn declare_local(&mut self, names: &[String]) {
         let top = self.locals.last_mut().expect("a scope");
         for n in names {

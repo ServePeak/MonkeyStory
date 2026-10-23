@@ -24,7 +24,15 @@ pub struct Interp<'h> {
     pub host: &'h mut dyn Host,
     /// Nesting limit for script recursion; the runner's stack is finite too.
     pub depth: usize,
+    /// Scripts by name. The runner resolves a name against the script table
+    /// before the builtin table, so a script wins over a builtin of that name.
+    pub scripts: std::collections::HashMap<String, std::rc::Rc<Vec<Stmt>>>,
 }
+
+/// The runner's argument registers.
+pub const ARGUMENT_SLOTS: usize = 16;
+/// How deep scripts may nest before the VM gives up, like a stack overflow.
+pub const MAX_DEPTH: usize = 4096;
 
 impl<'h> Interp<'h> {
     pub fn new(host: &'h mut dyn Host) -> Self {
@@ -32,6 +40,7 @@ impl<'h> Interp<'h> {
             vars: Vars::new(),
             host,
             depth: 0,
+            scripts: std::collections::HashMap::new(),
         }
     }
 
@@ -299,8 +308,46 @@ impl<'h> Interp<'h> {
                 for a in args {
                     vals.push(self.eval(a)?);
                 }
+                // Scripts resolve before builtins, as FUN_005294cc does.
+                if let Some(body) = self.scripts.get(name).cloned() {
+                    return self.call_script(name, &body, &vals);
+                }
                 self.host.call(name, &vals)
             }
+        }
+    }
+}
+
+impl<'h> Interp<'h> {
+    pub fn add_script(&mut self, name: impl Into<String>, body: Vec<Stmt>) {
+        self.scripts.insert(name.into(), std::rc::Rc::new(body));
+    }
+
+    /// Call a script: bind `argument0..15` (missing ones read 0, as the runner
+    /// zeroes the rest of its buffer), run the body, take its return value.
+    pub fn call_script(&mut self, name: &str, body: &[Stmt], args: &[Value]) -> Result<Value, Error> {
+        if self.depth >= MAX_DEPTH {
+            return Err(Error::Message("script recursion too deep"));
+        }
+        let mut frame = std::collections::BTreeMap::new();
+        for i in 0..ARGUMENT_SLOTS {
+            frame.insert(
+                format!("argument{i}"),
+                args.get(i).cloned().unwrap_or(Value::Real(0.0)),
+            );
+        }
+        self.depth += 1;
+        self.vars.push_frame(frame);
+        let result = self.exec_block(body);
+        self.vars.pop_block();
+        self.depth -= 1;
+        match result {
+            Ok(Signal::Return(v)) => Ok(v),
+            Ok(Signal::Normal) | Ok(Signal::Exit) => Ok(Value::Real(0.0)),
+            Ok(Signal::Break) | Ok(Signal::Continue) => Err(Error::Message(
+                leak(format!("break or continue escaped script {name}")),
+            )),
+            Err(e) => Err(e),
         }
     }
 }
