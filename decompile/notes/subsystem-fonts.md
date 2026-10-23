@@ -84,3 +84,23 @@ tables 1 and 2. Table 2 is not an advance (it descends A -> g -> 0), and table 1
 is not a y coordinate (A and g share 18 in font0 while their shapes occupy
 different rows). The next step is to rasterise the atlas and read the glyph
 positions off it, which the renderer can now do.
+
+## The atlas, rendered
+
+Rendering font0's 256x76 atlas shows a plain four-row glyph sheet of printable
+ASCII 32..127, in code order:
+
+```
+row 0  ! " # $ % & ' ( ) * + , - . / 0 1 2 3 4 5 6 7 8 9 : ; < = > ? @
+row 1  A B C D E F G H I J K L M N O P Q R S T U V W
+row 2  X Y Z [ \ ] ^ _ ` a b c d e f g h i j k l m n o p q r s t u
+row 3  w x y z { | } ~
+```
+
+76 / 4 = 19, so the rows are 19 pixels tall and the sheet is a fixed grid, which
+is what makes table 1 and table 2 worth re-reading: for 'A' they are 18 and 38,
+and 18 is exactly one row boundary while 38 is two. The mapping is still not
+settled, but the atlas is no longer unknown, and the next measurement is the ink
+bounds of a few glyphs against those numbers.
+
+Rendered to `docs/screenshots/atlas_font0.png`.
