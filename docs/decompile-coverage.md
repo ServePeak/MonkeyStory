@@ -9,11 +9,11 @@ the notes in `decompile/notes/` to identify one without writing it.
 | --- | --- | --- |
 | total analysed | 7488 | 982355 |
 | ported, assigned to a module | 21 | |
-| identified by a note, not yet ported | 75 | |
+| identified by a note, not yet ported | 151 | |
 | vtable-named VCL methods | 1262 | |
 | named library functions | 1 | |
 | thunks and imports | 528 | |
-| unnamed engine code, unexamined | 5601 | 777688 |
+| unnamed engine code, unexamined | 5525 | 757685 |
 
 ## Assigned to a module
 
@@ -29,6 +29,7 @@ the notes in `decompile/notes/` to identify one without writing it.
 
 | note | functions cited |
 | --- | --- |
+| `subsystem-gml.md` | 95 |
 | `execution-model.md` | 73 |
 | `data-inventory.md` | 2 |
 
@@ -159,4 +160,4 @@ Neither ported nor identified by any note. This is the queue.
 | `0x00404a94` | 32 | FUN_00404a94 |
 | `0x00404ab4` | 44 | FUN_00404ab4 |
 
-... and 5481 more, all listed in `docs/decompile-coverage.md.full.txt`.
+... and 5405 more, all listed in `docs/decompile-coverage.md.full.txt`.

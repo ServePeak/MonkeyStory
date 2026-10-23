@@ -242,6 +242,30 @@ transcribed from the opcode switches either way, while the intermediate
 representation is not reproduced. If the oracle later shows an observable
 difference that comes from the compiled form, this ruling is the one to revisit.
 
+`decompile/notes/subsystem-gml.md` documents both sides of that choice, so the
+ruling is cheap to reverse: the lexer's keyword and operator tables with their
+opcode values, the 56-byte bytecode instruction and its fields, the statement and
+expression dispatch tables, the signal values (`-2` exit, `-3` break, `-4`
+continue, `-1` error), and the compile error format. The parts the port takes
+either way, all verified against the source:
+
+* **A value is 24 bytes**: a type tag (0 real, 1 string), a double, and a string
+  pointer. Argument buffers are 16 of them — `FUN_00526fc0` sizes its buffer at
+  384 bytes and initialises exactly 16.
+* **A call carries its argument count at instruction `+0x28` and its target id at
+  `+4`**; ids below 100,000 are builtins, 100,000 to 500,000 are scripts, and
+  500,000 and up are library functions. That offset scheme is how the port's
+  dispatcher must resolve names too.
+* **Arrays are two-dimensional with a fixed row width**: index 32,000 is the row
+  and the remainder the column, which is observable through `ds_*` and array
+  bounds and therefore not an implementation detail to improve on.
+* **The builtin registry** is 1,252 entries of 80 bytes (64-byte name, handler,
+  minimum argument count, Pro flag). Two independent readings — this note's and
+  `tools/extract_builtins.py`'s — agree on the total and on the entry layout,
+  though they attribute registrations to the 13 registration functions
+  differently; the note's attribution is the one to check against the source
+  when it matters.
+
 ## What the game's own code needs
 
 Measured from the decoded code sections (`tools/gml_surface.py`, results in
