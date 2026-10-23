@@ -22,6 +22,17 @@ pub trait Host {
     fn instance_set(&mut self, who: Who, name: &str, index: Option<u32>, value: Value) -> Result<bool, Error>;
     /// Call a builtin, a script or a library function by name.
     fn call(&mut self, name: &str, args: &[Value]) -> Result<Value, Error>;
+    /// Read `Object.field`: an object accessor resolves against the object
+    /// table, not against self. Hosts that do not model objects refuse it.
+    fn object_get(&mut self, _object: &str, _field: &str, _index: Option<u32>) -> Result<Value, Error> {
+        Err(Error::Message("object access is not available in this host"))
+    }
+
+    /// Write `Object.field`.
+    fn object_set(&mut self, _object: &str, _field: &str, _index: Option<u32>, _value: Value) -> Result<(), Error> {
+        Err(Error::Message("object access is not available in this host"))
+    }
+
     /// Instances selected by `with (target)`.
     fn select(&mut self, target: &Value) -> Result<Vec<i32>, Error>;
     /// Bind `self` to an instance for the duration of a `with` body, and undo it.

@@ -226,6 +226,16 @@ impl<'h> Interp<'h> {
                 let v = self.eval(value)?;
                 let (name, scope, idx_exprs) = match target {
                     Expr::Var { name, scope, index } => (name, scope, index),
+                    Expr::ObjectVar { object, field, index } => {
+                        // Object.field = value writes that object's instance.
+                        let mut vals = Vec::with_capacity(index.len());
+                        for e in index {
+                            vals.push(self.eval(e)?);
+                        }
+                        let idx = Vars::encode_index(&vals)?;
+                        self.host.object_set(object, field, idx, v)?;
+                        return Ok(Signal::Normal);
+                    }
                     other => return Err(Error::Message(leak(format!("cannot assign to {other:?}")))),
                 };
                 let idx = if idx_exprs.is_empty() {
@@ -302,6 +312,18 @@ impl<'h> Interp<'h> {
                 let a = self.eval(lhs)?;
                 let b = self.eval(rhs)?;
                 apply(*op, &a, &b)
+            }
+            Expr::ObjectVar { object, field, index } => {
+                let idx = if index.is_empty() {
+                    None
+                } else {
+                    let mut vals = Vec::with_capacity(index.len());
+                    for i in index {
+                        vals.push(self.eval(i)?);
+                    }
+                    Vars::encode_index(&vals)?
+                };
+                self.host.object_get(object, field, idx)
             }
             Expr::Call { name, args } => {
                 let mut vals = Vec::with_capacity(args.len());

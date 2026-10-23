@@ -43,6 +43,13 @@ pub enum Expr {
         name: String,
         args: Vec<Expr>,
     },
+    /// `Object.field`: a field of another object's instance. The runner resolves
+    /// the dot prefix against the object table, not the instance scope.
+    ObjectVar {
+        object: String,
+        field: String,
+        index: Vec<Expr>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]

@@ -176,7 +176,7 @@ impl Parser {
                 self.eat_op(";");
                 Ok(Stmt::Continue)
             }
-            _ => self.assign_or_expr(),
+            _ => self.statement_head(),
         }
     }
 
@@ -280,10 +280,26 @@ impl Parser {
         self.assign_or_expr_with(true)
     }
 
+    /// Statement level: an lvalue followed by an assignment operator, or an
+    /// expression. The operand is parsed with postfix first so a following `=`
+    /// is assignment here and equality one level down.
+    fn statement_head(&mut self) -> Result<Stmt, Error> {
+        let lhs = self.postfix()?;
+        self.assign_tail(lhs, true)
+    }
+
     /// `eat_semi` is false inside a `for` header, where the clause's own
     /// terminator is consumed by the caller.
     fn assign_or_expr_with(&mut self, eat_semi: bool) -> Result<Stmt, Error> {
-        let lhs = self.expr()?;
+        let lhs = self.postfix()?;
+        self.assign_tail_after(lhs, eat_semi)
+    }
+
+    fn assign_tail(&mut self, lhs: Expr, eat_semi: bool) -> Result<Stmt, Error> {
+        self.assign_tail_after(lhs, eat_semi)
+    }
+
+    fn assign_tail_after(&mut self, lhs: Expr, eat_semi: bool) -> Result<Stmt, Error> {
         let op = match self.peek() {
             TokKind::Op("=") => Some(None),
             TokKind::Op(":=") => Some(None),
@@ -304,6 +320,8 @@ impl Parser {
             }
             return Ok(Stmt::Assign { target: lhs, op: compound, value });
         }
+        // No assignment operator: carry on as an expression.
+        let lhs = self.binary_from(lhs, 0)?;
         if eat_semi {
             self.eat_op(";");
         }
@@ -327,7 +345,9 @@ impl Parser {
             "|" => (3, BinOp::BOr),
             "^" => (4, BinOp::BXor),
             "&" => (5, BinOp::BAnd),
-            "==" => (6, BinOp::Eq),
+            // Inside an expression the single `=` is equality, exactly as the
+            // runner's binary dispatch treats 0x65; assignment is a statement.
+            "=" | "==" => (6, BinOp::Eq),
             "!=" | "<>" => (6, BinOp::Ne),
             "<" => (7, BinOp::Lt),
             "<=" => (7, BinOp::Le),
@@ -346,7 +366,11 @@ impl Parser {
     }
 
     fn binary(&mut self, min_bp: u8) -> Result<Expr, Error> {
-        let mut lhs = self.unary()?;
+        let lhs = self.unary()?;
+        self.binary_from(lhs, min_bp)
+    }
+
+    fn binary_from(&mut self, mut lhs: Expr, min_bp: u8) -> Result<Expr, Error> {
         loop {
             let (bp, op) = match self.peek() {
                 TokKind::Op(o) => match Self::binding_power(o) {
@@ -407,6 +431,11 @@ impl Parser {
                         all.extend(idx);
                         Expr::Var { name, scope, index: all }
                     }
+                    Expr::ObjectVar { object, field, index } => {
+                        let mut all = index;
+                        all.extend(idx);
+                        Expr::ObjectVar { object, field, index: all }
+                    }
                     other => Expr::Var {
                         name: format!("{other:?}"),
                         scope: Scope::Default,
@@ -445,21 +474,22 @@ impl Parser {
                     self.expect_op(")")?;
                     return Ok(Expr::Call { name, args });
                 }
-                // Accessor?
+                // Accessor: self/other/global, or an object name.
                 if self.eat_op(".") {
                     let scope = match name.as_str() {
-                        "self" => Scope::Self_,
-                        "other" => Scope::Other,
-                        "global" => Scope::Global,
-                        _ => {
-                            return self.err(format!("unknown scope {name}"));
-                        }
+                        "self" => Some(Scope::Self_),
+                        "other" => Some(Scope::Other),
+                        "global" => Some(Scope::Global),
+                        _ => None,
                     };
                     let field = match self.bump() {
                         TokKind::Ident(f) => f,
                         other => return self.err(format!("expected a field, found {other:?}")),
                     };
-                    return Ok(Expr::Var { name: field, scope, index: Vec::new() });
+                    return Ok(match scope {
+                        Some(scope) => Expr::Var { name: field, scope, index: Vec::new() },
+                        None => Expr::ObjectVar { object: name, field, index: Vec::new() },
+                    });
                 }
                 Ok(Expr::Var { name, scope: Scope::Default, index: Vec::new() })
             }

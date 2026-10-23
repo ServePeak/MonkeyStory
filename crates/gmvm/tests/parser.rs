@@ -110,6 +110,11 @@ fn arrays_accessors_and_calls_parse() {
     );
     assert_eq!(expr("self.x"), Expr::Var { name: "x".into(), scope: Scope::Self_, index: vec![] });
     assert_eq!(expr("other.y"), Expr::Var { name: "y".into(), scope: Scope::Other, index: vec![] });
+    // An object accessor: the dot prefix names an object, not a scope keyword.
+    assert_eq!(
+        expr("Monkey.fakemp"),
+        Expr::ObjectVar { object: "Monkey".into(), field: "fakemp".into(), index: vec![] }
+    );
     assert_eq!(expr("f()"), Expr::Call { name: "f".into(), args: vec![] });
     assert_eq!(
         expr("f(1, g(2))"),

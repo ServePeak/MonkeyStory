@@ -8,7 +8,11 @@ use std::path::PathBuf;
 
 /// Resolve a configured path, keeping only the ones that name an existing file.
 pub fn resolve(raw: Option<OsString>) -> Option<PathBuf> {
-    let path = PathBuf::from(raw?);
+    let Some(raw) = raw else {
+        eprintln!("skipped: MONKEYSTORY_EXE is not set, so this test proves nothing about the game");
+        return None;
+    };
+    let path = PathBuf::from(raw);
     if path.is_file() {
         Some(path)
     } else {
