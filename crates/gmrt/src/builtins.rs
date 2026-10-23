@@ -56,9 +56,12 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             Ok(Value::Real(if v >= 0.5 { 1.0 } else { 0.0 }))
         }
         "action_if_dice" => {
-            // Dice: true one time in n. Deterministic for tests: true when n > 1.
-            let n = num_arg(args, 0).max(1.0);
-            Ok(Value::Real(if n > 1.0 { 1.0 } else { 0.0 }))
+            // The handler (table_0054c9bc) calls the LCG and compares against
+            // 1001. Ghidra loses the argument the LCG is scaled by, so the exact
+            // probability is still open; the generator itself is exact and
+            // seeded by the world, which keeps the port deterministic.
+            let n = num_arg(args, 0).max(1.0) as u32;
+            Ok(Value::Real(if world.random(n) < n { 1.0 } else { 0.0 }))
         }
         // The rest of the condition family reads a named instance variable.
         "action_if_life" | "action_if_lives" | "action_if_score" => {
@@ -94,7 +97,13 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             let current = world.get_ref(health).map(|i| i.vars.get("health").and_then(num).unwrap_or(0.0)).unwrap_or(0.0);
             Ok(Value::Real(if compare(current, op, value) { 1.0 } else { 0.0 }))
         }
-        "action_if_object" => Ok(Value::Real(1.0)),
+        "action_if_object" => {
+            // FUN_004e49f0 -> FUN_004e46fc: an instance of the named object
+            // (or any, for -3) whose precise mask collides with the caller.
+            let object = num_arg(args, 0) as i32;
+            let me = world.self_id;
+            Ok(Value::Real(if world.object_colliding_with(me, object) { 1.0 } else { 0.0 }))
+        }
         "action_if_empty" => {
             // No live instances of the named object?
             let object = num_arg(args, 0) as usize;

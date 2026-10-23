@@ -101,6 +101,9 @@ pub struct World {
     pub current_room: Option<i32>,
     /// Set by action_restart_game; the frame loop's caller decides what to do.
     pub restart: bool,
+    /// The runner's random state (DAT_00589008), advanced by the same LCG:
+    /// state = state * 0x8088405 + 1, result = (range * state) >> 32.
+    pub rng: u32,
 }
 
 impl Default for World {
@@ -118,6 +121,7 @@ impl Default for World {
             sprites: BTreeMap::new(),
             current_room: None,
             restart: false,
+            rng: 0,
         }
     }
 }
@@ -292,6 +296,29 @@ impl World {
             y += 1.0;
         }
         false
+    }
+
+    /// Advance the runner's LCG and scale to `[0, range)`, exactly as
+    /// FUN_0040338c does. Deterministic from the seed, which is what a parity
+    /// harness needs.
+    pub fn random(&mut self, range: u32) -> u32 {
+        self.rng = self.rng.wrapping_mul(0x8088405).wrapping_add(1);
+        ((range as u64 * self.rng as u64) >> 32) as u32
+    }
+
+    /// `action_if_object`: is there an instance of `object` (an object index, an
+    /// instance id, or -3 for any) whose mask collides with the caller's?
+    pub fn object_colliding_with(&self, caller: i32, object: i32) -> bool {
+        let candidates: Vec<i32> = if object == -3 {
+            self.live().map(|i| i.id).collect()
+        } else if object < 100000 {
+            self.of_object(object as usize)
+        } else {
+            vec![object]
+        };
+        candidates
+            .into_iter()
+            .any(|id| id != caller && self.collides(caller, id))
     }
 
     /// Run a script by name with `self` bound to `id`.
