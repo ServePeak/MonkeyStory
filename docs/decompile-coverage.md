@@ -7,46 +7,41 @@ hand. Fill in `docs/ledger/assignments.tsv` as the port is written.
 | | functions | bytes |
 | --- | --- | --- |
 | total analysed | 7488 | 982355 |
-| assigned to a port module | 0 | |
+| assigned to a port module | 21 | |
 | vtable-named VCL methods | 1262 | |
 | named library functions | 1 | |
 | thunks and imports | 528 | |
-| unnamed (`FUN_`, engine code) | 5697 | 827758 |
+| unnamed (`FUN_`, engine code) | 5676 | 799172 |
 
 ## Assigned
 
-Nothing assigned yet: `docs/ledger/assignments.tsv` is empty, so
-every engine function below is still unaccounted for.
+| module | functions |
+| --- | --- |
+| gmvm/registry | 14 |
+| gmdata/stream | 3 |
+| gmdata/loader | 2 |
+| gmdata/inflate | 1 |
+| gmdata/unshuffle | 1 |
 
 ## Unassigned engine functions, largest first
 
 | address | bytes | name |
 | --- | --- | --- |
-| `0x0055760c` | 4425 | FUN_0055760c |
 | `0x00517500` | 3688 | FUN_00517500 |
 | `0x00515eec` | 3512 | FUN_00515eec |
-| `0x00570a4c` | 3485 | FUN_00570a4c |
 | `0x004f5a5c` | 3099 | FUN_004f5a5c |
-| `0x0054eb34` | 2902 | FUN_0054eb34 |
-| `0x0057cfc0` | 2406 | FUN_0057cfc0 |
 | `0x00449200` | 2395 | FUN_00449200 |
 | `0x004488a0` | 2363 | FUN_004488a0 |
 | `0x005226c4` | 2231 | FUN_005226c4 |
 | `0x0049834c` | 2188 | FUN_0049834c |
-| `0x00565dec` | 2102 | FUN_00565dec |
-| `0x0056b864` | 2062 | FUN_0056b864 |
 | `0x00584c88` | 2059 | FUN_00584c88 |
 | `0x004befb4` | 1967 | FUN_004befb4 |
 | `0x004f8b3c` | 1904 | FUN_004f8b3c |
 | `0x004f83cc` | 1904 | FUN_004f83cc |
 | `0x004f52ec` | 1904 | FUN_004f52ec |
 | `0x0055a278` | 1835 | FUN_0055a278 |
-| `0x005736f4` | 1796 | FUN_005736f4 |
-| `0x0055d184` | 1759 | FUN_0055d184 |
-| `0x00562400` | 1717 | FUN_00562400 |
 | `0x0047fa58` | 1665 | FUN_0047fa58 |
 | `0x0053ab34` | 1611 | FUN_0053ab34 |
-| `0x0058211c` | 1596 | FUN_0058211c |
 | `0x004b78d8` | 1557 | FUN_004b78d8 |
 | `0x004ef1e8` | 1492 | FUN_004ef1e8 |
 | `0x0042fc20` | 1482 | FUN_0042fc20 |
@@ -54,7 +49,6 @@ every engine function below is still unaccounted for.
 | `0x004adf44` | 1411 | FUN_004adf44 |
 | `0x0053b464` | 1390 | FUN_0053b464 |
 | `0x00444188` | 1388 | FUN_00444188 |
-| `0x00551ee0` | 1371 | FUN_00551ee0 |
 | `0x004a4054` | 1329 | FUN_004a4054 |
 | `0x004fadf0` | 1317 | FUN_004fadf0 |
 | `0x004ae4dc` | 1308 | FUN_004ae4dc |
@@ -113,7 +107,6 @@ every engine function below is still unaccounted for.
 | `0x00401df0` | 889 | FUN_00401df0 |
 | `0x004aea0c` | 887 | FUN_004aea0c |
 | `0x0049d99c` | 884 | FUN_0049d99c |
-| `0x0057f12c` | 880 | FUN_0057f12c |
 | `0x004e4ec0` | 871 | FUN_004e4ec0 |
 | `0x0046a9d8` | 867 | FUN_0046a9d8 |
 | `0x00540504` | 864 | FUN_00540504 |
@@ -142,5 +135,17 @@ every engine function below is still unaccounted for.
 | `0x004ab990` | 774 | FUN_004ab990 |
 | `0x004be088` | 771 | FUN_004be088 |
 | `0x004ebf58` | 769 | FUN_004ebf58 |
+| `0x004d692c` | 769 | FUN_004d692c |
+| `0x0043e8e0` | 764 | FUN_0043e8e0 |
+| `0x004adc48` | 763 | FUN_004adc48 |
+| `0x004db488` | 762 | FUN_004db488 |
+| `0x004d39f8` | 761 | FUN_004d39f8 |
+| `0x00482ee0` | 761 | FUN_00482ee0 |
+| `0x00480140` | 760 | FUN_00480140 |
+| `0x00544fa0` | 758 | FUN_00544fa0 |
+| `0x00496f54` | 755 | FUN_00496f54 |
+| `0x004ab670` | 752 | FUN_004ab670 |
+| `0x0052d16c` | 751 | FUN_0052d16c |
+| `0x00549aec` | 749 | FUN_00549aec |
 
-... and 5577 more, all listed in `docs/decompile-coverage.md.full.txt`.
+... and 5556 more, all listed in `docs/decompile-coverage.md.full.txt`.

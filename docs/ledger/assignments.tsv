@@ -10,3 +10,28 @@
 # reported as unassigned by tools/function_ledger.py, so the ledger always shows
 # the remaining work instead of hiding it. Add rows as port code is written: the
 # row is the link between a runner address and the Rust that replaced it.
+
+# --- verified: the game-data container (see decompile/notes/data-inventory.md)
+00481884	gmdata/unshuffle	undoes the shuffle: skip_a, skip_b, skips, 256-byte key, inverse, two backward passes
+004a7414	gmdata/loader	opens a data file, checks magic 0x12d591 and the version, loads a section
+00545620	gmdata/loader	the second entry point that tests the magic and version
+0047b204	gmdata/inflate	zlib inflate for every record payload (reached from 0x004814fc)
+004812f0	gmdata/stream	read a u32 from a stream
+004814fc	gmdata/stream	read a length-prefixed zlib chunk into a new memory stream
+004813b8	gmdata/stream	stream read used by the loader
+
+# --- verified: the GML builtin registry (tools/extract_builtins.py, 1,252 builtins)
+0052939c	gmvm/registry	register a builtin: appends an 80-byte entry (name, handler, argc, flag)
+0055760c	gmvm/registry	registers 197 builtins (display_*, window_*)
+00570a4c	gmvm/registry	registers 155 builtins
+0054eb34	gmvm/registry	registers 135 action_* builtins
+0057cfc0	gmvm/registry	registers 110 builtins
+00565dec	gmvm/registry	registers 97 builtins
+0056b864	gmvm/registry	registers 91 builtins
+005736f4	gmvm/registry	registers 82 builtins
+0055d184	gmvm/registry	registers 81 builtins
+00562400	gmvm/registry	registers 77 builtins
+0058211c	gmvm/registry	registers 68 builtins
+0057f12c	gmvm/registry	registers 42 builtins
+00551ee0	gmvm/registry	registers 40 builtins (math, including the pointer-named abs/ceil/sqrt/log2)
+00567624	gmvm/registry	registers 29 builtins

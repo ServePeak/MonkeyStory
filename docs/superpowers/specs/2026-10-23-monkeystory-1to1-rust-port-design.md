@@ -149,6 +149,27 @@ The coverage ledger (`docs/decompile-coverage.md`) is generated from
 `decompile/out/functions.csv` plus a per-function classification, so "nothing
 missed" is a checkable artifact rather than a promise.
 
+## The game's data, as verified
+
+The container is settled and written up in `decompile/notes/data-inventory.md`,
+derived from the runner's own code rather than inferred: a header at 0x1E8480
+(magic `0x0012D591`, version `0x320`), a shuffled asset payload whose transform
+the runner undoes in `FUN_00481884`, and a decoded stream of nine sections
+holding 2,273 records — 46 sounds, 907 sprites, 154 backgrounds, 14 scripts,
+3 fonts, 878 objects and 78 rooms, with empty index slots distinguished from
+real resources by their four-byte length.
+
+Two of its consequences shape the work:
+
+* **The game reaches less of the runner than the runner implements.** It has no
+  paths, no timelines, no data files and no triggers. Those subsystems still get
+  implemented, but they cannot be exercised by this game, so their verification
+  is necessarily the decompiled-semantics tier and the ledger must say so rather
+  than implying coverage.
+* **The previous port's asset counts were right**, so the drift being corrected
+  is in the engine, not in the extraction. That is where the port's effort and
+  the ledger's attention belong.
+
 ## Verification
 
 Three tiers, strongest first, and every task in the plan names the tier it
@@ -158,13 +179,15 @@ relies on.
    frame-by-frame pixel comparison plus a state dump (room, instance list,
    positions, alarm counters, variables) compared field by field. Any
    difference is a bug with an address attached.
-2. **Data round-trip**: the parser's output is compared against the loader's
-   own view — counts per chunk type, offsets, and decoded bytes — and against
-   the frozen old port's extraction, where every disagreement is resolved in
-   the decompilation's favour or recorded as an old-port bug.
+2. **Data round-trip**: the parser's output against the loader's own view —
+   counts per section, record names, offsets, decoded bytes — and against
+   `tools/unshuffle_inventory.py`, whose numbers are the ones recorded in the
+   data note. Any disagreement is resolved in the decompilation's favour or
+   recorded as a defect of the other reader.
 3. **Decompiled-semantics tests**: for behaviour the oracle cannot reach yet
    (or cannot see), the expected value is taken from the runner's code and the
-   test cites the address it came from.
+   test cites the address it came from. This is the only tier that can cover
+   paths, timelines and data files.
 
 ## Open questions
 
