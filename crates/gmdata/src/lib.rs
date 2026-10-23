@@ -5,5 +5,6 @@
 
 pub mod container;
 pub mod script;
+pub mod sound;
 pub mod stream;
 pub mod fixtures;

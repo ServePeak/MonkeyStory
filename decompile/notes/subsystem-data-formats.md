@@ -74,19 +74,39 @@ Example: sprite[0] "Monkeyattack" = origin 0,0, 15 sub-images, transparent_flag=
 
 ## Sound record (0x320) — CSound, FUN_00486d5c
 
+FILE ORDER (verified by decoding two records against their bytes):
 ```
 present + name + version(800)
-field_0x4   u32        (=0 in Luckybanans)
-field_0x8   str        (extension-like, ".wav")
-field_0xc   str        (filename, e.g. "Weapon-tGlove-Attack2.wav")
-raw_flag    bool
-if raw_flag: blob(FUN_004814c0: len+bytes)  (+0x10)
+field_0x4   u32        (=0 in Luckybanans and in both verified records)
+field_0x8   str        (extension, ".wav"/".mp3")
+field_0xc   str        (filename, e.g. "Game-Jump.wav")
+raw_flag    u32        (4 bytes; 1 = the sample is embedded)
+if raw_flag: blob(FUN_004814c0: len+bytes)   (+0x10)
 field_0x18  u32
 field_0x20  double     (8 bytes)
 field_0x28  double     (8 bytes)
-field_0x14  bool
+field_0x14  u32        (read as a bool; 1 in both verified records)
 ```
+Verified: `Jump` = 0x320, 0, ".wav", "Game-Jump.wav", 1, 5818 bytes starting `RIFF`,
+then 0, 0.9599…, 0.0, 1. `HenesysBGM` = 0x320, 0, ".mp3", "Bgm01-CavaBien.mp3", 1,
+1284306 bytes starting `ID3`, then 0, 0.0, 1.0, 1. The two doubles are the class
+fields +0x20/+0x28; their meaning is not yet settled, so the reader keeps them raw.
 Example: sound[0] "Luckybanans": field4=0, str=".wav", str="Weapon-tGlove-Attack2.wav", raw_flag=1 (embedded sample). 46 real sounds; field semantics +0x8/+0xc (extension vs filename) need confirmation.
+
+### Open: eleven BGM samples are not the container they claim
+
+Eleven of the twelve `.mp3` sounds (`FlorinaBGM`, `LuonBGM`, `ShipBGM`,
+`LeafreBGM`, `ZomblordsBGM`, `FangbladeBGM`, `DeepLeafBGM`, `RellikBGM`,
+`YuriBGM`, `TreesBGM`, `CityBGM`) do not begin with `ID3` or an MPEG frame. They
+share one identical 16-byte prefix (`02 83 eb 36 e4 4f 52 ce 11 9f 53 00 20 af
+0b a7`), a 14-byte window that repeats from offset 2, and tails of repeated
+`00 20` — the shape of raw 16-bit PCM at a fixed level, not compressed audio.
+`HenesysBGM` is a well-formed ID3 MP3 and 34 other samples match their declared
+container. The loader hands these bytes to MCI verbatim, so either MCI fails on
+them (the game shipped without that music) or something outside the extracted
+code transforms them before the temp file is written. Unresolved; the reader
+keeps the bytes verbatim either way, and `gmsnd` must settle it before claiming
+music parity.
 
 ## Script record (0x320) — CScript
 
