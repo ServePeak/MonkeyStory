@@ -190,7 +190,7 @@ def inventory(exe, names):
         real = [r for r in recs if r[0]]
         print('  %2d 0x%07x version 0x%x slots %5d real %5d decoded %10d bytes %s'
               % (i, at, version, len(recs), len(real), sum(len(r[1]) for r in real),
-                 dict(Counter(r[3] for r in recs))))
+                 dict(Counter(r[2] for r in recs))))
         if real and names:
             print('      first: %s' % ', '.join(r[0] for r in real[:names]))
     return sections
