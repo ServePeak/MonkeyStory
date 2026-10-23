@@ -1,0 +1,17 @@
+[package]
+name = "monkeystory"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "monkeystory"
+path = "src/main.rs"
+
+[dependencies]
+gmdata = { path = "../gmdata" }
+gmvm = { path = "../gmvm" }
+gmrt = { path = "../gmrt" }
+gmgfx = { path = "../gmgfx" }
+gmsnd = { path = "../gmsnd" }
+minifb = "0.28"
