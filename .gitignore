@@ -1,0 +1,16 @@
+# Derived from the user's own copy of the game. Regenerate with the pipeline in
+# decompile/README.md (about four minutes). The repository is a program, not a
+# copy of someone else's game nor of its disassembly.
+decompile/out/
+decompile/ghidra/ms400.gpr
+decompile/ghidra/ms400.rep
+decompile/ghidra/ms400.lock*
+decompile/MonkeyStoryv400.pe.bin
+
+# Rust build output
+target/
+**/*.rs.bk
+
+# Editor and OS noise
+.DS_Store
+*.swp

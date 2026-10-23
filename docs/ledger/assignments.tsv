@@ -1,0 +1,12 @@
+# Runner function ledger assignments.
+#
+# One row per runner function the port implements, tab separated:
+#
+#   address	module	note
+#   004328cc	gmrt/room	CRoom::Load reads the room records
+#   004a8fc4	gmrt/path	CPath::Step advances one path step
+#
+# Every function in decompile/out/functions.csv that is not listed here is
+# reported as unassigned by tools/function_ledger.py, so the ledger always shows
+# the remaining work instead of hiding it. Add rows as port code is written: the
+# row is the link between a runner address and the Rust that replaced it.
