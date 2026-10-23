@@ -104,3 +104,27 @@ settled, but the atlas is no longer unknown, and the next measurement is the ink
 bounds of a few glyphs against those numbers.
 
 Rendered to `docs/screenshots/atlas_font0.png`.
+
+## The table measurement, and what it rules out
+
+Ink bounds measured off the atlas (leftmost inked column, top row, width, height)
+against the six tables, for chars where the ink is unambiguous:
+
+| font | char | tables [t0,t1,t2] | ink (x, y, w, h) |
+| --- | --- | --- | --- |
+| font0 | A | 0, 18, 38 | 0, 22, 11, 12 |
+| font0 | g | 0, 1, 18 | 120, 41, 8, 15 |
+| font0 | 0 | 0, 9, 4 | 112, 3, 7, 12 |
+| font0 | W | 0, 0, 1 | 242, 22, 8, 12 |
+| leveldrawer | A | 0, 22, 46 | 0, 29, 11, 27 |
+| Discriptionfont | A | 0, 16, 68 | 0, 25, 5, 22 |
+
+Nothing in the tables matches an ink coordinate: `A`'s table says 18 and 38 while
+its ink is at x 0, y 22. What the tables *do* look like is a per-character
+sequence in code order (A 18 -> B 38 -> ...), which is a horizontal *cursor*, not
+a rectangle. So the tables are a layout, and the atlas is a fixed grid; text can be
+laid out from the atlas geometry alone, and glyph *drawing* is left open rather
+than implemented from a mapping that the measurements contradict.
+
+W and A share an ink height in font0 but W's tables are 0 and 1, which is another
+sign the numbers are a cursor that wraps at a row boundary rather than geometry.

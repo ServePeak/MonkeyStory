@@ -44,3 +44,57 @@ fn the_atlas_is_a_glyph_sheet_and_its_bytes_are_a_plausible_alpha_map() {
         eprintln!("{}: {}x{} written to {}", f.name, f.atlas.width, f.atlas.height, path.display());
     }
 }
+
+/// The ink bounds of one character's cell in the atlas, by column and row
+/// scanning: the leftmost/rightmost inked column and top/bottom inked row.
+fn ink_bounds(f: &Font, ch: u8) -> Option<(u32, u32, u32, u32)> {
+    let w = f.atlas.width as usize;
+    let h = f.atlas.height as usize;
+    let rows = 4usize;
+    let row_h = h / rows;
+    let index = (ch as usize).saturating_sub(f.first_char as usize);
+    // Characters fill the rows in code order; find this one's cell by walking.
+    let per_row: Vec<usize> = vec![33, 23, 32, 8];
+    let mut start = 0usize;
+    let mut row = 0usize;
+    for (r, n) in per_row.iter().enumerate() {
+        if index < start + n {
+            row = r;
+            break;
+        }
+        start += n;
+    }
+    let col = index - start;
+    let cell_w = w / per_row[row].max(1);
+    let x0 = col * cell_w;
+    let y0 = row * row_h;
+    let (mut l, mut r_, mut t, mut b) = (usize::MAX, 0usize, usize::MAX, 0usize);
+    for y in y0..(y0 + row_h).min(h) {
+        for x in x0..(x0 + cell_w).min(w) {
+            if f.atlas.pixels[y * w + x] > 0 {
+                l = l.min(x);
+                r_ = r_.max(x);
+                t = t.min(y);
+                b = b.max(y);
+            }
+        }
+    }
+    if l == usize::MAX {
+        return None;
+    }
+    Some((l as u32, t as u32, (r_ - l + 1) as u32, (b - t + 1) as u32))
+}
+
+#[test]
+fn report_glyph_geometry_against_the_tables() {
+    let Some(list) = fonts() else { return };
+    for f in &list {
+        eprintln!("== {} {}x{}", f.name, f.atlas.width, f.atlas.height);
+        for ch in ['A', 'g', '0', 'W', ' '] {
+            let i = ch as usize;
+            let tables: Vec<u32> = f.tables.iter().map(|t| t[i]).collect();
+            let ink = ink_bounds(f, ch as u8);
+            eprintln!("  {ch:?} tables {tables:?} ink {ink:?}");
+        }
+    }
+}
