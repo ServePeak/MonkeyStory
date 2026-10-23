@@ -56,7 +56,12 @@ pub fn draw_text(
         let gx = Table::of(font, Table::X, b);
         let gy = Table::of(font, Table::Y, b);
         let gw = Table::of(font, Table::Width, b);
-        let gh = Table::of(font, Table::Height, b);
+        // A zero per-glyph height means the height is font-wide, which is what
+        // font0's data shows; fall back to the font's size.
+        let gh = match Table::of(font, Table::Height, b) {
+            0 => font.size,
+            h => h,
+        };
         let adv = Table::of(font, Table::Advance, b);
         // An inked pixel in the atlas is any non-zero coverage byte.
         for py in 0..gh {

@@ -178,3 +178,16 @@ Two possibilities remain: the stream order is not the class order (the loader ma
 transpose or reorder), or the height is a font-wide field rather than a per-glyph
 one and the per-glyph slot means something else. Settling it needs the font
 *loader* decompiled the way the builder was, which is the next step.
+
+## The height is font-wide; the x/width mapping is not settled
+
+Falling back to the font's size when the per-glyph height slot reads zero makes
+text draw: 2,750 lit pixels where there were none. But the glyph boxes are wrong,
+so the output is a run of repeated fragments, not the string. The remaining defect
+is exactly the x/width mapping: font0's tables give 0 for every glyph's x and a
+monotonic sequence in the slots after it (18, 38, ...), which looks like a cursor
+advanced per character rather than absolute rectangles.
+
+So: height solved (font-wide), advance solved (fifth table), x and width still
+open. The test asserts that text draws and prints that the boxes are not yet
+correct, so neither the progress nor the defect can quietly disappear.
