@@ -5,11 +5,14 @@ The runner's own semantics are decompiled and implemented; the game's own GML an
 drag-and-drop actions are read out of the executable and executed verbatim. No
 game logic is rewritten by hand.
 
-**Status: engine running.** The decompilation, the data decoder and the subsystem
-notes exist and are verified; the five plans are executed, and the seven crates
-below read the executable, run the game's GML and drag-and-drop actions, draw its
-rooms and play its sounds. The remaining gap to the game as shipped is named in
-`docs/decompile-coverage.md`: the runner functions not yet ported.
+**Status: the game's opening runs.** The decompilation, the data decoder and the
+subsystem notes exist and are verified; the eight crates below read the
+executable, run the game's own GML and drag-and-drop actions, draw through the
+room's view, play its sounds, and drive the game from the title screen through
+character creation into the first map, where the player walks with the arrow
+keys. `docs/decompile-coverage.md` carries the remaining gap two ways: the ledger
+of every analysed runner function, and a reachability pass that ranks the 883
+engine functions the game can reach but the port has not examined.
 
 ## Ground rules
 
