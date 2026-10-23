@@ -7,13 +7,13 @@ the notes in `decompile/notes/` to identify one without writing it.
 
 | | functions | bytes |
 | --- | --- | --- |
-| total analysed | 7501 | 985185 |
+| total analysed | 12529 | 1163128 |
 | ported, assigned to a module | 21 | |
-| identified by a note, not yet ported | 216 | |
+| identified by a note, not yet ported | 260 | |
 | vtable-named VCL methods | 1262 | |
-| named library functions | 14 | |
-| thunks and imports | 528 | |
-| unnamed engine code, unexamined | 5460 | 744592 |
+| named library functions | 3419 | |
+| thunks and imports | 1951 | |
+| unnamed engine code, unexamined | 5616 | 747326 |
 
 ## Assigned to a module
 
@@ -29,11 +29,11 @@ the notes in `decompile/notes/` to identify one without writing it.
 
 | note | functions cited |
 | --- | --- |
-| `subsystem-gml.md` | 95 |
-| `execution-model.md` | 73 |
+| `subsystem-gml.md` | 96 |
+| `execution-model.md` | 76 |
 | `subsystem-render.md` | 60 |
-| `subsystem-collision.md` | 43 |
-| `instance-fields.md` | 4 |
+| `subsystem-collision.md` | 59 |
+| `instance-fields.md` | 30 |
 | `data-inventory.md` | 2 |
 
 ## Unnamed engine code, largest first
@@ -163,4 +163,4 @@ Neither ported nor identified by any note. This is the queue.
 | `0x00404b78` | 68 | FUN_00404b78 |
 | `0x00404bbc` | 33 | FUN_00404bbc |
 
-... and 5340 more, all listed in `docs/decompile-coverage.md.full.txt`.
+... and 5496 more, all listed in `docs/decompile-coverage.md.full.txt`.

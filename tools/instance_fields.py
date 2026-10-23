@@ -91,9 +91,13 @@ def main():
     print('registered instance variables: %d' % len(rows))
     known = [r for r in rows if r[4] is not None]
     print('with a decoded offset: %d' % len(known))
-    for name, getter, setter, w, off, span, head in sorted(known, key=lambda r: r[4]):
-        print('  %-22s +0x%-4x %2d bytes  getter 0x%08x  writable %d'
-              % (name, off, span, getter, w))
+    try:
+        for name, getter, setter, w, off, span, head in sorted(known, key=lambda r: r[4]):
+            print('  %-22s +0x%-4x %2d bytes  getter 0x%08x  writable %d'
+                  % (name, off, span, getter, w))
+    except BrokenPipeError:
+        # the CSV is already written; being piped into head is not an error
+        pass
     return 0
 
 
