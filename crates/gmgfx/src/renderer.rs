@@ -1,7 +1,7 @@
 //! The runtime's Renderer over a canvas: depth order, visibility, sub-images.
 
 use crate::canvas::Canvas;
-use crate::draw::{blit, Blend};
+use crate::draw::{blit, blit_part, Blend};
 use crate::texture::Texture;
 use gmrt::render::Renderer;
 use gmrt::world::World;
@@ -67,6 +67,25 @@ impl FrameRenderer {
             );
         }
         r
+    }
+}
+
+impl FrameRenderer {
+    /// Paint the room behind the instances: its clear colour, then every tile
+    /// that names a background this renderer has. Tiles carry `[x, y, bg, sx,
+    /// sy, w, h, ...]` with a signed x (a tile at x = -2 is legal), and are drawn
+    /// as a source rectangle at a destination of the same size.
+    pub fn room(
+        &mut self,
+        colour: u32,
+        tiles: &[(i64, i64, u32, u32, u32, u32, u32)],
+        backgrounds: &BTreeMap<u32, Texture>,
+    ) {
+        self.canvas.fill_gm_colour(colour);
+        for (x, y, bg, sx, sy, w, h) in tiles {
+            let Some(tex) = backgrounds.get(bg) else { continue };
+            blit_part(&mut self.canvas, tex, *sx, *sy, *w, *h, *x as f64, *y as f64, Blend::Normal);
+        }
     }
 }
 
