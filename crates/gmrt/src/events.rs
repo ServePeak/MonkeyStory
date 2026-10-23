@@ -62,11 +62,14 @@ pub fn run_actions(world: &mut World, actions: &[Action]) -> Result<(), Error> {
     let mut i = 0;
     while i < actions.len() {
         let a = &actions[i];
-        match a.f04 {
+        // GM's action kinds: 0 normal, 1 begin block, 2 end block, 3 else,
+        // 4 exit, 5 repeat, 6 variable, 7 conditional. `f04` is a constant
+        // "enabled" flag in this data and `f08` is the builtin id.
+        match a.f0c {
             1 => {
                 // Block start: run the members until the block's end marker.
                 let mut j = i + 1;
-                while j < actions.len() && actions[j].f04 != 2 {
+                while j < actions.len() && actions[j].f0c != 2 {
                     call_action(world, &actions[j])?;
                     j += 1;
                 }
@@ -76,11 +79,10 @@ pub fn run_actions(world: &mut World, actions: &[Action]) -> Result<(), Error> {
                 // A stray end marker does nothing on its own.
             }
             5 => {
-                // Conditional repeat: f08 is the count expression's literal in
-                // this build (no code carries an expression), so run f08 times.
-                let count = a.f08.max(0);
+                // Repeat: the count is the action's first integer parameter.
+                let count = a.int_params.first().copied().unwrap_or(0) as i64;
                 let end = (i + 1..actions.len())
-                    .find(|j| actions[*j].f04 == 2)
+                    .find(|j| actions[*j].f0c == 2)
                     .unwrap_or(actions.len());
                 for _ in 0..count {
                     for action in &actions[i + 1..end] {

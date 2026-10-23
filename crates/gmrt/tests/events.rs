@@ -5,11 +5,12 @@ use gmrt::events::dispatch;
 use gmrt::world::{ObjectDef, World};
 use gmvm::value::Value;
 
+/// Build an action with the given *kind* (GM's kind field is f0c).
 fn action(kind: u32, name: &str, ints: Vec<u32>) -> Action {
     Action {
-        f04: kind,
+        f04: 1,
+        f0c: kind,
         f08: 0,
-        f0c: 0,
         bool16: false,
         bool20: false,
         bool24: false,
