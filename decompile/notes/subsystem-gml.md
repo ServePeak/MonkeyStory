@@ -84,7 +84,7 @@ A **bytecode instruction** is 56 B = 14 × int32. Key fields: `[0x00]`=opcode, `
 
 ## §4 Builtin Function Table
 
-**Registration**: `FUN_0052939c(name, handler, min_args, pro_flag)` — each entry is 0x50 (80) bytes: `name[0x00]` (64 B), `handler@0x44` (func ptr), `min_args@0x48` (int), `pro_flag@0x4c` (byte). Table base `DAT_0058f148`, count `DAT_0058f14c`. Resizes via `FUN_00406f20` (realloc) when capacity exceeded. 13 registration functions register 1,252 total builtins:
+**Registration**: `FUN_0052939c(name, handler, min_args, pro_flag)` — each entry is 0x50 (80) bytes: `name[0x00]` (64 B), `handler@0x44` (func ptr), `min_args@0x48` (int), `pro_flag@0x4c` (byte). Table base `DAT_0058f148`, count `DAT_0058f14c`. Resizes via `FUN_00406f20` (realloc) when capacity exceeded. 13 registration functions register **1,222** builtins (extracted call by call; the per-function line counts below sum to 1,252 because each function's own comment and definition lines match the same grep, and those 30 lines are the difference):
 
 | Reg function | Count | Category |
 |---|---|---|

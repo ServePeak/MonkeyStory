@@ -10,5 +10,6 @@ pub mod host;
 pub mod interp;
 pub mod lexer;
 pub mod parser;
+pub mod registry;
 pub mod scope;
 pub mod value;

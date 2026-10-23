@@ -100,9 +100,9 @@
 
 **Files:** `host.rs`; test `tests/builtins.rs`.
 
-**Interfaces:** `trait Host { fn call(&mut self, self_: i32, other: i32, name: &str, args: &[Value]) -> Result<Value, Error>; fn exists(&self, name: &str) -> bool; }`; `host::registry() -> &'static [BuiltinName]` (name + minimum arity + pro flag), transcribed from the runner's table.
+**Interfaces:** `trait Host { fn call(&mut self, self_: i32, other: i32, name: &str, args: &[Value]) -> Result<Value, Error>; fn exists(&self, name: &str) -> bool; }`; `registry::BUILTINS` (name + minimum arity + pro flag), extracted from the 1,222 decompiled registration calls.
 
-- [ ] **Step 1: Write the failing tests** — the registry holds 1,252 names; `abs`, `string_length`, `sound_loop`, `keyboard_check`, `show_message` are present; a call with fewer arguments than the minimum is a typed error; a Pro-only builtin is refused with `This function is only available in the Pro Edition.`; dispatch order is builtin, then script (id ≥ 100000), then library (≥ 500000).
+- [ ] **Step 1: Write the failing tests** — the registry holds 1,222 names; `abs`, `string_length`, `sound_loop`, `keyboard_check`, `show_message` are present; a call with fewer arguments than the minimum is a typed error; a Pro-only builtin is refused with `This function is only available in the Pro Edition.`; dispatch order is builtin, then script (id ≥ 100000), then library (≥ 500000).
 - [ ] **Step 2: Run** — expect FAIL. **Step 3: Implement** — the registry is data, the dispatch is code, and the host is the seam. **Step 4: Run.** **Step 5: Commit** — `gmvm: builtin registry and dispatch`.
 
 ## Task 8: Scripts as callable code
