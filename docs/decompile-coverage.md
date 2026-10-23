@@ -9,11 +9,11 @@ the notes in `decompile/notes/` to identify one without writing it.
 | --- | --- | --- |
 | total analysed | 12529 | 1163128 |
 | ported, assigned to a module | 21 | |
-| identified by a note, not yet ported | 301 | |
+| identified by a note, not yet ported | 304 | |
 | vtable-named VCL methods | 1262 | |
 | named library functions | 1 | |
 | thunks and imports | 1951 | |
-| unnamed engine code, unexamined | 5557 | 910520 |
+| unnamed engine code, unexamined | 5554 | 909829 |
 
 ## Assigned to a module
 
@@ -34,6 +34,7 @@ the notes in `decompile/notes/` to identify one without writing it.
 | `subsystem-render.md` | 60 |
 | `subsystem-collision.md` | 59 |
 | `subsystem-data-formats.md` | 14 |
+| `subsystem-io.md` | 4 |
 | `instance-fields.md` | 4 |
 | `data-inventory.md` | 3 |
 | `subsystem-fonts.md` | 2 |
@@ -165,4 +166,4 @@ Neither ported nor identified by any note. This is the queue.
 | `0x004049b2` | 8 | orphan_004049b2 |
 | `0x004049bc` | 10 | FUN_004049bc |
 
-... and 8873 more, all listed in `docs/decompile-coverage.md.full.txt`.
+... and 8870 more, all listed in `docs/decompile-coverage.md.full.txt`.
