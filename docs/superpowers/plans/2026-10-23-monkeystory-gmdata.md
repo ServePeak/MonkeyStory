@@ -159,7 +159,7 @@
 
 **Interfaces:** `object::Object { name, sprite_index, mask_index, depth, parent, solid, visible, persistent, events: Vec<Event> }`, `Event { kind: u32, sub: u32, actions: Vec<Action> }`, `Action { kind: u32, code: Option<String> }`.
 
-- [ ] **Step 1: Write the failing test** — 878 real objects; `SCOREKEEP` exists and its actions include `action_create_object` and `action_kill_object` as names; at least one action carries GML beginning `if Monkey.firstjob=1`; every record is consumed exactly.
+- [ ] **Step 1: Write the failing test** — 878 real objects; `SCOREKEEP` exists and its actions include `action_create_object` and `action_kill_object` as names; all 20,627 actions have an empty `fn_code` because the game's GML lives entirely in its 14 scripts; every record is consumed exactly.
 - [ ] **Step 2: Run** — expect FAIL.
 - [ ] **Step 3: Implement** per the note's object layout, keeping the action names as strings and any embedded code as text.
 - [ ] **Step 4: Run** — expect PASS.

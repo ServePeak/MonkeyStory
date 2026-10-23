@@ -6,6 +6,7 @@
 pub mod container;
 pub mod background;
 pub mod font;
+pub mod object;
 pub mod script;
 pub mod sound;
 pub mod sprite;

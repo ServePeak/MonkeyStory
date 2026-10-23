@@ -137,7 +137,7 @@ repeat (event_group_count+1):
         bool_0x10 bool_0x14 bool_0x18
         unused_0x1c u32
         fn_name str (+fn_name)
-        fn_code str (+fn_code)   # GML, runs verbatim
+        fn_code str (+fn_code)   # empty in all 20,627 actions: the game's GML is in the 14 scripts
         unused_0x24 u32
         int_param_count u32
         int_param_count × u32 (+int_params)
