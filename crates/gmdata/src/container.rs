@@ -25,6 +25,8 @@ pub enum Error {
     NoPreamble,
     #[error("a length of {0} exceeds the {1} bytes remaining")]
     Length(usize, usize),
+    #[error("a record has no name where a {0} needs one")]
+    MissingName(&'static str),
     #[error("zlib stream: {0}")]
     Inflate(String),
 }
@@ -39,7 +41,7 @@ pub struct Header {
     pub offset: u64,
 }
 
-fn dword(bytes: &[u8], at: usize) -> u32 {
+pub(crate) fn dword(bytes: &[u8], at: usize) -> u32 {
     u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]])
 }
 

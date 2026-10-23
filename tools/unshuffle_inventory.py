@@ -28,7 +28,7 @@ The decoded stream then reads, as the loader does:
         u32 version, u32 count
         count records, each a u32 length plus a zlib stream or raw bytes
         and every record opens with u32, u32 name_len, name
-        a record with an empty name is 4 bytes: an empty index slot
+        a record whose decoded name length is zero is an empty slot: four zero bytes
 
 Usage:
     unshuffle_inventory.py <exe> [--dump-stream OUT] [--names N]

@@ -50,7 +50,7 @@ empty index slot, not a resource.** That is what the sparse counts below mean.
 | 7 | 957 | 878 | 3.4 M | objects | `Monkey`, `Banana`, `Wall`, `SCOREKEEP`, `Monkeydead` |
 | 8 | 86 | 78 | 1.1 M | rooms | `Monkey Cage`, `Monkey Story`, `Monkey Cage 3`, `MonkeyCageCity`, `MonkeyRoad` |
 
-2,273 records in total, 1,180 of them real resources.
+2,273 records in total, 2,080 of them real resources.
 
 ## Section order, confirmed by the loader
 

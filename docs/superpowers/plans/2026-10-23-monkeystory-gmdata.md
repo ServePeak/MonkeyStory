@@ -97,9 +97,9 @@
 **Files:** create `crates/gmdata/src/record.rs`; test `tests/records.rs`.
 
 **Interfaces:**
-- Produces: `Record::payload(&self) -> Result<Vec<u8>, Error>` (decoded), `Record::name(&self) -> Option<&str>`, `Record::is_empty_slot(&self) -> bool`.
+- Produces: `Record::payload(&self) -> Result<Vec<u8>, Error>` (decoded), `Record::decode(&self) -> Result<Decoded, Error>` where `Decoded { name: Option<Vec<u8>>, payload: Vec<u8> }` (the name lives inside the inflated record, not the stored bytes).
 
-- [ ] **Step 1: Write the failing test** — the stream holds 2,273 records, 1,180 of them real (named); every empty slot is exactly 4 bytes; the names of section 8's real records begin with `"Monkey Cage"` and include `"Monkey Story"`; every name round-trips byte-for-byte against the payload it came from (names are length-prefixed, so any byte is legal and none may be trimmed); the two zero-count sections before the constants are skipped and do not terminate the walk.
+- [ ] **Step 1: Write the failing test** — the stream holds 2,273 records, 2,080 of them real (named); the other 193 are empty slots that decode to four zero bytes; the names of section 8's real records begin with `"Monkey Cage"` and include `"Monkey Story"`; every name round-trips byte-for-byte against the payload it came from (names are length-prefixed, so any byte is legal and none may be trimmed); the two zero-count sections before the constants are skipped and do not terminate the walk.
 - [ ] **Step 2: Run** — expect FAIL.
 - [ ] **Step 3: Implement** framing: `u32 length` then that many bytes; decode as zlib when the first two bytes are `78 01/5e/9c/da`, otherwise raw; read the name as `u32 len` + bytes at offset 4; treat a zero name length as an empty slot.
 - [ ] **Step 4: Run** — expect PASS.
