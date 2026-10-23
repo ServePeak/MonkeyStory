@@ -1,0 +1,94 @@
+//! The syntax tree.
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Scope {
+    /// Bare name: resolved by the scope rules (self, then globals).
+    Default,
+    Self_,
+    Other,
+    Global,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BinOp {
+    Add, Sub, Mul, Div, IntDiv, Mod, And, Or, Xor, BAnd, BOr, BXor, Shl, Shr,
+    Lt, Le, Gt, Ge, Eq, Ne,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnOp {
+    Not, Neg, Plus, BNot,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Expr {
+    Num(f64),
+    Str(String),
+    Var {
+        name: String,
+        scope: Scope,
+        /// Array subscripts; `[r, c]` is two.
+        index: Vec<Expr>,
+    },
+    Unary {
+        op: UnOp,
+        rhs: Box<Expr>,
+    },
+    Binary {
+        op: BinOp,
+        lhs: Box<Expr>,
+        rhs: Box<Expr>,
+    },
+    Call {
+        name: String,
+        args: Vec<Expr>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Stmt {
+    Block(Vec<Stmt>),
+    If {
+        cond: Expr,
+        then: Box<Stmt>,
+        els: Option<Box<Stmt>>,
+    },
+    While {
+        cond: Expr,
+        body: Box<Stmt>,
+    },
+    DoUntil {
+        body: Box<Stmt>,
+        cond: Expr,
+    },
+    For {
+        init: Option<Box<Stmt>>,
+        cond: Option<Expr>,
+        step: Option<Box<Stmt>>,
+        body: Box<Stmt>,
+    },
+    Repeat {
+        count: Expr,
+        body: Box<Stmt>,
+    },
+    Switch {
+        value: Expr,
+        cases: Vec<(Option<Expr>, Vec<Stmt>)>,
+    },
+    With {
+        target: Expr,
+        body: Box<Stmt>,
+    },
+    Var(Vec<String>),
+    GlobalVar(Vec<String>),
+    Assign {
+        target: Expr,
+        op: Option<BinOp>,
+        value: Expr,
+    },
+    Expr(Expr),
+    Exit,
+    Return(Option<Expr>),
+    Break,
+    Continue,
+}

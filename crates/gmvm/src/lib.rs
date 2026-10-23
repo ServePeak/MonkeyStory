@@ -4,5 +4,8 @@
 //! ships in the game data. Semantics come from `decompile/notes/subsystem-gml.md`
 //! and from the handlers it cites.
 
+pub mod ast;
 pub mod error;
+pub mod lexer;
+pub mod parser;
 pub mod value;

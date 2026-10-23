@@ -20,6 +20,7 @@ dependencies = [
 name = "gmvm"
 version = "0.1.0"
 dependencies = [
+ "gmdata",
  "thiserror",
 ]
 
