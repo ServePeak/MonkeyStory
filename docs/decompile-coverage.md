@@ -184,8 +184,8 @@ functions, which drops the VCL and Windows call graph.
 | --- | --- | --- |
 | reachable | 947 | 145674 |
 | ported | 14 | |
-| identified by a note | 50 | |
-| **reachable, unexamined** | **883** | **129247** |
+| identified by a note | 196 | |
+| **reachable, unexamined** | **737** | **95055** |
 
 Largest reachable functions with no module and no note:
 
@@ -194,42 +194,42 @@ Largest reachable functions with no module and no note:
 | `0x00517500` | 3688 | FUN_00517500 |
 | `0x00515eec` | 3512 | FUN_00515eec |
 | `0x004befb4` | 1967 | FUN_004befb4 |
-| `0x0053ab34` | 1611 | FUN_0053ab34 |
 | `0x00444188` | 1388 | FUN_00444188 |
 | `0x004ae4dc` | 1308 | FUN_004ae4dc |
-| `0x0048a4f0` | 1260 | FUN_0048a4f0 |
-| `0x0053fa60` | 1252 | FUN_0053fa60 |
-| `0x005265a4` | 1225 | FUN_005265a4 |
-| `0x004aa958` | 1143 | FUN_004aa958 |
 | `0x004bda50` | 1132 | FUN_004bda50 |
 | `0x004a459c` | 985 | FUN_004a459c |
 | `0x004018a8` | 947 | FUN_004018a8 |
 | `0x00401df0` | 889 | FUN_00401df0 |
 | `0x004aea0c` | 887 | FUN_004aea0c |
 | `0x0046a9d8` | 867 | FUN_0046a9d8 |
-| `0x00540504` | 864 | FUN_00540504 |
 | `0x0042fc20` | 856 | FUN_0042fc20 |
-| `0x005400d0` | 847 | FUN_005400d0 |
-| `0x004bf830` | 832 | FUN_004bf830 |
 | `0x00537f08` | 831 | FUN_00537f08 |
 | `0x004beca4` | 783 | FUN_004beca4 |
 | `0x004ab990` | 774 | FUN_004ab990 |
 | `0x004be088` | 771 | FUN_004be088 |
-| `0x004ab670` | 752 | FUN_004ab670 |
 | `0x004abc98` | 724 | FUN_004abc98 |
 | `0x004804f4` | 713 | FUN_004804f4 |
 | `0x004a3d84` | 699 | FUN_004a3d84 |
-| `0x0051da48` | 671 | FUN_0051da48 |
 | `0x004a3ad8` | 659 | FUN_004a3ad8 |
-| `0x004a2440` | 658 | FUN_004a2440 |
 | `0x0047b808` | 643 | FUN_0047b808 |
 | `0x005379d8` | 640 | FUN_005379d8 |
 | `0x004a99e4` | 623 | FUN_004a99e4 |
 | `0x0042ff7f` | 614 | FUN_0042ff7f |
-| `0x004a286c` | 597 | FUN_004a286c |
 | `0x004be7f8` | 596 | FUN_004be7f8 |
 | `0x004be394` | 590 | FUN_004be394 |
-| `0x00540874` | 590 | FUN_00540874 |
 | `0x0052a9a0` | 578 | FUN_0052a9a0 |
+| `0x00407230` | 551 | FUN_00407230 |
+| `0x0051eae8` | 544 | FUN_0051eae8 |
+| `0x0042a6c4` | 533 | FUN_0042a6c4 |
+| `0x0052c950` | 528 | FUN_0052c950 |
+| `0x004bc7c8` | 528 | FUN_004bc7c8 |
+| `0x0047b34c` | 524 | FUN_0047b34c |
+| `0x00401c10` | 523 | FUN_00401c10 |
+| `0x004a3124` | 521 | FUN_004a3124 |
+| `0x00537594` | 513 | FUN_00537594 |
+| `0x0049b6b4` | 506 | FUN_0049b6b4 |
+| `0x005297ac` | 505 | FUN_005297ac |
+| `0x00541558` | 465 | FUN_00541558 |
+| `0x0049b9cc` | 464 | FUN_0049b9cc |
 
-... and 843 more, all listed in `docs/decompile-coverage.md.full.txt`.
+... and 697 more, all listed in `docs/decompile-coverage.md.full.txt`.

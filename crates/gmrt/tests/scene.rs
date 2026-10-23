@@ -163,3 +163,52 @@ fn persistent_instances_cross_rooms() {
     let kept = world.get_ref(keeper_id).expect("the keeper came along");
     assert_eq!(kept.vars.get("kept"), Some(&gmvm::value::Value::Real(7.0)), "with its variables");
 }
+
+/// A short play session on the game's own events: walk right, jump, attack and
+/// stand still. Anything the runtime cannot do surfaces here as the builtin's
+/// name rather than a silent zero.
+#[test]
+fn a_play_session_runs_clean() {
+    let Some((game, _stream)) = load() else { return };
+    let first = game.room_order[0] as usize;
+    let mut world = enter(&game, first).expect("the title room starts");
+    let mut r = Recording::default();
+    let mut clicks = |world: &mut World, x: f64, y: f64, frames: usize| -> Option<i32> {
+        let mut input = Input { mouse_x: x, mouse_y: y, ..Input::empty() };
+        for f in 0..frames {
+            input.mouse = if (2..6).contains(&f) { vec![0] } else { vec![] };
+            if let Some(t) = world.room_change.take() {
+                return Some(t);
+            }
+            frame(world, &mut r, &input, (640, 480)).expect("a frame");
+        }
+        world.room_change.take()
+    };
+    let slot = clicks(&mut world, 183.0, 302.0, 40).expect("creation") as usize;
+    let mut world = enter(&game, slot).expect("creation starts");
+    let slot = clicks(&mut world, 306.0, 384.0, 60).expect("the cage") as usize;
+    let mut world = enter(&game, slot).expect("the cage starts");
+    let id = world.live().find(|i| i.object == 0).expect("the player").id;
+    let start = (world.get_ref(id).expect("player").x, world.get_ref(id).expect("player").y);
+
+    // Walk right for a second, then jump, then hold right again.
+    let mut log = Vec::new();
+    for f in 0..150 {
+        let mut input = Input::empty();
+        input.keys.push(39);
+        if f % 30 == 20 {
+            input.keys.push(32);
+        }
+        if f == 100 {
+            input.keys.clear();
+            input.keys.push(37);
+        }
+        match frame(&mut world, &mut r, &input, (1300, 550)) {
+            Ok(()) => {}
+            Err(e) => log.push(format!("frame {f}: {e}")),
+        }
+    }
+    assert!(log.is_empty(), "the session hit: {log:?}");
+    let end = (world.get_ref(id).expect("player").x, world.get_ref(id).expect("player").y);
+    assert_ne!(start, end, "the player moved: {start:?} -> {end:?}");
+}

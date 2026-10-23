@@ -90,10 +90,13 @@ def main():
             if not name.endswith(".md"):
                 continue
             text = open(os.path.join(notes_dir, name), errors="ignore").read().lower()
+            import re
             for line in text.splitlines():
                 for token in line.replace("`", " ").replace("(", " ").replace(")", " ").split():
                     if token.startswith("0x") and len(token) >= 8:
                         identified.add(addr(token[:10]))
+                for m in re.finditer(r"fun_([0-9a-f]{6,8})", line):
+                    identified.add(addr(m.group(1)))
 
     reachable = [a for a in seen if a in funcs]
     ported = [a for a in reachable if a in assigned]
