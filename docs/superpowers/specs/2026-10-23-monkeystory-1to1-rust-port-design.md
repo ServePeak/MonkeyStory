@@ -321,11 +321,12 @@ relies on.
 
 * Whether Wine on this machine will actually run a 32-bit Direct3D 8 game, and
   therefore when tier 1 becomes available.
-* The room speed and frame pacing the runner actually uses (being read from the
-  frame loop and the room records).
+* The per-room frame rates: the pacing *mechanism* is verified (fixed step,
+  `1_000_000 / room_speed`, sleep plus busy-wait, no VSync, skipped present), but
+  the values each room sets are still being read out of the room records.
 * How much of the VCL's behaviour the game can observe (dialogs, message boxes,
   file dialogs) and therefore how exact the platform layer must be.
-* The save-file layout, if it can be recovered, and whether the port should
-  read the original's saves.
+* The save-file layout (`MSAV`), and whether the port should read the original's
+  saves — that would be the strongest available fixture.
 * Whether the mobile targets need a bundle at all, or can read the executable
   as-is.
