@@ -217,7 +217,7 @@ impl Parser {
         let init = if matches!(self.peek(), TokKind::Op(";")) {
             None
         } else {
-            Some(Box::new(self.assign_or_expr()?))
+            Some(Box::new(self.assign_or_expr_with(false)?))
         };
         self.expect_op(";")?;
         let cond = if matches!(self.peek(), TokKind::Op(";")) {
@@ -229,7 +229,7 @@ impl Parser {
         let step = if matches!(self.peek(), TokKind::Op(")")) {
             None
         } else {
-            Some(Box::new(self.assign_or_expr()?))
+            Some(Box::new(self.assign_or_expr_with(false)?))
         };
         self.expect_op(")")?;
         let body = Box::new(self.statement()?);
@@ -277,6 +277,12 @@ impl Parser {
     }
 
     fn assign_or_expr(&mut self) -> Result<Stmt, Error> {
+        self.assign_or_expr_with(true)
+    }
+
+    /// `eat_semi` is false inside a `for` header, where the clause's own
+    /// terminator is consumed by the caller.
+    fn assign_or_expr_with(&mut self, eat_semi: bool) -> Result<Stmt, Error> {
         let lhs = self.expr()?;
         let op = match self.peek() {
             TokKind::Op("=") => Some(None),
@@ -293,10 +299,14 @@ impl Parser {
         if let Some(compound) = op {
             self.bump();
             let value = self.expr()?;
-            self.eat_op(";");
+            if eat_semi {
+                self.eat_op(";");
+            }
             return Ok(Stmt::Assign { target: lhs, op: compound, value });
         }
-        self.eat_op(";");
+        if eat_semi {
+            self.eat_op(";");
+        }
         if matches!(lhs, Expr::Call { .. }) {
             Ok(Stmt::Expr(lhs))
         } else {
