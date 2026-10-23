@@ -9,11 +9,11 @@ the notes in `decompile/notes/` to identify one without writing it.
 | --- | --- | --- |
 | total analysed | 12529 | 1163128 |
 | ported, assigned to a module | 21 | |
-| identified by a note, not yet ported | 260 | |
+| identified by a note, not yet ported | 299 | |
 | vtable-named VCL methods | 1262 | |
-| named library functions | 3419 | |
+| named library functions | 1 | |
 | thunks and imports | 1951 | |
-| unnamed engine code, unexamined | 5616 | 747326 |
+| unnamed engine code, unexamined | 5559 | 911178 |
 
 ## Assigned to a module
 
@@ -29,11 +29,12 @@ the notes in `decompile/notes/` to identify one without writing it.
 
 | note | functions cited |
 | --- | --- |
+| `execution-model.md` | 136 |
 | `subsystem-gml.md` | 96 |
-| `execution-model.md` | 76 |
 | `subsystem-render.md` | 60 |
 | `subsystem-collision.md` | 59 |
-| `instance-fields.md` | 30 |
+| `subsystem-data-formats.md` | 14 |
+| `instance-fields.md` | 4 |
 | `data-inventory.md` | 2 |
 
 ## Unnamed engine code, largest first
@@ -44,6 +45,8 @@ Neither ported nor identified by any note. This is the queue.
 | --- | --- | --- |
 | `0x00401414` | 34 | FUN_00401414 |
 | `0x004014b8` | 5 | FUN_004014b8 |
+| `0x004014c0` | 17 | orphan_004014c0 |
+| `0x004014d4` | 29 | orphan_004014d4 |
 | `0x004015f8` | 45 | FUN_004015f8 |
 | `0x00401628` | 27 | FUN_00401628 |
 | `0x00401644` | 61 | FUN_00401644 |
@@ -55,7 +58,9 @@ Neither ported nor identified by any note. This is the queue.
 | `0x00401c10` | 523 | FUN_00401c10 |
 | `0x00401df0` | 889 | FUN_00401df0 |
 | `0x0040217c` | 48 | FUN_0040217c |
+| `0x00402380` | 181 | split_00402380 |
 | `0x00402468` | 105 | FUN_00402468 |
+| `0x004024d4` | 64 | orphan_004024d4 |
 | `0x00402514` | 86 | FUN_00402514 |
 | `0x00402b30` | 66 | FUN_00402b30 |
 | `0x00402b74` | 293 | FUN_00402b74 |
@@ -76,10 +81,13 @@ Neither ported nor identified by any note. This is the queue.
 | `0x00402f5c` | 64 | FUN_00402f5c |
 | `0x00402fa0` | 117 | FUN_00402fa0 |
 | `0x00403018` | 98 | FUN_00403018 |
+| `0x00403081` | 6 | orphan_00403081 |
 | `0x00403088` | 29 | FUN_00403088 |
 | `0x004030a8` | 144 | FUN_004030a8 |
+| `0x0040315e` | 6 | orphan_0040315e |
 | `0x004031a8` | 250 | FUN_004031a8 |
 | `0x004032a4` | 81 | FUN_004032a4 |
+| `0x004032fc` | 7 | orphan_004032fc |
 | `0x00403304` | 94 | FUN_00403304 |
 | `0x00403364` | 37 | FUN_00403364 |
 | `0x0040338c` | 26 | FUN_0040338c |
@@ -97,6 +105,9 @@ Neither ported nor identified by any note. This is the queue.
 | `0x0040353c` | 10 | FUN_0040353c |
 | `0x00403548` | 10 | FUN_00403548 |
 | `0x00403554` | 10 | FUN_00403554 |
+| `0x00403560` | 57 | orphan_00403560 |
+| `0x0040359c` | 3 | orphan_0040359c |
+| `0x004035a0` | 58 | orphan_004035a0 |
 | `0x004035dc` | 15 | FUN_004035dc |
 | `0x004035ec` | 31 | FUN_004035ec |
 | `0x0040360c` | 427 | FUN_0040360c |
@@ -123,6 +134,7 @@ Neither ported nor identified by any note. This is the queue.
 | `0x00403dc4` | 106 | FUN_00403dc4 |
 | `0x00403e30` | 86 | FUN_00403e30 |
 | `0x00403e88` | 46 | FUN_00403e88 |
+| `0x00403eb8` | 38 | orphan_00403eb8 |
 | `0x00403ee0` | 221 | FUN_00403ee0 |
 | `0x00403fc0` | 26 | FUN_00403fc0 |
 | `0x00403fdc` | 11 | FUN_00403fdc |
@@ -149,18 +161,7 @@ Neither ported nor identified by any note. This is the queue.
 | `0x00404908` | 7 | FUN_00404908 |
 | `0x00404910` | 17 | FUN_00404910 |
 | `0x00404924` | 135 | FUN_00404924 |
+| `0x004049b2` | 8 | orphan_004049b2 |
 | `0x004049bc` | 10 | FUN_004049bc |
-| `0x004049c8` | 26 | FUN_004049c8 |
-| `0x004049e4` | 19 | FUN_004049e4 |
-| `0x004049f8` | 6 | FUN_004049f8 |
-| `0x00404a00` | 32 | FUN_00404a00 |
-| `0x00404a20` | 15 | FUN_00404a20 |
-| `0x00404a30` | 12 | FUN_00404a30 |
-| `0x00404a3c` | 86 | FUN_00404a3c |
-| `0x00404a94` | 32 | FUN_00404a94 |
-| `0x00404ab4` | 44 | FUN_00404ab4 |
-| `0x00404ae4` | 132 | FUN_00404ae4 |
-| `0x00404b78` | 68 | FUN_00404b78 |
-| `0x00404bbc` | 33 | FUN_00404bbc |
 
-... and 5496 more, all listed in `docs/decompile-coverage.md.full.txt`.
+... and 8875 more, all listed in `docs/decompile-coverage.md.full.txt`.

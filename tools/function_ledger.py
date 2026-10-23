@@ -76,6 +76,10 @@ def classify(name, is_thunk, is_external):
         return 'vcl-vtable-method'
     if name.startswith('FUN_'):
         return 'unnamed'
+    if name.startswith(('orphan_', 'table_', 'split_')):
+        # names this workspace gave entries it claimed from tables and orphan
+        # runs: still unexamined, not library functions
+        return 'claimed-unexamined'
     if name.startswith('swept_'):
         return 'swept'
     return 'named-library'
@@ -114,7 +118,7 @@ def main():
                 noted[note] += 1
             continue
         buckets[kind] += 1
-        if kind in ('unnamed', 'swept'):
+        if kind in ('unnamed', 'swept', 'claimed-unexamined'):
             unassigned.append((body, addr, name))
             unidentified.append((body, addr, name))
 

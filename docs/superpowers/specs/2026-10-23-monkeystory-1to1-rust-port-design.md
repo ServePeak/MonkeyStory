@@ -209,15 +209,25 @@ for every claim. The parts the port hangs on:
 6. post-draw: `x += hspeed` per instance with camera clamping
    (`FUN_004ab370`), a frame counter, and `FUN_00513ec8` presents.
 
-The *sequence* above is read from the code and verified. **The labels are not.**
-`FUN_0053a8b4(n)` dispatches the n-th entry of the Step event list — the event
-tables live at `0x006d2f78`, twelve entries initialised by `FUN_00539b48`, of
-which `+0xc` is index 3, the Step slot — so which GML sub-event each call
-corresponds to (GameMaker's step sub-events are numbered 0, 1 and 2 for the
-normal, begin and end step, which would make the order begin, step, end with the
-end step after the draw pass) is being confirmed from how that list is built and
-consumed. The plan must not assume the friendly names until that check lands; the
-*call order* is what parity depends on.
+The *sequence* above is read from the code and verified. The labels are too:
+`FUN_0053a8b4(n)` dispatches the n-th entry of the Step event slot (index 3 of
+the 12-entry table at `0x006d2f78`, initialised by `FUN_00539a98`) — so the three
+calls map directly to GM8's step sub-events, with `n` as the sub-event selector
+passed through to `FUN_004b20b0(inst, inst, def=3, event=n)`:
+
+| `a8b4` arg | Sub-event | GML name | When in the frame |
+| --- | --- | --- | --- |
+| `1` | 1 | Begin Step | before timeline/alarm/keyboard/joystick/mouse |
+| `0` | 0 | Step (normal) | after all input phases, before draw |
+| `2` | 2 | End Step | after the draw pass |
+
+This is confirmed by `strings.csv` (5874b8 `ev_step`, 587d58 `ev_step_normal`,
+587d70 `ev_step_begin`, 587d88 `ev_step_end`) and the GML enum switch in
+`FUN_0053a8b4` (`0053a8b4_FUN_0053a8b4.c` lines 84-85: `local_20 * 4`
+indexing into the Step slot). The regular Step Event is **not** folded into the
+`def 7` motion sub-event — it lives entirely in `a8b4` itself, which walks the
+Step event slot (table entry 3) and dispatches each registered action with
+`def=3` and `event=param_1`. Full details in `execution-model.md` §8.
 
 Every phase re-checks the room-state word; the first one that changes it (a room
 goto) short-circuits the chain, so the remaining step events *and the whole draw
@@ -233,19 +243,89 @@ which switches on the action's type: 1 container (recurse), 5 GML code, 6 next,
 **Instance fields** (`CInstance`, 368 bytes) are in
 `decompile/notes/instance-fields.md`, derived not from reading decompiled C and
 attributing offsets by eye but from the accessors GameMaker itself calls when GML
-reads each variable (`tools/instance_fields.py`): `depth` +0x48, **`x` +0x50,
-`y` +0x58**, `xstart` +0x60, `ystart` +0x68, **`xprevious` +0x70, `yprevious`
-+0x78**, `direction` +0x80, `speed` +0x88, `friction` +0x90,
-`gravity_direction` +0x98, `gravity` +0xa0, **`hspeed` +0xa8, `vspeed` +0xb0**,
-the `path_*` block from +0x110, `timeline_position` +0x158, `timeline_speed`
-+0x160; plus `+0xcc` the action-list pointer, `+0xd4[0..11]` alarms (from their
-setter) and `+0x108` the alive flag.
+reads each variable (`tools/instance_fields.py`): `sprite_index` +0x08,
+`image_index` +0x10, `image_speed` +0x18, the `image_*` block from +0x20,
+`mask_index` +0x44, `depth` +0x48, **`x` +0x50, `y` +0x58**, `xstart` +0x60,
+`ystart` +0x68, **`xprevious` +0x70, `yprevious` +0x78**, `direction` +0x80,
+`speed` +0x88, `friction` +0x90, `gravity_direction` +0x98, `gravity` +0xa0,
+**`hspeed` +0xa8, `vspeed` +0xb0**, `solid` +0xc9, `persistent` +0xca, the
+`path_*` block from +0x110, and the timeline fields +0x150 to +0x169; plus
+`+0xcc` the action-list pointer, `+0xd4[0..11]` alarms (from their setter) and
+`+0x108` the alive flag.
 
-Two things that map leaves open, both flagged rather than guessed: `sprite_index`
-and `image_index` decode to the same offset, and the step loop's draw phase
-integrates `+0x10 += +0x18` as though that were `x += hspeed`, which the
-accessors contradict. The plan carries a task to identify what the draw phase is
-actually integrating, because the step loop is the parity core.
+Deriving that map corrected a real error in the engine notes: the step loop's
+draw phase ends with `image_index += image_speed` and an animation wrap that runs
+the Animation End event (`def 7`, sub-event 8) — not, as an earlier note read it,
+`x += hspeed` with camera clamping. The consequence the plan must carry: **where
+`x += hspeed` actually happens is still unlocated**, and GM8 must apply motion
+somewhere.
+
+**The room machine.** Room numbers are 0-based indices validated by
+`FUN_004b0aa0` (`0 ≤ idx < DAT_0058d4d4`, room count). The room table lives in
+three `.data` arrays: `DAT_0058d4cc` (`CRoom **` array, populated by `FUN_004b0938`),
+`DAT_0058d4d0` (parallel `char **` name array), `DAT_0058d4d4` (room count).
+Room name resolution goes through `FUN_004b0b10` (linear scan of `DAT_0058d4d0`).
+
+A separate room-order array at `DAT_006c73f4` (populated by `FUN_004b0e04` from
+data-section magic `700`) powers `room_first` / `room_last` / `room_goto_previous`
+/ `room_goto_next`: `room_first = array[0]` (`FUN_004b0e78`, also
+`orphan_0051f25c` at 0x0051f25c), `room_last = array[count-1]`
+(`FUN_004b0e80`, also `LAB_0051f278` at 0x0051f278), and the walkers
+`FUN_004b0e90` (forward, for `room_previous`) / `FUN_004b0ec4` (backward, for
+`room_next`). **Inference (not yet byte-confirmed):** the array contains the
+sequential sequence `[0, 1, ..., 77]`, so `room_first = 0` and `room_last = 77`.
+
+Room state is held indirectly through pointers in `.data` → `.bss`:
+
+| Variable | `.data` VA | `.bss` target | Meaning |
+| --- | --- | --- | --- |
+| `PTR_DAT_0058f604` | 0x0058f604 | 0x006c73cc | room-state word (warp gate) |
+| `PTR_DAT_0058f408` | 0x0058f408 | 0x006c73c8 | current room index |
+| `PTR_DAT_0058fac4` | 0x0058fac4 | 0x006c73c4 | current room `CRoom *` |
+| `PTR_DAT_0058f5f8` | 0x0058f5f8 | 0x006c73c0 | room-pointer array base |
+| `PTR_DAT_0058f43c` | 0x0058f43c | 0x0058d47c | transition kind (0 = instant cut) |
+
+The state word values: `-1` = running, `≥ 0` = pending warp to that room,
+`-100` = stop (game_end), `-200` = game restart, `-300` = reload (save-load),
+`-400` = error sentinel (invalid room / boundary violation).
+`FUN_0053e810` (the per-frame spine) dispatches these at the top of each frame.
+
+Room GML handlers are all stdcall leaves that read the room index from the GML
+argument variant via `FUN_00403498` (x87 `fistp` ROUND) — `room_goto` does **not**
+accept string names; `room_name()` is a separate lookup (`FUN_0051cad0` →
+`FUN_004b0b10`):
+
+| GML function | Handler VA | Core call | Notes |
+| --- | --- | --- | --- |
+| `room_goto` | 0x0055cf78 | `FUN_004e5668(num, kind)` | `kind` read from `PTR_DAT_0058f43c` |
+| `room_goto_previous` | 0x0055cf98 | `FUN_004e571c()` | errors "Moving to previous room before the first room." |
+| `room_goto_next` | 0x0055cfac | `FUN_004e5794()` | errors "Moving to next room after the last room." |
+| `room_restart` | 0x0055d098 | `FUN_004e5808()` | `FUN_004e5668(current, kind)` |
+| `room_previous` (GML) | 0x0055cfc0 | `FUN_004b0e90(arg)` | returns -0.5 if at first room or invalid |
+| `room_next` (GML) | 0x0055d02c | `FUN_004b0ec4(arg)` | returns -0.5 if at last room or invalid |
+| `room_first` / `room_last` | 0x0051f25c / 0x0051f278 | `FUN_004b0e78` / `FUN_004b0e80` | float return |
+| `is room_first` / `is room_last` | 0x0054bc4c / 0x0054bc80 | — | bool-as-float, compare `PTR_DAT_0058f408` |
+
+`FUN_0053dcf8(room_idx, create_instances_p)` (0x0053dcf8) is the room loader: it
+sets the state word to `-1` (running), updates the current-room index
+(`PTR_DAT_0058f408`) and current-room pointer (`PTR_DAT_0058fac4`), lazily creates
+a `CInstance` only if `*PTR_DAT_0058f5f8[room_idx] == NULL`, restores persistent
+instances (`DAT_0058f190` count, buffer `DAT_006d3050`), dispatches the Creation
+Event (`FUN_004b20d8(7, 2)` when `create_instances_p`), runs room creation code,
+and fires Game Start (`FUN_004b20d8(7, 4)`). `FUN_0053e270(0)` tears the room down
+(Destroy Event, persistent save, room-pointer free on non-persistent rooms).
+
+Room save/load uses `.MSAV` files (`FUN_004e5b10` save, `FUN_004e58c5` load):
+the format begins with magic `0x21c`, then the game version, then the room state
+fields in order — current room index, transition kind, room-state word, and
+several more `.data`-backed variables, then the instance list. On load, the
+current-room pointer is re-derived from the room-pointer array.
+
+The **instant-warp** behaviour that the frame loop depends on: every phase in
+`FUN_0053e53c` §2 checks `*(int *)PTR_DAT_0058f604 == -1`; the first one that
+changes it (a room goto) short-circuits the chain, so the remaining step events
+*and the whole draw phase* are skipped. This is the one room-state property the
+port must reproduce faithfully — see `execution-model.md` §8.
 
 **The GML pipeline, and the one decision it forces.** The data stores the game's
 code as *text* (verified in `data-inventory.md`), and the runner's VM executes
