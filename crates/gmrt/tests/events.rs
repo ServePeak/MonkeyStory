@@ -1,0 +1,140 @@
+//! Task 4: event and action dispatch.
+
+use gmdata::object::{Action, Event, Object};
+use gmrt::events::dispatch;
+use gmrt::world::{ObjectDef, World};
+use gmvm::value::Value;
+
+fn action(kind: u32, name: &str, ints: Vec<u32>) -> Action {
+    Action {
+        f04: kind,
+        f08: 0,
+        f0c: 0,
+        bool16: false,
+        bool20: false,
+        bool24: false,
+        field28: 0,
+        name: name.into(),
+        code: String::new(),
+        field36: 0,
+        int_params: ints,
+        field72: 0,
+        tail: false,
+        str_params: vec![],
+    }
+}
+
+fn record(events: Vec<Event>, parent: u32) -> Object {
+    Object {
+        name: "t".into(),
+        f04: u32::MAX,
+        f08: false,
+        f09: true,
+        f0c: 0,
+        f10: false,
+        f14: parent,
+        f18: u32::MAX,
+        events,
+    }
+}
+
+fn def(name: &str, events: Vec<Event>, parent: i32) -> ObjectDef {
+    let rec = record(events, if parent < 0 { u32::MAX } else { parent as u32 });
+    let mut d = ObjectDef::from_record(name.into(), &rec, 0.0);
+    d.parent = parent;
+    d
+}
+
+#[test]
+fn a_standard_action_is_dispatched_by_name() {
+    let mut w = World::default();
+    w.objects.push(def("a", vec![Event { group: 0, kind: 0, actions: vec![action(0, "action_kill_object", vec![])] }], -1));
+    let id = w.create(0);
+    dispatch(&mut w, id, 0, 0).unwrap();
+    assert_eq!(w.count(), 0, "the kill action destroyed the instance");
+}
+
+#[test]
+fn actions_run_in_file_order() {
+    let mut w = World::default();
+    // Two creates of object 0, then the caller dies.
+    w.objects.push(def(
+        "a",
+        vec![Event {
+            group: 3,
+            kind: 0,
+            actions: vec![
+                action(0, "action_create_object", vec![0]),
+                action(0, "action_create_object", vec![0]),
+                action(0, "action_kill_object", vec![]),
+            ],
+        }],
+        -1,
+    ));
+    let id = w.create(0);
+    dispatch(&mut w, id, 3, 0).unwrap();
+    assert_eq!(w.count(), 2, "two creates survived, the caller died");
+}
+
+#[test]
+fn a_block_runs_its_members_and_ends_at_the_marker() {
+    let mut w = World::default();
+    w.objects.push(def(
+        "a",
+        vec![Event {
+            group: 0,
+            kind: 0,
+            actions: vec![
+                action(1, "", vec![]),
+                action(0, "action_create_object", vec![0]),
+                action(2, "", vec![]),
+                action(0, "action_kill_object", vec![]),
+            ],
+        }],
+        -1,
+    ));
+    let id = w.create(0);
+    dispatch(&mut w, id, 0, 0).unwrap();
+    assert_eq!(w.count(), 1, "the block created once and the tail killed the caller");
+}
+
+#[test]
+fn a_collision_event_runs_the_parents_actions_too() {
+    let mut w = World::default();
+    w.objects.push(def("parent", vec![Event { group: 4, kind: 0, actions: vec![action(0, "action_create_object", vec![0])] }], -1));
+    let child = 1;
+    w.objects.push(def("child", vec![Event { group: 4, kind: 0, actions: vec![action(0, "action_create_object", vec![0])] }], 0));
+    let id = w.create(child);
+    dispatch(&mut w, id, 4, 0).unwrap();
+    // The child's and the parent's lists both ran: two creates.
+    assert_eq!(w.count(), 3, "child + two created");
+}
+
+#[test]
+fn a_non_collision_event_does_not_inherit() {
+    let mut w = World::default();
+    w.objects.push(def("parent", vec![Event { group: 0, kind: 0, actions: vec![action(0, "action_create_object", vec![0])] }], -1));
+    w.objects.push(def("child", vec![], 0));
+    let id = w.create(1);
+    dispatch(&mut w, id, 0, 0).unwrap();
+    assert_eq!(w.count(), 1, "the create event is not inherited");
+}
+
+#[test]
+fn an_action_with_no_function_does_nothing() {
+    let mut w = World::default();
+    w.objects.push(def("a", vec![Event { group: 0, kind: 0, actions: vec![action(0, "", vec![1, 2])] }], -1));
+    let id = w.create(0);
+    dispatch(&mut w, id, 0, 0).unwrap();
+    assert_eq!(w.count(), 1);
+}
+
+#[test]
+fn an_unknown_builtin_names_itself_in_the_error() {
+    let mut w = World::default();
+    w.objects.push(def("a", vec![Event { group: 0, kind: 0, actions: vec![action(0, "action_no_such_thing", vec![])] }], -1));
+    let id = w.create(0);
+    let err = dispatch(&mut w, id, 0, 0).unwrap_err();
+    assert!(format!("{err}").contains("action_no_such_thing"), "{err}");
+    let _: Option<Value> = None;
+}

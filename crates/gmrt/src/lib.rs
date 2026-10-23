@@ -4,6 +4,7 @@
 //! `decompile/notes/execution-model.md` — not from the GM documentation.
 
 pub mod builtins;
+pub mod events;
 pub mod instance;
 pub mod motion;
 pub mod world;

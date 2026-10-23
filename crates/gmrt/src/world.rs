@@ -22,6 +22,35 @@ pub struct ObjectDef {
     pub solid: bool,
     pub visible: bool,
     pub persistent: bool,
+    /// The object's event tree, as the data file carries it.
+    pub events: Vec<gmdata::object::Event>,
+}
+
+impl ObjectDef {
+    /// Build a definition from the data file's object record.
+    pub fn from_record(name: String, rec: &gmdata::object::Object, depth: f64) -> Self {
+        ObjectDef {
+            name,
+            parent: rec.f14 as i32,
+            sprite: rec.f04 as i32,
+            mask: rec.f18 as i32,
+            depth,
+            solid: rec.f08,
+            visible: rec.f10,
+            persistent: rec.f09,
+            events: rec.events.clone(),
+        }
+    }
+
+    /// The action lists this object runs for `(group, kind)`, in the file's
+    /// order. That is the runner's `CEvent` lookup.
+    pub fn actions_for(&self, group: u32, kind: u32) -> Vec<&[gmdata::object::Action]> {
+        self.events
+            .iter()
+            .filter(|e| e.group == group && e.kind as u32 == kind)
+            .map(|e| e.actions.as_slice())
+            .collect()
+    }
 }
 
 #[derive(Debug)]

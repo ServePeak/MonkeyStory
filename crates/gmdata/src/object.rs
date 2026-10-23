@@ -52,7 +52,11 @@ pub struct Action {
 
 #[derive(Debug, Clone)]
 pub struct Event {
-    /// The event group's type; -1 terminates the list.
+    /// The event group: the event *type* (0 Create, 3 Step, 8 Draw...). This is
+    /// the runner's `def` in `b20b0(inst, inst, def, event)`.
+    pub group: u32,
+    /// The sub-event within the group; -1 would terminate a list, so it never
+    /// appears here.
     pub kind: i32,
     pub actions: Vec<Action>,
 }
@@ -177,7 +181,7 @@ pub fn read(decoded: &Decoded) -> Result<Object, Error> {
     // FUN_004b012c: for each of groups+1 group slots, read event types until a
     // negative one — the terminator is per group, not for the whole list.
     let mut events = Vec::new();
-    for _group in 0..=groups {
+    for group in 0..=groups {
         loop {
             need(p, at, 4)?;
             let kind = u32_at(p, at) as i32;
@@ -194,7 +198,7 @@ pub fn read(decoded: &Decoded) -> Result<Object, Error> {
             for _ in 0..count {
                 actions.push(read_action(p, &mut at)?);
             }
-            events.push(Event { kind, actions });
+            events.push(Event { group: group as u32, kind, actions });
         }
     }
     if at != p.len() {

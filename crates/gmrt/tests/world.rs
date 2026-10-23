@@ -10,7 +10,7 @@ fn r(v: f64) -> Value {
 }
 
 fn object(name: &str, parent: i32) -> ObjectDef {
-    ObjectDef { name: name.into(), parent, sprite: -1, mask: -1, depth: 0.0, solid: false, visible: true, persistent: false }
+    ObjectDef { name: name.into(), parent, sprite: -1, mask: -1, depth: 0.0, solid: false, visible: true, persistent: false, events: vec![] }
 }
 
 fn world() -> World {
