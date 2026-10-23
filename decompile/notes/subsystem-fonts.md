@@ -1,0 +1,67 @@
+# Fonts: the section, the record, and what the three fonts are
+
+GameMaker draws text with its own bitmap fonts, not system text, and the game's
+code calls `draw_text` 76 times. So the font data is on the parity-critical path:
+same glyph sheet, same per-character metrics, or the text will not land where the
+original put it.
+
+## Section
+
+`FUN_0051a090` (0x0051a090), reached from the loader's `"Loading fonts"` step:
+
+    u32 version == 800 (0x320)
+    u32 count
+    count x [ u32 length ][ zlib stream ]     one record per font slot
+        record: u32 present, and when present the name and the CFont payload;
+                an empty slot is a record whose payload begins with 0
+
+The runtime keeps a `CFont*` array and a parallel name array, which is why the
+font names are runtime strings rather than record fields the way rooms hold
+theirs.
+
+## Record
+
+Decoded from `FUN_005191a0` (0x005191a0) and confirmed by consuming the real
+records:
+
+    u32 present                 1 for a real font
+    u32 name_len, bytes         the font's GameMaker name ("font0")
+    u32 version                 0x320
+    u32 face_len, bytes         the face name ("Arial")
+    u32 size                    point size as written in the editor
+    u32 bold                    read as a byte by the parser (low byte of the dword)
+    u32 italic                  likewise
+    u32 first_char              lowest character code in the sheet
+    u32 last_char               highest
+    6 x 256 x u32               per-character tables, 1 KiB apart in the object:
+                                +0x1c, +0x41c, +0x81c, +0xc1c, +0x101c, +0x141c
+    u32 bitmap_width
+    u32 bitmap_height
+    bitmap_width * bitmap_height bytes    one byte per pixel, the glyph sheet
+
+The six tables plus the header are exactly 6,188 bytes, which is the `CFont`
+instance size the RTTI reports - an independent confirmation that the field list
+is complete. Each record ends with four bytes my decode does not consume yet
+(consumed `len - 4` on all three), so one trailing dword is still unaccounted for;
+it is not the bitmap and does not affect parsing the glyphs.
+
+## The three fonts
+
+| Name | Face | Size | Chars | Bitmap | Record |
+| --- | --- | --- | --- | --- | --- |
+| `font0` | Arial | 12 | 32..127 | 256 x 76 | 25,658 B |
+| `leveldrawer` | Arial | 14 | 32..127 | 256 x 115 | 35,648 B |
+| `Discriptionfont` | Arial | 15 | 32..127 | 128 x 102 | 19,268 B |
+
+All three cover printable ASCII 32..127. The sheet is one glyph atlas wide enough
+for the whole range, and the six tables carry the per-character metrics and
+source rectangles - which table is which is a task for whoever ports `draw_text`,
+because the handler decides it and that is cheaper to read than to guess.
+
+## Still open
+
+* The trailing dword of each record.
+* Which of the six tables is which (x, y, width, height, advance, offset), to be
+  read from the `draw_text` handler rather than inferred.
+* Whether the engine scales glyphs or only blits them, which decides whether the
+  port needs a resampling path for text at all.

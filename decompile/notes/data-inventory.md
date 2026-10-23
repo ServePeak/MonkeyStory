@@ -52,6 +52,17 @@ empty index slot, not a resource.** That is what the sparse counts below mean.
 
 2,273 records in total, 1,180 of them real resources.
 
+## Section order, confirmed by the loader
+
+The labels above were assigned by content. They are also what the loader itself
+says: `FUN_00544fa0` announces each section as it loads it, and the strings are
+`"Loading sounds"`, `"Loading sprites"`, `"Loading backgrounds"`, `"Loading
+paths"`, `"Loading scripts"`, `"Loading fonts"`, `"Loading time lines"`,
+`"Loading objects"`, `"Loading rooms"` (then `"Loading included files"`,
+`"Loading help"`, `"Loading library init code"`, `"Loading room order"`, all of
+which are empty in this build). That is the same order and the same assignment as
+the table, so the inventory's labels are not an inference any more.
+
 ## Room record fields that could be anchored
 
 Parsing a room record from the front needs its exact field map, which the notes
