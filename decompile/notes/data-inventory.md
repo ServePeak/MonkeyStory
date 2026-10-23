@@ -52,6 +52,22 @@ empty index slot, not a resource.** That is what the sparse counts below mean.
 
 2,273 records in total, 1,180 of them real resources.
 
+## Room record fields that could be anchored
+
+Parsing a room record from the front needs its exact field map, which the notes
+are still being written for. One anchor does work: the `Monkey Cage` record reads
+directly as `1300 x 550, speed 30, persistent 1, colour 0xC0C0C0, draw colour 0,
+creation code length 58` followed by the code itself, which matches the previous
+port's extracted values for that room (1300 x 550, colour 12632256, the same
+creation code) and is therefore trustworthy as a layout sample: after the caption
+come width, height, speed, persistent, background colour, draw colour, then the
+length-prefixed creation code.
+
+Twenty of the seventy-eight rooms anchor the same way on the default colour
+(12632256), and every one of them stores a room speed of **30**. That is the
+game's frame rate, and it agrees with the runner's mechanism, which computes
+1,000,000 / room_speed microseconds per frame.
+
 ## What this says about the game's reach
 
 * **No paths and no timelines.** Their sections hold only empty slots, so the

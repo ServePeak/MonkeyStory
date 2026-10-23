@@ -91,14 +91,18 @@ Four separate claims, each independently checkable:
 * **Rendering**: `wgpu`, point sampling, the runner's blend modes, exact
   integer coordinate handling. No filtering or subpixel placement anywhere.
 * **Timing**: the runner's own pacing, verified as a fixed timestep of
-  `1_000_000 / room_speed` microseconds per frame — room speed clamped to at
-  least 1, set per room, 60 by default, so 16,666 µs — measured with
-  `QueryPerformanceCounter` (falling back to `GetTickCount`), paced by a sleep
-  plus a busy-wait that keeps pumping messages, presented with no VSync, and
-  skipping the present when a frame overruns. The port does not impose a frame
-  rate the runner did not have, and it does not "improve" the pacing: a fixed
-  step with the same skip behaviour is what makes the oracle diff meaningful.
-  The per-room speeds are read from the room records (`decompile/notes/`).
+  `1_000_000 / room_speed` microseconds per frame — room speed read per room,
+  clamped to at least 1 — measured with `QueryPerformanceCounter` (falling back
+  to `GetTickCount`), paced by a sleep plus a busy-wait that keeps pumping
+  messages, presented with no VSync, and skipping the present when a frame
+  overruns.
+  **The game's rooms store 30**, so the original runs at 30 Hz (33,333 µs per
+  frame), not 60: `Monkey Cage`'s record reads `1300 x 550, speed 30, persistent
+  1, colour 0xC0C0C0` directly, and the twenty rooms whose fields anchor on that
+  colour all read 30. Confirming the remaining rooms needs the room field map
+  that `notes/` is still being written for. The port does not impose a frame rate
+  the runner did not have, and it does not "improve" the pacing: a fixed step
+  with the same skip behaviour is what makes the oracle diff meaningful.
 * **Evidence discipline**: every ported behaviour carries the runner address it
   came from, in the code, and every claim in the notes cites the decompilation.
 * **The old port is frozen** at `~/Downloads/monkeystory-port`. It is a
