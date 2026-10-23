@@ -176,6 +176,72 @@ Two of its consequences shape the work:
   is in the engine, not in the extraction. That is where the port's effort and
   the ledger's attention belong.
 
+## The engine, as verified
+
+`decompile/notes/execution-model.md` holds the full static model with an address
+for every claim. The parts the port hangs on:
+
+**The frame** is `FUN_0053e53c`, and the step order is the parity core:
+
+1. device-lost and overlay guards; a "can step" gate;
+2. pre-step: each instance's motion fields `+0x50..0x5c` are copied to
+   `+0x70..0x7c` (the previous-frame snapshot, `xprevious` first), then
+   `FUN_004ab3e8` applies gravity, friction and direction into `+0x50..0x5c`;
+3. `FUN_0053a8b4(1)` — **begin step**;
+4. in order, each gated on room state `PTR_DAT_0058f604 == -1`: **timeline**
+   (`FUN_0053b184`), **alarm** (`FUN_0053a7dc`, which decays `alarm[0..11]` at
+   instance `+0xd4`), **keyboard** (`FUN_0053a038`), **joystick** (`FUN_0053a5cc`),
+   **mouse** (`FUN_0053a43c`), then `FUN_0053a8b4(0)` — **end step**;
+5. only if no phase warped the room: the motion loop (`FUN_004ac034`,
+   `FUN_004ac2d4`, `FUN_004b20b0(inst, inst, 7, 8)`), then `FUN_0053ab34` —
+   **draw begin and draw** over 8 views, then **collision** (`FUN_00539bb4`,
+   inheritance-aware), then `FUN_0053a8b4(2)` — **end of draw**;
+6. post-draw: `x += hspeed` per instance with camera clamping
+   (`FUN_004ab370`), a frame counter, and `FUN_00513ec8` presents.
+
+Every phase re-checks the room-state word; the first one that changes it (a room
+goto) short-circuits the chain, so the remaining step events *and the whole draw
+phase* are skipped. That is the "instant warp" behaviour, and reproducing the
+gating faithfully matters more than reproducing any single event handler.
+
+**Event dispatch**: `FUN_004b20b0(a, b, def, event)` → `FUN_004b1ffc` →
+`FUN_004b1e34(CActionList, def, event, &owner)` (which walks parent objects first
+when `def == 4`, the only structural rule the runner applies) → `FUN_004b1d8c`,
+which switches on the action's type: 1 container (recurse), 5 GML code, 6 next,
+7 break. `0x00989680` is the break sentinel.
+
+**Instance fields** (`CInstance`, 368 bytes): `+0x10` double `x`, `+0x18` double
+`hspeed`, `+0x50..0x5c` current motion, `+0x70..0x7c` previous-frame motion,
+`+0xcc` the action-list pointer, `+0xd4[0..11]` alarms, `+0x108` alive flag,
+`+0x150/0x158/0x160/0x168/0x169` the timeline fields.
+
+**The GML pipeline, and the one decision it forces.** The data stores the game's
+code as *text* (verified in `data-inventory.md`), and the runner's VM executes
+*compiled* code — `FUN_00528b3c` errors with "Internal Error: Executing
+non-compiled code." when `CCode+8` is clear, copies a bytecode buffer from
+`CCode+0x48` when `CCode+4 == 3`, and otherwise dispatches to the *expression*
+switch `FUN_0052786c` (type 2) or the *statement* switch `FUN_00528ae8`. So the
+runner compiles the text at load and runs the result.
+
+The port has two ways to match that:
+
+* **Port the compiler and the bytecode VM**, reproducing the runner's compiled
+  form exactly (most literal; requires reverse-engineering the bytecode format
+  and the opcode switches, which the notes call the biggest remaining surface,
+  and the game's `execute_string` would then need runtime compilation too).
+* **Parse the GML text and transcribe the VM's semantics** — the value model,
+  operator behaviour, integer/real rounding, comparison and argument-evaluation
+  order, taken from `FUN_00528ae8` and `FUN_0052786c` — without reproducing the
+  bytecode layer (my call, flagged for review). The bytecode is not observable
+  unless something reads it, and nothing in this runner does; `execute_string`
+  becomes a parse-and-evaluate, which is simpler than compiling too.
+
+The second is what the "behaviour with literally translated cores" choice points
+at: the *numerically exact* parts (arithmetic, rounding, coercion, ordering) are
+transcribed from the opcode switches either way, while the intermediate
+representation is not reproduced. If the oracle later shows an observable
+difference that comes from the compiled form, this ruling is the one to revisit.
+
 ## What the game's own code needs
 
 Measured from the decoded code sections (`tools/gml_surface.py`, results in
