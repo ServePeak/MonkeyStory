@@ -42,13 +42,14 @@ impl Scene {
         slot: usize,
         textures: &std::collections::BTreeMap<i32, Vec<gmgfx::texture::Texture>>,
         backgrounds: &std::collections::BTreeMap<u32, gmgfx::texture::Texture>,
+        carried: Vec<gmrt::instance::Instance>,
     ) -> Result<Scene, Box<dyn std::error::Error>> {
         let room = game
             .rooms
             .get(slot)
             .and_then(|r| r.as_ref())
             .ok_or_else(|| format!("room slot {slot} is empty"))?;
-        let mut world = mkboot::world(game, room)?;
+        let mut world = mkboot::world_with(game, room, carried)?;
         // The loader's order: Create events, the room's own creation code,
         // then Game Start.
         mkboot::start(&mut world, room)?;
@@ -85,6 +86,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // A headless click, for driving the game's own buttons without a display:
     // `--click=x,y` holds the left button for a few frames at that point.
     let mut click: Option<(f64, f64)> = None;
+    let mut typed: Option<String> = None;
+    let mut typed_at: Option<usize> = None;
+    for arg in std::env::args() {
+        if let Some(rest) = arg.strip_prefix("--type=") {
+            typed = Some(rest.to_string());
+        }
+        if let Some(rest) = arg.strip_prefix("--type-at=") {
+            typed_at = rest.parse().ok();
+        }
+    }
     for arg in std::env::args() {
         if let Some(rest) = arg.strip_prefix("--click=") {
             let mut it = rest.split(',');
@@ -118,7 +129,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         mkboot::room_slot(&game, &room_arg).ok_or_else(|| format!("no room named {room_arg}"))?
     };
-    let mut scene = Scene::enter(&game, slot, &textures, &backgrounds)?;
+    let mut scene = Scene::enter(&game, slot, &textures, &backgrounds, Vec::new())?;
     eprintln!(
         "{}: {}x{}, {} instances, {} objects, {} sprites",
         scene.name, scene.room_width, scene.room_height, scene.world.count(), game.objects.len(), game.sprites.len()
@@ -158,7 +169,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             } else {
                 target as usize
             };
-            match Scene::enter(&game, slot, &textures, &backgrounds) {
+            // The runner tears the room down (Room End, then every Destroy
+            // event) and carries the persistent instances into the new room.
+            let _ = mkboot::end_room(&mut scene.world);
+            let carried = scene.world.take_persistent();
+            match Scene::enter(&game, slot, &textures, &backgrounds, carried) {
                 Ok(next) => {
                     scene = next;
                     buffer = vec![0u32; (scene.surface.0 * scene.surface.1) as usize];
@@ -192,6 +207,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 if win.get_mouse_down(button) {
                     input.mouse.push(id);
                 }
+            }
+        }
+            // A headless typing test: `--type=NAME` types one character per frame
+        // from frame 10, which is what a player does at the name prompt.
+        if let Some(name) = typed.as_ref() {
+            let idx = frames_run as usize;
+            let start = typed_at.unwrap_or(10);
+            if idx >= start && idx < start + name.len() {
+                let ch = name.as_bytes()[idx - start] as u32;
+                input.chars.push(ch);
+                // A keystroke is also a key: GM's keyboard events carry the
+                // virtual key code, which for a letter is its uppercase ASCII.
+                input.keys.push((ch as u8).to_ascii_uppercase() as u32);
             }
         }
         if let Some((x, y)) = click {

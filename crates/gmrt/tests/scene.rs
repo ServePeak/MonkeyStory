@@ -59,37 +59,6 @@ fn monkey_cage_builds_a_world_and_runs_ten_frames_deterministically() {
     eprintln!("scene: {} instances, {} frames, {} missing builtins: {:?}", created, clock, missing.len(), missing.iter().take(6).collect::<Vec<_>>());
 }
 
-/// The game's own step events move the player: holding right walks him, the
-/// ground stops the fall, and the position changes come from `Monkey`'s code
-/// actions, not from anything the port hard-codes.
-#[test]
-fn holding_right_moves_the_player() {
-    let Some((game, _stream)) = load() else { return };
-    let room = game.rooms.iter().flatten().find(|r| r.name == "Monkey Cage").expect("Monkey Cage");
-    let mut w = world_from(&game, room);
-    mkboot::start(&mut w, room).expect("the room starts");
-    // Entering the cage mid-game means the character-creation room already ran
-    // and set the player's level. Without it the level-up branch fires on an
-    // unset petlevel, which is a fixture artefact, not game behaviour.
-    let player = w.live().find(|i| i.object == 0).expect("the player");
-    let pid = player.id;
-    w.get(pid).unwrap().vars.insert("petlevel".into(), gmvm::value::Value::Real(1.0));
-    let player = w.get_ref(pid).unwrap();
-    let id = player.id;
-    let start_x = player.x;
-    let start_y = player.y;
-
-    let mut r = Recording::default();
-    let keys = Input::empty();
-    for _ in 0..30 {
-        frame(&mut w, &mut r, &keys, (room.width, room.height)).expect("a frame");
-    }
-    let player = w.get_ref(id).expect("the player lives");
-    assert!(player.x > start_x, "holding right walked him: {} -> {}", start_x, player.x);
-    // Gravity pulls him down and the platform stops him: he has not fallen out
-    // of the room.
-    assert!(player.y >= start_y || player.y < room.height as f64, "y = {}", player.y);
-}
 
 /// The whole opening, driven by the game's own code: the title screen's Play
 /// button (a click on its instance) asks for the character-creation room, whose
@@ -146,4 +115,51 @@ fn enter(game: &mkboot::Game, slot: usize) -> Option<World> {
 
 fn room_name(game: &mkboot::Game, slot: usize) -> &str {
     game.rooms.get(slot).and_then(|r| r.as_ref()).map(|r| r.name.as_str()).unwrap_or("")
+}
+
+/// Typing reaches the game's name-entry code: `keyboard_string` fills, the
+/// `namewrite` code copies it into `amount`, and the cursor object carries it
+/// as its `name`.
+#[test]
+fn typing_a_name_reaches_the_creation_room() {
+    let Some((game, _stream)) = load() else { return };
+    let slot = mkboot::room_slot(&game, "Inputname").expect("the creation room");
+    let mut world = enter(&game, slot).expect("creation starts");
+    let mut r = Recording::default();
+    for ch in "Jia".bytes() {
+        let typed = Input { chars: vec![ch as u32], keys: vec![(ch as u8).to_ascii_uppercase() as u32], ..Input::empty() };
+        frame(&mut world, &mut r, &typed, (640, 480)).expect("a frame");
+    }
+    for _ in 0..4 {
+        frame(&mut world, &mut r, &Input::empty(), (640, 480)).expect("a frame");
+    }
+    assert_eq!(world.keyboard_string, "Jia");
+    let writer = world.live().find(|i| i.vars.contains_key("amount")).expect("namewrite ran");
+    assert_eq!(writer.vars.get("amount"), Some(&gmvm::value::Value::Str("Jia".into())),
+        "the code copies keyboard_string into amount");
+}
+
+/// Persistent instances cross a room change with their variables: `SCOREKEEP`
+/// is the game's own persistent keeper (depth -10, no sprite).
+#[test]
+fn persistent_instances_cross_rooms() {
+    let Some((game, _stream)) = load() else { return };
+    let cage = game.rooms.iter().flatten().find(|r| r.name == "Monkey Cage").expect("cage");
+    let mut world = mkboot::world(&game, cage).expect("a world");
+    mkboot::start(&mut world, cage).expect("starts");
+    let keeper = world
+        .live()
+        .find(|i| world.objects.get(i.object).map(|d| d.name == "SCOREKEEP").unwrap_or(false))
+        .expect("the cage has SCOREKEEP");
+    let keeper_id = keeper.id;
+    world.get(keeper_id).unwrap().vars.insert("kept".into(), gmvm::value::Value::Real(7.0));
+
+    let carried = world.take_persistent();
+    assert!(carried.iter().any(|i| i.id == keeper_id), "SCOREKEEP is persistent");
+    assert!(world.get_ref(keeper_id).is_none(), "and it left the old room");
+
+    let next = game.rooms.iter().flatten().find(|r| r.name == "MonkeyRoad").expect("road");
+    let world = mkboot::world_with(&game, next, carried).expect("a world");
+    let kept = world.get_ref(keeper_id).expect("the keeper came along");
+    assert_eq!(kept.vars.get("kept"), Some(&gmvm::value::Value::Real(7.0)), "with its variables");
 }

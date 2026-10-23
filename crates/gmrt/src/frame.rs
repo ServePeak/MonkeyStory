@@ -34,6 +34,8 @@ pub struct Input {
     pub released: Vec<u32>,
     /// Mouse buttons held.
     pub mouse: Vec<u32>,
+    /// Characters typed this frame (codepoints), after the runner's table.
+    pub chars: Vec<u32>,
     /// Mouse position in window coordinates.
     pub mouse_x: f64,
     pub mouse_y: f64,

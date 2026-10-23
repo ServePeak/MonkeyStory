@@ -119,6 +119,15 @@ pub fn room_slot(game: &Game, name: &str) -> Option<usize> {
 /// the game's scripts compiled. A script that does not parse fails the load:
 /// the runner would have failed the same way when it compiled at startup.
 pub fn world(game: &Game, room: &Room) -> Result<World, Box<dyn std::error::Error>> {
+    world_with(game, room, Vec::new())
+}
+
+/// A world for `room`, with the persistent instances the previous room carried.
+pub fn world_with(
+    game: &Game,
+    room: &Room,
+    carried: Vec<gmrt::instance::Instance>,
+) -> Result<World, Box<dyn std::error::Error>> {
     let mut w = World::default();
     w.room_width = room.width;
     w.room_height = room.height;
@@ -177,6 +186,7 @@ pub fn world(game: &Game, room: &Room) -> Result<World, Box<dyn std::error::Erro
             entry.y = inst.fields[1] as f64;
         }
     }
+    w.restore_persistent(carried);
     // Sounds are keyed by name because that is how the GML reaches them after
     // the name-to-slot step above.
     let sounds: Vec<Sound> = game.sounds.iter().flatten().cloned().collect();

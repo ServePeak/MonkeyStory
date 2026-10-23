@@ -97,6 +97,9 @@ pub struct World {
     pub scripts: HashMap<String, std::rc::Rc<Vec<gmvm::ast::Stmt>>>,
     /// Sprites by index, as `gmdata` read them.
     pub sprites: BTreeMap<i32, SpriteInfo>,
+    /// Instances carried into the next room (`inst+0x10`: the object def is
+    /// persistent). `FUN_0053dcf8` re-attaches them by object index.
+    pub persistent: Vec<Instance>,
     /// The room the world is currently in, as an index into the game's rooms.
     pub current_room: Option<i32>,
     /// The current room's size, for `room_width`/`room_height` and the views.
@@ -112,6 +115,11 @@ pub struct World {
     pub globals: HashMap<String, Value>,
     /// Instances the mouse was over last frame, for Mouse Enter/Leave.
     pub mouse_over: std::collections::BTreeSet<i32>,
+    /// GM's `keyboard_string`: typed characters since the game cleared it.
+    pub keyboard_string: String,
+    /// `keyboard_lastchar` and `keyboard_lastkey`.
+    pub keyboard_lastchar: String,
+    pub keyboard_lastkey: u32,
     /// The last mouse button the runner saw (`mouse_lastbutton`).
     pub mouse_lastbutton: Option<u32>,
     /// Sprite slot to name, for `sprite_get_name`.
@@ -168,11 +176,15 @@ impl Default for World {
             scripts: HashMap::new(),
             sprites: BTreeMap::new(),
             current_room: None,
+            persistent: Vec::new(),
             room_width: 0,
             room_height: 0,
             views: crate::view::Views::default(),
             resources: HashMap::new(),
             globals: HashMap::new(),
+            keyboard_string: String::new(),
+            keyboard_lastchar: String::new(),
+            keyboard_lastkey: 0,
             mouse_over: std::collections::BTreeSet::new(),
             mouse_lastbutton: None,
             sprite_names: BTreeMap::new(),
@@ -231,6 +243,24 @@ impl World {
     }
 
     /// Live instances in creation order (the runner's slot order).
+    /// Take the persistent instances out of the world, for the next room.
+    pub fn take_persistent(&mut self) -> Vec<Instance> {
+        let (persistent, rest): (Vec<Instance>, Vec<Instance>) = self
+            .instances
+            .drain(..)
+            .partition(|i| i.persistent && i.alive);
+        self.instances = rest;
+        persistent
+    }
+
+    /// Re-attach persistent instances the previous room carried over.
+    pub fn restore_persistent(&mut self, carried: Vec<Instance>) {
+        for mut inst in carried {
+            inst.alive = true;
+            self.instances.push(inst);
+        }
+    }
+
     pub fn live(&self) -> impl Iterator<Item = &Instance> {
         self.instances.iter().filter(|i| i.alive)
     }
@@ -524,11 +554,34 @@ impl World {
         let mut mouse_released: Vec<u32> = previous_mouse.difference(&now_mouse).copied().collect();
         mouse_released.sort_unstable();
         self.mouse_lastbutton = self.input.mouse.first().copied().or(self.mouse_lastbutton);
+        // Typed characters go through the key table: backspace deletes, and
+        // every other key appends when it is a printable character.
+        for ch in &new.chars {
+            match ch {
+                8 => {
+                    self.keyboard_string.pop();
+                }
+                13 => {}
+                c if (*c as u8 as char).is_ascii_graphic() || *c == b' ' as u32 => {
+                    let c = *c as u8 as char;
+                    self.keyboard_string.push(c);
+                    self.keyboard_lastchar = c.to_string();
+                }
+                _ => {}
+            }
+            self.keyboard_lastkey = *ch;
+        }
+        for key in new.keys.iter() {
+            if !previous.contains(key) {
+                self.keyboard_lastkey = *key;
+            }
+        }
         self.input = crate::frame::Input {
             keys: new.keys,
             pressed,
             released,
             mouse: new.mouse,
+            chars: new.chars,
             mouse_x: new.mouse_x,
             mouse_y: new.mouse_y,
             mouse_pressed,
@@ -700,6 +753,9 @@ impl Host for World {
                 "mouse_button" => {
                     return Ok(Some(Value::Real(self.input.mouse.first().map(|b| *b as f64).unwrap_or(0.0))))
                 }
+                "keyboard_lastchar" => return Ok(Some(Value::Str(self.keyboard_lastchar.as_str().into()))),
+                "keyboard_string" => return Ok(Some(Value::Str(self.keyboard_string.as_str().into()))),
+                "keyboard_lastkey" => return Ok(Some(Value::Real(self.keyboard_lastkey as f64))),
                 "mouse_lastbutton" => {
                     return Ok(Some(Value::Real(self.mouse_lastbutton.map(|b| b as f64).unwrap_or(0.0))))
                 }
@@ -710,6 +766,12 @@ impl Host for World {
     }
 
     fn instance_set(&mut self, who: Who, name: &str, index: Option<u32>, value: Value) -> Result<bool, Error> {
+        if name == "keyboard_string" {
+            if let Value::Str(s) = &value {
+                self.keyboard_string = s.to_string();
+                return Ok(true);
+            }
+        }
         if let Value::Real(n) = value {
             if self.set_view_var(name, index, n) {
                 return Ok(true);
