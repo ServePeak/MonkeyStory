@@ -222,3 +222,25 @@ Either way the port can sidestep it: the atlas the stream carries was built by t
 exact algorithm (four rows of 19), so the port can walk the sheet the same way -
 fixed row, cursor plus width plus one, wrapping - and derive the same rectangles
 the original used rather than trusting the stored numbers.
+
+## SOLVED: the record stores the tables character-major
+
+The six tables are not six arrays of 256; they are 256 **records of six u32**, in
+the order the builder writes them: x, y, width, height, advance, bearing. Reading
+them with a 256-entry stride produces the periodic sequence that looked like a
+cursor and blocked three earlier attempts.
+
+Transposed, every value lands where the atlas says it should:
+
+| char | x | y | w | h | advance | bearing |
+| --- | --- | --- | --- | --- | --- | --- |
+| A | 0 | 19 | 10 | 18 | 11 | 1 |
+| B | 11 | 19 | 10 | 18 | 11 | 1 |
+| C | 22 | 19 | 11 | 18 | 12 | 1 |
+| D | 34 | 19 | 11 | 18 | 12 | 1 |
+| g | 125 | 38 | 8 | 18 | 9 | 1 |
+| 0 | 104 | 0 | 8 | 18 | 9 | 1 |
+
+`B` starts exactly one pixel after `A` ends plus its bearing, the height is 18 for
+every glyph (19 rows with the builder's +1), and the atlas contains the glyphs at
+those rectangles. Text now renders: `docs/screenshots/font_rendered.png`.

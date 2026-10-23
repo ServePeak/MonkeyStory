@@ -61,17 +61,22 @@ pub fn read(decoded: &Decoded) -> Result<Font, Error> {
     let first_char = u32_at(p, at + 12);
     let last_char = u32_at(p, at + 16);
     at += 20;
-    let mut tables = Vec::with_capacity(6);
-    for _ in 0..6 {
-        let bytes = GLYPH_CHARS * 4;
-        need(p, at, bytes)?;
-        tables.push(
-            p[at..at + bytes]
-                .chunks_exact(4)
-                .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
-                .collect(),
-        );
-        at += bytes;
+    let bytes = GLYPH_CHARS * 4 * 6;
+    need(p, at, bytes)?;
+    // The record stores the six tables character-major: six u32 per character,
+    // x, y, width, height, advance and bearing. Reading them with a 256-entry
+    // stride yields a periodic sequence that looks like a cursor; transposing
+    // puts every value where the builder (FUN_00518948) writes it.
+    let flat: Vec<u32> = p[at..at + bytes]
+        .chunks_exact(4)
+        .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+        .collect();
+    at += bytes;
+    let mut tables = vec![vec![0u32; GLYPH_CHARS]; 6];
+    for ch in 0..GLYPH_CHARS {
+        for t in 0..6 {
+            tables[t][ch] = flat[ch * 6 + t];
+        }
     }
     // Atlas: width, height, length, bytes. No version dword.
     need(p, at, 12)?;
