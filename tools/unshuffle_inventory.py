@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Decode the runner's game-data stream and inventory everything in it.
+"""Decode the runner's game-data stream, and read what is inside it.
 
 The stream is not stored plainly: the asset payload is shuffled with a 256-byte
 key, and the runner undoes that in FUN_00481884 (0x00481884), which our
@@ -20,18 +20,22 @@ exactly to the end of the file, and the key must be a permutation of 0..255.
 The decoded stream then reads, as the loader does:
 
     u32 filler_dwords                       dwords of filler
+    24 bytes                                a zero, a dword, a 16-byte serial
     u32 version, u32 count (twice)          two empty sections
     u32 version, u32 count                  constants: count name/value pairs,
                                             each a u32 length plus bytes
-    then sections until the stream ends:
+    then until the stream ends:
         u32 version, u32 count
         count records, each a u32 length plus a zlib stream or raw bytes
-        and every record opens with u32 version, u32 name_len, name
+        and every record opens with u32, u32 name_len, name
+        a record with an empty name is 4 bytes: an empty index slot
 
+Usage:
     unshuffle_inventory.py <exe> [--dump-stream OUT] [--names N]
+    unshuffle_inventory.py <exe> --show-section N [--record NAME] [--dump OUT]
 
-Prints the inventory: filler size, the constants, and every section with its
-record count, total decoded size and first few record names.
+The last form prints one section's records, or one named record in full, which is
+how the per-type layouts get examined.
 """
 
 import struct
@@ -81,7 +85,7 @@ def find_block(image, start):
     return None
 
 
-def decode(exe):
+def decode(exe, quiet=False):
     image = open(exe, 'rb').read()
     if u32(image, HEADER) != 0x12D591:
         raise SystemExit('no gamedata header at 0x%x' % HEADER)
@@ -92,9 +96,10 @@ def decode(exe):
     key = image[key_at:key_at + 256]
     payload = bytearray(image[payload_at:payload_at + payload_len])
     unshuffle(key, payload)
-    print('preamble 0x%x, key 0x%x, payload 0x%x..0x%x (%d bytes), key is a permutation: %s'
-          % (offset, key_at, payload_at, payload_at + payload_len, payload_len,
-             sorted(key) == list(range(256))))
+    if not quiet:
+        print('preamble 0x%x, key 0x%x, payload 0x%x..0x%x (%d bytes), key is a permutation: %s'
+              % (offset, key_at, payload_at, payload_at + payload_len, payload_len,
+                 sorted(key) == list(range(256))))
     return bytes(payload)
 
 
@@ -128,22 +133,19 @@ def record_name(record):
     return name
 
 
-def inventory(stream, names):
-    filler = u32(stream, 0)
-    # After the filler comes a 24-byte header: a zero dword, a dword that is
-    # 0x64573 in this build, and 16 bytes that read like a serial or hash. Then
-    # the sections begin, as the loader's own reader expects.
-    at = 4 + filler * 4 + 4 + 4 + 16
-    print('filler: %d dwords (%d bytes); then 24 bytes: zero=%d, word=0x%x, serial=%s'
-          % (filler, filler * 4, u32(stream, 4 + filler * 4),
-             u32(stream, 8 + filler * 4),
-             stream[12 + filler * 4:28 + filler * 4].hex()))
+def read_sections(stream):
+    """Walk the decoded stream. Returns (filler, header, constants, sections).
 
-    empties = 0
-    while empties < 2 and u32(stream, at) in VERSION_CODES and u32(stream, at + 4) == 0:
-        empties += 1
+    Each section is (version, offset, records) and each record is
+    (name, decoded_bytes, kind, stored_length).
+    """
+    filler = u32(stream, 0)
+    at = 4 + filler * 4
+    preamble = (u32(stream, at), u32(stream, at + 4), stream[at + 8:at + 24].hex())
+    at += 4 + 4 + 16
+
+    while u32(stream, at) in VERSION_CODES and u32(stream, at + 4) == 0:
         at += 8
-    print('empty sections:', empties)
 
     constants = []
     if u32(stream, at) in VERSION_CODES:
@@ -154,7 +156,6 @@ def inventory(stream, names):
             k, at = take_len_prefixed(stream, at)
             v, at = take_len_prefixed(stream, at)
             constants.append((k.decode('latin1', 'replace'), v.decode('latin1', 'replace')))
-    print('constants: %d %s' % (len(constants), constants[:8]))
 
     sections = []
     while at + 8 <= len(stream):
@@ -162,26 +163,36 @@ def inventory(stream, names):
         count = u32(stream, at + 4)
         if version not in VERSION_CODES or count > 200_000:
             break
+        start = at
         cursor = at + 8
-        recs = []
+        records = []
         for _ in range(count):
             ln = u32(stream, cursor)
             if ln == 0 or cursor + 4 + ln > len(stream):
                 break
             data, kind = payload_of(stream[cursor + 4:cursor + 4 + ln])
-            recs.append((record_name(data), ln, len(data), kind))
+            records.append((record_name(data), data, kind, ln))
             cursor += 4 + ln
-        sections.append((version, count, recs, at))
+        sections.append((version, start, records))
         at = cursor
-    print('sections: %d, covering %d of %d bytes of the decoded stream' % (len(sections), at, len(stream)))
-    for i, (version, count, recs, at) in enumerate(sections):
-        size = sum(r[2] for r in recs)
-        kinds = Counter(r[3] for r in recs)
-        sample = [r[0] for r in recs[:names] if r[0]]
-        print('  %2d 0x%07x version 0x%x records %5d decoded %10d bytes %s' % (i, at, version, count, size, dict(kinds)))
-        if sample:
-            print('      first names: %s' % ', '.join(sample))
-    print('total records: %d' % sum(len(s[2]) for s in sections))
+    return filler, preamble, constants, sections
+
+
+def inventory(exe, names):
+    stream = decode(exe)
+    filler, preamble, constants, sections = read_sections(stream)
+    print('filler: %d dwords (%d bytes); then zero=%d, word=0x%x, serial=%s'
+          % (filler, filler * 4, preamble[0], preamble[1], preamble[2]))
+    print('constants: %d %s' % (len(constants), constants[:8]))
+    print('sections: %d, %d records in total'
+          % (len(sections), sum(len(s[2]) for s in sections)))
+    for i, (version, at, recs) in enumerate(sections):
+        real = [r for r in recs if r[0]]
+        print('  %2d 0x%07x version 0x%x slots %5d real %5d decoded %10d bytes %s'
+              % (i, at, version, len(recs), len(real), sum(len(r[1]) for r in real),
+                 dict(Counter(r[3] for r in recs))))
+        if real and names:
+            print('      first: %s' % ', '.join(r[0] for r in real[:names]))
     return sections
 
 
@@ -189,15 +200,36 @@ def main():
     if len(sys.argv) < 2:
         print(__doc__)
         return 2
+    exe = sys.argv[1]
+    if '--show-section' in sys.argv:
+        want = int(sys.argv[sys.argv.index('--show-section') + 1])
+        stream = decode(exe, quiet=True)
+        _, _, _, sections = read_sections(stream)
+        recs = sections[want][2]
+        only = sys.argv[sys.argv.index('--record') + 1] if '--record' in sys.argv else None
+        for name, data, kind, ln in recs:
+            if only and name != only:
+                continue
+            print('--- %s (%d stored, %d decoded, %s)' % (name, ln, len(data), kind))
+            if '--dump' in sys.argv:
+                out = sys.argv[sys.argv.index('--dump') + 1]
+                open(out, 'wb').write(data)
+                print('    written to', out)
+            else:
+                head = data[:400]
+                print('    hex :', head[:64].hex(' '))
+                print('    text:', ''.join(chr(c) if 32 <= c < 127 else '.' for c in head))
+            if only:
+                break
+        return 0
     names = 6
     if '--names' in sys.argv:
         names = int(sys.argv[sys.argv.index('--names') + 1])
-    stream = decode(sys.argv[1])
+    inventory(exe, names)
     if '--dump-stream' in sys.argv:
         path = sys.argv[sys.argv.index('--dump-stream') + 1]
-        open(path, 'wb').write(stream)
+        open(path, 'wb').write(decode(exe, quiet=True))
         print('decoded stream written to', path)
-    inventory(stream, names)
     return 0
 
 
