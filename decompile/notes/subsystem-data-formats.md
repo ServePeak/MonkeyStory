@@ -210,3 +210,25 @@ GML scripts run verbatim (no VM port needed — execute GML AST or string in a G
 2. Room view=40B, instance=4u32+str(20B), tile=36B (NOT 36/24/40). All 78 rooms reach EOF at 0 leftover.
 3. Fonts: defer — section-loader + FUN_004a8da0/0x1b8 mismatch unresolved; assign dedicated investigation.
 4. Sound +0x8/+0xc two strings: confirm which is extension vs filename (currently ".wav" + full filename).
+
+### Verdict on the eleven ambiguous BGM samples
+
+The Roman-numeral question was whether something outside the extracted code
+transforms these tracks before the temp file is written. The measurements now say
+no:
+
+* **No container.** None of the eleven starts with `ID3`, an MPEG frame sync,
+  `RIFF`, `OggS` or `fLaC`.
+* **A 14-byte period.** Byte `i` equals byte `i-14` (the first 32 bytes are two
+  14-byte repetitions with two new leading bytes), which no lossy codec produces.
+* **Full-range, high-entropy values.** Read as 16-bit samples they span the whole
+  range, only 1.1% sit within +/-64, and both byte lanes carry 248+ distinct
+  values in the first 2000 bytes: that is neither PCM silence nor a repeating
+  tone.
+* **The runner writes them verbatim.** Music is handed to MCI as a file with no
+  transform anywhere on the path, so what MCI is given is these bytes.
+
+So these eleven resources are not playable music in the original either: the
+runner writes the bytes out and asks MCI to open them, and MCI cannot. `HenesysBGM`,
+`SleepywoodBGM` and `DeepdungeonBGM` are genuine MP3s and do play. The port must
+reproduce the *behaviour* — no music for these eleven — not invent audio for them.
