@@ -25,6 +25,8 @@ pub enum Error {
     NoPreamble,
     #[error("a length of {0} exceeds the {1} bytes remaining")]
     Length(usize, usize),
+    #[error("a {0} record has version {1:#x}, not the one the loader expects")]
+    BadVersion(&'static str, u32),
     #[error("a record has no name where a {0} needs one")]
     MissingName(&'static str),
     #[error("zlib stream: {0}")]

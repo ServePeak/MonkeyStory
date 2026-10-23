@@ -4,7 +4,10 @@
 //! under `decompile/notes/`; see `monkeystory-rust/docs/superpowers/specs/`.
 
 pub mod container;
+pub mod background;
+pub mod font;
 pub mod script;
 pub mod sound;
+pub mod sprite;
 pub mod stream;
 pub mod fixtures;

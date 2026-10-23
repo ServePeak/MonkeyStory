@@ -147,7 +147,7 @@
 
 **Interfaces:** `background::Background { name, width, height, pixels }`; `font::Font { name, face, size, bold, italic, first_char, last_char, tables: [[u32; 256]; 6], atlas: Atlas { width, height, pixels }, trailing: u32 }`.
 
-- [ ] **Step 1: Write the failing tests** — 154 real backgrounds, each consumed to EOF; 3 real fonts: `font0` Arial 12 with a 256×76 atlas, `leveldrawer` Arial 14 with 256×115, `Discriptionfont` Arial 15 with 128×102; every font has `first_char == 32`, `last_char == 127`, and its record is consumed exactly (with the trailing dword read, not skipped).
+- [ ] **Step 1: Write the failing tests** — 154 real backgrounds, each consumed to EOF; 3 real fonts: `font0` Arial 12 with a 256×76 atlas, `leveldrawer` Arial 14 with 256×115, `Discriptionfont` Arial 10 with 128×102; every font has `first_char == 32`, `last_char == 127`, and its record is consumed exactly (with the trailing dword read, not skipped).
 - [ ] **Step 2: Run** — expect FAIL.
 - [ ] **Step 3: Implement** both per the notes.
 - [ ] **Step 4: Run** — expect PASS.

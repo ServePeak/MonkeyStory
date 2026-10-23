@@ -67,8 +67,11 @@ origin_x u32 (+0xc)
 origin_y u32 (+0x10)
 subimage_count u32 (+0x4)
 subimage_count × bitmap(FUN_00488708)   (+0x8[] array)
-transparent_flag bool (+0x28)
+transparent_flag u32 (+0x28 holds the bool; FUN_004813b8 reads 4 bytes)
 if subimage_count > 0: mask(FUN_0048a38c) × (1 if transparent_flag==0 else subimage_count)
+  mask: version 800, w u32, h u32, +0x10 u32, +0x18 u32, +0x1c u32, +0x14 u32,
+        then w*h pixels, each read as a 4-byte dword through FUN_004813b8
+        (a bool), so the file carries 4 bytes per mask pixel
 ```
 Example: sprite[0] "Monkeyattack" = origin 0,0, 15 sub-images, transparent_flag=1 → 15 masks (count masks, not 1).
 
@@ -172,9 +175,24 @@ tile_count u32
 
 **Unresolved room fields:** the exact meaning of the `u32(1)` @70, the `0xC0C0C0`/`0`/`58` trio (draw flag + bg color + ?), and the precise view layout (40 bytes: bool+bool+7u32?); tile = 36 bytes (9 u32) confirmed by EOF. Needs runtime/struct-size confirmation vs CView(68)/CTile.
 
-## Fonts — UNRESOLVED
+## Font records (0x320) — CFont, 3 real
 
-Font section records use version `0x320` (800), but `FUN_004a8da0` (the CFont deserializer) guards on `0x1b8` (440). The 3 font payloads (font0=25658B, leveldrawer=35648B, Discriptionfont=19268B) do NOT begin `present + name + version(0x320)` at the same offsets — font0's @13 = 0x320 but font1 @13 = 0x77617264 ("drwa", an ASCII name fragment). So font records do NOT share the `present+name+ver` prefix layout of the other sections, and FUN_004a8da0 does not match. The font section-loader and record layout are **not yet recovered**; 3 records need dedicated parsing (CFont is a GDI LOGFONT wrapper, low priority). Do not attempt a partial layout.
+Recovered from the record bytes; the earlier "unresolved" claim in this note was
+wrong (it assumed the CFont deserializer's 0x1b8 guard applied to the stream, but
+0x1b8 is the *action* record version). File order:
+
+```
+present + name + version(800)
+face str                    ("Arial")
+size u32, bold u32, italic u32
+first_char u32 (32), last_char u32 (127)
+6 × 256 × u32               glyph tables (6144 bytes)
+width u32, height u32, length u32, length bytes    atlas, one byte per pixel,
+                                                    NO version dword
+```
+
+font0: 33 + 6144 + 12 + 19456 = 25645 = the payload exactly. Atlas shapes:
+font0 256×76, leveldrawer 256×115, Discriptionfont 128×102.
 
 ## Key constants (FUN_00482a08 table)
 
