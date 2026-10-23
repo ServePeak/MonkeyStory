@@ -9,11 +9,11 @@ the notes in `decompile/notes/` to identify one without writing it.
 | --- | --- | --- |
 | total analysed | 7488 | 982355 |
 | ported, assigned to a module | 21 | |
-| identified by a note, not yet ported | 151 | |
+| identified by a note, not yet ported | 183 | |
 | vtable-named VCL methods | 1262 | |
 | named library functions | 1 | |
 | thunks and imports | 528 | |
-| unnamed engine code, unexamined | 5525 | 757685 |
+| unnamed engine code, unexamined | 5493 | 752127 |
 
 ## Assigned to a module
 
@@ -31,6 +31,7 @@ the notes in `decompile/notes/` to identify one without writing it.
 | --- | --- |
 | `subsystem-gml.md` | 95 |
 | `execution-model.md` | 73 |
+| `subsystem-render.md` | 60 |
 | `data-inventory.md` | 2 |
 
 ## Unnamed engine code, largest first
@@ -113,7 +114,6 @@ Neither ported nor identified by any note. This is the queue.
 | `0x00403a5c` | 87 | FUN_00403a5c |
 | `0x00403ab4` | 77 | FUN_00403ab4 |
 | `0x00403b04` | 73 | FUN_00403b04 |
-| `0x00403b50` | 88 | FUN_00403b50 |
 | `0x00403bec` | 75 | FUN_00403bec |
 | `0x00403c38` | 58 | FUN_00403c38 |
 | `0x00403c74` | 105 | FUN_00403c74 |
@@ -159,5 +159,6 @@ Neither ported nor identified by any note. This is the queue.
 | `0x00404a3c` | 86 | FUN_00404a3c |
 | `0x00404a94` | 32 | FUN_00404a94 |
 | `0x00404ab4` | 44 | FUN_00404ab4 |
+| `0x00404ae4` | 132 | FUN_00404ae4 |
 
-... and 5405 more, all listed in `docs/decompile-coverage.md.full.txt`.
+... and 5373 more, all listed in `docs/decompile-coverage.md.full.txt`.
