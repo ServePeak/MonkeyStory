@@ -8,3 +8,13 @@ license.workspace = true
 gmdata = { path = "../gmdata" }
 gmvm = { path = "../gmvm" }
 thiserror = "2"
+
+[features]
+default = []
+real = ["dep:rodio"]
+
+[dependencies.rodio]
+version = "0.19"
+optional = true
+default-features = false
+features = ["wav", "mp3"]

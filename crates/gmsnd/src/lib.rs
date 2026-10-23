@@ -4,3 +4,6 @@
 pub mod backend;
 pub mod music;
 pub mod table;
+
+#[cfg(feature = "real")]
+pub mod backend_rodio;
