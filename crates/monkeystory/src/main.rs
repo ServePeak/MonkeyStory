@@ -6,6 +6,7 @@
 //! the tests verify. The frame rate is the runner's, not the monitor's.
 
 mod boot;
+mod sweep;
 
 use gmrt::frame::{frame, Input};
 use gmgfx::renderer::FrameRenderer;
@@ -24,7 +25,14 @@ fn exe_path() -> std::path::PathBuf {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let path = exe_path();
-    let room_name = std::env::args().nth(2).unwrap_or_else(|| "Monkey Cage".into());
+    let room_arg = std::env::args().nth(2).unwrap_or_else(|| "Monkey Cage".into());
+    if let Some(n) = room_arg.strip_prefix("--sweep=").and_then(|n| n.parse().ok()) {
+        let (game, _stream) = boot::load(&path)?;
+        let runs = sweep::sweep(&game, n);
+        sweep::report(&runs, n);
+        return Ok(());
+    }
+    let room_name = room_arg;
     eprintln!("reading {}", path.display());
     let (game, _stream) = boot::load(&path)?;
     let room = game

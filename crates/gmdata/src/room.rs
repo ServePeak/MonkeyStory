@@ -3,29 +3,58 @@
 //! ```text
 //! version 0x21d
 //! caption str, width u32, height u32, speed u32, bool, u32, bool, creation_code str
-//! view_count u32, views: bool, bool, u32, u32, u32, bool, bool, u32, u32, bool (40 bytes)
-//! bool
-//! background_count u32, backgrounds: bool + 13 u32 (56 bytes)
+//! background_count u32, layers: enabled, foreground, index, x, y, tile_h,
+//!                               tile_v, hspeed, vspeed, stretch (10 x u32)
+//! views_enabled u32
+//! view_count u32, views: visible + xview, yview, wview, hview, xport, yport,
+//!                         wport, hport, hborder, vborder, hspeed, vspeed,
+//!                         object (13 x u32)
 //! instance_count u32, instances: 4 u32 + name str
 //! tile_count u32, tiles: 9 u32 (36 bytes)
 //! ```
 //!
-//! Several field meanings are not settled by the loader (it stores them in slots
-//! it also computes), so views, background layers and tiles keep their raw
-//! integers instead of inventing names.
+//! The loader is `FUN_004adf44`; `room_set_view` at `0x0057045c` writes the
+//! same field order into the same slots, which is what names the view block.
 
 use crate::container::Error;
 use crate::stream::{latin1, need, u32_at, Decoded};
 
 pub const ROOM_VERSION: u32 = 0x21d;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct View(pub [u32; 10]);
-
+/// One of a room's eight background layers, in the order `CRoom` stores them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BackgroundLayer {
     pub enabled: bool,
-    pub fields: [u32; 13],
+    pub foreground: bool,
+    pub background: u32,
+    pub x: i32,
+    pub y: i32,
+    pub tile_h: bool,
+    pub tile_v: bool,
+    pub hspeed: i32,
+    pub vspeed: i32,
+    /// The tenth field. It is 0 in every room of this game; the loader scales
+    /// the layer by the room/resource aspect when it is set.
+    pub stretch: bool,
+}
+
+/// One of a room's eight views, field for field with `room_set_view`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct View {
+    pub visible: bool,
+    pub xview: i32,
+    pub yview: i32,
+    pub wview: i32,
+    pub hview: i32,
+    pub xport: i32,
+    pub yport: i32,
+    pub wport: i32,
+    pub hport: i32,
+    pub hborder: i32,
+    pub vborder: i32,
+    pub hspeed: i32,
+    pub vspeed: i32,
+    pub object: i32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,9 +80,9 @@ pub struct Room {
     pub colour: u32,
     pub flag1c: bool,
     pub creation_code: String,
+    pub backgrounds: Vec<BackgroundLayer>,
+    pub views_enabled: bool,
     pub views: Vec<View>,
-    pub draw_views: bool,
-    pub background_layers: Vec<BackgroundLayer>,
     pub instances: Vec<Instance>,
     pub tiles: Vec<Tile>,
 }
@@ -106,30 +135,53 @@ pub fn read(decoded: &Decoded) -> Result<Room, Error> {
     let flag1c = take_bool(p, &mut at)?;
     let creation_code = take_str(p, &mut at)?;
 
+    let bg_count = take_count(p, &mut at)?;
+    let mut backgrounds = Vec::with_capacity(bg_count.min(64));
+    for _ in 0..bg_count {
+        let enabled = take_bool(p, &mut at)?;
+        let foreground = take_bool(p, &mut at)?;
+        let background = take_u32(p, &mut at)?;
+        let x = take_u32(p, &mut at)? as i32;
+        let y = take_u32(p, &mut at)? as i32;
+        let tile_h = take_bool(p, &mut at)?;
+        let tile_v = take_bool(p, &mut at)?;
+        let hspeed = take_u32(p, &mut at)? as i32;
+        let vspeed = take_u32(p, &mut at)? as i32;
+        let stretch = take_bool(p, &mut at)?;
+        backgrounds.push(BackgroundLayer {
+            enabled,
+            foreground,
+            background,
+            x,
+            y,
+            tile_h,
+            tile_v,
+            hspeed,
+            vspeed,
+            stretch,
+        });
+    }
+    let views_enabled = take_bool(p, &mut at)?;
+
     let view_count = take_count(p, &mut at)?;
     let mut views = Vec::with_capacity(view_count.min(64));
     for _ in 0..view_count {
-        let mut slots = [0u32; 10];
-        // Two bools, three u32, two bools, two u32 and one bool, in that order.
-        for (i, slot) in slots.iter_mut().enumerate() {
-            // The loader stores booleans as 0/1 in dwords, so the raw dword is
-            // exactly what the class holds.
-            *slot = take_u32(p, &mut at)?;
-            let _ = i;
-        }
-        views.push(View(slots));
-    }
-    let draw_views = take_bool(p, &mut at)?;
-
-    let bg_count = take_count(p, &mut at)?;
-    let mut background_layers = Vec::with_capacity(bg_count.min(64));
-    for _ in 0..bg_count {
-        let enabled = take_bool(p, &mut at)?;
-        let mut fields = [0u32; 13];
-        for f in fields.iter_mut() {
-            *f = take_u32(p, &mut at)?;
-        }
-        background_layers.push(BackgroundLayer { enabled, fields });
+        views.push(View {
+            visible: take_bool(p, &mut at)?,
+            xview: take_u32(p, &mut at)? as i32,
+            yview: take_u32(p, &mut at)? as i32,
+            wview: take_u32(p, &mut at)? as i32,
+            hview: take_u32(p, &mut at)? as i32,
+            xport: take_u32(p, &mut at)? as i32,
+            yport: take_u32(p, &mut at)? as i32,
+            wport: take_u32(p, &mut at)? as i32,
+            hport: take_u32(p, &mut at)? as i32,
+            hborder: take_u32(p, &mut at)? as i32,
+            vborder: take_u32(p, &mut at)? as i32,
+            hspeed: take_u32(p, &mut at)? as i32,
+            vspeed: take_u32(p, &mut at)? as i32,
+            object: take_u32(p, &mut at)? as i32,
+        });
     }
 
     let instance_count = take_count(p, &mut at)?;
@@ -166,9 +218,9 @@ pub fn read(decoded: &Decoded) -> Result<Room, Error> {
         colour,
         flag1c,
         creation_code,
+        backgrounds,
+        views_enabled,
         views,
-        draw_views,
-        background_layers,
         instances,
         tiles,
     })

@@ -118,11 +118,3 @@ fn monkey_cage_draws_pixels() {
     assert_ne!(fp1, c2.fingerprint(), "the fingerprint moved with the drawing");
 }
 
-#[test]
-fn probe() {
-    let Some(g) = load() else { return };
-    let room = g.rooms.iter().find(|r| r.name == "Monkey Cage").unwrap();
-    eprintln!("layers {} tiles {} instances {}", room.background_layers.len(), room.tiles.len(), room.instances.len());
-    for t in room.tiles.iter().take(3) { eprintln!("tile {:?}", t.0); }
-    for (i, l) in room.background_layers.iter().enumerate().take(3) { eprintln!("layer {i} enabled={} fields={:?}", l.enabled, l.fields); }
-}

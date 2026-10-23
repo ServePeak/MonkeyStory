@@ -70,3 +70,9 @@ fn every_font_has_six_full_tables() {
     let nonzero = f0.tables.iter().flatten().any(|&v| v != 0);
     assert!(nonzero, "font0's tables are entirely zero");
 }
+
+
+
+
+
+

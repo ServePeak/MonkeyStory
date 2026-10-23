@@ -161,17 +161,34 @@ draw_color_color u32  (0xC0C0C0 silver)   # +0x14 area
 bg_color u32  (0)
 flag u32  (58)         # ??
 code str               # room create GML
-view_count u32   (8)
-view_count × 40 bytes  # view = bool(enabled) + bool + 7 u32? (verify)
-after_views bool
-background_count u32 (0)
-+ background_count × 56 bytes
+background_count u32 (8)
++ 8 × 40 bytes   # background layer: enabled, foreground, index, x, y, tile_h,
+                 # tile_v, hspeed, vspeed, stretch (10 dwords)
+views_enabled u32
+view_count u32 (8)
++ view_count × 56 bytes  # view: visible + 13 dwords, in room_set_view's order
 instance_count u32
 + instance_count × (4 u32 + code str)   # CInstance: x,y,obj,unk + name?
 tile_count u32
 + tile_count × 36 bytes
 ```
-**Bugs fixed:** views = **40 bytes** (not 36); room header has `caption` AFTER `width/height/speed`, and a `code str` + extra u32 between speed and views; instances = 4u32+str (20 bytes, not 24); tiles = 36 bytes (9 u32). All 78 rooms reach EOF at 0 leftover.
+**Bugs fixed:** the 40-byte block is the **background layer list**, not the
+views (a mislabel that survived because both blocks are counts and EOF matches
+either way); views are the 56-byte block after `views_enabled`; room header has
+`caption` AFTER `width/height/speed`, and a `code str` + extra u32 between speed
+and views; instances = 4u32+str (20 bytes, not 24); tiles = 36 bytes (9 u32).
+All 78 rooms reach EOF at 0 leftover.
+
+**View fields, confirmed:** `room_set_view` at `0x0057045c` writes the same
+order the loader reads: visible, xview, yview, wview, hview, xport, yport,
+wport, hport, hborder, vborder, hspeed, vspeed, object. Monkey Cage's view 0 is
+640x550 at the origin, 200-pixel borders, hspeed/vspeed -1 (instant) and object
+0 - the scrolling camera following object 0 (`Monkey`). Seven rooms leave
+`views_enabled` false and show the whole room at 640x480.
+
+**Background layers, confirmed:** eight entries; Monkey Cage turns on four -
+background 21 tiled both ways (sky), 22 tiled horizontally, 23 at (70,250), 25
+tiled horizontally - and leaves the rest disabled with index -1.
 
 **Unresolved room fields:** the exact meaning of the `u32(1)` @70, the `0xC0C0C0`/`0`/`58` trio (draw flag + bg color + ?), and the precise view layout (40 bytes: bool+bool+7u32?); tile = 36 bytes (9 u32) confirmed by EOF. Needs runtime/struct-size confirmation vs CView(68)/CTile.
 
