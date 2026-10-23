@@ -6,6 +6,9 @@
 
 pub mod ast;
 pub mod error;
+pub mod host;
+pub mod interp;
 pub mod lexer;
 pub mod parser;
+pub mod scope;
 pub mod value;
