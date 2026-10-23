@@ -11,3 +11,6 @@ gmrt = { path = "../gmrt" }
 thiserror = "2"
 wgpu = "23"
 pollster = "0.4"
+
+[dev-dependencies]
+mkboot = { path = "../mkboot" }

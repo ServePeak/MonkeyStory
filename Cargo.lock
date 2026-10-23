@@ -557,6 +557,7 @@ dependencies = [
  "gmdata",
  "gmrt",
  "gmvm",
+ "mkboot",
  "pollster",
  "thiserror 2.0.21",
  "wgpu",
@@ -569,6 +570,7 @@ dependencies = [
  "gmdata",
  "gmsnd",
  "gmvm",
+ "mkboot",
  "thiserror 2.0.21",
 ]
 
@@ -941,6 +943,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "mkboot"
+version = "0.1.0"
+dependencies = [
+ "gmdata",
+ "gmgfx",
+ "gmrt",
+ "gmsnd",
+]
+
+[[package]]
 name = "mkdata"
 version = "0.1.0"
 dependencies = [
@@ -957,6 +969,7 @@ dependencies = [
  "gmsnd",
  "gmvm",
  "minifb",
+ "mkboot",
 ]
 
 [[package]]

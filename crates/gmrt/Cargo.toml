@@ -9,3 +9,6 @@ gmdata = { path = "../gmdata" }
 gmvm = { path = "../gmvm" }
 gmsnd = { path = "../gmsnd" }
 thiserror = "2"
+
+[dev-dependencies]
+mkboot = { path = "../mkboot" }

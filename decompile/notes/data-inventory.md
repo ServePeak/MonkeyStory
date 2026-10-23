@@ -101,3 +101,22 @@ game's frame rate, and it agrees with the runner's mechanism, which computes
   fonts) — a bookkeeping difference, not a lost room. There is no evidence here
   that the old extraction dropped content, so the old port's drift was in the
   engine, which is what the port replaces.
+
+## Index semantics: every section is sparse, and every reference names a slot
+
+The counts above are **slots**, not resources, and the empty slots are not
+trailing: sprites have gaps from slot 10 on, objects from slot 2, backgrounds
+from slot 0, rooms from slot 2. Every index the game's own data carries - an
+object's sprite, a room tile's background, a room instance's object, the
+argument of `sound_play`/`room_goto` - names a **slot** in its section.
+
+Reading a section densely (`filter_map` over the records) therefore shifts every
+index after the first gap, silently: the first 34 objects keep their identity and
+everything after them draws, sounds and moves as some other object. The port did
+this until the room's background layers stopped resolving, which is what made it
+visible.
+
+`mkboot` keeps the slots: `Vec<Option<T>>` per section, an object slot gap becomes
+an `ObjectDef` with no events, and sprite/background textures are keyed by slot.
+A resource name (`HenesysBGM`, `objMonkey`) resolves to its slot through the
+same table, which is what the runner's compiler does with a bare identifier.

@@ -1,0 +1,11 @@
+[package]
+name = "mkboot"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+gmdata = { path = "../gmdata" }
+gmgfx = { path = "../gmgfx" }
+gmrt = { path = "../gmrt" }
+gmsnd = { path = "../gmsnd" }

@@ -155,10 +155,44 @@ fn following_block(actions: &[Action], from: usize) -> (std::ops::Range<usize>, 
     (i + 1..end, (end + 1).min(actions.len()))
 }
 
+/// One parameter of an action, evaluated the way the runner evaluates it.
+///
+/// The record stores every parameter as text. The loader keeps a constant as a
+/// literal and compiles anything else to a `CCode` that is evaluated in the
+/// instance's scope when the action runs (CAction's `arg_refs` is -1 for a
+/// literal). `Monkey.x+25`, `mouse_x` and `129` all take this path.
+fn eval_param(world: &mut World, text: &str) -> Value {
+    let t = text.trim();
+    if t.is_empty() {
+        return Value::Real(0.0);
+    }
+    if let Ok(n) = t.parse::<f64>() {
+        return Value::Real(n);
+    }
+    if t.len() >= 2 && t.starts_with('"') && t.ends_with('"') {
+        return Value::Str(t[1..t.len() - 1].into());
+    }
+    match world.eval_expression(t) {
+        Ok(v) => v,
+        // A parameter that does not parse as an expression is text the action
+        // wants verbatim (a variable name, a message).
+        Err(_) => Value::Str(t.into()),
+    }
+}
+
+/// The arguments an action's handler receives, in record order.
+fn action_args(world: &mut World, a: &Action) -> Vec<Value> {
+    if a.str_params.is_empty() {
+        a.int_params.iter().map(|n| Value::Real(*n as f64)).collect()
+    } else {
+        let texts: Vec<String> = a.str_params.clone();
+        texts.iter().map(|t| eval_param(world, t)).collect()
+    }
+}
+
 /// Evaluate a condition action: ask the runtime, then treat 1 as true.
 fn condition_holds(world: &mut World, a: &Action) -> Result<bool, Error> {
-    let mut args: Vec<Value> = a.int_params.iter().map(|n| Value::Real(*n as f64)).collect();
-    args.extend(a.str_params.iter().map(|s| Value::Str(s.as_str().into())));
+    let args = action_args(world, a);
     let v = world.call(&a.name, &args)?;
     match v {
         Value::Real(n) => Ok(n >= 0.5),
@@ -171,8 +205,7 @@ fn call_action(world: &mut World, a: &Action) -> Result<(), Error> {
         // An action with no function is a parameter-only placeholder.
         return Ok(());
     }
-    let mut args: Vec<Value> = a.int_params.iter().map(|n| Value::Real(*n as f64)).collect();
-    args.extend(a.str_params.iter().map(|s| Value::Str(s.as_str().into())));
+    let args = action_args(world, a);
     world.call(&a.name, &args).map(|_| ())
 }
 

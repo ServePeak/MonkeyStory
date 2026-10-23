@@ -99,6 +99,17 @@ pub struct World {
     pub sprites: BTreeMap<i32, SpriteInfo>,
     /// The room the world is currently in, as an index into the game's rooms.
     pub current_room: Option<i32>,
+    /// The current room's size, for `room_width`/`room_height` and the views.
+    pub room_width: u32,
+    pub room_height: u32,
+    /// The room's eight views, and whether the room draws through them.
+    pub views: crate::view::Views,
+    /// Resource name to slot, as the runner's compiler resolves a bare
+    /// identifier (`HenesysBGM`, `objMonkey`) to an index.
+    pub resources: HashMap<String, f64>,
+    /// Globals written by room creation code (GM's `global.x` aside, a bare
+    /// assignment outside an instance is one of these).
+    pub globals: HashMap<String, Value>,
     /// Set by action_restart_game; the frame loop's caller decides what to do.
     pub restart: bool,
     /// The audio backend. The null one records calls, so a headless run proves
@@ -134,6 +145,11 @@ impl Default for World {
             scripts: HashMap::new(),
             sprites: BTreeMap::new(),
             current_room: None,
+            room_width: 0,
+            room_height: 0,
+            views: crate::view::Views::default(),
+            resources: HashMap::new(),
+            globals: HashMap::new(),
             restart: false,
             rng: 0,
             audio: Box::new(gmsnd::backend::NullBackend::new()),
@@ -198,6 +214,90 @@ impl World {
     }
 
     /// Instances of an object and its descendants — what `with (object)` means.
+    /// A room-level or view variable, if `name` is one.
+    ///
+    /// The runner's variable table (the string block at file offset 0x122864)
+    /// lists exactly these names; `room_set_view` at 0x0057045c is what fixes
+    /// the field each one maps to.
+    fn view_var(&self, name: &str, index: Option<u32>) -> Option<Value> {
+        let i = index.unwrap_or(0) as usize;
+        let v = self.views.list.get(i);
+        Some(match name {
+            "view_enabled" => Value::Real(if self.views.enabled { 1.0 } else { 0.0 }),
+            "view_current" => Value::Real(self.views.current as f64),
+            "view_visible" => Value::Real(if v.map(|v| v.visible).unwrap_or(false) { 1.0 } else { 0.0 }),
+            "view_xview" => Value::Real(v.map(|v| v.xview).unwrap_or(0) as f64),
+            "view_yview" => Value::Real(v.map(|v| v.yview).unwrap_or(0) as f64),
+            "view_wview" => Value::Real(v.map(|v| v.wview).unwrap_or(0) as f64),
+            "view_hview" => Value::Real(v.map(|v| v.hview).unwrap_or(0) as f64),
+            "view_xport" => Value::Real(v.map(|v| v.xport).unwrap_or(0) as f64),
+            "view_yport" => Value::Real(v.map(|v| v.yport).unwrap_or(0) as f64),
+            "view_wport" => Value::Real(v.map(|v| v.wport).unwrap_or(0) as f64),
+            "view_hport" => Value::Real(v.map(|v| v.hport).unwrap_or(0) as f64),
+            "view_hborder" => Value::Real(v.map(|v| v.hborder).unwrap_or(0) as f64),
+            "view_vborder" => Value::Real(v.map(|v| v.vborder).unwrap_or(0) as f64),
+            "view_hspeed" => Value::Real(v.map(|v| v.hspeed).unwrap_or(0) as f64),
+            "view_vspeed" => Value::Real(v.map(|v| v.vspeed).unwrap_or(0) as f64),
+            "view_object" => Value::Real(v.map(|v| v.object).unwrap_or(-1) as f64),
+            _ => return None,
+        })
+    }
+
+    /// Write a room-level or view variable. Returns false when the name is not
+    /// one, so the caller falls through to the instance's own variables.
+    fn set_view_var(&mut self, name: &str, index: Option<u32>, value: f64) -> bool {
+        if name == "view_enabled" {
+            self.views.enabled = value >= 0.5;
+            return true;
+        }
+        if name == "view_current" {
+            // view_current is read-only in the runner.
+            return true;
+        }
+        let i = index.unwrap_or(0) as usize;
+        if i >= self.views.list.len() {
+            if !matches!(name, "view_xview" | "view_yview" | "view_wview" | "view_hview"
+                | "view_xport" | "view_yport" | "view_wport" | "view_hport"
+                | "view_hborder" | "view_vborder" | "view_hspeed" | "view_vspeed"
+                | "view_object" | "view_visible") {
+                return false;
+            }
+            // The runner only ever has the record's eight views.
+            return true;
+        }
+        let v = &mut self.views.list[i];
+        let n = value as i32;
+        match name {
+            "view_visible" => v.visible = value >= 0.5,
+            "view_xview" => v.xview = n,
+            "view_yview" => v.yview = n,
+            "view_wview" => v.wview = n,
+            "view_hview" => v.hview = n,
+            "view_xport" => v.xport = n,
+            "view_yport" => v.yport = n,
+            "view_wport" => v.wport = n,
+            "view_hport" => v.hport = n,
+            "view_hborder" => v.hborder = n,
+            "view_vborder" => v.vborder = n,
+            "view_hspeed" => v.hspeed = n,
+            "view_vspeed" => v.vspeed = n,
+            "view_object" => v.object = n,
+            _ => return false,
+        }
+        true
+    }
+
+    /// Advance the room's views by one step, following the object each names.
+    /// Called after the step phases and before the draw events, because the
+    /// game's draw code reads `view_xview`.
+    pub fn update_views(&mut self) {
+        let (w, h) = (self.room_width as i32, self.room_height as i32);
+        let instances = &self.instances;
+        crate::view::update(&mut self.views, w, h, &|object| {
+            crate::view::follower(instances.iter(), object)
+        });
+    }
+
     pub fn of_object(&self, object: usize) -> Vec<i32> {
         let mut out = Vec::new();
         for inst in self.live() {
@@ -370,6 +470,33 @@ impl World {
             .any(|id| id != caller && self.collides(caller, id))
     }
 
+    /// Evaluate one GML expression in the current instance's scope. This is
+    /// what the runner does to an action's parameter text before dispatch.
+    pub fn eval_expression(&mut self, source: &str) -> Result<Value, Error> {
+        let expr = gmvm::parser::parse_expression(source)?;
+        let scripts = self.scripts.clone();
+        let mut interp = gmvm::interp::Interp::new(self);
+        interp.scripts = scripts;
+        interp.eval(&expr)
+    }
+
+    /// Run a piece of GML with no instance bound: the room's creation code.
+    /// In the runner this is the room's `code` string, compiled and run once
+    /// when the room is entered.
+    pub fn run_code(&mut self, source: &str) -> Result<Value, Error> {
+        let program = gmvm::parser::parse(source)?;
+        let scripts = self.scripts.clone();
+        let saved = self.self_id;
+        self.self_id = 0;
+        let result = {
+            let mut interp = gmvm::interp::Interp::new(self);
+            interp.scripts = scripts;
+            interp.run(&program)
+        };
+        self.self_id = saved;
+        result
+    }
+
     /// Run a script by name with `self` bound to `id`.
     pub fn run_script(&mut self, name: &str, args: &[Value]) -> Result<Value, Error> {
         let body = self
@@ -398,8 +525,28 @@ fn key(name: &str, index: Option<u32>) -> String {
 
 impl Host for World {
     fn instance_get(&mut self, who: Who, name: &str, index: Option<u32>) -> Result<Option<Value>, Error> {
+        // Room globals and the view array are not instance variables: the
+        // runner resolves them before it looks at an instance.
+        match name {
+            "room_width" => return Ok(Some(Value::Real(self.room_width as f64))),
+            "room_height" => return Ok(Some(Value::Real(self.room_height as f64))),
+            _ => {}
+        }
+        if let Some(v) = self.view_var(name, index) {
+            return Ok(Some(v));
+        }
         let id = self.who(who);
         let Some(inst) = self.instances.iter().find(|i| i.id == id) else {
+            // Room creation code runs with no instance bound: only resources and
+            // room globals resolve, everything else is unset.
+            if id == 0 {
+                return Ok(Some(
+                    self.resources
+                        .get(name)
+                        .map(|slot| Value::Real(*slot))
+                        .unwrap_or(Value::Real(0.0)),
+                ));
+            }
             return Err(Error::Message("no self instance"));
         };
         // alarm[i] is the only subscripted builtin variable with a fixed array.
@@ -414,12 +561,28 @@ impl Host for World {
                 return Ok(Some(v));
             }
         }
+        if index.is_none() {
+            if let Some(slot) = self.resources.get(name) {
+                return Ok(Some(Value::Real(*slot)));
+            }
+        }
         Ok(Some(inst.vars.get(&key(name, index)).cloned().unwrap_or(Value::Real(0.0))))
     }
 
     fn instance_set(&mut self, who: Who, name: &str, index: Option<u32>, value: Value) -> Result<bool, Error> {
+        if let Value::Real(n) = value {
+            if self.set_view_var(name, index, n) {
+                return Ok(true);
+            }
+        }
         let id = self.who(who);
         let Some(inst) = self.instances.iter_mut().find(|i| i.id == id) else {
+            if id == 0 {
+                // A global assignment from room creation code: kept so later
+                // scripts see it.
+                self.globals.insert(name.to_string(), value);
+                return Ok(true);
+            }
             return Err(Error::Message("no self instance"));
         };
         if name == "alarm" {

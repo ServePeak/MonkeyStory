@@ -5,7 +5,7 @@
 //! reported with the message, not swallowed, so a regression in the interpreter
 //! or a missing builtin shows up as a failing room instead of a quiet frame.
 
-use crate::boot::{self, Game};
+use mkboot::Game;
 use gmrt::frame::{frame, Input};
 use gmrt::render::Recording;
 use gmrt::world::World;
@@ -21,9 +21,21 @@ pub struct RoomRun {
 /// Run every room in `game` for `frames` frames.
 pub fn sweep(game: &Game, frames: u32) -> Vec<RoomRun> {
     let mut out = Vec::with_capacity(game.rooms.len());
-    for room in &game.rooms {
+    for room in game.rooms.iter().flatten() {
         let (w, h) = (room.width, room.height);
-        let mut world: World = boot::world(game, room);
+        let mut world: World = mkboot::world(game, room);
+        // The room's own creation code runs before its instances do anything.
+        if !room.creation_code.is_empty() {
+            if let Err(e) = world.run_code(&room.creation_code) {
+                out.push(RoomRun {
+                    name: room.name.clone(),
+                    frames: 0,
+                    instances: world.count(),
+                    error: Some(format!("creation code: {e}")),
+                });
+                continue;
+            }
+        }
         // The sweep is about the GML and the runtime, not the rasterizer, so the
         // drawing goes to a recorder: no textures are built and no pixels move.
         let mut renderer = Recording::default();

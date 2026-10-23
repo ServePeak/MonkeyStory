@@ -174,6 +174,23 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             }
             Ok(Value::Real(0.0))
         }
+        "action_move_point" => {
+            // Move towards a point at a speed. The handler (0x0054b000 ->
+            // 0x004e4c48) sets hspeed/vspeed to the delta to the point, then
+            // sets speed, which re-derives both from the direction it just
+            // computed: the instance faces the point and moves at the speed.
+            let x = num_arg(args, 0);
+            let y = num_arg(args, 1);
+            let speed = num_arg(args, 2);
+            let id = world.self_id;
+            if let Ok(inst) = world.get(id) {
+                inst.hspeed = x - inst.x;
+                inst.vspeed = y - inst.y;
+                let direction = inst.direction();
+                inst.set_speed_direction(speed, direction);
+            }
+            Ok(Value::Real(0.0))
+        }
         "action_set_motion" => {
             let id = world.self_id;
             if let Ok(inst) = world.get(id) {

@@ -1,20 +1,19 @@
 //! The playable binary: a window over the ported runtime.
 //!
-//! Usage: monkeystory [path-to-MonkeyStoryv400.exe] [room-name]
+//! Usage: monkeystory [path-to-MonkeyStoryv400.exe] [room-name] [--headless=N]
 //!
-//! The window shows the whole room through the CPU rasterizer, which is the path
-//! the tests verify. The frame rate is the runner's, not the monitor's.
+//! The room is drawn through its first view when it declares one, so the window
+//! is the view's port (640x550 for the cage) rather than the whole 1300-pixel
+//! room. Room changes from the game's own GML rebuild the world, run the new
+//! room's creation code and resize the window to the new port.
 
-mod boot;
 mod sweep;
 
+use gmgfx::renderer::{FrameRenderer, ViewRect};
 use gmrt::frame::{frame, Input};
-use gmgfx::renderer::FrameRenderer;
+use gmrt::world::World;
 use minifb::{Key, Window, WindowOptions};
 use std::time::{Duration, Instant};
-
-/// The runner's frame rate: 30 Hz, from the room record's speed field.
-const FPS: u64 = 30;
 
 fn exe_path() -> std::path::PathBuf {
     std::env::args()
@@ -23,68 +22,106 @@ fn exe_path() -> std::path::PathBuf {
         .unwrap_or_else(|| std::path::PathBuf::from("MonkeyStoryv400.exe"))
 }
 
+/// A room the binary is currently playing.
+struct Scene {
+    slot: usize,
+    name: String,
+    world: World,
+    renderer: FrameRenderer,
+    room_width: u32,
+    room_height: u32,
+    /// The window's size: the view's port, or the room when there is no view.
+    surface: (u32, u32),
+    tiles: Vec<(i64, i64, u32, u32, u32, u32, u32)>,
+    backgrounds: std::collections::BTreeMap<u32, gmgfx::texture::Texture>,
+}
+
+impl Scene {
+    fn enter(
+        game: &mkboot::Game,
+        slot: usize,
+        textures: &std::collections::BTreeMap<i32, Vec<gmgfx::texture::Texture>>,
+        backgrounds: &std::collections::BTreeMap<u32, gmgfx::texture::Texture>,
+    ) -> Result<Scene, Box<dyn std::error::Error>> {
+        let room = game
+            .rooms
+            .get(slot)
+            .and_then(|r| r.as_ref())
+            .ok_or_else(|| format!("room slot {slot} is empty"))?;
+        let mut world = mkboot::world(game, room);
+        // The room's creation code is the game's own GML and runs once, before
+        // any instance's create event: that is where the music and the room's
+        // setup live.
+        if !room.creation_code.is_empty() {
+            world.run_code(&room.creation_code)?;
+        }
+        let views = gmrt::view::Views::from_room(room);
+        let surface = views.surface(room.width, room.height);
+        let mut renderer = FrameRenderer::capture(&world, surface.0, surface.1);
+        renderer.textures = textures.clone();
+        renderer.view = views.draw_rect().map(|_| ViewRect::of(&views.list[0]));
+        renderer.canvas.fill_gm_colour(room.colour);
+        renderer.layers(true, &room.backgrounds, backgrounds, (room.width, room.height));
+        renderer.room(room.colour, &mkboot::tiles(room), backgrounds);
+        Ok(Scene {
+            slot,
+            name: room.name.clone(),
+            world,
+            renderer,
+            room_width: room.width,
+            room_height: room.height,
+            surface,
+            tiles: mkboot::tiles(room),
+            backgrounds: backgrounds.clone(),
+        })
+    }
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let path = exe_path();
-    let room_arg = std::env::args().nth(2).unwrap_or_else(|| "Monkey Cage".into());
+    let mut room_arg = std::env::args().nth(2).unwrap_or_else(|| {
+        // The game boots into its first room; the others are reached by name.
+        "Monkey Cage".to_string()
+    });
+    let mut headless: Option<u32> = None;
     if let Some(n) = room_arg.strip_prefix("--sweep=").and_then(|n| n.parse().ok()) {
-        let (game, _stream) = boot::load(&path)?;
+        let (game, _stream) = mkboot::load(&path)?;
         let runs = sweep::sweep(&game, n);
         sweep::report(&runs, n);
         return Ok(());
     }
-    let room_name = room_arg;
+    if let Some(n) = room_arg.strip_prefix("--headless=").and_then(|n| n.parse().ok()) {
+        headless = Some(n);
+        room_arg = "Monkey Cage".into();
+    }
+    if let Some(n) = std::env::args().nth(3).and_then(|a| a.strip_prefix("--headless=").and_then(|n| n.parse().ok())) {
+        headless = Some(n);
+    }
+
     eprintln!("reading {}", path.display());
-    let (game, _stream) = boot::load(&path)?;
-    let room = game
-        .rooms
-        .iter()
-        .find(|r| r.name == room_name)
-        .ok_or_else(|| format!("no room named {room_name}"))?;
-    let (w, h) = (room.width, room.height);
-    let mut world = boot::world(&game, room);
-    let tex = boot::textures(&game);
-    let tiles = boot::tiles(room);
-    // Tiles name backgrounds by index; the room's scenery is those rectangles.
-    let backgrounds: std::collections::BTreeMap<u32, gmgfx::texture::Texture> = game
-        .backgrounds
-        .iter()
-        .enumerate()
-        .map(|(i, b)| (i as u32, gmgfx::texture::Texture {
-            width: b.bitmap.width,
-            height: b.bitmap.height,
-            pixels: b.bitmap.pixels.clone(),
-        }))
-        .collect();
+    let (game, _stream) = mkboot::load(&path)?;
+    let textures = mkboot::textures(&game);
+    let backgrounds = mkboot::backgrounds(&game);
+    let slot = mkboot::room_slot(&game, &room_arg).ok_or_else(|| format!("no room named {room_arg}"))?;
+    let mut scene = Scene::enter(&game, slot, &textures, &backgrounds)?;
     eprintln!(
         "{}: {}x{}, {} instances, {} objects, {} sprites",
-        room.name, w, h, world.count(), game.objects.len(), game.sprites.len()
+        scene.name, scene.room_width, scene.room_height, scene.world.count(), game.objects.len(), game.sprites.len()
     );
-
-    // A headless run proves the loop without a display: N frames, then a PPM.
-    let headless: Option<u32> = std::env::args()
-        .nth(3)
-        .and_then(|a| a.strip_prefix("--headless=").map(|n| n.parse().ok()).flatten());
 
     let mut window = match headless {
         Some(_) => None,
         None => {
-            let mut win = Window::new(&room_name, w as usize, h as usize, WindowOptions::default())?;
-            win.set_target_fps(FPS as usize);
+            let mut win = Window::new(&scene.name, scene.surface.0 as usize, scene.surface.1 as usize, WindowOptions::default())?;
+            win.set_target_fps(30);
             Some(win)
         }
     };
 
-    let mut renderer = FrameRenderer::capture(&world, w, h);
-    renderer.textures = tex;
-    renderer.canvas.fill_gm_colour(room.colour);
-    renderer.room(room.colour, &tiles, &backgrounds);
-
-    let mut buffer = vec![0u32; (w * h) as usize];
-    let seat = 1000 / FPS;
-    let mut last = Instant::now();
-    let mut input = Input::empty();
-
+    let mut buffer = vec![0u32; (scene.surface.0 * scene.surface.1) as usize];
     let mut frames_run = 0u32;
+    let mut last = Instant::now();
+
     loop {
         if let Some(win) = window.as_ref() {
             if !win.is_open() || win.is_key_down(Key::Escape) {
@@ -96,9 +133,30 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 break;
             }
         }
-        // Input: arrows and space, mapped to the keys the GML expects.
-        input.keys.clear();
-        input.pressed.clear();
+
+        // A room change from the game's GML: build the new room, run its
+        // creation code, and resize the window to its port.
+        if let Some(target) = scene.world.room_change.take() {
+            let slot = if target < 0 {
+                // room_restart: the same room again.
+                scene.slot
+            } else {
+                target as usize
+            };
+            match Scene::enter(&game, slot, &textures, &backgrounds) {
+                Ok(next) => {
+                    scene = next;
+                    buffer = vec![0u32; (scene.surface.0 * scene.surface.1) as usize];
+                    if let Some(win) = window.as_mut() {
+                        win.set_title(&scene.name);
+                        let _ = (scene.surface.0, scene.surface.1);
+                    }
+                }
+                Err(e) => eprintln!("room change to {slot} failed: {e}"),
+            }
+        }
+
+        let mut input = Input::empty();
         if let Some(win) = window.as_ref() {
             for (key, code) in [
                 (Key::Left, 37u32),
@@ -113,39 +171,60 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
 
-        // The window's keys become the world's key table.
-        world.set_input(input.clone());
-        // The room is repainted every frame: the canvas persists between frames,
-        // so without this the sprites would trail.
-        renderer.room(room.colour, &tiles, &backgrounds);
-        frame(&mut world, &mut renderer, &input, (w, h))?;
+        scene.world.set_input(input.clone());
+        scene.renderer.layers(true, &room_layers(&game, scene.slot), &scene.backgrounds, (scene.room_width, scene.room_height));
+        scene.renderer.room(room_colour(&game, scene.slot), &scene.tiles, &scene.backgrounds);
+        frame(&mut scene.world, &mut scene.renderer, &input, (scene.room_width, scene.room_height))?;
+        scene.renderer.layers(false, &room_layers(&game, scene.slot), &scene.backgrounds, (scene.room_width, scene.room_height));
         frames_run += 1;
 
         // The canvas is BGRA bytes; minifb wants 0RGB u32.
-        let px = &renderer.canvas.pixels;
-        for i in 0..(w * h) as usize {
+        let px = &scene.renderer.canvas.pixels;
+        for i in 0..buffer.len() {
             let b = px[i * 4] as u32;
             let g = px[i * 4 + 1] as u32;
             let r = px[i * 4 + 2] as u32;
             buffer[i] = (r << 16) | (g << 8) | b;
         }
         if let Some(win) = window.as_mut() {
-            win.update_with_buffer(&buffer, w as usize, h as usize)?;
+            win.update_with_buffer(&buffer, scene.surface.0 as usize, scene.surface.1 as usize)?;
         }
 
-        // Pace to the runner's rate rather than to the monitor's.
-        let elapsed = last.elapsed();
-        let seat = Duration::from_millis(seat);
-        if elapsed < seat {
-            std::thread::sleep(seat - elapsed);
+        // Pace to the room's own speed, which the runner reads per room.
+        let speed = room_speed(&game, scene.slot).max(1) as u64;
+        let seat = Duration::from_millis(1000 / speed);
+        if last.elapsed() < seat {
+            std::thread::sleep(seat - last.elapsed());
         }
         last = Instant::now();
     }
 
-    if let Some(_) = headless {
+    if headless.is_some() {
         let out = std::env::temp_dir().join("monkeystory_frame.ppm");
-        renderer.canvas.save_ppm(out.to_str().unwrap())?;
-        eprintln!("{} frames in room {}: {} live instances, written to {}", frames_run, room.name, world.count(), out.display());
+        scene.renderer.canvas.save_ppm(out.to_str().unwrap())?;
+        eprintln!(
+            "{} frames in room {}: {} live instances, written to {}",
+            frames_run,
+            scene.name,
+            scene.world.count(),
+            out.display()
+        );
     }
     Ok(())
+}
+
+fn room_ref(game: &mkboot::Game, slot: usize) -> &gmdata::room::Room {
+    game.rooms[slot].as_ref().expect("a live slot")
+}
+
+fn room_layers(game: &mkboot::Game, slot: usize) -> Vec<gmdata::room::BackgroundLayer> {
+    room_ref(game, slot).backgrounds.clone()
+}
+
+fn room_colour(game: &mkboot::Game, slot: usize) -> u32 {
+    room_ref(game, slot).colour
+}
+
+fn room_speed(game: &mkboot::Game, slot: usize) -> u32 {
+    room_ref(game, slot).speed
 }

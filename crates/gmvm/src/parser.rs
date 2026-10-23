@@ -27,6 +27,18 @@ pub fn parse(src: &str) -> Result<Vec<Stmt>, Error> {
     Ok(out)
 }
 
+/// Parse one expression, for the action records that store parameters as GML
+/// text: `Monkey.x+25` is evaluated in the instance's scope when the action runs.
+pub fn parse_expression(src: &str) -> Result<Expr, Error> {
+    let toks = lex(src)?;
+    let mut p = Parser { toks, at: 0 };
+    let e = p.expr()?;
+    match p.peek() {
+        TokKind::End => Ok(e),
+        _ => Err(Error::Message("trailing tokens after expression")),
+    }
+}
+
 impl Parser {
     fn peek(&self) -> &TokKind {
         &self.toks[self.at.min(self.toks.len() - 1)].kind

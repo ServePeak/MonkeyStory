@@ -21,12 +21,36 @@ pub struct DrawItem {
     pub origin: (f64, f64),
 }
 
+/// The rectangle the world is drawn through, when the room uses views.
+#[derive(Debug, Clone, Copy)]
+pub struct ViewRect {
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
+    pub px: f64,
+    pub py: f64,
+    pub sx: f64,
+    pub sy: f64,
+}
+
+impl ViewRect {
+    /// The first visible view's rectangle, mapped into its port.
+    pub fn of(v: &gmrt::view::View) -> Self {
+        let sx = if v.wview != 0 { v.wport as f64 / v.wview as f64 } else { 1.0 };
+        let sy = if v.hview != 0 { v.hport as f64 / v.hview as f64 } else { 1.0 };
+        ViewRect { x: v.xview, y: v.yview, w: v.wview, h: v.hview, px: v.xport as f64, py: v.yport as f64, sx, sy }
+    }
+}
+
 /// Draws instances in the runner's order: descending depth, then creation order.
 pub struct FrameRenderer {
     pub items: BTreeMap<i32, DrawItem>,
     pub canvas: Canvas,
     /// Sprites by index; missing entries draw nothing.
     pub textures: BTreeMap<i32, Vec<Texture>>,
+    /// The room's view, when it has one: everything is drawn through it.
+    pub view: Option<ViewRect>,
 }
 
 impl FrameRenderer {
@@ -35,6 +59,7 @@ impl FrameRenderer {
             items: BTreeMap::new(),
             canvas: Canvas::new(width, height),
             textures: BTreeMap::new(),
+            view: None,
         }
     }
 
@@ -84,7 +109,62 @@ impl FrameRenderer {
         self.canvas.fill_gm_colour(colour);
         for (x, y, bg, sx, sy, w, h) in tiles {
             let Some(tex) = backgrounds.get(bg) else { continue };
-            blit_part(&mut self.canvas, tex, *sx, *sy, *w, *h, *x as f64, *y as f64, Blend::Normal);
+            let (dx, dy) = self.map(*x as f64, *y as f64);
+            blit_part(&mut self.canvas, tex, *sx, *sy, *w, *h, dx, dy, Blend::Normal);
+        }
+    }
+
+    /// World coordinates to canvas coordinates: through the view when there is
+    /// one, otherwise one to one.
+    fn map(&self, x: f64, y: f64) -> (f64, f64) {
+        match &self.view {
+            Some(v) => (
+                (x - v.x as f64) * v.sx + v.px,
+                (y - v.y as f64) * v.sy + v.py,
+            ),
+            None => (x, y),
+        }
+    }
+
+    /// Draw one background layer, tiled as the layer says. `behind` selects the
+    /// layers that draw under the instances; the others are drawn by `end`.
+    pub fn layers(
+        &mut self,
+        behind: bool,
+        layers: &[gmdata::room::BackgroundLayer],
+        backgrounds: &BTreeMap<u32, Texture>,
+        room: (u32, u32),
+    ) {
+        for layer in layers {
+            if !layer.enabled || layer.foreground != !behind {
+                continue;
+            }
+            let Some(tex) = backgrounds.get(&layer.background) else { continue };
+            if tex.width == 0 || tex.height == 0 {
+                continue;
+            }
+            let tw = tex.width as f64;
+            let th = tex.height as f64;
+            if layer.stretch {
+                // The loader scales a stretched layer by the room/resource
+                // aspect, so it fills the room exactly.
+                let (dx, dy) = self.map(0.0, 0.0);
+                let (x1, y1) = self.map(room.0 as f64, room.1 as f64);
+                blit(&mut self.canvas, tex, dx, dy, (x1 - dx) / tw, (y1 - dy) / th, Blend::Normal);
+                continue;
+            }
+            let cols = if layer.tile_h { ((room.0 as f64 - layer.x as f64) / tw).ceil().max(1.0) as i64 } else { 1 };
+            let rows = if layer.tile_v { ((room.1 as f64 - layer.y as f64) / th).ceil().max(1.0) as i64 } else { 1 };
+            for ty in 0..rows {
+                for tx in 0..cols {
+                    let wx = layer.x as f64 + tx as f64 * tw;
+                    let wy = layer.y as f64 + ty as f64 * th;
+                    let (dx, dy) = self.map(wx, wy);
+                    let scale_x = self.view.map(|v| v.sx).unwrap_or(1.0);
+                    let scale_y = self.view.map(|v| v.sy).unwrap_or(1.0);
+                    blit(&mut self.canvas, tex, dx, dy, scale_x, scale_y, Blend::Normal);
+                }
+            }
         }
     }
 }
@@ -102,9 +182,12 @@ impl Renderer for FrameRenderer {
         }
         let index = (item.image_index.floor().max(0.0) as usize).min(frames.len() - 1);
         let tex = &frames[index];
-        let dest_x = item.x - item.origin.0 * item.xscale;
-        let dest_y = item.y - item.origin.1 * item.yscale;
-        blit(&mut self.canvas, tex, dest_x, dest_y, item.xscale, item.yscale, Blend::Normal);
+        let (dest_x, dest_y) = self.map(item.x - item.origin.0 * item.xscale, item.y - item.origin.1 * item.yscale);
+        let (sx, sy) = match self.view {
+            Some(v) => (v.sx, v.sy),
+            None => (1.0, 1.0),
+        };
+        blit(&mut self.canvas, tex, dest_x, dest_y, item.xscale * sx, item.yscale * sy, Blend::Normal);
     }
 
     fn end(&mut self) {}

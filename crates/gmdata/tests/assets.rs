@@ -76,3 +76,21 @@ fn every_font_has_six_full_tables() {
 
 
 
+
+#[test]
+fn gaps_probe() {
+    let Ok(path) = std::env::var("MONKEYSTORY_EXE") else { return };
+    let bytes = std::fs::read(path).unwrap();
+    let header = gmdata::container::find_header(&bytes).unwrap();
+    let pre = gmdata::container::find_preamble(&bytes, header).unwrap();
+    let payload = &bytes[pre.payload_offset..pre.payload_offset + pre.payload_len];
+    let stream = gmdata::stream::parse(&gmdata::container::unshuffle(&pre, payload.to_vec()).unwrap()).unwrap();
+    for (i, s) in stream.sections.iter().enumerate() {
+        let gaps: Vec<usize> = s.records.iter().enumerate()
+            .filter(|(_, r)| r.decode().map(|d| d.name.is_none()).unwrap_or(true))
+            .map(|(k, _)| k).collect();
+        if !gaps.is_empty() {
+            eprintln!("section {i}: {} slots, {} gaps, first {:?}, last {:?}", s.records.len(), gaps.len(), &gaps[..gaps.len().min(6)], &gaps[gaps.len().saturating_sub(3)..]);
+        }
+    }
+}

@@ -1,0 +1,221 @@
+//! Boot: read the executable once and index every section the way the runner
+//! does.
+//!
+//! The game data's sections are **sparse**: a section is a count of *slots*, and
+//! an empty slot is a four-byte record with no name. Sprites have 984 slots and
+//! 907 real records, objects 957 and 878, backgrounds 173 and 154, rooms 86 and
+//! 78. Every index in the game's own data - an object's sprite, a room's tile
+//! graphic, a `sound_play` argument - names a **slot**, so the tables here keep
+//! their slot positions and leave `None` where the section has a gap. Reading
+//! them densely shifts every index after the first gap.
+
+use gmdata::background::{read as read_background, Background};
+use gmdata::container::{find_header, find_preamble, unshuffle};
+use gmdata::object::{read as read_object, Object};
+use gmdata::room::{read as read_room, Room};
+use gmdata::script::{read as read_script, Script};
+use gmdata::sound::{read as read_sound, Sound};
+use gmdata::sprite::{read as read_sprite, Sprite};
+use gmdata::stream::{parse as parse_stream, Stream};
+use gmgfx::texture::{texture_from_sprite, Texture};
+use gmrt::world::{MaskData, ObjectDef, SpriteInfo, World};
+use std::collections::{BTreeMap, HashMap};
+
+/// Which section each resource type lives in, in the loader's order.
+pub const SOUNDS: usize = 0;
+pub const SPRITES: usize = 1;
+pub const BACKGROUNDS: usize = 2;
+pub const SCRIPTS: usize = 4;
+pub const FONTS: usize = 5;
+pub const OBJECTS: usize = 7;
+pub const ROOMS: usize = 8;
+
+/// Every section the port needs, indexed by slot.
+pub struct Game {
+    pub sounds: Vec<Option<Sound>>,
+    pub sprites: Vec<Option<Sprite>>,
+    pub backgrounds: Vec<Option<Background>>,
+    pub scripts: Vec<Option<Script>>,
+    pub objects: Vec<Option<Object>>,
+    pub rooms: Vec<Option<Room>>,
+    /// Resource name to slot, which is what the runner's compiler resolves a
+    /// bare identifier like `HenesysBGM` or `objMonkey` to.
+    pub resources: HashMap<String, f64>,
+}
+
+/// Read one section, keeping its slots: a record with no name is a gap.
+fn read_section<T>(
+    stream: &Stream,
+    section: usize,
+    read: impl Fn(&gmdata::stream::Decoded) -> Result<T, gmdata::container::Error>,
+) -> Vec<Option<T>> {
+    let mut out = Vec::with_capacity(stream.sections[section].records.len());
+    for record in &stream.sections[section].records {
+        match record.decode() {
+            Ok(decoded) => {
+                if decoded.name.is_none() {
+                    out.push(None);
+                } else {
+                    out.push(read(&decoded).ok());
+                }
+            }
+            Err(_) => out.push(None),
+        }
+    }
+    out
+}
+
+fn names<T>(slots: &[Option<T>], name: impl Fn(&T) -> &str, into: &mut HashMap<String, f64>) {
+    for (i, slot) in slots.iter().enumerate() {
+        if let Some(v) = slot {
+            into.insert(name(v).to_string(), i as f64);
+        }
+    }
+}
+
+/// Read every section from the executable at `path`.
+pub fn load(path: &std::path::Path) -> Result<(Game, Stream), Box<dyn std::error::Error>> {
+    let bytes = std::fs::read(path)?;
+    let header = find_header(&bytes)?;
+    let preamble = find_preamble(&bytes, header)?;
+    let payload = bytes[preamble.payload_offset..preamble.payload_offset + preamble.payload_len].to_vec();
+    let stream = parse_stream(&unshuffle(&preamble, payload)?)?;
+
+    let sounds = read_section(&stream, SOUNDS, read_sound);
+    let sprites = read_section(&stream, SPRITES, read_sprite);
+    let backgrounds = read_section(&stream, BACKGROUNDS, read_background);
+    let scripts = read_section(&stream, SCRIPTS, read_script);
+    let objects = read_section(&stream, OBJECTS, read_object);
+    let rooms = read_section(&stream, ROOMS, read_room);
+
+    let mut resources = HashMap::new();
+    names(&sounds, |s| &s.name, &mut resources);
+    names(&sprites, |s| &s.name, &mut resources);
+    names(&backgrounds, |b| &b.name, &mut resources);
+    names(&scripts, |s| &s.name, &mut resources);
+    names(&objects, |o| &o.name, &mut resources);
+    names(&rooms, |r| &r.name, &mut resources);
+
+    Ok((
+        Game { sounds, sprites, backgrounds, scripts, objects, rooms, resources },
+        stream,
+    ))
+}
+
+/// The slot a room's name names.
+pub fn room_slot(game: &Game, name: &str) -> Option<usize> {
+    game.rooms.iter().position(|r| r.as_ref().map(|r| r.name == name).unwrap_or(false))
+}
+
+/// Build a world: objects by slot, sprites by slot, the room's instances.
+pub fn world(game: &Game, room: &Room) -> World {
+    let mut w = World::default();
+    w.room_width = room.width;
+    w.room_height = room.height;
+    w.views = gmrt::view::Views::from_room(room);
+    // An object's identity is its slot, so gaps keep their position: a gap gets
+    // a definition no instance can use (no sprite, no events, no parent).
+    for (slot, o) in game.objects.iter().enumerate() {
+        let d = match o {
+            Some(o) => {
+                let mut d = ObjectDef::from_record(o.name.clone(), o, 0.0);
+                d.sprite = o.f04 as i32;
+                d
+            }
+            None => ObjectDef::from_record(format!("obj{slot}"), &empty_object(), 0.0),
+        };
+        w.objects.push(d);
+    }
+    for (slot, s) in game.sprites.iter().enumerate() {
+        let Some(s) = s else { continue };
+        let first = s.frames.first();
+        w.sprites.insert(
+            slot as i32,
+            SpriteInfo {
+                width: first.map(|f| f.width as f64).unwrap_or(0.0),
+                height: first.map(|f| f.height as f64).unwrap_or(0.0),
+                xorigin: s.origin.0 as f64,
+                yorigin: s.origin.1 as f64,
+                masks: s
+                    .masks
+                    .iter()
+                    .map(|m| MaskData {
+                        width: m.width as usize,
+                        height: m.height as usize,
+                        left: m.left as f64,
+                        top: m.top as f64,
+                        pixels: m.pixels.clone(),
+                    })
+                    .collect(),
+            },
+        );
+    }
+    for inst in &room.instances {
+        let obj = inst.fields[2] as usize;
+        if obj >= w.objects.len() {
+            continue;
+        }
+        // A gap slot is not an object: the record says so by having no events
+        // and no name, and an instance in one is a data error, not a loss.
+        if game.objects.get(obj).map(|o| o.is_none()).unwrap_or(true) {
+            continue;
+        }
+        let id = w.create(obj);
+        if let Ok(entry) = w.get(id) {
+            entry.x = inst.fields[0] as f64;
+            entry.y = inst.fields[1] as f64;
+        }
+    }
+    // Sounds are keyed by name because that is how the GML reaches them after
+    // the name-to-slot step above.
+    let sounds: Vec<Sound> = game.sounds.iter().flatten().cloned().collect();
+    w.sounds = gmsnd::table::Table::from_sounds(&sounds);
+    w.resources = game.resources.clone();
+    w
+}
+
+fn empty_object() -> Object {
+    Object {
+        name: String::new(),
+        f04: 0,
+        f08: false,
+        f09: false,
+        f0c: 0,
+        f10: false,
+        f14: 0,
+        f18: 0,
+        events: Vec::new(),
+    }
+}
+
+/// Sprite textures by slot, every sub-image.
+pub fn textures(game: &Game) -> BTreeMap<i32, Vec<Texture>> {
+    let mut out = BTreeMap::new();
+    for (slot, s) in game.sprites.iter().enumerate() {
+        let Some(s) = s else { continue };
+        let frames: Vec<Texture> = (0..s.frames.len()).filter_map(|k| texture_from_sprite(s, k)).collect();
+        out.insert(slot as i32, frames);
+    }
+    out
+}
+
+/// Background textures by slot, for tiles and background layers.
+pub fn backgrounds(game: &Game) -> BTreeMap<u32, Texture> {
+    let mut out = BTreeMap::new();
+    for (slot, b) in game.backgrounds.iter().enumerate() {
+        let Some(b) = b else { continue };
+        out.insert(
+            slot as u32,
+            Texture { width: b.bitmap.width, height: b.bitmap.height, pixels: b.bitmap.pixels.clone() },
+        );
+    }
+    out
+}
+
+/// Room tiles as the renderer wants them: x, y, background, sx, sy, w, h.
+pub fn tiles(room: &Room) -> Vec<(i64, i64, u32, u32, u32, u32, u32)> {
+    room.tiles
+        .iter()
+        .map(|t| (t.0[0] as i32 as i64, t.0[1] as i32 as i64, t.0[2], t.0[3], t.0[4], t.0[5], t.0[6]))
+        .collect()
+}

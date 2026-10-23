@@ -106,6 +106,9 @@ pub fn frame(world: &mut World, renderer: &mut dyn Renderer, input: &Input, room
         }
     }
 
+    // The views move before the draw events run: the game's own draw code reads
+    // view_xview to place the minimap and the HUD.
+    world.update_views();
     renderer.begin(room_size.0, room_size.1);
     let ids: Vec<i32> = world.live().map(|i| i.id).collect();
     // Draw order is depth, then creation order (the runner sorts the draw list).
