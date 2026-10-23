@@ -3,6 +3,7 @@
 //! The frame order comes from `FUN_0053e53c` — see
 //! `decompile/notes/execution-model.md` — not from the GM documentation.
 
+pub mod audio;
 pub mod builtins;
 pub mod alarms;
 pub mod collision;

@@ -13,7 +13,7 @@ pub enum Call {
 }
 
 /// What a platform backend must provide.
-pub trait Backend {
+pub trait Backend: std::fmt::Debug {
     /// Play music from a file. Returns false when the file cannot be opened —
     /// which is what MCI does with the eleven resources that are not music.
     fn play_music(&mut self, name: &str, path: &str, looping: bool) -> bool;

@@ -101,6 +101,15 @@ pub struct World {
     pub current_room: Option<i32>,
     /// Set by action_restart_game; the frame loop's caller decides what to do.
     pub restart: bool,
+    /// The audio backend. The null one records calls, so a headless run proves
+    /// the behaviour without a device.
+    pub audio: Box<dyn crate::audio::Backend>,
+    /// Sound resources, classified the runner's way.
+    pub sounds: gmsnd::table::Table,
+    /// Music extraction state: the file written per name.
+    pub music: gmsnd::music::MusicPlayer,
+    /// Where extracted music goes.
+    pub audio_dir: std::path::PathBuf,
     /// The runner's random state (DAT_00589008), advanced by the same LCG:
     /// state = state * 0x8088405 + 1, result = (range * state) >> 32.
     pub rng: u32,
@@ -122,6 +131,10 @@ impl Default for World {
             current_room: None,
             restart: false,
             rng: 0,
+            audio: Box::new(gmsnd::backend::NullBackend::new()),
+            sounds: gmsnd::table::Table::default(),
+            music: gmsnd::music::MusicPlayer::default(),
+            audio_dir: std::env::temp_dir().join("monkeystory-audio"),
         }
     }
 }

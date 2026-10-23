@@ -255,6 +255,7 @@ name = "gmrt"
 version = "0.1.0"
 dependencies = [
  "gmdata",
+ "gmsnd",
  "gmvm",
  "thiserror 2.0.21",
 ]

@@ -7,4 +7,5 @@ license.workspace = true
 [dependencies]
 gmdata = { path = "../gmdata" }
 gmvm = { path = "../gmvm" }
+gmsnd = { path = "../gmsnd" }
 thiserror = "2"

@@ -226,10 +226,51 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
         // Drawing reaches the renderer, which the runtime does not own; these
         // are accepted and do nothing here.
         n if n.starts_with("draw_") || n.starts_with("display_") => Ok(Value::Real(0.0)),
-        // Sound and input are platform work; accept and ignore for now.
-        n if n.starts_with("sound_") || n.starts_with("keyboard_") || n.starts_with("mouse_") => {
+        // The five sound builtins the game calls, through the audio seam.
+        "sound_loop" => {
+            let name = str_arg(args, 0);
+            let _ = std::fs::create_dir_all(&world.audio_dir);
+            let dir = world.audio_dir.clone();
+            let outcome = {
+                let audio = &mut *world.audio;
+                let sounds = world.sounds.clone();
+                let music = &mut world.music;
+                music.play(&sounds, audio, &name, true, &dir)
+            };
+            Ok(Value::Real(if matches!(outcome, gmsnd::music::Outcome::Playing { .. }) { 1.0 } else { 0.0 }))
+        }
+        "sound_play" => {
+            let name = str_arg(args, 0);
+            if let Some(e) = world.sounds.get(&name) {
+                let entry = e.clone();
+                if entry.kind == gmsnd::table::Kind::Effect {
+                    world.audio.play_effect(&name, &entry.bytes);
+                } else {
+                    let _ = std::fs::create_dir_all(&world.audio_dir);
+                    let dir = world.audio_dir.clone();
+                    let sounds = world.sounds.clone();
+                    let audio = &mut *world.audio;
+                    let music = &mut world.music;
+                    let _ = music.play(&sounds, audio, &name, false, &dir);
+                }
+            }
             Ok(Value::Real(0.0))
         }
+        "sound_stop" => {
+            let name = str_arg(args, 0);
+            world.audio.stop(&name);
+            Ok(Value::Real(0.0))
+        }
+        "sound_stop_all" => {
+            world.audio.stop_all();
+            Ok(Value::Real(0.0))
+        }
+        "sound_isplaying" => {
+            let name = str_arg(args, 0);
+            Ok(Value::Real(if world.audio.is_playing(&name) { 1.0 } else { 0.0 }))
+        }
+        // Input is platform work; accept and ignore for now.
+        n if n.starts_with("keyboard_") || n.starts_with("mouse_") => Ok(Value::Real(0.0)),
         // Generic setter: action_set_x writes a user variable named x.
         n if n.starts_with("action_set_") => {
             let var = n.trim_start_matches("action_set_");
