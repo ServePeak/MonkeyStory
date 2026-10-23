@@ -36,6 +36,7 @@ pub struct Game {
     pub sprites: Vec<Option<Sprite>>,
     pub backgrounds: Vec<Option<Background>>,
     pub scripts: Vec<Option<Script>>,
+    pub fonts: Vec<Option<gmdata::font::Font>>,
     pub objects: Vec<Option<Object>>,
     pub rooms: Vec<Option<Room>>,
     /// Resource name to slot, which is what the runner's compiler resolves a
@@ -85,6 +86,7 @@ pub fn load(path: &std::path::Path) -> Result<(Game, Stream), Box<dyn std::error
     let sprites = read_section(&stream, SPRITES, read_sprite);
     let backgrounds = read_section(&stream, BACKGROUNDS, read_background);
     let scripts = read_section(&stream, SCRIPTS, read_script);
+    let fonts = read_section(&stream, FONTS, gmdata::font::read);
     let objects = read_section(&stream, OBJECTS, read_object);
     let rooms = read_section(&stream, ROOMS, read_room);
 
@@ -93,11 +95,12 @@ pub fn load(path: &std::path::Path) -> Result<(Game, Stream), Box<dyn std::error
     names(&sprites, |s| &s.name, &mut resources);
     names(&backgrounds, |b| &b.name, &mut resources);
     names(&scripts, |s| &s.name, &mut resources);
+    names(&fonts, |f| &f.name, &mut resources);
     names(&objects, |o| &o.name, &mut resources);
     names(&rooms, |r| &r.name, &mut resources);
 
     Ok((
-        Game { sounds, sprites, backgrounds, scripts, objects, rooms, resources },
+        Game { sounds, sprites, backgrounds, scripts, fonts, objects, rooms, resources },
         stream,
     ))
 }
@@ -128,6 +131,7 @@ pub fn world(game: &Game, room: &Room) -> World {
     }
     for (slot, s) in game.sprites.iter().enumerate() {
         let Some(s) = s else { continue };
+        w.sprite_names.insert(slot as i32, s.name.clone());
         let first = s.frames.first();
         w.sprites.insert(
             slot as i32,
@@ -188,6 +192,24 @@ fn empty_object() -> Object {
     }
 }
 
+/// Start a room the way `FUN_0053dcf8` does: every instance's Create event in
+/// slot order, then the room's own creation code, then the Game Start event
+/// (def 7, event 4).
+pub fn start(world: &mut World, room: &Room) -> Result<(), gmvm::error::Error> {
+    let ids: Vec<i32> = world.live().map(|i| i.id).collect();
+    for id in ids {
+        world.dispatch_event(id, 7, 2)?;
+    }
+    if !room.creation_code.is_empty() {
+        world.run_code(&room.creation_code)?;
+    }
+    let ids: Vec<i32> = world.live().map(|i| i.id).collect();
+    for id in ids {
+        world.dispatch_event(id, 7, 4)?;
+    }
+    Ok(())
+}
+
 /// Sprite textures by slot, every sub-image.
 pub fn textures(game: &Game) -> BTreeMap<i32, Vec<Texture>> {
     let mut out = BTreeMap::new();
@@ -208,6 +230,17 @@ pub fn backgrounds(game: &Game) -> BTreeMap<u32, Texture> {
             slot as u32,
             Texture { width: b.bitmap.width, height: b.bitmap.height, pixels: b.bitmap.pixels.clone() },
         );
+    }
+    out
+}
+
+/// Fonts by slot, for the text the Draw events place.
+pub fn fonts(game: &Game) -> BTreeMap<i32, gmdata::font::Font> {
+    let mut out = BTreeMap::new();
+    for (slot, f) in game.fonts.iter().enumerate() {
+        if let Some(f) = f {
+            out.insert(slot as i32, f.clone());
+        }
     }
     out
 }

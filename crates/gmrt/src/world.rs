@@ -110,6 +110,13 @@ pub struct World {
     /// Globals written by room creation code (GM's `global.x` aside, a bare
     /// assignment outside an instance is one of these).
     pub globals: HashMap<String, Value>,
+    /// Sprite slot to name, for `sprite_get_name`.
+    pub sprite_names: BTreeMap<i32, String>,
+    /// The runner's built-in constants: `c_red`, `vk_left`, `ev_draw`, ...
+    /// They are values in the runner's name table, not variables.
+    pub constants: HashMap<String, f64>,
+    /// This frame's drawing, in the order the Draw events asked for it.
+    pub draw: crate::draw::DrawList,
     /// Set by action_restart_game; the frame loop's caller decides what to do.
     pub restart: bool,
     /// The audio backend. The null one records calls, so a headless run proves
@@ -150,6 +157,9 @@ impl Default for World {
             views: crate::view::Views::default(),
             resources: HashMap::new(),
             globals: HashMap::new(),
+            sprite_names: BTreeMap::new(),
+            constants: crate::constants::table(),
+            draw: crate::draw::DrawList::default(),
             restart: false,
             rng: 0,
             audio: Box::new(gmsnd::backend::NullBackend::new()),
@@ -316,6 +326,11 @@ impl World {
         out
     }
 
+    /// The current instance's sub-image, for `draw_sprite`'s -1.
+    pub fn self_image_index(&self) -> f64 {
+        self.get_ref(self.self_id).map(|i| i.image_index).unwrap_or(0.0)
+    }
+
     /// The sprite index an instance draws with: its own object's, or the
     /// nearest ancestor's when the object has none.
     pub fn sprite_of(&self, inst: &Instance) -> i32 {
@@ -365,6 +380,38 @@ impl World {
         ids.into_iter()
             .filter_map(|id| self.bbox_of(id).map(|b| (id, b)))
             .collect()
+    }
+
+    /// The caller's box moved to `(x, y)`, tested against instances of `object`
+    /// (-3 for any). This is `place_meeting`: the same box test the collision
+    /// phase uses, without the mask walk (which needs both instances fixed).
+    pub fn meeting_at(&self, caller: i32, x: f64, y: f64, object: i32) -> bool {
+        let Some(inst) = self.get_ref(caller) else { return false };
+        let sprite = self.sprite_of(inst);
+        let Some(info) = self.sprites.get(&sprite) else { return false };
+        let xs = inst.image_xscale;
+        let ys = inst.image_yscale;
+        let mine = crate::collision::bbox(
+            x,
+            y,
+            info.width * xs,
+            info.height * ys,
+            info.xorigin * xs,
+            info.yorigin * ys,
+        );
+        for other in self.live() {
+            if other.id == caller {
+                continue;
+            }
+            if object >= 0 && other.object as i32 != object {
+                continue;
+            }
+            let Some(b) = self.bbox_of(other.id) else { continue };
+            if mine.overlaps(&b) {
+                return true;
+            }
+        }
+        false
     }
 
     /// The full test: boxes first, then masks.
@@ -480,6 +527,25 @@ impl World {
         interp.eval(&expr)
     }
 
+    /// Dispatch one event family/sub-event to one instance, restoring `self`
+    /// afterwards. The room loader uses it for Create and Game Start.
+    pub fn dispatch_event(&mut self, id: i32, group: u32, kind: u32) -> Result<Value, Error> {
+        let saved = self.self_id;
+        let result = crate::events::dispatch(self, id, group, kind);
+        self.self_id = saved;
+        result.map(|_| Value::Real(0.0))
+    }
+
+    /// Run GML with the current instance bound: a code action's body or an
+    /// `execute_string` call.
+    pub fn run_instance_code(&mut self, source: &str) -> Result<Value, Error> {
+        let program = gmvm::parser::parse(source)?;
+        let scripts = self.scripts.clone();
+        let mut interp = gmvm::interp::Interp::new(self);
+        interp.scripts = scripts;
+        interp.run(&program)
+    }
+
     /// Run a piece of GML with no instance bound: the room's creation code.
     /// In the runner this is the room's `code` string, compiled and run once
     /// when the room is entered.
@@ -543,7 +609,8 @@ impl Host for World {
                 return Ok(Some(
                     self.resources
                         .get(name)
-                        .map(|slot| Value::Real(*slot))
+                        .or_else(|| self.constants.get(name))
+                        .map(|v| Value::Real(*v))
                         .unwrap_or(Value::Real(0.0)),
                 ));
             }
@@ -564,6 +631,9 @@ impl Host for World {
         if index.is_none() {
             if let Some(slot) = self.resources.get(name) {
                 return Ok(Some(Value::Real(*slot)));
+            }
+            if let Some(v) = self.constants.get(name) {
+                return Ok(Some(Value::Real(*v)));
             }
         }
         Ok(Some(inst.vars.get(&key(name, index)).cloned().unwrap_or(Value::Real(0.0))))
@@ -599,6 +669,11 @@ impl Host for World {
     }
 
     fn call(&mut self, name: &str, args: &[Value]) -> Result<Value, Error> {
+        // A DnD "execute script" action names the script directly, so the
+        // script table is consulted before the builtin table.
+        if self.scripts.contains_key(name) {
+            return self.run_script(name, args);
+        }
         crate::builtins::call(self, name, args)
     }
 
@@ -629,8 +704,9 @@ impl Host for World {
             .position(|d| d.name == object)
             .ok_or(Error::Message("no such object"))?;
         let ids = self.of_object(idx);
+        // GM reads 0 from an object with no live instances instead of failing.
         let Some(first) = ids.first().copied() else {
-            return Err(Error::Message("no instance of that object"));
+            return Ok(Value::Real(0.0));
         };
         let inst = self.instances.iter().find(|i| i.id == first).expect("live instance");
         if index.is_none() {

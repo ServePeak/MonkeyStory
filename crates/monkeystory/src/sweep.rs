@@ -24,17 +24,15 @@ pub fn sweep(game: &Game, frames: u32) -> Vec<RoomRun> {
     for room in game.rooms.iter().flatten() {
         let (w, h) = (room.width, room.height);
         let mut world: World = mkboot::world(game, room);
-        // The room's own creation code runs before its instances do anything.
-        if !room.creation_code.is_empty() {
-            if let Err(e) = world.run_code(&room.creation_code) {
-                out.push(RoomRun {
-                    name: room.name.clone(),
-                    frames: 0,
-                    instances: world.count(),
-                    error: Some(format!("creation code: {e}")),
-                });
-                continue;
-            }
+        // The loader's order: Create events, room creation code, Game Start.
+        if let Err(e) = mkboot::start(&mut world, room) {
+            out.push(RoomRun {
+                name: room.name.clone(),
+                frames: 0,
+                instances: world.count(),
+                error: Some(format!("room start: {e}")),
+            });
+            continue;
         }
         // The sweep is about the GML and the runtime, not the rasterizer, so the
         // drawing goes to a recorder: no textures are built and no pixels move.

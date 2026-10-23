@@ -5,8 +5,8 @@
 pub trait Renderer {
     /// Begin the draw phase for a room (`FUN_0053ab34`'s begin).
     fn begin(&mut self, room_width: u32, room_height: u32);
-    /// Draw one instance; the renderer decides what its sprite looks like.
-    fn instance(&mut self, id: i32);
+    /// Draw the frame's calls, in the order the Draw events made them.
+    fn ops(&mut self, ops: &[crate::draw::Op]);
     /// End the draw phase and present.
     fn end(&mut self);
 }
@@ -16,6 +16,7 @@ pub trait Renderer {
 pub struct Recording {
     pub begun: usize,
     pub instances: Vec<i32>,
+    pub ops: usize,
     pub ended: usize,
 }
 
@@ -23,8 +24,13 @@ impl Renderer for Recording {
     fn begin(&mut self, _w: u32, _h: u32) {
         self.begun += 1;
     }
-    fn instance(&mut self, id: i32) {
-        self.instances.push(id);
+    fn ops(&mut self, ops: &[crate::draw::Op]) {
+        self.ops += ops.len();
+        for op in ops {
+            if let crate::draw::Op::Sprite { sprite, .. } = op {
+                self.instances.push(*sprite);
+            }
+        }
     }
     fn end(&mut self) {
         self.ended += 1;

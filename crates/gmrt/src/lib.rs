@@ -7,6 +7,8 @@ pub mod audio;
 pub mod builtins;
 pub mod alarms;
 pub mod collision;
+pub mod constants;
+pub mod draw;
 pub mod events;
 pub mod frame;
 pub mod render;

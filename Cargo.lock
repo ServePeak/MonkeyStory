@@ -950,6 +950,7 @@ dependencies = [
  "gmgfx",
  "gmrt",
  "gmsnd",
+ "gmvm",
 ]
 
 [[package]]

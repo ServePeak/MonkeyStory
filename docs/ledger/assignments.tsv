@@ -35,3 +35,23 @@
 0057f12c	gmvm/registry	registers 42 builtins
 00551ee0	gmvm/registry	registers 40 builtins (math, including the pointer-named abs/ceil/sqrt/log2)
 00567624	gmvm/registry	registers 29 builtins
+
+# --- verified: the room loader and the view/action runtime
+004adf44	gmdata/loader	CRoom::Read: backgrounds, views, instances, tiles in file order
+0057045c	gmvm/vars	room_set_view: names the view fields the loader stores
+004adc48	gmrt/room	installs a loaded room into the runtime
+004813b8	gmdata/stream	stream bool: reads four bytes and tests for nonzero
+004812f0	gmdata/stream	stream u32
+004e4c48	gmrt/motion	action_move_point body: hspeed/vspeed to the point, then speed
+004ab2dc	gmrt/motion	hspeed setter (recomputes direction and speed)
+004ab310	gmrt/motion	vspeed setter
+004ab2a8	gmrt/motion	speed setter (recomputes hspeed/vspeed from direction)
+004aade8	gmrt/motion	direction and speed from hspeed/vspeed
+004aafe0	gmrt/motion	hspeed and vspeed from direction and speed
+0054b000	gmrt/actions	action_move_point handler
+0054b560	gmrt/actions	action_create_object handler
+0054ce34	gmrt/draw	action_draw_variable handler
+0054e494	gmrt/draw	action_draw_text handler
+0054e1b8	gmrt/draw	action_draw_sprite handler
+0054bf00	gmrt/dialog	action_message handler
+00403498	gmvm/interp	pop one evaluated argument from the VM stack

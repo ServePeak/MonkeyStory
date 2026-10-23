@@ -1,0 +1,134 @@
+//! The draw list: what the Draw events asked to be drawn, in order.
+//!
+//! The runner draws immediately, into the Direct3D surface, from inside the
+//! Draw event's actions: `draw_sprite` is an action like any other. The port
+//! keeps the same order by recording the calls and replaying them after the
+//! events, which makes the sequence testable without a device.
+
+/// One drawing call. Colours are GM's BGR integers.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Op {
+    Sprite {
+        sprite: i32,
+        subimg: f64,
+        x: f64,
+        y: f64,
+        xscale: f64,
+        yscale: f64,
+        colour: u32,
+        alpha: f64,
+    },
+    SpriteStretched {
+        sprite: i32,
+        subimg: f64,
+        x: f64,
+        y: f64,
+        w: f64,
+        h: f64,
+        colour: u32,
+        alpha: f64,
+    },
+    SpritePart {
+        sprite: i32,
+        subimg: f64,
+        left: f64,
+        top: f64,
+        w: f64,
+        h: f64,
+        x: f64,
+        y: f64,
+        xscale: f64,
+        yscale: f64,
+        colour: u32,
+        alpha: f64,
+    },
+    Rectangle {
+        x1: f64,
+        y1: f64,
+        x2: f64,
+        y2: f64,
+        filled: bool,
+        colour: u32,
+        alpha: f64,
+    },
+    Ellipse {
+        x1: f64,
+        y1: f64,
+        x2: f64,
+        y2: f64,
+        filled: bool,
+        colour: u32,
+        alpha: f64,
+    },
+    Line {
+        x1: f64,
+        y1: f64,
+        x2: f64,
+        y2: f64,
+        colour: u32,
+        alpha: f64,
+    },
+    Text {
+        font: i32,
+        text: String,
+        x: f64,
+        y: f64,
+        colour: u32,
+        alpha: f64,
+        halign: i32,
+        valign: i32,
+    },
+}
+
+/// The drawing state the Draw events set and every call reads.
+#[derive(Debug, Clone)]
+pub struct State {
+    pub colour: u32,
+    pub alpha: f64,
+    pub font: i32,
+    pub halign: i32,
+    pub valign: i32,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        // GM's defaults: white, opaque, the first font, left/top alignment.
+        State { colour: 0x00FF_FFFF, alpha: 1.0, font: 0, halign: 0, valign: 0 }
+    }
+}
+
+/// The frame's drawing: state plus the ordered calls.
+#[derive(Debug, Default, Clone)]
+pub struct DrawList {
+    pub state: State,
+    pub ops: Vec<Op>,
+}
+
+impl DrawList {
+    pub fn begin(&mut self) {
+        self.ops.clear();
+        self.state = State::default();
+    }
+
+    pub fn push(&mut self, op: Op) {
+        self.ops.push(op);
+    }
+
+    /// The instance's implicit draw: an object with a sprite and no Draw event
+    /// has its sprite drawn at its position, scaled and rotated as it stands.
+    pub fn implicit_sprite(&mut self, sprite: i32, subimg: f64, x: f64, y: f64, xscale: f64, yscale: f64) {
+        if sprite < 0 {
+            return;
+        }
+        self.push(Op::Sprite {
+            sprite,
+            subimg,
+            x,
+            y,
+            xscale,
+            yscale,
+            colour: self.state.colour,
+            alpha: self.state.alpha,
+        });
+    }
+}

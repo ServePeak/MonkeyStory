@@ -109,9 +109,10 @@ pub fn frame(world: &mut World, renderer: &mut dyn Renderer, input: &Input, room
     // The views move before the draw events run: the game's own draw code reads
     // view_xview to place the minimap and the HUD.
     world.update_views();
-    renderer.begin(room_size.0, room_size.1);
-    let ids: Vec<i32> = world.live().map(|i| i.id).collect();
     // Draw order is depth, then creation order (the runner sorts the draw list).
+    // Each visible instance runs its Draw event; an object with a sprite and no
+    // Draw event has that sprite drawn in its place, which is GM's own rule.
+    world.draw.begin();
     let mut ordered: Vec<(f64, i32)> = world
         .live()
         .filter(|i| i.visible)
@@ -119,10 +120,33 @@ pub fn frame(world: &mut World, renderer: &mut dyn Renderer, input: &Input, room
         .collect();
     ordered.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal).then(a.1.cmp(&b.1)));
     for (_, id) in ordered {
-        renderer.instance(id);
+        let Some(inst) = world.get_ref(id) else { continue };
+        let object = inst.object;
+        let has_draw = world
+            .objects
+            .get(object)
+            .map(|d| !d.actions_for(8, 0).is_empty())
+            .unwrap_or(false);
+        if has_draw {
+            dispatch(world, id, 8, 0)?;
+        } else {
+            let (sprite, subimg, x, y, xs, ys) = (
+                world.sprite_of(inst),
+                inst.image_index,
+                inst.x,
+                inst.y,
+                inst.image_xscale,
+                inst.image_yscale,
+            );
+            world.draw.implicit_sprite(sprite, subimg, x, y, xs, ys);
+        }
+        if warped(world) {
+            return Ok(());
+        }
     }
+    renderer.begin(room_size.0, room_size.1);
+    renderer.ops(&world.draw.ops);
     renderer.end();
-    let _ = ids;
 
     // ---- collision ----
     collision::phase(world)?;

@@ -16,7 +16,7 @@ fn action(name: &str, ints: Vec<u32>) -> Action {
 
 fn def(name: &str, events: Vec<Event>) -> ObjectDef {
     let rec = Object {
-        name: name.into(), f04: u32::MAX, f08: false, f09: true, f0c: 0,
+        name: name.into(), f04: 0, f08: false, f09: true, f0c: 0,
         f10: false, f14: u32::MAX, f18: u32::MAX, events,
     };
     ObjectDef::from_record(name.into(), &rec, 0.0)
@@ -37,7 +37,9 @@ fn one_frame_runs_the_phases_in_the_runner_order() {
     let mut r = Recording::default();
     frame(&mut w, &mut r, &Input::empty(), (320, 240)).unwrap();
     assert_eq!(r.begun, 1);
-    assert_eq!(r.instances, vec![id], "the instance was drawn once");
+    assert_eq!(r.ops, 1, "the instance was drawn once");
+    assert_eq!(r.instances, vec![0], "through its own sprite (slot 0)");
+    let _ = id;
     assert_eq!(r.ended, 1);
     assert_eq!(w.clock, 1);
 }

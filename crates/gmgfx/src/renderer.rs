@@ -2,6 +2,7 @@
 
 use crate::canvas::Canvas;
 use crate::draw::{blit, blit_part, Blend};
+use crate::text::draw_text;
 use crate::texture::Texture;
 use gmrt::render::Renderer;
 use gmrt::world::World;
@@ -51,6 +52,10 @@ pub struct FrameRenderer {
     pub textures: BTreeMap<i32, Vec<Texture>>,
     /// The room's view, when it has one: everything is drawn through it.
     pub view: Option<ViewRect>,
+    /// Sprite origins, so a drawn sprite lands where the runner puts it.
+    pub origins: BTreeMap<i32, (f64, f64)>,
+    /// Fonts by slot, with their atlases.
+    pub fonts: BTreeMap<i32, gmdata::font::Font>,
 }
 
 impl FrameRenderer {
@@ -60,6 +65,8 @@ impl FrameRenderer {
             canvas: Canvas::new(width, height),
             textures: BTreeMap::new(),
             view: None,
+            origins: BTreeMap::new(),
+            fonts: BTreeMap::new(),
         }
     }
 
@@ -73,6 +80,11 @@ impl FrameRenderer {
             .map(|i| (i.depth, i.id))
             .collect();
         ordered.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal).then(a.1.cmp(&b.1)));
+        r.origins = world
+            .sprites
+            .iter()
+            .map(|(i, s)| (*i, (s.xorigin, s.yorigin)))
+            .collect();
         for (_, id) in ordered {
             let Some(inst) = world.get_ref(id) else { continue };
             let sprite = world.sprite_of(inst);
@@ -174,21 +186,223 @@ impl Renderer for FrameRenderer {
         // The room's colour is the caller's job (it knows the room record).
     }
 
-    fn instance(&mut self, id: i32) {
-        let Some(item) = self.items.get(&id).copied() else { return };
-        let Some(frames) = self.textures.get(&item.sprite) else { return };
-        if frames.is_empty() {
-            return;
+    fn ops(&mut self, ops: &[gmrt::draw::Op]) {
+        for op in ops {
+            self.op(op);
         }
-        let index = (item.image_index.floor().max(0.0) as usize).min(frames.len() - 1);
-        let tex = &frames[index];
-        let (dest_x, dest_y) = self.map(item.x - item.origin.0 * item.xscale, item.y - item.origin.1 * item.yscale);
+    }
+
+    fn end(&mut self) {}
+}
+
+impl FrameRenderer {
+    /// Draw one recorded call. Sprite origins place the sprite the way the
+    /// runner does; colour and alpha tint it; the view transform applies last.
+    pub fn op(&mut self, op: &gmrt::draw::Op) {
+        use gmrt::draw::Op;
         let (sx, sy) = match self.view {
             Some(v) => (v.sx, v.sy),
             None => (1.0, 1.0),
         };
-        blit(&mut self.canvas, tex, dest_x, dest_y, item.xscale * sx, item.yscale * sy, Blend::Normal);
+        match op {
+            Op::Sprite { sprite, subimg, x, y, xscale, yscale, colour, alpha } => {
+                let Some(frames) = self.textures.get(sprite) else { return };
+                if frames.is_empty() {
+                    return;
+                }
+                let index = (subimg.floor().max(0.0) as usize).min(frames.len() - 1);
+                let tex = &frames[index];
+                let (ox, oy) = self.origins.get(sprite).copied().unwrap_or((0.0, 0.0));
+                let (dx, dy) = self.map(x - ox * xscale, y - oy * yscale);
+                blit_tinted(&mut self.canvas, tex, dx, dy, xscale * sx, yscale * sy, *colour, *alpha);
+            }
+            Op::SpriteStretched { sprite, subimg, x, y, w, h, colour, alpha } => {
+                let Some(frames) = self.textures.get(sprite) else { return };
+                if frames.is_empty() {
+                    return;
+                }
+                let index = (subimg.floor().max(0.0) as usize).min(frames.len() - 1);
+                let tex = &frames[index];
+                let (dx, dy) = self.map(*x, *y);
+                if tex.width > 0 && tex.height > 0 {
+                    blit_tinted(&mut self.canvas, tex, dx, dy, w * sx / tex.width as f64, h * sy / tex.height as f64, *colour, *alpha);
+                }
+            }
+            Op::SpritePart { sprite, subimg, left, top, w, h, x, y, xscale, yscale, colour, alpha } => {
+                let Some(frames) = self.textures.get(sprite) else { return };
+                if frames.is_empty() {
+                    return;
+                }
+                let index = (subimg.floor().max(0.0) as usize).min(frames.len() - 1);
+                let tex = &frames[index];
+                let (dx, dy) = self.map(*x, *y);
+                let part = Texture {
+                    width: *w as u32,
+                    height: *h as u32,
+                    pixels: crop(tex, *left as u32, *top as u32, *w as u32, *h as u32),
+                };
+                blit_tinted(&mut self.canvas, &part, dx, dy, xscale * sx, yscale * sy, *colour, *alpha);
+            }
+            Op::Rectangle { x1, y1, x2, y2, filled, colour, alpha } => {
+                let (dx1, dy1) = self.map(*x1, *y1);
+                let (dx2, dy2) = self.map(*x2, *y2);
+                draw_rect(&mut self.canvas, dx1, dy1, dx2, dy2, *filled, *colour, *alpha, sx);
+            }
+            Op::Line { x1, y1, x2, y2, colour, alpha } => {
+                let (dx1, dy1) = self.map(*x1, *y1);
+                let (dx2, dy2) = self.map(*x2, *y2);
+                draw_line(&mut self.canvas, dx1, dy1, dx2, dy2, *colour, *alpha);
+            }
+            Op::Ellipse { x1, y1, x2, y2, filled, colour, alpha } => {
+                let (dx1, dy1) = self.map(*x1, *y1);
+                let (dx2, dy2) = self.map(*x2, *y2);
+                draw_ellipse(&mut self.canvas, dx1, dy1, dx2, dy2, *filled, *colour, *alpha);
+            }
+            Op::Text { font, text, x, y, colour, alpha, halign, valign } => {
+                let Some(f) = self.fonts.get(font) else { return };
+                let (dx, dy) = self.map(*x, *y);
+                let rgba = bgr_to_rgba(*colour, *alpha);
+                let mut pen = draw_text(&mut self.canvas, f, text, dx, dy, rgba);
+                // Alignment shifts the text after it is measured; a centred
+                // string is redrawn from the shifted origin, which is what the
+                // runner's text call does with the same metrics.
+                if *halign != 0 {
+                    let width = pen - dx;
+                    let shift = if *halign == 1 { width / 2.0 } else { width };
+                    pen = draw_text(&mut self.canvas, f, text, dx - shift, dy, rgba);
+                }
+                let _ = (pen, valign);
+            }
+        }
     }
+}
 
-    fn end(&mut self) {}
+/// Alpha-blend one pixel; the canvas stores BGRA bytes.
+fn blend(dst: &mut Canvas, x: i64, y: i64, src: [u8; 4]) {
+    if !dst.in_bounds(x, y) || src[3] == 0 {
+        return;
+    }
+    let a = src[3] as f64 / 255.0;
+    let under = dst.get(x, y);
+    let out = [
+        (src[0] as f64 * a + under[0] as f64 * (1.0 - a)) as u8,
+        (src[1] as f64 * a + under[1] as f64 * (1.0 - a)) as u8,
+        (src[2] as f64 * a + under[2] as f64 * (1.0 - a)) as u8,
+        255,
+    ];
+    dst.set(x, y, out);
+}
+
+fn crop(tex: &Texture, left: u32, top: u32, w: u32, h: u32) -> Vec<u8> {
+    let mut out = Vec::with_capacity((w * h * 4) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            let sx = (left + x).min(tex.width.saturating_sub(1));
+            let sy = (top + y).min(tex.height.saturating_sub(1));
+            let i = ((sy * tex.width + sx) * 4) as usize;
+            out.extend_from_slice(&tex.pixels[i..i + 4]);
+        }
+    }
+    out
+}
+
+fn bgr_to_rgba(colour: u32, alpha: f64) -> [u8; 4] {
+    let r = (colour & 0xFF) as u8;
+    let g = ((colour >> 8) & 0xFF) as u8;
+    let b = ((colour >> 16) & 0xFF) as u8;
+    [r, g, b, (alpha.clamp(0.0, 1.0) * 255.0) as u8]
+}
+
+fn blit_tinted(dst: &mut Canvas, tex: &Texture, x: f64, y: f64, xs: f64, ys: f64, colour: u32, alpha: f64) {
+    if colour == 0x00FF_FFFF && alpha >= 0.999 {
+        blit(dst, tex, x, y, xs, ys, Blend::Normal);
+        return;
+    }
+    let tint = bgr_to_rgba(colour, alpha);
+    let w = (tex.width as f64 * xs.abs()).round().max(1.0) as i64;
+    let h = (tex.height as f64 * ys.abs()).round().max(1.0) as i64;
+    let x0 = x.round() as i64;
+    let y0 = y.round() as i64;
+    for dy in 0..h {
+        for dx in 0..w {
+            let tx = ((dx as f64 / w as f64) * tex.width as f64) as u32;
+            let ty = ((dy as f64 / h as f64) * tex.height as f64) as u32;
+            let p = tex.pixel(tx.min(tex.width.saturating_sub(1)), ty.min(tex.height.saturating_sub(1)));
+            if p[3] == 0 {
+                continue;
+            }
+            let a = (p[3] as f64 / 255.0) * (tint[3] as f64 / 255.0);
+            blend(dst, x0 + dx, y0 + dy, [
+                (p[0] as f64 * tint[0] as f64 / 255.0) as u8,
+                (p[1] as f64 * tint[1] as f64 / 255.0) as u8,
+                (p[2] as f64 * tint[2] as f64 / 255.0) as u8,
+                (a * 255.0) as u8,
+            ]);
+        }
+    }
+}
+
+fn draw_rect(dst: &mut Canvas, x1: f64, y1: f64, x2: f64, y2: f64, filled: bool, colour: u32, alpha: f64, _scale: f64) {
+    let rgba = bgr_to_rgba(colour, alpha);
+    let (lx, rx) = (x1.min(x2).round() as i64, x1.max(x2).round() as i64);
+    let (ty, by) = (y1.min(y2).round() as i64, y1.max(y2).round() as i64);
+    if filled {
+        for y in ty..=by {
+            for x in lx..=rx {
+                blend(dst, x, y, rgba);
+            }
+        }
+    } else {
+        for x in lx..=rx {
+            blend(dst, x, ty, rgba);
+            blend(dst, x, by, rgba);
+        }
+        for y in ty..=by {
+            blend(dst, lx, y, rgba);
+            blend(dst, rx, y, rgba);
+        }
+    }
+}
+
+fn draw_line(dst: &mut Canvas, x1: f64, y1: f64, x2: f64, y2: f64, colour: u32, alpha: f64) {
+    // Bresenham, which is what the runner's line drawing reduces to.
+    let rgba = bgr_to_rgba(colour, alpha);
+    let (mut x0, mut y0) = (x1.round() as i64, y1.round() as i64);
+    let (x1, y1) = (x2.round() as i64, y2.round() as i64);
+    let dx = (x1 - x0).abs();
+    let sx = if x0 < x1 { 1 } else { -1 };
+    let dy = -(y1 - y0).abs();
+    let sy = if y0 < y1 { 1 } else { -1 };
+    let mut err = dx + dy;
+    loop {
+        blend(dst, x0, y0, rgba);
+        if x0 == x1 && y0 == y1 {
+            break;
+        }
+        let e2 = 2 * err;
+        if e2 >= dy {
+            err += dy;
+            x0 += sx;
+        }
+        if e2 <= dx {
+            err += dx;
+            y0 += sy;
+        }
+    }
+}
+
+fn draw_ellipse(dst: &mut Canvas, x1: f64, y1: f64, x2: f64, y2: f64, _filled: bool, colour: u32, alpha: f64) {
+    let rgba = bgr_to_rgba(colour, alpha);
+    let (cx, cy) = ((x1 + x2) / 2.0, (y1 + y2) / 2.0);
+    let (rx, ry) = ((x2 - x1).abs() / 2.0, (y2 - y1).abs() / 2.0);
+    if rx <= 0.0 || ry <= 0.0 {
+        return;
+    }
+    let steps = ((rx + ry) * 4.0) as usize + 8;
+    for i in 0..steps {
+        let t = i as f64 / steps as f64 * std::f64::consts::TAU;
+        let x = cx + rx * t.cos();
+        let y = cy + ry * t.sin();
+        blend(dst, x.round() as i64, y.round() as i64, rgba);
+    }
 }

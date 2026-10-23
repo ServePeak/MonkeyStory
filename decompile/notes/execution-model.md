@@ -637,3 +637,42 @@ sub-event selector. GML builtins `room_first`, `room_last`, `transition_kind`,
   decoded to confirm that `DAT_006c73f4` holds `[0, 1, ..., 77]` — see §8.2 inference.
 - `FUN_004ab670` and `FUN_004ab45c` (persistent-instance copy/restore) — the full
   field-by-field struct copy semantics are not yet documented.
+## 10. The action record, as the port now reads it
+
+Three facts settled by reading the handlers and the stored records, each of which
+the port relied on to run the game's own events:
+
+**A DnD action's parameters are text, and the runner evaluates them.** The record
+stores up to eight parameters as strings (`Monkey.x+25`, `view_xview[0]+15`,
+`129`). `action_move_point`'s handler (`0x0054b000` -> `0x004e4c48`) reads its
+three parameters from the action's *evaluated* slots (+0x08, +0x20, +0x38, one
+24-byte value each) and sets hspeed/vspeed to the delta to the point, then sets
+speed, which re-derives both from the direction it just computed. A constant in
+the record stays a literal; anything else is a `CCode` (CAction+0x130) evaluated
+in the instance's scope at run time.
+
+**A code action's GML is in `str_params[0]`, and its kind is 7.** The record's
+`code` field is empty; the statements the runner compiles and runs are the first
+text parameter. `Monkey`'s Draw event is exactly this: it builds a sprite name,
+`execute_string`s a lookup of it, and draws.
+
+**The event numbers the loader and the phase use** (def, sub-event):
+
+| call | meaning | site |
+| --- | --- | --- |
+| (7, 2) | Create | `FUN_0053dcf8` L189, and `instance_create` |
+| (7, 3) | Game End | `FUN_0053e270` L17 |
+| (7, 4) | Game Start | `FUN_0053dcf8` L240 |
+| (7, 5) | Destroy | `FUN_0053e270` L17 |
+| (7, 8) | Moved | draw-phase motion loop |
+| (8, 0) | Draw | `FUN_0053ab34` |
+
+Room start order is therefore: every instance's Create event in slot order, then
+the room's creation code, then Game Start. The port's `mkboot::start` does
+exactly that, and the sweep fails a room that raises inside any of them.
+
+**Drawing is recorded, not immediate.** The Draw event's actions call the draw_*
+builtins in order; the port appends them to a `DrawList` and the renderer replays
+it, which keeps the runner's order (depth descending, creation order breaking
+ties, implicit sprite only for objects with no Draw event) and makes the
+sequence testable without a device.

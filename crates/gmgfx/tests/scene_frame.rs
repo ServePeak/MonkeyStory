@@ -56,3 +56,27 @@ fn monkey_cage_draws_pixels() {
 
 
 
+
+
+
+
+
+
+/// The room loader's order, end to end: Create events run (an instance leaves the
+/// start with the variables its own create event set), the room creation code
+/// runs, and Game Start follows.
+#[test]
+fn starting_a_room_runs_its_creation_events() {
+    let Some(game) = load() else { return };
+    let room = game.rooms.iter().flatten().find(|r| r.name == "Monkey Cage").expect("room");
+    let mut w = world_from(&game, room);
+    let with_vars_before = w.live().filter(|i| !i.vars.is_empty()).count();
+    assert_eq!(with_vars_before, 0, "a fresh world has no user variables");
+    mkboot::start(&mut w, room).expect("the room starts");
+    let player = w
+        .live()
+        .find(|i| i.object == 0)
+        .expect("the cage has the player");
+    assert!(player.vars.contains_key("xdrop") && player.vars.contains_key("ydrop"),
+        "the player's create event set its drop point: {:?}", player.vars.keys().collect::<Vec<_>>());
+}

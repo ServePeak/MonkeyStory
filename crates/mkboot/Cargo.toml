@@ -8,4 +8,5 @@ license.workspace = true
 gmdata = { path = "../gmdata" }
 gmgfx = { path = "../gmgfx" }
 gmrt = { path = "../gmrt" }
+gmvm = { path = "../gmvm" }
 gmsnd = { path = "../gmsnd" }

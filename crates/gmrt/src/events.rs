@@ -85,6 +85,18 @@ pub fn run_actions(world: &mut World, actions: &[Action]) -> Result<(), Error> {
                 i = after;
                 continue;
             }
+            7 => {
+                // A code action: the record's first text parameter is GML that
+                // the runner compiled at load and runs here, with `self` bound
+                // to the instance whose event it is.
+                if let Some(code) = a.str_params.first() {
+                    if !code.trim().is_empty() {
+                        world.run_instance_code(code)?;
+                    }
+                }
+                i += 1;
+                continue;
+            }
             5 => {
                 let count = a.int_params.first().copied().unwrap_or(0) as i64;
                 let end = matching_end(actions, i + 1).min(actions.len());

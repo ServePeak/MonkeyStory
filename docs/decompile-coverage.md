@@ -8,36 +8,43 @@ the notes in `decompile/notes/` to identify one without writing it.
 | | functions | bytes |
 | --- | --- | --- |
 | total analysed | 12529 | 1163128 |
-| ported, assigned to a module | 21 | |
-| identified by a note, not yet ported | 304 | |
+| ported, assigned to a module | 37 | |
+| identified by a note, not yet ported | 306 | |
 | vtable-named VCL methods | 1262 | |
 | named library functions | 1 | |
 | thunks and imports | 1951 | |
-| unnamed engine code, unexamined | 5554 | 909829 |
+| unnamed engine code, unexamined | 5544 | 905665 |
 
 ## Assigned to a module
 
 | module | functions |
 | --- | --- |
 | gmvm/registry | 14 |
+| gmrt/motion | 6 |
 | gmdata/stream | 3 |
-| gmdata/loader | 2 |
+| gmdata/loader | 3 |
+| gmrt/draw | 3 |
+| gmrt/actions | 2 |
+| gmvm/interp | 1 |
 | gmdata/inflate | 1 |
 | gmdata/unshuffle | 1 |
+| gmrt/room | 1 |
+| gmrt/dialog | 1 |
+| gmvm/vars | 1 |
 
 ## Identified by a note
 
 | note | functions cited |
 | --- | --- |
-| `execution-model.md` | 136 |
+| `execution-model.md` | 134 |
 | `subsystem-gml.md` | 96 |
 | `subsystem-render.md` | 60 |
-| `subsystem-collision.md` | 59 |
-| `subsystem-data-formats.md` | 14 |
-| `subsystem-io.md` | 4 |
+| `subsystem-collision.md` | 58 |
+| `subsystem-data-formats.md` | 13 |
+| `subsystem-fonts.md` | 7 |
 | `instance-fields.md` | 4 |
 | `data-inventory.md` | 3 |
-| `subsystem-fonts.md` | 2 |
+| `subsystem-io.md` | 3 |
 
 ## Unnamed engine code, largest first
 
@@ -166,4 +173,4 @@ Neither ported nor identified by any note. This is the queue.
 | `0x004049b2` | 8 | orphan_004049b2 |
 | `0x004049bc` | 10 | FUN_004049bc |
 
-... and 8870 more, all listed in `docs/decompile-coverage.md.full.txt`.
+... and 8852 more, all listed in `docs/decompile-coverage.md.full.txt`.

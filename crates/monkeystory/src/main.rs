@@ -49,16 +49,14 @@ impl Scene {
             .and_then(|r| r.as_ref())
             .ok_or_else(|| format!("room slot {slot} is empty"))?;
         let mut world = mkboot::world(game, room);
-        // The room's creation code is the game's own GML and runs once, before
-        // any instance's create event: that is where the music and the room's
-        // setup live.
-        if !room.creation_code.is_empty() {
-            world.run_code(&room.creation_code)?;
-        }
+        // The loader's order: Create events, the room's own creation code,
+        // then Game Start.
+        mkboot::start(&mut world, room)?;
         let views = gmrt::view::Views::from_room(room);
         let surface = views.surface(room.width, room.height);
         let mut renderer = FrameRenderer::capture(&world, surface.0, surface.1);
         renderer.textures = textures.clone();
+        renderer.fonts = mkboot::fonts(game);
         renderer.view = views.draw_rect().map(|_| ViewRect::of(&views.list[0]));
         renderer.canvas.fill_gm_colour(room.colour);
         renderer.layers(true, &room.backgrounds, backgrounds, (room.width, room.height));

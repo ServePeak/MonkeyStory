@@ -3,6 +3,7 @@
 //! Each plan adds what its tests exercise; everything else is an explicit error
 //! carrying the name, never a silent zero.
 
+use crate::events::dispatch;
 use crate::world::World;
 use gmvm::error::Error;
 use gmvm::value::Value;
@@ -233,13 +234,379 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             world.room_change = Some(cur - 1);
             Ok(Value::Real(0.0))
         }
+        // ---- maths and strings the game's own code leans on ----
+        "abs" => Ok(Value::Real(num_arg(args, 0).abs())),
+        "floor" => Ok(Value::Real(num_arg(args, 0).floor())),
+        "ceil" => Ok(Value::Real(num_arg(args, 0).ceil())),
+        "round" => Ok(Value::Real(gm_round(num_arg(args, 0)))),
+        "power" => Ok(Value::Real(num_arg(args, 0).powf(num_arg(args, 1)))),
+        "sqrt" => Ok(Value::Real(num_arg(args, 0).sqrt())),
+        "sqr" => Ok(Value::Real(num_arg(args, 0) * num_arg(args, 0))),
+        "sin" => Ok(Value::Real(num_arg(args, 0).to_radians().sin())),
+        "cos" => Ok(Value::Real(num_arg(args, 0).to_radians().cos())),
+        "tan" => Ok(Value::Real(num_arg(args, 0).to_radians().tan())),
+        "arcsin" => Ok(Value::Real(num_arg(args, 0).asin().to_degrees())),
+        "arccos" => Ok(Value::Real(num_arg(args, 0).acos().to_degrees())),
+        "arctan" => Ok(Value::Real(num_arg(args, 0).atan().to_degrees())),
+        "arctan2" => Ok(Value::Real(num_arg(args, 0).atan2(num_arg(args, 1)).to_degrees())),
+        "degtorad" => Ok(Value::Real(num_arg(args, 0).to_radians())),
+        "radtodeg" => Ok(Value::Real(num_arg(args, 0).to_degrees())),
+        "min" => Ok(Value::Real(num_arg(args, 0).min(num_arg(args, 1)))),
+        "max" => Ok(Value::Real(num_arg(args, 0).max(num_arg(args, 1)))),
+        "sign" => {
+            let v = num_arg(args, 0);
+            Ok(Value::Real(if v > 0.0 { 1.0 } else if v < 0.0 { -1.0 } else { 0.0 }))
+        }
+        "lengthdir_x" => {
+            let len = num_arg(args, 0);
+            let dir = num_arg(args, 1).to_radians();
+            Ok(Value::Real(len * dir.cos()))
+        }
+        "lengthdir_y" => {
+            let len = num_arg(args, 0);
+            let dir = num_arg(args, 1).to_radians();
+            Ok(Value::Real(-len * dir.sin()))
+        }
+        "point_distance" => {
+            let dx = num_arg(args, 2) - num_arg(args, 0);
+            let dy = num_arg(args, 3) - num_arg(args, 1);
+            Ok(Value::Real((dx * dx + dy * dy).sqrt()))
+        }
+        "point_direction" => {
+            let dx = num_arg(args, 2) - num_arg(args, 0);
+            let dy = num_arg(args, 3) - num_arg(args, 1);
+            Ok(Value::Real((-dy).atan2(dx).to_degrees().rem_euclid(360.0)))
+        }
+        "random" => {
+            let range = num_arg(args, 0).max(0.0) as u32;
+            if range == 0 {
+                Ok(Value::Real(0.0))
+            } else {
+                Ok(Value::Real(world.random(range) as f64))
+            }
+        }
+        "irandom" => {
+            let range = num_arg(args, 0).max(0.0) as u32;
+            Ok(Value::Real(if range == 0 { 0.0 } else { world.random(range + 1) as f64 }))
+        }
+        "string" => Ok(Value::Str(format_gm_number(num_arg(args, 0)).as_str().into())),
+        "string_length" => Ok(Value::Real(str_arg(args, 0).chars().count() as f64)),
+        "string_copy" => {
+            let text = str_arg(args, 0);
+            let start = num_arg(args, 1).max(1.0) as usize;
+            let count = num_arg(args, 2).max(0.0) as usize;
+            Ok(Value::Str(text.chars().skip(start - 1).take(count).collect::<String>().as_str().into()))
+        }
+        "string_pos" => {
+            let needle = str_arg(args, 0);
+            let hay = str_arg(args, 1);
+            Ok(Value::Real(hay.find(&needle).map(|i| i as f64 + 1.0).unwrap_or(0.0)))
+        }
+        "string_char_at" => {
+            let text = str_arg(args, 0);
+            let at = num_arg(args, 1).max(1.0) as usize;
+            Ok(Value::Str(text.chars().nth(at - 1).map(|c| c.to_string()).unwrap_or_default().as_str().into()))
+        }
+        "real" => Ok(Value::Real(match &args.first() {
+            Some(Value::Real(n)) => *n,
+            Some(Value::Str(s)) => s.trim().parse::<f64>().unwrap_or(0.0),
+            None => 0.0,
+        })),
+        // ---- instances ----
+        "instance_create" => {
+            let object = num_arg(args, 2).max(0.0) as usize;
+            let (x, y) = (num_arg(args, 0), num_arg(args, 1));
+            let id = world.create(object);
+            if let Ok(inst) = world.get(id) {
+                inst.x = x;
+                inst.y = y;
+            }
+            // GM runs the Create event before instance_create returns.
+            world.dispatch_event(id, 7, 2)?;
+            Ok(Value::Real(id as f64))
+        }
+        "instance_destroy" => {
+            let id = world.self_id;
+            let saved = world.self_id;
+            dispatch(world, id, 7, 5)?;
+            world.self_id = saved;
+            world.destroy(id);
+            Ok(Value::Real(0.0))
+        }
+        "instance_number" => {
+            let object = num_arg(args, 0) as i32;
+            let n = world.of_object(object.max(0) as usize).len();
+            Ok(Value::Real(if object < 0 { world.count() as f64 } else { n as f64 }))
+        }
+        "instance_change" => {
+            let object = num_arg(args, 0).max(0.0) as usize;
+            let perform = num_arg(args, 1) >= 0.5;
+            let id = world.self_id;
+            let saved = world.self_id;
+            if perform {
+                dispatch(world, id, 7, 5)?;
+            }
+            world.self_id = saved;
+            if let Ok(inst) = world.get(id) {
+                inst.object = object;
+            }
+            if perform {
+                dispatch(world, id, 7, 2)?;
+                world.self_id = saved;
+            }
+            Ok(Value::Real(0.0))
+        }
+        "place_meeting" => {
+            let (x, y, object) = (num_arg(args, 0), num_arg(args, 1), num_arg(args, 2) as i32);
+            let id = world.self_id;
+            Ok(Value::Real(if world.meeting_at(id, x, y, object) { 1.0 } else { 0.0 }))
+        }
+        "move_towards_point" => {
+            let (x, y, sp) = (num_arg(args, 0), num_arg(args, 1), num_arg(args, 2));
+            let id = world.self_id;
+            if let Ok(inst) = world.get(id) {
+                let dx = x - inst.x;
+                let dy = y - inst.y;
+                let len = (dx * dx + dy * dy).sqrt();
+                if len > 0.0 {
+                    inst.hspeed = dx / len * sp;
+                    inst.vspeed = dy / len * sp;
+                }
+            }
+            Ok(Value::Real(0.0))
+        }
+        "file_exists" => {
+            let name = str_arg(args, 0);
+            let path = world.audio_dir.join(&name);
+            Ok(Value::Real(if path.exists() { 1.0 } else { 0.0 }))
+        }
+        // Dialogs: a headless run must not block. The answer is the first
+        // button, which is what a player pressing Enter gets.
+        "show_message" | "show_message_ext" => Ok(Value::Real(0.0)),
+        "show_question" => Ok(Value::Real(1.0)),
+        "get_string" | "get_integer" => Ok(Value::Real(0.0)),
+        "message_background" | "message_size" | "message_text_font" => Ok(Value::Real(0.0)),
+        // Runtime-compiled code: the game builds sprite names and evaluates
+        // them, so this is load-bearing, not a nicety.
+        "distance_to_object" => {
+            let object = num_arg(args, 0) as i32;
+            let id = world.self_id;
+            let me = world.boxes().into_iter().find(|(i, _)| *i == id).map(|(_, b)| b);
+            let Some(mine) = me else { return Ok(Value::Real(-1.0)) };
+            let mut best = f64::INFINITY;
+            for (other, b) in world.boxes() {
+                if other == id {
+                    continue;
+                }
+                let Some(inst) = world.get_ref(other) else { continue };
+                if inst.object as i32 != object && object != -3 {
+                    // GM matches the exact object unless -3 (any) is asked for.
+                    continue;
+                }
+                // Box-to-box distance: the gap on each axis, zero when they
+                // overlap on that axis.
+                let dx = (b.left - mine.right).max(mine.left - b.right).max(0.0);
+                let dy = (b.top - mine.bottom).max(mine.top - b.bottom).max(0.0);
+                // Manhattan gap along the diagonal, which is what GM's
+                // distance_to_object returns for boxes.
+                best = best.min((dx + dy).max(dx.max(dy)));
+            }
+            Ok(Value::Real(if best.is_finite() { best } else { 100000.0 }))
+        }
+        "execute_string" => {
+            let source = str_arg(args, 0);
+            // GM's execute_string takes an expression or statements; the game
+            // passes `return <expr>` and reads the value back.
+            let value = world.run_instance_code(&source)?;
+            Ok(value)
+        }
+        "sprite_get_name" => {
+            let slot = num_arg(args, 0) as i32;
+            let name = world.sprite_names.get(&slot).cloned().unwrap_or_default();
+            Ok(Value::Str(name.as_str().into()))
+        }
+        // ---- drawing: recorded in the frame's list, replayed by the renderer ----
+        "draw_set_color" | "action_color" => {
+            world.draw.state.colour = num_arg(args, 0) as u32 & 0x00FF_FFFF;
+            Ok(Value::Real(0.0))
+        }
+        "draw_set_alpha" => {
+            world.draw.state.alpha = num_arg(args, 0).clamp(0.0, 1.0);
+            Ok(Value::Real(0.0))
+        }
+        "draw_set_font" | "action_font" => {
+            world.draw.state.font = num_arg(args, 0) as i32;
+            // The DnD action's second parameter is the alignment: 0 left,
+            // 1 centre, 2 right.
+            let align = num_arg(args, 1) as i32;
+            if name == "action_font" {
+                world.draw.state.halign = align;
+            }
+            Ok(Value::Real(0.0))
+        }
+        "draw_set_halign" => {
+            world.draw.state.halign = num_arg(args, 0) as i32;
+            Ok(Value::Real(0.0))
+        }
+        "draw_set_valign" => {
+            world.draw.state.valign = num_arg(args, 0) as i32;
+            Ok(Value::Real(0.0))
+        }
+        "draw_self" => {
+            let id = world.self_id;
+            if let Some(inst) = world.get_ref(id) {
+                let (subimg, x, y, xs, ys) =
+                    (inst.image_index, inst.x, inst.y, inst.image_xscale, inst.image_yscale);
+                let sprite = world.sprite_of(inst);
+                world.draw.implicit_sprite(sprite, subimg, x, y, xs, ys);
+            }
+            Ok(Value::Real(0.0))
+        }
+        "draw_sprite" | "action_draw_sprite" => {
+            let sprite = num_arg(args, 0) as i32;
+            let (x, y, subimg) = if name == "action_draw_sprite" {
+                (num_arg(args, 1), num_arg(args, 2), num_arg(args, 3))
+            } else {
+                (num_arg(args, 2), num_arg(args, 3), num_arg(args, 1))
+            };
+            let subimg = if subimg < 0.0 { world.self_image_index() } else { subimg };
+            let (colour, alpha) = (world.draw.state.colour, world.draw.state.alpha);
+            world.draw.push(gmrt_op_sprite(sprite, subimg, x, y, 1.0, 1.0, colour, alpha));
+            Ok(Value::Real(0.0))
+        }
+        "draw_sprite_ext" | "draw_sprite_stretched" | "draw_sprite_part" | "draw_sprite_part_ext" => {
+            let sprite = num_arg(args, 0) as i32;
+            let subimg = num_arg(args, 1);
+            let (colour, alpha) = (world.draw.state.colour, world.draw.state.alpha);
+            let op = if name == "draw_sprite_stretched" {
+                crate::draw::Op::SpriteStretched {
+                    sprite,
+                    subimg,
+                    x: num_arg(args, 2),
+                    y: num_arg(args, 3),
+                    w: num_arg(args, 4),
+                    h: num_arg(args, 5),
+                    colour,
+                    alpha,
+                }
+            } else if name == "draw_sprite_ext" {
+                crate::draw::Op::Sprite {
+                    sprite,
+                    subimg,
+                    x: num_arg(args, 2),
+                    y: num_arg(args, 3),
+                    xscale: num_arg(args, 4),
+                    yscale: num_arg(args, 5),
+                    colour: num_arg(args, 7) as u32 & 0x00FF_FFFF,
+                    alpha: if args.len() > 8 { num_arg(args, 8) } else { alpha },
+                }
+            } else {
+                crate::draw::Op::SpritePart {
+                    sprite,
+                    subimg,
+                    left: num_arg(args, 2),
+                    top: num_arg(args, 3),
+                    w: num_arg(args, 4),
+                    h: num_arg(args, 5),
+                    x: num_arg(args, 6),
+                    y: num_arg(args, 7),
+                    xscale: if args.len() > 9 { num_arg(args, 9) } else { 1.0 },
+                    yscale: if args.len() > 10 { num_arg(args, 10) } else { 1.0 },
+                    colour,
+                    alpha,
+                }
+            };
+            world.draw.push(op);
+            Ok(Value::Real(0.0))
+        }
+        "draw_text" | "action_draw_text" => {
+            let (text, x, y) = if name == "action_draw_text" {
+                (str_arg(args, 0), num_arg(args, 1), num_arg(args, 2))
+            } else {
+                (str_arg(args, 2), num_arg(args, 0), num_arg(args, 1))
+            };
+            let (font, colour, alpha, halign, valign) = (
+                world.draw.state.font,
+                world.draw.state.colour,
+                world.draw.state.alpha,
+                world.draw.state.halign,
+                world.draw.state.valign,
+            );
+            world.draw.push(crate::draw::Op::Text { font, text, x, y, colour, alpha, halign, valign });
+            Ok(Value::Real(0.0))
+        }
+        "action_draw_variable" => {
+            // The first parameter is an expression; the action draws its value.
+            let text = match args.first() {
+                Some(Value::Str(s)) => s.to_string(),
+                Some(Value::Real(n)) => format_gm_number(*n),
+                None => String::new(),
+            };
+            let (font, colour, alpha, halign, valign) = (
+                world.draw.state.font,
+                world.draw.state.colour,
+                world.draw.state.alpha,
+                world.draw.state.halign,
+                world.draw.state.valign,
+            );
+            world.draw.push(crate::draw::Op::Text {
+                font,
+                text,
+                x: num_arg(args, 1),
+                y: num_arg(args, 2),
+                colour,
+                alpha,
+                halign,
+                valign,
+            });
+            Ok(Value::Real(0.0))
+        }
+        "draw_rectangle" | "action_draw_rectangle" => {
+            let (x1, y1, x2, y2) = if name == "action_draw_rectangle" {
+                (num_arg(args, 0), num_arg(args, 1), num_arg(args, 2), num_arg(args, 3))
+            } else {
+                (num_arg(args, 0), num_arg(args, 1), num_arg(args, 2), num_arg(args, 3))
+            };
+            let filled = if args.len() > 4 && name == "draw_rectangle" { num_arg(args, 4) >= 0.5 } else { false };
+            let (colour, alpha) = (world.draw.state.colour, world.draw.state.alpha);
+            world.draw.push(crate::draw::Op::Rectangle { x1, y1, x2, y2, filled, colour, alpha });
+            Ok(Value::Real(0.0))
+        }
+        "draw_ellipse" | "action_draw_ellipse" => {
+            let (x1, y1, x2, y2) = (num_arg(args, 0), num_arg(args, 1), num_arg(args, 2), num_arg(args, 3));
+            let (colour, alpha) = (world.draw.state.colour, world.draw.state.alpha);
+            world.draw.push(crate::draw::Op::Ellipse { x1, y1, x2, y2, filled: false, colour, alpha });
+            Ok(Value::Real(0.0))
+        }
+        "draw_line" | "action_draw_line" => {
+            let (x1, y1, x2, y2) = (num_arg(args, 0), num_arg(args, 1), num_arg(args, 2), num_arg(args, 3));
+            let (colour, alpha) = (world.draw.state.colour, world.draw.state.alpha);
+            world.draw.push(crate::draw::Op::Line { x1, y1, x2, y2, colour, alpha });
+            Ok(Value::Real(0.0))
+        }
+        "draw_healthbar" | "action_draw_life" => {
+            // GM's DnD life bar: position, colour blending from the amount.
+            let (x1, y1, x2, y2) = (num_arg(args, 0), num_arg(args, 1), num_arg(args, 2), num_arg(args, 3));
+            let amount = num_arg(args, 4).clamp(0.0, 100.0) / 100.0;
+            let (colour, alpha) = (world.draw.state.colour, world.draw.state.alpha);
+            world.draw.push(crate::draw::Op::Rectangle { x1, y1, x2, y2, filled: true, colour: 0x0000FF, alpha });
+            let width = (x2 - x1) * amount;
+            world.draw.push(crate::draw::Op::Rectangle {
+                x1,
+                y1,
+                x2: x1 + width,
+                y2,
+                filled: true,
+                colour: if amount < 0.5 { 0x0000FF } else { 0x00FF00 },
+                alpha,
+            });
+            let _ = colour;
+            Ok(Value::Real(0.0))
+        }
         // Drawing, sound, messages and fonts reach layers the runtime does not
         // own; accepted and ignored until those plans land.
         "action_message" | "action_sound" | "action_font" | "action_color"
-        | "action_draw_sprite" | "action_draw_variable" | "action_draw_text"
-        | "action_draw_rectangle" | "action_draw_ellipse" | "action_draw_line" => {
-            Ok(Value::Real(0.0))
-        }
+        | "action_draw_line" => Ok(Value::Real(0.0)),
         // Drawing reaches the renderer, which the runtime does not own; these
         // are accepted and do nothing here.
         n if n.starts_with("draw_") || n.starts_with("display_") => Ok(Value::Real(0.0)),
@@ -391,5 +758,31 @@ fn num(v: &Value) -> Option<f64> {
     match v {
         Value::Real(n) => Some(*n),
         Value::Str(_) => None,
+    }
+}
+
+
+/// A sprite draw with the sprite's origin carried along, so the renderer can
+/// place it the way the runner does: the origin lands on (x, y).
+fn gmrt_op_sprite(sprite: i32, subimg: f64, x: f64, y: f64, xs: f64, ys: f64, colour: u32, alpha: f64) -> crate::draw::Op {
+    crate::draw::Op::Sprite { sprite, subimg, x, y, xscale: xs, yscale: ys, colour, alpha }
+}
+
+/// GM prints a real without a trailing `.0` and with two decimals otherwise.
+fn format_gm_number(n: f64) -> String {
+    if (n - n.round()).abs() < 1e-9 {
+        format!("{}", n.round() as i64)
+    } else {
+        format!("{n:.2}")
+    }
+}
+
+
+/// GM's round: halves go up, unlike Rust's round-to-even.
+fn gm_round(v: f64) -> f64 {
+    if v >= 0.0 {
+        (v + 0.5).floor()
+    } else {
+        (v - 0.5).ceil()
     }
 }
