@@ -5,4 +5,5 @@ pub mod canvas;
 pub mod draw;
 pub mod renderer;
 pub mod texture;
+pub mod view;
 pub mod wgpu_renderer;
