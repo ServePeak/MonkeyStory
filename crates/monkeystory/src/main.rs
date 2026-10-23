@@ -12,7 +12,7 @@ mod sweep;
 use gmgfx::renderer::{FrameRenderer, ViewRect};
 use gmrt::frame::{frame, Input};
 use gmrt::world::World;
-use minifb::{Key, Window, WindowOptions};
+use minifb::{Key, MouseButton, MouseMode, Window, WindowOptions};
 use std::time::{Duration, Instant};
 
 fn exe_path() -> std::path::PathBuf {
@@ -48,7 +48,7 @@ impl Scene {
             .get(slot)
             .and_then(|r| r.as_ref())
             .ok_or_else(|| format!("room slot {slot} is empty"))?;
-        let mut world = mkboot::world(game, room);
+        let mut world = mkboot::world(game, room)?;
         // The loader's order: Create events, the room's own creation code,
         // then Game Start.
         mkboot::start(&mut world, room)?;
@@ -77,11 +77,24 @@ impl Scene {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let path = exe_path();
-    let mut room_arg = std::env::args().nth(2).unwrap_or_else(|| {
-        // The game boots into its first room; the others are reached by name.
-        "Monkey Cage".to_string()
-    });
+    // The game boots into the room order's first entry, not slot 0: the order
+    // starts at "Monkey Story" and slot 0 is "Monkey Cage". `FUN_004b0e78`
+    // returns `*DAT_006c73f4`, the first entry.
+    let mut room_arg = std::env::args().nth(2).unwrap_or_default();
     let mut headless: Option<u32> = None;
+    // A headless click, for driving the game's own buttons without a display:
+    // `--click=x,y` holds the left button for a few frames at that point.
+    let mut click: Option<(f64, f64)> = None;
+    for arg in std::env::args() {
+        if let Some(rest) = arg.strip_prefix("--click=") {
+            let mut it = rest.split(',');
+            if let (Some(x), Some(y)) = (it.next(), it.next()) {
+                if let (Ok(x), Ok(y)) = (x.parse(), y.parse()) {
+                    click = Some((x, y));
+                }
+            }
+        }
+    }
     if let Some(n) = room_arg.strip_prefix("--sweep=").and_then(|n| n.parse().ok()) {
         let (game, _stream) = mkboot::load(&path)?;
         let runs = sweep::sweep(&game, n);
@@ -90,7 +103,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     if let Some(n) = room_arg.strip_prefix("--headless=").and_then(|n| n.parse().ok()) {
         headless = Some(n);
-        room_arg = "Monkey Cage".into();
+        room_arg.clear();
     }
     if let Some(n) = std::env::args().nth(3).and_then(|a| a.strip_prefix("--headless=").and_then(|n| n.parse().ok())) {
         headless = Some(n);
@@ -100,7 +113,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (game, _stream) = mkboot::load(&path)?;
     let textures = mkboot::textures(&game);
     let backgrounds = mkboot::backgrounds(&game);
-    let slot = mkboot::room_slot(&game, &room_arg).ok_or_else(|| format!("no room named {room_arg}"))?;
+    let slot = if room_arg.is_empty() {
+        game.room_order.first().copied().map(|s| s as usize).unwrap_or(0)
+    } else {
+        mkboot::room_slot(&game, &room_arg).ok_or_else(|| format!("no room named {room_arg}"))?
+    };
     let mut scene = Scene::enter(&game, slot, &textures, &backgrounds)?;
     eprintln!(
         "{}: {}x{}, {} instances, {} objects, {} sprites",
@@ -167,9 +184,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     input.keys.push(code);
                 }
             }
+            if let Some((x, y)) = win.get_mouse_pos(MouseMode::Discard) {
+                input.mouse_x = x as f64;
+                input.mouse_y = y as f64;
+            }
+            for (button, id) in [(MouseButton::Left, 0u32), (MouseButton::Right, 1), (MouseButton::Middle, 2)] {
+                if win.get_mouse_down(button) {
+                    input.mouse.push(id);
+                }
+            }
+        }
+        if let Some((x, y)) = click {
+            // Frames 2..6 hold the button: a press edge on frame 2, a release
+            // after, which is what the game's buttons watch for.
+            if (2..6).contains(&frames_run) {
+                input.mouse_x = x;
+                input.mouse_y = y;
+                input.mouse.push(0);
+            }
         }
 
-        scene.world.set_input(input.clone());
         scene.renderer.layers(true, &room_layers(&game, scene.slot), &scene.backgrounds, (scene.room_width, scene.room_height));
         scene.renderer.room(room_colour(&game, scene.slot), &scene.tiles, &scene.backgrounds);
         frame(&mut scene.world, &mut scene.renderer, &input, (scene.room_width, scene.room_height))?;

@@ -13,7 +13,7 @@ fn load() -> Option<mkboot::Game> {
 }
 
 fn world_from(game: &mkboot::Game, room: &gmdata::room::Room) -> World {
-    mkboot::world(game, room)
+    mkboot::world(game, room).expect("a world")
 }
 
 #[test]
@@ -80,3 +80,32 @@ fn starting_a_room_runs_its_creation_events() {
     assert!(player.vars.contains_key("xdrop") && player.vars.contains_key("ydrop"),
         "the player's create event set its drop point: {:?}", player.vars.keys().collect::<Vec<_>>());
 }
+
+#[test]
+fn room_slots_probe() {
+    let Ok(path) = std::env::var("MONKEYSTORY_EXE") else { return };
+    let game = mkboot::load(std::path::Path::new(&path)).unwrap().0;
+    for (i, r) in game.rooms.iter().enumerate().take(8) {
+        eprintln!("slot {i}: {:?}", r.as_ref().map(|r| r.name.clone()));
+    }
+}
+
+
+
+
+
+
+
+/// The room order (magic 700) starts at "Monkey Story", not slot 0: the runner's
+/// `FUN_004b0e78` returns the first entry, and that is the title screen.
+#[test]
+fn the_room_order_starts_at_the_title_screen() {
+    let Some(game) = load() else { return };
+    assert_eq!(game.room_order.len(), 78, "one entry per real room");
+    let first = game.room_order[0] as usize;
+    let room = game.rooms[first].as_ref().expect("a room");
+    assert_eq!(room.name, "Monkey Story");
+    assert!(game.room_order.iter().all(|s| *s < game.rooms.len() as u32));
+}
+
+

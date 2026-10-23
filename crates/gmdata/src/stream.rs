@@ -85,6 +85,9 @@ pub struct Stream {
     pub serial: [u8; 16],
     pub constants: Vec<(String, String)>,
     pub sections: Vec<Section>,
+    /// The room-order section (magic 700): the sequence `room_first`,
+    /// `room_goto_next` and friends walk. `FUN_004b0e04` reads it.
+    pub room_order: Vec<u32>,
 }
 
 impl Stream {
@@ -197,6 +200,31 @@ pub fn parse(bytes: &[u8]) -> Result<Stream, Error> {
         at = cursor;
     }
 
+    // The room-order section: u32 magic 700, u32 count, count u32 room indices.
+    // It follows the room table, but the help and library-init sections sit
+    // between them, so the section is found by its shape: magic 700, a count
+    // equal to the room slot count, and only indices below that count.
+    let room_slots = sections.get(8).map(|s| s.records.len()).unwrap_or(0);
+    let mut room_order = Vec::new();
+    if room_slots > 0 {
+        let mut scan = at;
+        while scan + 8 <= bytes.len() {
+            let count = u32_at(bytes, scan + 4) as usize;
+            if u32_at(bytes, scan) == 700 && count > 0 && count <= room_slots {
+                let fits = (0..count)
+                    .all(|k| scan + 8 + k * 4 + 4 <= bytes.len()
+                        && (u32_at(bytes, scan + 8 + k * 4) as usize) < room_slots);
+                if fits {
+                    for k in 0..count {
+                        room_order.push(u32_at(bytes, scan + 8 + k * 4));
+                    }
+                    break;
+                }
+            }
+            scan += 4;
+        }
+    }
+
     Ok(Stream {
         filler,
         zero,
@@ -204,5 +232,6 @@ pub fn parse(bytes: &[u8]) -> Result<Stream, Error> {
         serial,
         constants,
         sections,
+        room_order,
     })
 }

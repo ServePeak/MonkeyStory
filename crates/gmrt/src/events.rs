@@ -46,12 +46,20 @@ pub fn dispatch(world: &mut World, id: i32, group: u32, kind: u32) -> Result<(),
     let saved = world.self_id;
     world.self_id = id;
     let lists = action_lists(world, object, group, kind);
+    let trace = std::env::var_os("MONKEYSTORY_TRACE").is_some();
     let result = (|| {
         for list in lists {
             run_actions(world, &list)?;
         }
         Ok(())
     })();
+    if let Err(e) = &result {
+        let def = world.objects.get(object).map(|d| d.name.clone()).unwrap_or_default();
+        eprintln!("event {group}/{kind} on {def} ({id}): {e}");
+    } else if trace {
+        let def = world.objects.get(object).map(|d| d.name.clone()).unwrap_or_default();
+        eprintln!("event {group}/{kind} on {def} ({id})");
+    }
     world.self_id = saved;
     result
 }
@@ -65,6 +73,11 @@ pub fn dispatch(world: &mut World, id: i32, group: u32, kind: u32) -> Result<(),
 pub fn run_actions(world: &mut World, actions: &[Action]) -> Result<(), Error> {
     let mut i = 0;
     while i < actions.len() {
+        // An action that destroyed its own instance ends the list: the runner
+        // stops running an event whose owner is gone instead of reading it.
+        if world.self_id != 0 && world.get_ref(world.self_id).is_none() {
+            return Ok(());
+        }
         let a = &actions[i];
         match a.f0c {
             1 => {
@@ -85,6 +98,21 @@ pub fn run_actions(world: &mut World, actions: &[Action]) -> Result<(), Error> {
                 i = after;
                 continue;
             }
+            6 => {
+                // An assignment action (kind 6): the first text parameter is
+                // the target, the second the value. Both are GML, so the
+                // runner compiles `target = value`; `Monkey.baseatt = 3` and
+                // `petexp = -petmexp` are the same record shape.
+                if let (Some(target), Some(value)) = (a.str_params.first(), a.str_params.get(1)) {
+                    let target = target.trim();
+                    if !target.is_empty() {
+                        let source = format!("{target} = {value}");
+                        world.run_instance_code(&source)?;
+                    }
+                }
+                i += 1;
+                continue;
+            }
             7 => {
                 // A code action: the record's first text parameter is GML that
                 // the runner compiled at load and runs here, with `self` bound
@@ -98,12 +126,16 @@ pub fn run_actions(world: &mut World, actions: &[Action]) -> Result<(), Error> {
                 continue;
             }
             5 => {
-                let count = a.int_params.first().copied().unwrap_or(0) as i64;
-                let end = matching_end(actions, i + 1).min(actions.len());
-                for _ in 0..count {
-                    run_actions(world, &actions[i + 1..end])?;
+                // Conditional repeat: the count is the action's own value and
+                // the body follows the same body rule as a condition.
+                let count = a.str_params.first().map(|s| s.trim().parse::<i64>().unwrap_or(0)).unwrap_or(0);
+                let (body, after) = following_block(actions, i + 1);
+                for _ in 0..count.max(0) {
+                    if !body.is_empty() {
+                        run_actions(world, &actions[body.clone()])?;
+                    }
                 }
-                i = end + 1;
+                i = after;
                 continue;
             }
             _ => {}
@@ -124,6 +156,9 @@ pub fn run_actions(world: &mut World, actions: &[Action]) -> Result<(), Error> {
             }
             i = j;
             continue;
+        }
+        if std::env::var_os("MONKEYSTORY_TRACE").is_some() {
+            eprintln!("  action {:?} {:?}", a.name, &a.str_params[..a.str_params.len().min(3)]);
         }
         call_action(world, a)?;
         i += 1;
@@ -154,17 +189,22 @@ fn matching_end(actions: &[Action], from: usize) -> usize {
     actions.len()
 }
 
-/// The begin/end range starting at or after `from`, and the index just past it.
+/// The body a condition or else applies to, and the index just past it.
+///
+/// A body is the action directly after the condition; if that action is a begin
+/// (f0c 1), the body runs to its matching end. A condition whose body is a
+/// single action has no begin/end, and treating the *next* begin as its body
+/// silently attaches the following condition's block to it.
 fn following_block(actions: &[Action], from: usize) -> (std::ops::Range<usize>, usize) {
-    let mut i = from;
-    while i < actions.len() && actions[i].f0c != 1 {
-        i += 1;
+    if from >= actions.len() {
+        return (from..from, from);
     }
-    if i >= actions.len() {
-        return (i..i, i);
+    if actions[from].f0c == 1 {
+        let end = matching_end(actions, from);
+        (from + 1..end, (end + 1).min(actions.len()))
+    } else {
+        (from..from + 1, from + 1)
     }
-    let end = matching_end(actions, i);
-    (i + 1..end, (end + 1).min(actions.len()))
 }
 
 /// One parameter of an action, evaluated the way the runner evaluates it.
@@ -205,7 +245,14 @@ fn action_args(world: &mut World, a: &Action) -> Vec<Value> {
 /// Evaluate a condition action: ask the runtime, then treat 1 as true.
 fn condition_holds(world: &mut World, a: &Action) -> Result<bool, Error> {
     let args = action_args(world, a);
-    let v = world.call(&a.name, &args)?;
+    let saved = world.action_relative;
+    world.action_relative = a.relative;
+    let v = world.call(&a.name, &args);
+    world.action_relative = saved;
+    let v = v?;
+    if std::env::var_os("MONKEYSTORY_TRACE").is_some() {
+        eprintln!("  cond {:?} {:?} -> {:?}", a.name, args, v);
+    }
     match v {
         Value::Real(n) => Ok(n >= 0.5),
         Value::Str(_) => Ok(false),
@@ -218,7 +265,11 @@ fn call_action(world: &mut World, a: &Action) -> Result<(), Error> {
         return Ok(());
     }
     let args = action_args(world, a);
-    world.call(&a.name, &args).map(|_| ())
+    let saved = world.action_relative;
+    world.action_relative = a.relative;
+    let result = world.call(&a.name, &args);
+    world.action_relative = saved;
+    result.map(|_| ())
 }
 
 /// A definition's event groups, for diagnostics.

@@ -19,7 +19,7 @@ fn action(kind: u32, name: &str, ints: Vec<u32>) -> Action {
         code: String::new(),
         field36: 0,
         int_params: ints,
-        field72: 0,
+        field72: 0, relative: false,
         tail: false,
         str_params: vec![],
     }

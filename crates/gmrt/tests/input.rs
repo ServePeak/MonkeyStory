@@ -9,13 +9,21 @@ fn r(v: f64) -> Value {
     Value::Real(v)
 }
 
+fn held(keys: &[u32]) -> Input {
+    Input { keys: keys.to_vec(), ..Input::empty() }
+}
+
+fn with_mouse(buttons: &[u32]) -> Input {
+    Input { mouse: buttons.to_vec(), ..Input::empty() }
+}
+
 #[test]
 fn a_held_key_is_checkable_and_a_released_key_is_not() {
     let mut w = World::default();
-    w.set_input(Input { keys: vec![37], pressed: vec![], mouse: vec![] });
+    w.set_input(held(&[37]));
     assert_eq!(w.call("keyboard_check", &[r(37.0)]).unwrap(), r(1.0));
     assert_eq!(w.call("keyboard_check", &[r(39.0)]).unwrap(), r(0.0));
-    w.set_input(Input::empty());
+    w.set_input(held(&[]));
     assert_eq!(w.call("keyboard_check", &[r(37.0)]).unwrap(), r(0.0));
     assert_eq!(w.call("keyboard_check_released", &[r(37.0)]).unwrap(), r(1.0));
 }
@@ -24,10 +32,10 @@ fn a_held_key_is_checkable_and_a_released_key_is_not() {
 fn pressed_is_the_edge_between_frames() {
     let mut w = World::default();
     // Frame 1: the key appears, so it is pressed this frame.
-    w.set_input(Input { keys: vec![37], pressed: vec![], mouse: vec![] });
+    w.set_input(held(&[37]));
     assert_eq!(w.call("keyboard_check_pressed", &[r(37.0)]).unwrap(), r(1.0));
     // Frame 2: still held, but no longer a fresh press.
-    w.set_input(Input { keys: vec![37], pressed: vec![], mouse: vec![] });
+    w.set_input(held(&[37]));
     assert_eq!(w.call("keyboard_check_pressed", &[r(37.0)]).unwrap(), r(0.0));
     assert_eq!(w.call("keyboard_check", &[r(37.0)]).unwrap(), r(1.0));
 }
@@ -35,7 +43,7 @@ fn pressed_is_the_edge_between_frames() {
 #[test]
 fn key_codes_are_rounded_and_out_of_range_is_nothing() {
     let mut w = World::default();
-    w.set_input(Input { keys: vec![37], pressed: vec![], mouse: vec![] });
+    w.set_input(held(&[37]));
     assert_eq!(w.call("keyboard_check", &[r(36.6)]).unwrap(), r(1.0), "rounded to 37");
     assert_eq!(w.call("keyboard_check", &[r(-1.0)]).unwrap(), r(0.0));
     assert_eq!(w.call("keyboard_check", &[r(300.0)]).unwrap(), r(0.0));
@@ -44,7 +52,7 @@ fn key_codes_are_rounded_and_out_of_range_is_nothing() {
 #[test]
 fn mouse_buttons_are_checkable() {
     let mut w = World::default();
-    w.set_input(Input { keys: vec![], pressed: vec![], mouse: vec![1] });
+    w.set_input(with_mouse(&[1]));
     assert_eq!(w.call("mouse_check_button", &[r(1.0)]).unwrap(), r(1.0));
     assert_eq!(w.call("mouse_check_button", &[r(0.0)]).unwrap(), r(0.0));
 }

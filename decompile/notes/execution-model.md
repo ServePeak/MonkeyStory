@@ -595,10 +595,11 @@ The GML event-type enum (0 Create, 1 Destroy, 2 Alarm, 3 Step, 4 Collision,
 | 3 | 0x10 (16) | Step | 0=End, 1=Begin, 2=End-Of-Draw | `FUN_0053a8b4(0/1/2)` |
 | 4 | 0xFFFFFFFF | Collision | — (parent inheritance) | `FUN_00539bb4` |
 | 5 | 0x80 (128) | Keyboard | 0..127 | `FUN_0053a038` (key presse/release) |
-| 6 | 0x80 (128) | Key Press | 0..127 | `FUN_0053a038` |
-| 7 | 0x80 (128) | Key Release | 0..127 | `FUN_0053a038` |
+| 6 | 0x0e | Mouse | 0/1/2 held, 4/5/6 pressed, 7/8/9 released, 10 enter, 11 leave, 50.. global | `FUN_0053a43c` |
+| 7 | 0x2b (43) | Other | 0 Outside Room, 1 Intersect Boundary, 2 Game Start, 3 Game End, 4 Room Start, 5 Room End, 6 No More Lives, 7 Animation End, 8 End Of Path, 9 No More Health, 10-25 User Defined, 26 Close Button, 27-34 Outside View, 35-42 Boundary View | inner dispatch |
 | 8 | 0 | Draw | — | `FUN_0053ab34` (draw pass) |
-| 9 | 0x80 (128) | Mouse | 0..127 | `FUN_0053a43c` |
+| 9 | 0x80 (128) | Key Press | 0..127 | `FUN_0053a038` |
+| 10 | 0x80 (128) | Key Release | 0..127 | `FUN_0053a038` |
 | 10 | 0x80 (128) | Other | — | inner dispatch via `PTR_DAT_0058f708+0x18` / `+0x24` |
 | 11 | `count-1` | Trigger | 0..count-1 | `FUN_0051a9cc` returns `DAT_0058f104` (trigger count) |
 
@@ -676,3 +677,58 @@ builtins in order; the port appends them to a `DrawList` and the renderer replay
 it, which keeps the runner's order (depth descending, creation order breaking
 ties, implicit sprite only for objects with no Draw event) and makes the
 sequence testable without a device.
+
+## 11. Corrections this pass forced
+
+**Event ids.** `FUN_004b0234(node, group, kind)` indexes an array at node+0x1c by
+`group` 0..11 and then by `kind`, so the `def`/`event` pair the dispatcher takes
+*is* GM's event enum:
+
+| def | family | the calls the loader and the loop make |
+| --- | --- | --- |
+| 0 | Create | every instance as it is created (`FUN_004adc48`), and `instance_create` |
+| 1 | Destroy | every instance at room end (`FUN_0053e270`), and `instance_destroy` |
+| 2 | Alarm | 0..11, each step |
+| 3 | Step | 1 Begin, 0 Normal, 2 End (`FUN_0053a8b4(1/0/2)`) |
+| 4 | Collision | per overlapping pair |
+| 5 | Keyboard | held, sub-event = key code |
+| 6 | Mouse | see the table above |
+| 7 | Other | (7,2) Game Start, (7,4) Room Start, (7,5) Room End, (7,3) Game End, (7,8) End Of Path |
+| 8 | Draw | (8,0), depth order |
+| 9 | Key Press | sub-event = key code |
+| 10 | Key Release | sub-event = key code |
+| 11 | Trigger | the game has none |
+
+An earlier reading of this note labelled (7,2) "Creation Event" and (7,4) "Game
+Start"; the matcher says they are Game Start and Room Start, and
+`FUN_0053dcf8` runs them at exactly those points: Game Start only when it is
+creating the first room's instances, Room Start after the room's creation code.
+
+**The action record, field for field.** `FUN_0052a240` reads CAction (version
+0x1b8): +4 f04, +8 f08, +0xc kind, +0x10 bool (gates the relative flag), +0x11
+bool, +0x12 bool, +0x14 field, +0x18 resolved function id, +0x1c code, +0x24 arg
+count, +0x28 arg_refs, +0x48 field, **+0x4c relative**, +0x50.. argument strings,
++0x150 tail. The port had dropped the +0x4c bool, so every position action was
+absolute: the walking events (`action_move_to("4+(spdb/5)", "0")`, relative set)
+teleported the player to x=4 instead of stepping him. Reading the flag and
+applying it in `action_move_to`, `action_move_point`, `action_create_object` and
+`instance_create` is what makes the player walk.
+
+`FUN_005295dc` is the executor: for each argument, `arg_refs[i] == -1` copies the
+literal from +0x70, otherwise it interprets the CCode at +0x130; it sets the
+runner's relative global from +0x4c when +0x10 is set, runs the action's own
+CCode at +0x20, then restores the global.
+
+**Block structure.** A condition's body is the *next action*; when that action is
+a begin (kind 1) the body runs to its matching end. Conditions with a single
+action have no begin/end, so assuming a block attaches the following condition's
+block to them, which ran the level-up path on every frame.
+
+**Kinds the executor sees**: 1 begin, 2 end, 3 else, 5 repeat (count from its own
+value), 6 assignment (`target = value` from the first two text parameters), 7
+code (GML in the first text parameter).
+
+**The room order.** The section after the room table is magic `700`, a count, and
+that many room indices. Its count is the number of *real* rooms (78), and the
+entries are room *slots*. The first entry is **1**, "Monkey Story" - the title
+screen. `FUN_004b0e78` returns `*DAT_006c73f4`, so that is where the game starts.

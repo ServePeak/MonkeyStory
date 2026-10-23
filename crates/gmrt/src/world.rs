@@ -110,6 +110,10 @@ pub struct World {
     /// Globals written by room creation code (GM's `global.x` aside, a bare
     /// assignment outside an instance is one of these).
     pub globals: HashMap<String, Value>,
+    /// Instances the mouse was over last frame, for Mouse Enter/Leave.
+    pub mouse_over: std::collections::BTreeSet<i32>,
+    /// The last mouse button the runner saw (`mouse_lastbutton`).
+    pub mouse_lastbutton: Option<u32>,
     /// Sprite slot to name, for `sprite_get_name`.
     pub sprite_names: BTreeMap<i32, String>,
     /// The runner's built-in constants: `c_red`, `vk_left`, `ev_draw`, ...
@@ -119,6 +123,18 @@ pub struct World {
     pub draw: crate::draw::DrawList,
     /// Set by action_restart_game; the frame loop's caller decides what to do.
     pub restart: bool,
+    /// Set by action_end_game / game_end: the window closes.
+    pub quit: bool,
+    /// The relative flag of the action being run (CAction+0x4c through the
+    /// runner's global at 0x0058f93c). Position-taking actions add the caller's
+    /// position when it is set.
+    pub action_relative: bool,
+    /// The runner's score/lives/health globals.
+    pub score: f64,
+    pub lives: f64,
+    pub health: f64,
+    /// The data file's serial, written into saves.
+    pub serial: String,
     /// The audio backend. The null one records calls, so a headless run proves
     /// the behaviour without a device.
     pub audio: Box<dyn crate::audio::Backend>,
@@ -157,10 +173,18 @@ impl Default for World {
             views: crate::view::Views::default(),
             resources: HashMap::new(),
             globals: HashMap::new(),
+            mouse_over: std::collections::BTreeSet::new(),
+            mouse_lastbutton: None,
             sprite_names: BTreeMap::new(),
             constants: crate::constants::table(),
             draw: crate::draw::DrawList::default(),
             restart: false,
+            quit: false,
+            action_relative: false,
+            score: 0.0,
+            lives: 0.0,
+            health: 0.0,
+            serial: String::new(),
             rng: 0,
             audio: Box::new(gmsnd::backend::NullBackend::new()),
             sounds: gmsnd::table::Table::default(),
@@ -382,6 +406,23 @@ impl World {
             .collect()
     }
 
+    /// Instances whose bounding box contains `(x, y)`, topmost first (the draw
+    /// order reversed). Mouse events are delivered to these; GM's own hit test.
+    pub fn instances_at(&self, x: f64, y: f64) -> Vec<i32> {
+        let mut hits: Vec<(f64, i32)> = self
+            .live()
+            .filter(|i| i.visible)
+            .filter(|i| {
+                self.bbox_of(i.id)
+                    .map(|b| x >= b.left && x <= b.right && y >= b.top && y <= b.bottom)
+                    .unwrap_or(false)
+            })
+            .map(|i| (i.depth, i.id))
+            .collect();
+        hits.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal).then(b.1.cmp(&a.1)));
+        hits.into_iter().map(|(_, id)| id).collect()
+    }
+
     /// The caller's box moved to `(x, y)`, tested against instances of `object`
     /// (-3 for any). This is `place_meeting`: the same box test the collision
     /// phase uses, without the mask walk (which needs both instances fixed).
@@ -471,10 +512,28 @@ impl World {
     pub fn set_input(&mut self, new: crate::frame::Input) {
         let previous: std::collections::BTreeSet<u32> = self.input.keys.iter().copied().collect();
         let now: std::collections::BTreeSet<u32> = new.keys.iter().copied().collect();
-        self.released = previous.difference(&now).copied().collect();
+        let mut released: Vec<u32> = previous.difference(&now).copied().collect();
+        released.sort_unstable();
+        self.released = released.clone();
         let mut pressed: Vec<u32> = now.difference(&previous).copied().collect();
         pressed.sort_unstable();
-        self.input = crate::frame::Input { keys: new.keys, pressed, mouse: new.mouse };
+        let previous_mouse: std::collections::BTreeSet<u32> = self.input.mouse.iter().copied().collect();
+        let now_mouse: std::collections::BTreeSet<u32> = new.mouse.iter().copied().collect();
+        let mut mouse_pressed: Vec<u32> = now_mouse.difference(&previous_mouse).copied().collect();
+        mouse_pressed.sort_unstable();
+        let mut mouse_released: Vec<u32> = previous_mouse.difference(&now_mouse).copied().collect();
+        mouse_released.sort_unstable();
+        self.mouse_lastbutton = self.input.mouse.first().copied().or(self.mouse_lastbutton);
+        self.input = crate::frame::Input {
+            keys: new.keys,
+            pressed,
+            released,
+            mouse: new.mouse,
+            mouse_x: new.mouse_x,
+            mouse_y: new.mouse_y,
+            mouse_pressed,
+            mouse_released,
+        };
     }
 
     /// The key-state table lookup the runner performs: held, pressed, released.
@@ -634,6 +693,17 @@ impl Host for World {
             }
             if let Some(v) = self.constants.get(name) {
                 return Ok(Some(Value::Real(*v)));
+            }
+            match name {
+                "mouse_x" => return Ok(Some(Value::Real(self.input.mouse_x))),
+                "mouse_y" => return Ok(Some(Value::Real(self.input.mouse_y))),
+                "mouse_button" => {
+                    return Ok(Some(Value::Real(self.input.mouse.first().map(|b| *b as f64).unwrap_or(0.0))))
+                }
+                "mouse_lastbutton" => {
+                    return Ok(Some(Value::Real(self.mouse_lastbutton.map(|b| b as f64).unwrap_or(0.0))))
+                }
+                _ => {}
             }
         }
         Ok(Some(inst.vars.get(&key(name, index)).cloned().unwrap_or(Value::Real(0.0))))

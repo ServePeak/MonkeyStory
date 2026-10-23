@@ -30,8 +30,16 @@ pub struct Input {
     pub keys: Vec<u32>,
     /// Key codes pressed this frame (`keyboard_check_pressed`).
     pub pressed: Vec<u32>,
+    /// Keys released this frame (`keyboard_check_released`).
+    pub released: Vec<u32>,
     /// Mouse buttons held.
     pub mouse: Vec<u32>,
+    /// Mouse position in window coordinates.
+    pub mouse_x: f64,
+    pub mouse_y: f64,
+    /// Buttons that went down or up this frame.
+    pub mouse_pressed: Vec<u32>,
+    pub mouse_released: Vec<u32>,
 }
 
 impl Input {
@@ -69,14 +77,72 @@ pub fn frame(world: &mut World, renderer: &mut dyn Renderer, input: &Input, room
         return Ok(());
     }
     // ---- keyboard / joystick / mouse ----
-    for key in input.pressed.iter().chain(input.keys.iter()) {
-        step_event(world, *key + 1000)?;
+    // The edge sets are the world's: `set_input` computed them against the
+    // previous frame, which is what makes Key Press fire once.
+    // The event families and their sub-events, from the runner's event table:
+    // 5 Keyboard (a held key, every frame), 6 Key Press (the frame it goes
+    // down), 7 Key Release. The sub-event is the key code, not an offset.
+    let held = world.input.keys.clone();
+    let pressed_keys = world.input.pressed.clone();
+    let released_keys = world.input.released.clone();
+    let mouse = world.input.mouse.clone();
+    for key in &held {
+        step_family(world, 5, *key)?;
         if warped(world) {
             return Ok(());
         }
     }
-    for button in &input.mouse {
-        step_event(world, 9000 + *button)?;
+    for key in &pressed_keys {
+        // ev_keypress is family 9, ev_keyrelease 10: the file's groups are GM's
+        // enum (5 keyboard, 6 mouse, 7 other, 8 draw, 9 key press, 10 key
+        // release), not an ordinal of the loader's table.
+        step_family(world, 9, *key)?;
+        if warped(world) {
+            return Ok(());
+        }
+    }
+    for key in &released_keys {
+        step_family(world, 10, *key)?;
+        if warped(world) {
+            return Ok(());
+        }
+    }
+    // Mouse sub-events, from the runner's label table: 0/1/2 are the buttons
+    // held, 4/5/6 pressed, 7/8/9 released, 10 enter, 11 leave, and 50.. are the
+    // global variants. Instance events go only to the instances under the
+    // cursor (the engine's hit test); global ones go to everyone.
+    let mouse_pressed = world.input.mouse_pressed.clone();
+    let mouse_released = world.input.mouse_released.clone();
+    if std::env::var_os("MONKEYSTORY_TRACE").is_some() && (!mouse_pressed.is_empty() || !mouse_released.is_empty()) {
+        eprintln!("mouse held {:?} pressed {:?} released {:?} at {},{}", world.input.mouse, mouse_pressed, mouse_released, world.input.mouse_x, world.input.mouse_y);
+    }
+    let hits = world.instances_at(world.input.mouse_x, world.input.mouse_y);
+    let previous = world.mouse_over.clone();
+    let now: std::collections::BTreeSet<i32> = hits.iter().copied().collect();
+    for id in now.difference(&previous) {
+        dispatch(world, *id, 6, 10)?;
+    }
+    for id in previous.difference(&now) {
+        dispatch(world, *id, 6, 11)?;
+    }
+    world.mouse_over = now;
+    for button in &mouse {
+        step_family_to(world, 6, *button, &hits)?;
+        step_family(world, 6, 50 + *button)?;
+        if warped(world) {
+            return Ok(());
+        }
+    }
+    for button in &mouse_pressed {
+        step_family_to(world, 6, 4 + *button, &hits)?;
+        step_family(world, 6, 53 + *button)?;
+        if warped(world) {
+            return Ok(());
+        }
+    }
+    for button in &mouse_released {
+        step_family_to(world, 6, 7 + *button, &hits)?;
+        step_family(world, 6, 56 + *button)?;
         if warped(world) {
             return Ok(());
         }
@@ -97,13 +163,10 @@ pub fn frame(world: &mut World, renderer: &mut dyn Renderer, input: &Input, room
             apply(inst);
             inst.x != inst.xprevious || inst.y != inst.yprevious
         };
-        if moved {
-            // def 7, event 8: the moved sub-event of the draw family.
-            dispatch(world, id, 7, 8)?;
-            if warped(world) {
-                return Ok(());
-            }
-        }
+        // (7,8) is Other: End Of Path in the runner's numbering, dispatched
+        // when an instance's path finishes. This game has no paths (the paths
+        // section holds only an empty slot), so it never fires here.
+        let _ = moved;
     }
 
     // The views move before the draw events run: the game's own draw code reads
@@ -173,6 +236,35 @@ pub fn frame(world: &mut World, renderer: &mut dyn Renderer, input: &Input, room
 
 fn warped(world: &World) -> bool {
     world.room_change.is_some()
+}
+
+/// Dispatch a family/sub-event pair to the given instances only.
+fn step_family_to(world: &mut World, group: u32, kind: u32, ids: &[i32]) -> Result<(), Error> {
+    for id in ids {
+        if world.get_ref(*id).is_none() {
+            continue;
+        }
+        dispatch(world, *id, group, kind)?;
+        if world.room_change.is_some() {
+            return Ok(());
+        }
+    }
+    Ok(())
+}
+
+/// Dispatch a family/sub-event pair to every live instance.
+fn step_family(world: &mut World, group: u32, kind: u32) -> Result<(), Error> {
+    let ids: Vec<i32> = world.live().map(|i| i.id).collect();
+    for id in ids {
+        if world.get_ref(id).is_none() {
+            continue;
+        }
+        dispatch(world, id, group, kind)?;
+        if world.room_change.is_some() {
+            return Ok(());
+        }
+    }
+    Ok(())
 }
 
 /// Dispatch a Step-family sub-event to every live instance.

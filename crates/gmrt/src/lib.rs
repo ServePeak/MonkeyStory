@@ -12,6 +12,7 @@ pub mod draw;
 pub mod events;
 pub mod frame;
 pub mod render;
+pub mod save;
 pub mod instance;
 pub mod motion;
 pub mod view;

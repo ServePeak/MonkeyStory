@@ -26,15 +26,28 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
                 .get_ref(parent)
                 .map(|p| (p.x, p.y))
                 .unwrap_or((0.0, 0.0));
+            let relative = world.action_relative;
             let id = world.create(object);
             let inst = world.get(id)?;
-            inst.x = x.unwrap_or(px);
-            inst.y = y.unwrap_or(py);
+            inst.x = match x {
+                Some(v) if relative => px + v,
+                Some(v) => v,
+                None => px,
+            };
+            inst.y = match y {
+                Some(v) if relative => py + v,
+                Some(v) => v,
+                None => py,
+            };
+            // GM runs the Create event before the action returns.
+            world.dispatch_event(id, 0, 0)?;
             Ok(Value::Real(id as f64))
         }
         "action_set_alarm" => {
-            let slot = args.first().and_then(num).unwrap_or(-1.0) as i64;
-            let value = args.get(1).and_then(num).unwrap_or(-1.0) as i32;
+            // The DnD action's parameters are (steps, alarm number): the record
+            // for the Play button is ["15", "0"].
+            let value = args.first().and_then(num).unwrap_or(0.0) as i32;
+            let slot = args.get(1).and_then(num).unwrap_or(-1.0) as i64;
             let id = world.self_id;
             if let Ok(inst) = world.get(id) {
                 if (0..12).contains(&slot) {
@@ -44,12 +57,27 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             Ok(Value::Real(0.0))
         }
         // Conditions: read the variable, compare, answer 1 or 0.
-        "action_if_variable" | "action_if_number" => {
-            let name = str_arg(args, 0);
+        // Comparison codes for these are the runner's own (0x0054cd2c,
+        // 0x0054c7e0): 0 equal, 1 left < right, 2 right < left.
+        "action_if_variable" => {
+            let lhs = num_arg(args, 0);
+            let rhs = num_arg(args, 1);
+            let op = num_arg(args, 2) as i64;
+            Ok(Value::Real(if action_compare(lhs, op, rhs) { 1.0 } else { 0.0 }))
+        }
+        // `action_if_number`: the first parameter is an object, and the action
+        // compares how many instances of it are alive (0x0054c7e0 ->
+        // 0x004e40f0, which counts instances; -3 counts every instance).
+        "action_if_number" => {
+            let object = num_arg(args, 0) as i32;
             let value = num_arg(args, 1);
             let op = num_arg(args, 2) as i64;
-            let current = read_variable(world, &name);
-            Ok(Value::Real(if compare(current, op, value) { 1.0 } else { 0.0 }))
+            let count = if object < 0 {
+                world.count() as f64
+            } else {
+                world.of_object(object as usize).len() as f64
+            };
+            Ok(Value::Real(if action_compare(count, op, value) { 1.0 } else { 0.0 }))
         }
         "action_if" => {
             // A bare condition: the first argument is the value already.
@@ -156,10 +184,20 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
         }
         // Motion: absolute or relative to the caller's position.
         "action_move_to" => {
+            // CAction+0x4c: relative moves are offsets from the caller's
+            // position. The walking events use ("4+(spdb/5)", "0") with the
+            // flag set.
+            let relative = world.action_relative;
             let id = world.self_id;
             if let Ok(inst) = world.get(id) {
-                inst.x = num_arg(args, 0);
-                inst.y = num_arg(args, 1);
+                let (x, y) = (num_arg(args, 0), num_arg(args, 1));
+                if relative {
+                    inst.x += x;
+                    inst.y += y;
+                } else {
+                    inst.x = x;
+                    inst.y = y;
+                }
             }
             Ok(Value::Real(0.0))
         }
@@ -180,11 +218,15 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             // 0x004e4c48) sets hspeed/vspeed to the delta to the point, then
             // sets speed, which re-derives both from the direction it just
             // computed: the instance faces the point and moves at the speed.
-            let x = num_arg(args, 0);
-            let y = num_arg(args, 1);
+            let relative = world.action_relative;
+            let (mut x, mut y) = (num_arg(args, 0), num_arg(args, 1));
             let speed = num_arg(args, 2);
             let id = world.self_id;
             if let Ok(inst) = world.get(id) {
+                if relative {
+                    x += inst.x;
+                    y += inst.y;
+                }
                 inst.hspeed = x - inst.x;
                 inst.vspeed = y - inst.y;
                 let direction = inst.direction();
@@ -315,20 +357,27 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
         // ---- instances ----
         "instance_create" => {
             let object = num_arg(args, 2).max(0.0) as usize;
-            let (x, y) = (num_arg(args, 0), num_arg(args, 1));
+            let (mut x, mut y) = (num_arg(args, 0), num_arg(args, 1));
+            if world.action_relative {
+                if let Some(me) = world.get_ref(world.self_id) {
+                    x += me.x;
+                    y += me.y;
+                }
+            }
             let id = world.create(object);
             if let Ok(inst) = world.get(id) {
                 inst.x = x;
                 inst.y = y;
             }
-            // GM runs the Create event before instance_create returns.
-            world.dispatch_event(id, 7, 2)?;
+            // GM runs the Create event (group 0) before instance_create returns.
+            world.dispatch_event(id, 0, 0)?;
             Ok(Value::Real(id as f64))
         }
         "instance_destroy" => {
             let id = world.self_id;
             let saved = world.self_id;
-            dispatch(world, id, 7, 5)?;
+            // Group 1 is Destroy in GM's event enum.
+            dispatch(world, id, 1, 0)?;
             world.self_id = saved;
             world.destroy(id);
             Ok(Value::Real(0.0))
@@ -344,14 +393,14 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             let id = world.self_id;
             let saved = world.self_id;
             if perform {
-                dispatch(world, id, 7, 5)?;
+                dispatch(world, id, 1, 0)?;
             }
             world.self_id = saved;
             if let Ok(inst) = world.get(id) {
                 inst.object = object;
             }
             if perform {
-                dispatch(world, id, 7, 2)?;
+                dispatch(world, id, 0, 0)?;
                 world.self_id = saved;
             }
             Ok(Value::Real(0.0))
@@ -374,6 +423,65 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
                 }
             }
             Ok(Value::Real(0.0))
+        }
+        "game_save" => {
+            // FUN_004e5b10: the runner's MSAV writer. Ours keeps the fields the
+            // port owns; see gmrt::save for what is written and what is not.
+            let name = str_arg(args, 0);
+            let path = world.audio_dir.join(&name);
+            if let Some(dir) = path.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            let score = world.score;
+            let lives = world.lives;
+            let health = world.health;
+            let room = world.current_room.unwrap_or(0);
+            let instances = world
+                .live()
+                .map(|i| {
+                    (
+                        i.object,
+                        i.x,
+                        i.y,
+                        i.vars
+                            .iter()
+                            .map(|(k, v)| {
+                                let (value, text) = match v {
+                                    Value::Real(n) => (*n, String::new()),
+                                    Value::Str(s) => (0.0, s.to_string()),
+                                };
+                                (k.clone(), value, text)
+                            })
+                            .collect(),
+                    )
+                })
+                .collect();
+            let save = crate::save::Save {
+                serial: world.serial.clone(),
+                room,
+                score,
+                lives,
+                health,
+                frame: world.clock,
+                instances,
+            };
+            crate::save::write(&path, &save).map_err(|e| Error::Message(crate::builtins::leak(format!("save failed: {e}"))))?;
+            Ok(Value::Real(1.0))
+        }
+        "game_load" => {
+            let name = str_arg(args, 0);
+            let path = world.audio_dir.join(&name);
+            let save = crate::save::read(&path).map_err(|e| Error::Message(crate::builtins::leak(format!("load failed: {e}"))))?;
+            if let Some(save) = save {
+                world.score = save.score;
+                world.lives = save.lives;
+                world.health = save.health;
+                world.clock = save.frame;
+                world.room_change = Some(save.room);
+                Ok(Value::Real(1.0))
+            } else {
+                Ok(Value::Real(0.0))
+            }
         }
         "file_exists" => {
             let name = str_arg(args, 0);
@@ -611,6 +719,20 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
         // are accepted and do nothing here.
         n if n.starts_with("draw_") || n.starts_with("display_") => Ok(Value::Real(0.0)),
         // The five sound builtins the game calls, through the audio seam.
+        "action_end_sound" | "sound_stop_all" => {
+            world.audio.stop_all();
+            Ok(Value::Real(0.0))
+        }
+        "action_end_game" | "game_end" => {
+            // The runner sets the quit flag the main loop watches; the binary
+            // reads `world.quit` and closes.
+            world.quit = true;
+            Ok(Value::Real(0.0))
+        }
+        "action_restart_game" | "game_restart" => {
+            world.restart = true;
+            Ok(Value::Real(0.0))
+        }
         "sound_loop" => {
             let name = str_arg(args, 0);
             let _ = std::fs::create_dir_all(&world.audio_dir);
@@ -722,6 +844,15 @@ fn num_arg(args: &[Value], i: usize) -> f64 {
     args.get(i).and_then(num).unwrap_or(0.0)
 }
 
+/// The DnD condition codes: 0 equal, 1 left < right, 2 right < left.
+fn action_compare(lhs: f64, op: i64, rhs: f64) -> bool {
+    match op {
+        1 => lhs < rhs,
+        2 => rhs < lhs,
+        _ => lhs == rhs,
+    }
+}
+
 /// GM's comparison codes: 0 =, 1 >, 2 <, 3 >=, 4 <=, 5 !=.
 fn compare(a: f64, op: i64, b: f64) -> bool {
     match op {
@@ -785,4 +916,11 @@ fn gm_round(v: f64) -> f64 {
     } else {
         (v - 0.5).ceil()
     }
+}
+
+
+/// A `&'static str` from an owned message, for the error variants that carry
+/// one. The messages are rare (I/O failures) and live for the process.
+pub(crate) fn leak(message: String) -> &'static str {
+    Box::leak(message.into_boxed_str())
 }

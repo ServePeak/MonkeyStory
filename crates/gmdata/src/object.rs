@@ -45,6 +45,10 @@ pub struct Action {
     pub int_params: Vec<u32>,
     /// `unused_0x48`.
     pub field72: u32,
+    /// The "relative" flag at CAction+0x4c: the handler adds the instance's
+    /// position to the parameters when it is set (`FUN_005295dc` copies it into
+    /// the runner's relative global only when `bool16` is also set).
+    pub relative: bool,
     /// `unused_0x150`.
     pub tail: bool,
     pub str_params: Vec<String>,
@@ -129,7 +133,7 @@ fn read_action(p: &[u8], at: &mut usize) -> Result<Action, Error> {
         int_params.push(take_u32(p, at)?);
     }
     let field72 = take_u32(p, at)?;
-    let _flag48 = take_bool(p, at)?;
+    let relative = take_bool(p, at)?;
     let str_count = take_u32(p, at)? as usize;
     if str_count > 1_000_000 {
         return Err(Error::Length(str_count, p.len()));
@@ -152,6 +156,7 @@ fn read_action(p: &[u8], at: &mut usize) -> Result<Action, Error> {
         field36,
         int_params,
         field72,
+        relative,
         tail,
         str_params,
     })

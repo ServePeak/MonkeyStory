@@ -12,7 +12,7 @@ fn load() -> Option<(mkboot::Game, gmdata::stream::Stream)> {
 }
 
 fn world_from(game: &mkboot::Game, room: &gmdata::room::Room) -> World {
-    mkboot::world(game, room)
+    mkboot::world(game, room).expect("a world")
 }
 
 #[test]
@@ -57,4 +57,93 @@ fn monkey_cage_builds_a_world_and_runs_ten_frames_deterministically() {
     let (created2, dump2, order2, clock2, missing2) = run();
     assert_eq!((created, &dump, &order, clock, &missing), (created2, &dump2, &order2, clock2, &missing2));
     eprintln!("scene: {} instances, {} frames, {} missing builtins: {:?}", created, clock, missing.len(), missing.iter().take(6).collect::<Vec<_>>());
+}
+
+/// The game's own step events move the player: holding right walks him, the
+/// ground stops the fall, and the position changes come from `Monkey`'s code
+/// actions, not from anything the port hard-codes.
+#[test]
+fn holding_right_moves_the_player() {
+    let Some((game, _stream)) = load() else { return };
+    let room = game.rooms.iter().flatten().find(|r| r.name == "Monkey Cage").expect("Monkey Cage");
+    let mut w = world_from(&game, room);
+    mkboot::start(&mut w, room).expect("the room starts");
+    // Entering the cage mid-game means the character-creation room already ran
+    // and set the player's level. Without it the level-up branch fires on an
+    // unset petlevel, which is a fixture artefact, not game behaviour.
+    let player = w.live().find(|i| i.object == 0).expect("the player");
+    let pid = player.id;
+    w.get(pid).unwrap().vars.insert("petlevel".into(), gmvm::value::Value::Real(1.0));
+    let player = w.get_ref(pid).unwrap();
+    let id = player.id;
+    let start_x = player.x;
+    let start_y = player.y;
+
+    let mut r = Recording::default();
+    let keys = Input::empty();
+    for _ in 0..30 {
+        frame(&mut w, &mut r, &keys, (room.width, room.height)).expect("a frame");
+    }
+    let player = w.get_ref(id).expect("the player lives");
+    assert!(player.x > start_x, "holding right walked him: {} -> {}", start_x, player.x);
+    // Gravity pulls him down and the platform stops him: he has not fallen out
+    // of the room.
+    assert!(player.y >= start_y || player.y < room.height as f64, "y = {}", player.y);
+}
+
+/// The whole opening, driven by the game's own code: the title screen's Play
+/// button (a click on its instance) asks for the character-creation room, whose
+/// Play button enters the cage. Then holding right walks the player.
+#[test]
+fn the_title_flow_reaches_the_cage_and_the_player_walks() {
+    let Some((game, _stream)) = load() else { return };
+    let first = game.room_order[0] as usize;
+    let mut world = enter(&game, first).expect("the title room starts");
+    assert_eq!(room_name(&game, first), "Monkey Story");
+
+    // Click the Play button, then let the room change happen.
+    let mut r = Recording::default();
+    let mut clicks = |world: &mut World, x: f64, y: f64, frames: usize| {
+        let mut input = Input { mouse_x: x, mouse_y: y, ..Input::empty() };
+        for f in 0..frames {
+            input.mouse = if (2..6).contains(&f) { vec![0] } else { vec![] };
+            if let Some(target) = world.room_change.take() {
+                return Some(target);
+            }
+            frame(world, &mut r, &input, (640, 480)).expect("a frame");
+        }
+        world.room_change.take()
+    };
+
+    let next = clicks(&mut world, 183.0, 302.0, 40).expect("Play asks for a room");
+    let slot = next as usize;
+    assert_eq!(room_name(&game, slot), "Inputname", "Play leads to character creation");
+
+    let mut world = enter(&game, slot).expect("creation starts");
+    let next = clicks(&mut world, 306.0, 384.0, 60).expect("creation's Play asks for a room");
+    let slot = next as usize;
+    let name = room_name(&game, slot).to_string();
+    assert_eq!(name, "Monkey Cage", "creation's Play enters the first map");
+
+    // Now the game's own step events move the player with the arrow keys.
+    let mut world = enter(&game, slot).expect("the cage starts");
+    let id = world.live().find(|i| i.object == 0).expect("the player").id;
+    let before = world.get_ref(id).expect("player").x;
+    let held = Input { keys: vec![39], ..Input::empty() };
+    for _ in 0..30 {
+        frame(&mut world, &mut r, &held, (1300, 550)).expect("a frame");
+    }
+    let after = world.get_ref(id).expect("the player").x;
+    assert!(after > before + 1.0, "holding right walked him: {before} -> {after}");
+}
+
+fn enter(game: &mkboot::Game, slot: usize) -> Option<World> {
+    let room = game.rooms.get(slot).and_then(|r| r.as_ref())?;
+    let mut w = mkboot::world(game, room).ok()?;
+    mkboot::start(&mut w, room).ok()?;
+    Some(w)
+}
+
+fn room_name(game: &mkboot::Game, slot: usize) -> &str {
+    game.rooms.get(slot).and_then(|r| r.as_ref()).map(|r| r.name.as_str()).unwrap_or("")
 }

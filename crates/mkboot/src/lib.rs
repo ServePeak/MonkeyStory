@@ -39,6 +39,11 @@ pub struct Game {
     pub fonts: Vec<Option<gmdata::font::Font>>,
     pub objects: Vec<Option<Object>>,
     pub rooms: Vec<Option<Room>>,
+    /// The data file's serial, which a save carries.
+    pub serial: String,
+    /// The room order (magic 700): the sequence `room_first`/`room_goto_next`
+    /// walk. The first entry is the game's starting room.
+    pub room_order: Vec<u32>,
     /// Resource name to slot, which is what the runner's compiler resolves a
     /// bare identifier like `HenesysBGM` or `objMonkey` to.
     pub resources: HashMap<String, f64>,
@@ -100,7 +105,7 @@ pub fn load(path: &std::path::Path) -> Result<(Game, Stream), Box<dyn std::error
     names(&rooms, |r| &r.name, &mut resources);
 
     Ok((
-        Game { sounds, sprites, backgrounds, scripts, fonts, objects, rooms, resources },
+        Game { sounds, sprites, backgrounds, scripts, fonts, objects, rooms, room_order: stream.room_order.clone(), serial: stream.serial_hex(), resources },
         stream,
     ))
 }
@@ -110,8 +115,10 @@ pub fn room_slot(game: &Game, name: &str) -> Option<usize> {
     game.rooms.iter().position(|r| r.as_ref().map(|r| r.name == name).unwrap_or(false))
 }
 
-/// Build a world: objects by slot, sprites by slot, the room's instances.
-pub fn world(game: &Game, room: &Room) -> World {
+/// Build a world: objects by slot, sprites by slot, the room's instances, and
+/// the game's scripts compiled. A script that does not parse fails the load:
+/// the runner would have failed the same way when it compiled at startup.
+pub fn world(game: &Game, room: &Room) -> Result<World, Box<dyn std::error::Error>> {
     let mut w = World::default();
     w.room_width = room.width;
     w.room_height = room.height;
@@ -175,7 +182,13 @@ pub fn world(game: &Game, room: &Room) -> World {
     let sounds: Vec<Sound> = game.sounds.iter().flatten().cloned().collect();
     w.sounds = gmsnd::table::Table::from_sounds(&sounds);
     w.resources = game.resources.clone();
-    w
+    w.serial = game.serial.clone();
+    for script in game.scripts.iter().flatten() {
+        let program = gmvm::parser::parse(&script.source)
+            .map_err(|e| format!("script {:?}: {e}", script.name))?;
+        w.scripts.insert(script.name.clone(), std::rc::Rc::new(program));
+    }
+    Ok(w)
 }
 
 fn empty_object() -> Object {
@@ -192,13 +205,19 @@ fn empty_object() -> Object {
     }
 }
 
-/// Start a room the way `FUN_0053dcf8` does: every instance's Create event in
-/// slot order, then the room's own creation code, then the Game Start event
-/// (def 7, event 4).
+/// Start a room the way `FUN_0053dcf8` does: every instance's Create event
+/// (group 0) in slot order, then the room's own creation code, then Room Start
+/// (Other, kind 4).
+///
+/// The event ids are GM's own: group is the event family the matcher
+/// (`FUN_004b0234`) indexes at node+0x1c, kind is the sub-event. Other's kinds
+/// are, from the runner's own label table: 0 Outside Room, 1 Intersect Boundary,
+/// 2 Game Start, 3 Game End, 4 Room Start, 5 Room End, 6 No More Lives,
+/// 7 Animation End, 8 End Of Path, 9 No More Health, 10..25 User Defined.
 pub fn start(world: &mut World, room: &Room) -> Result<(), gmvm::error::Error> {
     let ids: Vec<i32> = world.live().map(|i| i.id).collect();
     for id in ids {
-        world.dispatch_event(id, 7, 2)?;
+        world.dispatch_event(id, 0, 0)?;
     }
     if !room.creation_code.is_empty() {
         world.run_code(&room.creation_code)?;
@@ -206,6 +225,29 @@ pub fn start(world: &mut World, room: &Room) -> Result<(), gmvm::error::Error> {
     let ids: Vec<i32> = world.live().map(|i| i.id).collect();
     for id in ids {
         world.dispatch_event(id, 7, 4)?;
+    }
+    Ok(())
+}
+
+/// Game Start (Other, kind 2). `FUN_0053dcf8` runs it only when it is creating
+/// the instances of the game's first room, not on every room change.
+pub fn game_start(world: &mut World) -> Result<(), gmvm::error::Error> {
+    let ids: Vec<i32> = world.live().map(|i| i.id).collect();
+    for id in ids {
+        world.dispatch_event(id, 7, 2)?;
+    }
+    Ok(())
+}
+
+/// End the room the way `FUN_0053e270` does: Room End (Other, kind 5), then
+/// every instance's Destroy event (group 1).
+pub fn end_room(world: &mut World) -> Result<(), gmvm::error::Error> {
+    let ids: Vec<i32> = world.live().map(|i| i.id).collect();
+    for id in &ids {
+        world.dispatch_event(*id, 7, 5)?;
+    }
+    for id in ids {
+        world.dispatch_event(id, 1, 0)?;
     }
     Ok(())
 }
