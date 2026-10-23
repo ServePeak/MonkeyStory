@@ -43,6 +43,9 @@ impl Input {
 /// Run one frame.
 pub fn frame(world: &mut World, renderer: &mut dyn Renderer, input: &Input, room_size: (u32, u32)) -> Result<(), Error> {
     world.room_change = None;
+    // The key table is state the GML reads, so it moves into the world; the
+    // keyboard phase below still dispatches the events as the runner does.
+    world.set_input(input.clone());
 
     // ---- pre-step: snapshot, then motion ----
     let ids: Vec<i32> = world.live().map(|i| i.id).collect();

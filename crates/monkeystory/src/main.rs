@@ -105,6 +105,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
 
+        // The window's keys become the world's key table.
+        world.set_input(input.clone());
         // The room is repainted every frame: the canvas persists between frames,
         // so without this the sprites would trail.
         renderer.room(room.colour, &tiles, &backgrounds);

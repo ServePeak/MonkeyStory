@@ -269,7 +269,25 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             let name = str_arg(args, 0);
             Ok(Value::Real(if world.audio.is_playing(&name) { 1.0 } else { 0.0 }))
         }
-        // Input is platform work; accept and ignore for now.
+        // Input: the runner reads a 256-entry key table, and rounds the argument
+        // with the x87 helper before indexing it.
+        "keyboard_check" | "keyboard_check_direct" => {
+            let code = round_key(num_arg(args, 0));
+            Ok(Value::Real(if world.key_held(code) { 1.0 } else { 0.0 }))
+        }
+        "keyboard_check_pressed" => {
+            let code = round_key(num_arg(args, 0));
+            Ok(Value::Real(if world.key_pressed(code) { 1.0 } else { 0.0 }))
+        }
+        "keyboard_check_released" => {
+            let code = round_key(num_arg(args, 0));
+            Ok(Value::Real(if world.key_released(code) { 1.0 } else { 0.0 }))
+        }
+        "mouse_check_button" | "mouse_check_button_pressed" | "mouse_check_button_released" => {
+            let button = num_arg(args, 0) as u32;
+            Ok(Value::Real(if world.mouse_held(button) { 1.0 } else { 0.0 }))
+        }
+        // Any other input builtin is not reached by this game.
         n if n.starts_with("keyboard_") || n.starts_with("mouse_") => Ok(Value::Real(0.0)),
         // Generic setter: action_set_x writes a user variable named x.
         n if n.starts_with("action_set_") => {
@@ -292,6 +310,20 @@ fn set_field(world: &mut World, field: &str, value: f64) -> Result<Value, Error>
         inst.set(field, &Value::Real(value));
     }
     Ok(Value::Real(0.0))
+}
+
+/// The key code the runner indexes its table with: rounded, and 0 (vk_nokey)
+/// is never held.
+fn round_key(v: f64) -> u32 {
+    if v < 0.0 {
+        return 0;
+    }
+    let r = v.round();
+    if r >= 256.0 {
+        0
+    } else {
+        r as u32
+    }
 }
 
 fn str_arg(args: &[Value], i: usize) -> String {

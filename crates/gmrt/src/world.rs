@@ -110,6 +110,11 @@ pub struct World {
     pub music: gmsnd::music::MusicPlayer,
     /// Where extracted music goes.
     pub audio_dir: std::path::PathBuf,
+    /// Keyboard and mouse state for this frame, as the runner's 256-entry key
+    /// table holds it.
+    pub input: crate::frame::Input,
+    /// Keys released since the last frame, for keyboard_check_released.
+    pub released: Vec<u32>,
     /// The runner's random state (DAT_00589008), advanced by the same LCG:
     /// state = state * 0x8088405 + 1, result = (range * state) >> 32.
     pub rng: u32,
@@ -135,6 +140,8 @@ impl Default for World {
             sounds: gmsnd::table::Table::default(),
             music: gmsnd::music::MusicPlayer::default(),
             audio_dir: std::env::temp_dir().join("monkeystory-audio"),
+            input: crate::frame::Input::empty(),
+            released: Vec::new(),
         }
     }
 }
@@ -309,6 +316,35 @@ impl World {
             y += 1.0;
         }
         false
+    }
+
+    /// Load this frame's input. `pressed` is computed against the previous
+    /// frame's held keys, which is how keyboard_check_pressed differs from
+    /// keyboard_check.
+    pub fn set_input(&mut self, new: crate::frame::Input) {
+        let previous: std::collections::BTreeSet<u32> = self.input.keys.iter().copied().collect();
+        let now: std::collections::BTreeSet<u32> = new.keys.iter().copied().collect();
+        self.released = previous.difference(&now).copied().collect();
+        let mut pressed: Vec<u32> = now.difference(&previous).copied().collect();
+        pressed.sort_unstable();
+        self.input = crate::frame::Input { keys: new.keys, pressed, mouse: new.mouse };
+    }
+
+    /// The key-state table lookup the runner performs: held, pressed, released.
+    pub fn key_held(&self, code: u32) -> bool {
+        self.input.keys.contains(&code)
+    }
+
+    pub fn key_pressed(&self, code: u32) -> bool {
+        self.input.pressed.contains(&code)
+    }
+
+    pub fn key_released(&self, code: u32) -> bool {
+        self.released.contains(&code)
+    }
+
+    pub fn mouse_held(&self, button: u32) -> bool {
+        self.input.mouse.contains(&button)
     }
 
     /// Advance the runner's LCG and scale to `[0, range)`, exactly as
