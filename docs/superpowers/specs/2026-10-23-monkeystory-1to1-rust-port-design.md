@@ -230,10 +230,22 @@ when `def == 4`, the only structural rule the runner applies) → `FUN_004b1d8c`
 which switches on the action's type: 1 container (recurse), 5 GML code, 6 next,
 7 break. `0x00989680` is the break sentinel.
 
-**Instance fields** (`CInstance`, 368 bytes): `+0x10` double `x`, `+0x18` double
-`hspeed`, `+0x50..0x5c` current motion, `+0x70..0x7c` previous-frame motion,
-`+0xcc` the action-list pointer, `+0xd4[0..11]` alarms, `+0x108` alive flag,
-`+0x150/0x158/0x160/0x168/0x169` the timeline fields.
+**Instance fields** (`CInstance`, 368 bytes) are in
+`decompile/notes/instance-fields.md`, derived not from reading decompiled C and
+attributing offsets by eye but from the accessors GameMaker itself calls when GML
+reads each variable (`tools/instance_fields.py`): `depth` +0x48, **`x` +0x50,
+`y` +0x58**, `xstart` +0x60, `ystart` +0x68, **`xprevious` +0x70, `yprevious`
++0x78**, `direction` +0x80, `speed` +0x88, `friction` +0x90,
+`gravity_direction` +0x98, `gravity` +0xa0, **`hspeed` +0xa8, `vspeed` +0xb0**,
+the `path_*` block from +0x110, `timeline_position` +0x158, `timeline_speed`
++0x160; plus `+0xcc` the action-list pointer, `+0xd4[0..11]` alarms (from their
+setter) and `+0x108` the alive flag.
+
+Two things that map leaves open, both flagged rather than guessed: `sprite_index`
+and `image_index` decode to the same offset, and the step loop's draw phase
+integrates `+0x10 += +0x18` as though that were `x += hspeed`, which the
+accessors contradict. The plan carries a task to identify what the draw phase is
+actually integrating, because the step loop is the parity core.
 
 **The GML pipeline, and the one decision it forces.** The data stores the game's
 code as *text* (verified in `data-inventory.md`), and the runner's VM executes

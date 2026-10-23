@@ -230,12 +230,19 @@ resolution going through the same tables the port must rebuild.**
 
 ## 5. Per-instance fields (CInstance, 368B) — what the runner touches
 
+**Correction:** the offsets in the first two rows below were read from the step
+loop and are wrong as *variable* offsets. The authority is the accessors GameMaker
+itself calls for each variable — `decompile/notes/instance-fields.md`, derived by
+`tools/instance_fields.py` — which puts `x` at +0x50, `hspeed` at +0xa8 and
+`xprevious` at +0x70. What the step loop integrates at +0x10/+0x18 is therefore
+still unidentified; see that note's closing section.
+
 | Off | Type | Meaning (observed) | Where |
 | --- | --- | --- | --- |
-| 0x10 | double | x (draw-phase `x += hspeed`, camera-clamped) | `e53c L82/83/87`, `e53c L89` |
-| 0x18 | double | hspeed (added into 0x10) | `e53c L82` |
-| 0x50..0x5c | u32×4 | current motion fields | `e53c L34-37` |
-| 0x70..0x7c | u32×4 | previous-frame motion snapshot | `e53c L34-37` (`0x70=xprevious`) |
+| 0x10 | double | unidentified: the draw phase adds 0x18 into it as if it were a position, but the accessors do not put `x` here | `e53c L82/83/87`, `e53c L89` |
+| 0x18 | double | unidentified, added into 0x10 by the draw phase | `e53c L82` |
+| 0x50..0x5c | double×2 | `x` and `y` (0x50 and 0x58; the accessors at 0x005238e8/0x005238fc read exactly here) | `e53c L34-37` |
+| 0x70..0x7c | double×2 | `xprevious` and `yprevious`, the snapshot taken before the motion update | `e53c L34-37` (`0x70=xprevious`) |
 | 0x68 | u32 | (per-room, not inst) instance count | `e53c L29`, `b184 L20` |
 | 0xcc | u32 | `CActionList *` (instance action tree root) | `b20b0 L8` |
 | 0xd4[0..11] | s32×12 | `alarm[0..11]` | setter `FUN_00524450 L28-33` clamps idx 0..11, writes 0xd4; decayed+fire by `a7dc` |
