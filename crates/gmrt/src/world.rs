@@ -99,6 +99,8 @@ pub struct World {
     pub sprites: BTreeMap<i32, SpriteInfo>,
     /// The room the world is currently in, as an index into the game's rooms.
     pub current_room: Option<i32>,
+    /// Set by action_restart_game; the frame loop's caller decides what to do.
+    pub restart: bool,
 }
 
 impl Default for World {
@@ -115,6 +117,7 @@ impl Default for World {
             scripts: HashMap::new(),
             sprites: BTreeMap::new(),
             current_room: None,
+            restart: false,
         }
     }
 }

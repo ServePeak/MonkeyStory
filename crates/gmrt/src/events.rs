@@ -56,46 +56,114 @@ pub fn dispatch(world: &mut World, id: i32, group: u32, kind: u32) -> Result<(),
     result
 }
 
-/// The action-list interpreter. Blocks are flat in the file, so a kind-1 action
-/// opens a group that ends at the first kind-2 action.
+/// The action-list interpreter.
+///
+/// GM's blocks are flat on disk: a condition action is followed by a begin/end
+/// pair, and an optional kind-3 else with its own pair. Condition actions are
+/// recognised by name (`action_if_*`), not by kind, because the data gives most
+/// of them kind 0.
 pub fn run_actions(world: &mut World, actions: &[Action]) -> Result<(), Error> {
     let mut i = 0;
     while i < actions.len() {
         let a = &actions[i];
-        // GM's action kinds: 0 normal, 1 begin block, 2 end block, 3 else,
-        // 4 exit, 5 repeat, 6 variable, 7 conditional. `f04` is a constant
-        // "enabled" flag in this data and `f08` is the builtin id.
         match a.f0c {
             1 => {
-                // Block start: run the members until the block's end marker.
-                let mut j = i + 1;
-                while j < actions.len() && actions[j].f0c != 2 {
-                    call_action(world, &actions[j])?;
-                    j += 1;
-                }
-                i = j;
+                let end = matching_end(actions, i);
+                run_actions(world, &actions[i + 1..end])?;
+                i = end + 1;
+                continue;
             }
             2 => {
                 // A stray end marker does nothing on its own.
             }
-            5 => {
-                // Repeat: the count is the action's first integer parameter.
-                let count = a.int_params.first().copied().unwrap_or(0) as i64;
-                let end = (i + 1..actions.len())
-                    .find(|j| actions[*j].f0c == 2)
-                    .unwrap_or(actions.len());
-                for _ in 0..count {
-                    for action in &actions[i + 1..end] {
-                        call_action(world, action)?;
-                    }
+            3 => {
+                // An else without a condition: run its block.
+                let (body, after) = following_block(actions, i + 1);
+                if !body.is_empty() {
+                    run_actions(world, &actions[body])?;
                 }
-                i = end;
+                i = after;
+                continue;
             }
-            _ => call_action(world, a)?,
+            5 => {
+                let count = a.int_params.first().copied().unwrap_or(0) as i64;
+                let end = matching_end(actions, i + 1).min(actions.len());
+                for _ in 0..count {
+                    run_actions(world, &actions[i + 1..end])?;
+                }
+                i = end + 1;
+                continue;
+            }
+            _ => {}
         }
+        if is_condition(&a.name) {
+            let truth = condition_holds(world, a)?;
+            let (body, after) = following_block(actions, i + 1);
+            if truth && !body.is_empty() {
+                run_actions(world, &actions[body])?;
+            }
+            let mut j = after;
+            if j < actions.len() && actions[j].f0c == 3 {
+                let (elsebody, after2) = following_block(actions, j + 1);
+                if !truth && !elsebody.is_empty() {
+                    run_actions(world, &actions[elsebody])?;
+                }
+                j = after2;
+            }
+            i = j;
+            continue;
+        }
+        call_action(world, a)?;
         i += 1;
     }
     Ok(())
+}
+
+/// A condition action: the runtime evaluates it and its result gates the block
+/// that follows.
+fn is_condition(name: &str) -> bool {
+    name.starts_with("action_if")
+}
+
+fn matching_end(actions: &[Action], from: usize) -> usize {
+    let mut depth = 0i32;
+    for (i, a) in actions.iter().enumerate().skip(from) {
+        match a.f0c {
+            1 => depth += 1,
+            2 => {
+                depth -= 1;
+                if depth <= 0 {
+                    return i;
+                }
+            }
+            _ => {}
+        }
+    }
+    actions.len()
+}
+
+/// The begin/end range starting at or after `from`, and the index just past it.
+fn following_block(actions: &[Action], from: usize) -> (std::ops::Range<usize>, usize) {
+    let mut i = from;
+    while i < actions.len() && actions[i].f0c != 1 {
+        i += 1;
+    }
+    if i >= actions.len() {
+        return (i..i, i);
+    }
+    let end = matching_end(actions, i);
+    (i + 1..end, (end + 1).min(actions.len()))
+}
+
+/// Evaluate a condition action: ask the runtime, then treat 1 as true.
+fn condition_holds(world: &mut World, a: &Action) -> Result<bool, Error> {
+    let mut args: Vec<Value> = a.int_params.iter().map(|n| Value::Real(*n as f64)).collect();
+    args.extend(a.str_params.iter().map(|s| Value::Str(s.as_str().into())));
+    let v = world.call(&a.name, &args)?;
+    match v {
+        Value::Real(n) => Ok(n >= 0.5),
+        Value::Str(_) => Ok(false),
+    }
 }
 
 fn call_action(world: &mut World, a: &Action) -> Result<(), Error> {

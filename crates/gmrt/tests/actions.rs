@@ -61,5 +61,17 @@ fn report_the_action_surface() {
     for (name, n) in v.iter().take(30) {
         eprintln!("  {n:5} {name}");
     }
+    // The shape of a conditional: what action_if_variable carries.
+    let mut shown = 0;
+    for o in &list {
+        for e in &o.events {
+            for a in &e.actions {
+                if a.name == "action_if_variable" && shown < 3 {
+                    eprintln!("if_variable kind={} ints={:?} strs={:?}", a.f0c, a.int_params, a.str_params);
+                    shown += 1;
+                }
+            }
+        }
+    }
     assert!(!v.is_empty());
 }

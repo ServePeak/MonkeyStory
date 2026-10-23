@@ -128,7 +128,8 @@ fn monkey_cage_builds_a_world_and_runs_ten_frames_deterministically() {
     assert!(created > 0, "the scene has instances");
     // The frames stop at the first unimplemented builtin, so the scene's job
     // here is to name that gap rather than to pretend it ran.
-    assert!(!missing.is_empty(), "the scene reaches the game's own events");
+    assert!(missing.is_empty(), "gaps remain: {missing:?}");
+    assert_eq!(clock, 10, "ten full frames ran");
     let (created2, dump2, order2, clock2, missing2) = run();
     assert_eq!((created, &dump, &order, clock, &missing), (created2, &dump2, &order2, clock2, &missing2));
     eprintln!("scene: {} instances, {} frames, {} missing builtins: {:?}", created, clock, missing.len(), missing.iter().take(6).collect::<Vec<_>>());
