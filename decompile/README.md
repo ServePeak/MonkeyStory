@@ -72,27 +72,37 @@ execution model. Each claim there cites an address here.
 
 Measured on the current project, not asserted:
 
-* 7,488 functions analysed, 6,960 decompiled, **0 failures**. 1,262 of them are
-  VCL methods reachable only through a vtable, which the analyser found by
-  itself; the Delphi RTTI pass added nothing on top (it created 0 and renamed 0)
-  and refused 10 vtable slots because their targets are not code.
-* `.text` is 1,583,616 bytes: 1,189,719 (75.1 %) are instructions, 116,541 are
-  defined data, and 277,356 (17.5 %) are neither.
-* Those undefined bytes are **data, not missed code**, and that is measured
-  rather than assumed: of 165,277 references in the program, exactly one
-  control-flow target lands inside an undefined run, and that one is a jump
-  table referencing itself. A sweep for compiler prologues inside those runs
-  produced 63 candidates, none of which decoded into a function, which is what
-  data containing `55 8B EC` looks like. `out/coverage.txt`,
-  `out/undefined_ranges.csv` and `out/function-quality.csv` carry the details.
+* 12,529 functions analysed, 10,577 decompiled, **1 failure**. 1,262 are VCL
+  methods reachable only through a vtable, 950 were claimed from runtime tables,
+  and 3,922 from orphan runs (see below).
+* `.text` is 1,583,616 bytes: 1,189,707 are instructions, 116,541 are defined
+  data, and 277,368 (17.5 %) are neither.
+* Completeness is measured in three states, not two. Instructions *inside* a
+  function are the decompilation; instructions decoded but *outside* every
+  function are orphan code; bytes not decoded at all are the third. The middle
+  state hid 214,575 bytes in 4,963 runs - 7.6 % of `.text`, including GameMaker's
+  whole per-instance variable accessor cluster at 0x00523xxx - because nothing
+  calls those small functions directly and Ghidra's function bodies are address
+  sets with gaps. `OrphanCode.java` finds and claims them, and the coverage and
+  flow-audit numbers above are what it left behind. Many claimed runs are
+  fragments of larger functions rather than functions in their own right; the
+  ledger counts every one instead of hiding them.
+* Those undefined bytes look like data, with the evidence stated rather than
+  assumed: of 165,277 references in the program, exactly one control-flow target
+  lands inside them and it is a jump table referring to itself, and a sweep for
+  compiler prologues across them produced 63 candidates none of which decoded.
+  The limit of that evidence: a thunk-shaped function with no prologue and no
+  reference would evade both tests, so this is strong, not exhaustive.
+  `out/coverage.txt`, `out/undefined_ranges.csv` and `out/function-quality.csv`
+  carry the details.
 * 440 functions have bodies under 10 bytes. Some are real one-instruction
   methods (`ret`, an atomic exchange, small getters); `out/functions.csv` and
   `out/function-quality.csv` flag them so nothing here is taken on trust.
-* The 5,697 remaining unnamed functions (827,758 bytes) are the engine itself.
-  Its classes (`CInstance`, `CSprite`, `CRoom`, ...) declare no virtual methods,
-  so their methods are static calls that carry only a `FUN_xxxx` address.
-  `docs/decompile-coverage.md` is their ledger, and every one of them has to end
-  up either ported with an address citation or explained as not applicable.
-* Class instance sizes are known from the RTTI; field offsets are not. They have
-  to be derived from the code that reads and writes them, and recorded per class
-  as the port's structs.
+* The engine itself is still unexamined function by function: 8,990 functions,
+  909,829 bytes, of which 304 are identified by a note and 21 are ported.
+  `docs/decompile-coverage.md` is the ledger, and every one of them has to end up
+  either ported with an address citation or explained as not applicable.
+* Class instance sizes come from the RTTI and the field offsets now come from the
+  runner's own variable accessors (`decompile/notes/instance-fields.md`), not from
+  reading decompiled C and guessing which pointer is which. That distinction
+  caught two wrong offsets that had already been written into the notes.
