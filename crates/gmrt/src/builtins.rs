@@ -42,6 +42,18 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             }
             Ok(Value::Real(0.0))
         }
+        // A room change: the frame loop notices after the current phase and
+        // skips the rest of the frame.
+        "room_goto" | "room_restart" => {
+            let target = if name == "room_restart" { 0.0 } else { args.first().and_then(num).unwrap_or(0.0) };
+            world.room_change = Some(target as i32);
+            Ok(Value::Real(0.0))
+        }
+        "room_goto_next" => {
+            let current = world.current_room.unwrap_or(0);
+            world.room_change = Some(current + 1);
+            Ok(Value::Real(0.0))
+        }
         // Drawing reaches the renderer, which the runtime does not own; these
         // are accepted and do nothing here.
         n if n.starts_with("draw_") || n.starts_with("display_") => Ok(Value::Real(0.0)),

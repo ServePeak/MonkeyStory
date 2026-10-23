@@ -28,16 +28,21 @@ pub struct ObjectDef {
 
 impl ObjectDef {
     /// Build a definition from the data file's object record.
-    pub fn from_record(name: String, rec: &gmdata::object::Object, depth: f64) -> Self {
+    /// Field meanings from the loader (`FUN_004b012c` writes +0x04, +0x08, +0x09,
+    /// +0x0c, +0x10, +0x14, +0x18 in that order). The reading that fits every
+    /// object examined: +0x04 sprite, +0x08 solid, +0x09 visible, +0x0c depth,
+    /// +0x10 persistent, +0x14 parent, +0x18 mask. SCOREKEEP, a persistent depth
+    /// -10 instance with no sprite and no parent chain, is the check.
+    pub fn from_record(name: String, rec: &gmdata::object::Object, _depth: f64) -> Self {
         ObjectDef {
             name,
             parent: rec.f14 as i32,
             sprite: rec.f04 as i32,
             mask: rec.f18 as i32,
-            depth,
+            depth: rec.f0c as f64,
             solid: rec.f08,
-            visible: rec.f10,
-            persistent: rec.f09,
+            visible: rec.f09,
+            persistent: rec.f10,
             events: rec.events.clone(),
         }
     }
@@ -51,6 +56,27 @@ impl ObjectDef {
             .map(|e| e.actions.as_slice())
             .collect()
     }
+}
+
+/// What the runtime knows about a sprite: its size, origin and masks. Filled
+/// from `gmdata` at load; the world never reads the data file itself.
+#[derive(Debug, Clone, Default)]
+pub struct SpriteInfo {
+    pub width: f64,
+    pub height: f64,
+    pub xorigin: f64,
+    pub yorigin: f64,
+    /// One mask per sub-image when the sprite is transparent, otherwise one.
+    pub masks: Vec<MaskData>,
+}
+
+#[derive(Debug, Clone)]
+pub struct MaskData {
+    pub width: usize,
+    pub height: usize,
+    pub left: f64,
+    pub top: f64,
+    pub pixels: Vec<u8>,
 }
 
 #[derive(Debug)]
@@ -69,6 +95,10 @@ pub struct World {
     /// Scripts, installed once at boot. `Rc` so a call can clone the table
     /// cheaply while the interpreter borrows the world.
     pub scripts: HashMap<String, std::rc::Rc<Vec<gmvm::ast::Stmt>>>,
+    /// Sprites by index, as `gmdata` read them.
+    pub sprites: BTreeMap<i32, SpriteInfo>,
+    /// The room the world is currently in, as an index into the game's rooms.
+    pub current_room: Option<i32>,
 }
 
 impl Default for World {
@@ -83,6 +113,8 @@ impl Default for World {
             self_id: 0,
             other_id: 0,
             scripts: HashMap::new(),
+            sprites: BTreeMap::new(),
+            current_room: None,
         }
     }
 }
@@ -155,6 +187,108 @@ impl World {
             }
         }
         out
+    }
+
+    /// The sprite index an instance draws with: its own object's, or the
+    /// nearest ancestor's when the object has none.
+    pub fn sprite_of(&self, inst: &Instance) -> i32 {
+        let mut o = inst.object as i32;
+        let mut guard = 0;
+        while guard < 64 {
+            guard += 1;
+            let Some(def) = self.objects.get(o as usize) else { break };
+            if def.sprite >= 0 {
+                return def.sprite;
+            }
+            if def.parent < 0 {
+                break;
+            }
+            o = def.parent;
+        }
+        -1
+    }
+
+    /// The mask index an instance collides with (`mask_index`, falling back to
+    /// the sprite).
+    pub fn mask_of(&self, inst: &Instance) -> i32 {
+        let object = inst.object;
+        if let Some(def) = self.objects.get(object) {
+            if def.mask >= 0 {
+                return def.mask;
+            }
+        }
+        self.sprite_of(inst)
+    }
+
+    /// The bounding box of a live instance, when it has a sprite.
+    pub fn bbox_of(&self, id: i32) -> Option<crate::collision::Box2> {
+        let inst = self.get_ref(id)?;
+        let sprite = self.sprite_of(inst);
+        let info = self.sprites.get(&sprite)?;
+        let xs = inst.image_xscale;
+        let ys = inst.image_yscale;
+        let w = info.width * xs;
+        let h = info.height * ys;
+        Some(crate::collision::bbox(inst.x, inst.y, w, h, info.xorigin * xs, info.yorigin * ys))
+    }
+
+    /// Every live instance that has a bounding box, in slot order.
+    pub fn boxes(&self) -> Vec<(i32, crate::collision::Box2)> {
+        let ids: Vec<i32> = self.live().map(|i| i.id).collect();
+        ids.into_iter()
+            .filter_map(|id| self.bbox_of(id).map(|b| (id, b)))
+            .collect()
+    }
+
+    /// The full test: boxes first, then masks.
+    pub fn collides(&self, a: i32, b: i32) -> bool {
+        let (Some(box_a), Some(box_b)) = (self.bbox_of(a), self.bbox_of(b)) else {
+            return false;
+        };
+        if !box_a.overlaps(&box_b) {
+            return false;
+        }
+        // Precise pixel test when both sprites carry masks.
+        let (Some(inst_a), Some(inst_b)) = (self.get_ref(a), self.get_ref(b)) else {
+            return false;
+        };
+        let (sa, sb) = (self.mask_of(inst_a), self.mask_of(inst_b));
+        let (Some(ma), Some(mb)) = (self.sprites.get(&sa), self.sprites.get(&sb)) else {
+            return true;
+        };
+        let (Some(ka), Some(kb)) = (ma.masks.first(), mb.masks.first()) else {
+            return true;
+        };
+        if ka.pixels.len() != ka.width * ka.height || kb.pixels.len() != kb.width * kb.height {
+            return true;
+        }
+        // Mask pixels are relative to their instance's position plus their own
+        // bbox origin, so shift the second mask into the first's space.
+        let ax = inst_a.x - ma.xorigin + ka.left;
+        let ay = inst_a.y - ma.yorigin + ka.top;
+        let bx = inst_b.x - mb.xorigin + kb.left;
+        let by = inst_b.y - mb.yorigin + kb.top;
+        let x0 = ax.max(bx);
+        let y0 = ay.max(by);
+        let x1 = (ax + ka.width as f64).min(bx + kb.width as f64);
+        let y1 = (ay + ka.height as f64).min(by + kb.height as f64);
+        if x1 <= x0 || y1 <= y0 {
+            return true;
+        }
+        let mut y = y0;
+        while y < y1 {
+            let mut x = x0;
+            while x < x1 {
+                let ia = ((y - ay) as usize) * ka.width + (x - ax) as usize;
+                let ib = ((y - by) as usize) * kb.width + (x - bx) as usize;
+                if ka.pixels[ia] != 0 && kb.pixels[ib] != 0 {
+                    return true;
+                }
+                x += 1.0;
+            }
+            y += 1.0;
+        }
+        false
     }
 
     /// Run a script by name with `self` bound to `id`.

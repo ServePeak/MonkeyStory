@@ -1,0 +1,65 @@
+//! Collision: the runner's `9bb4` phase.
+//!
+//! The bounding box is tested first and is inclusive at both edges; the sprite's
+//! mask is consulted only when the boxes overlap. `gmrt` takes masks through the
+//! `Masks` source so this module does not depend on how `gmdata` stores them.
+
+use crate::events::dispatch;
+use crate::world::World;
+use gmvm::error::Error;
+
+/// The information a collision test needs about an instance.
+#[derive(Debug, Clone, Copy)]
+pub struct Box2 {
+    pub left: f64,
+    pub top: f64,
+    pub right: f64,
+    pub bottom: f64,
+}
+
+impl Box2 {
+    /// Inclusive overlap: boxes that touch at an edge collide.
+    pub fn overlaps(&self, o: &Box2) -> bool {
+        self.left <= o.right && o.left <= self.right && self.top <= o.bottom && o.top <= self.bottom
+    }
+}
+
+/// The bounding box of an instance, from its position and its sprite's size.
+pub fn bbox(x: f64, y: f64, w: f64, h: f64, xorigin: f64, yorigin: f64) -> Box2 {
+    Box2 {
+        left: x - xorigin,
+        top: y - yorigin,
+        right: x - xorigin + w - 1.0,
+        bottom: y - yorigin + h - 1.0,
+    }
+}
+
+/// Run the collision phase: every instance against every other, dispatching the
+/// collision event (def 4) once per overlapping pair in slot order.
+pub fn phase(world: &mut World) -> Result<Vec<(i32, i32)>, Error> {
+    let boxes = world.boxes();
+    let mut pairs = Vec::new();
+    for a in 0..boxes.len() {
+        for b in (a + 1)..boxes.len() {
+            let (ida, idb) = (boxes[a].0, boxes[b].0);
+            if world.collides(ida, idb) {
+                pairs.push((ida, idb));
+            }
+        }
+    }
+    for (a, b) in &pairs {
+        if world.get_ref(*a).is_none() || world.get_ref(*b).is_none() {
+            continue;
+        }
+        world.other_id = *b;
+        dispatch(world, *a, 4, 0)?;
+        world.other_id = 0;
+        if world.get_ref(*a).is_none() || world.get_ref(*b).is_none() {
+            continue;
+        }
+        world.other_id = *a;
+        dispatch(world, *b, 4, 0)?;
+        world.other_id = 0;
+    }
+    Ok(pairs)
+}
