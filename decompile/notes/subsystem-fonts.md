@@ -191,3 +191,34 @@ advanced per character rather than absolute rectangles.
 So: height solved (font-wide), advance solved (fifth table), x and width still
 open. The test asserts that text draws and prints that the boxes are not yet
 correct, so neither the progress nor the defect can quietly disappear.
+
+## The builder confirmed, and what it means for the stream
+
+`FUN_00518948` is not just a writer of the six arrays - it is the **font builder**,
+and it builds them from GDI. The calls are `FUN_0042bb1c` (GetCharABCWidths) for
+`abcA/abcB/abcC`, and the writes are:
+
+```
+0x81c[ch]  = abcB + 1                  width
+0x101c[ch] = abcA + abcB + abcC        advance
+0x141c[ch] = abcA                      left bearing
+0xc1c[ch]  = local_c                   height (one value for the whole font)
+0x1c[ch]   = cursor x                  placed by the builder
+0x41c[ch]  = row y                     placed by the builder
+cursor += width + 1;  if (cursor + width > atlas_width) { cursor = 0; row += height + 1; }
+```
+
+So the six tables are a **layout the engine computes**, not data it reads: it asks
+Windows for metrics, draws each glyph into a freshly allocated sheet, and records
+where it put it. `+0x181c` is the sheet width, `+0x1820` its height.
+
+That settles the class completely and explains the stream puzzle: the record's six
+tables are a *serialised copy* of the same layout, so they must be in the same six
+slots - x, y, width, height, advance, bearing. Font0's stream gives 0 in the width
+slot and a monotonic run in the next, which means the record's order is **not** the
+class order after all, or the loader applies the builder's wrap before writing.
+
+Either way the port can sidestep it: the atlas the stream carries was built by this
+exact algorithm (four rows of 19), so the port can walk the sheet the same way -
+fixed row, cursor plus width plus one, wrapping - and derive the same rectangles
+the original used rather than trusting the stored numbers.
