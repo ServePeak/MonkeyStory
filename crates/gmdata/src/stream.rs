@@ -136,6 +136,13 @@ pub fn parse(bytes: &[u8]) -> Result<Stream, Error> {
 
     // Zero-count sections are skipped rather than walked: they exist, the
     // loader simply steps over them.
+    //
+    // Consequence worth knowing: [version][0] is ambiguous - it is also exactly
+    // what an empty constants header looks like - so a stream whose constants
+    // section is empty cannot be told apart from one more empty section. This
+    // game's constants section holds six entries, so the ambiguity never bites
+    // here, and the robustness tests use a non-empty constants header for the
+    // same reason.
     while at + 8 <= bytes.len() && is_version(u32_at(bytes, at)) && u32_at(bytes, at + 4) == 0 {
         at += 8;
     }
