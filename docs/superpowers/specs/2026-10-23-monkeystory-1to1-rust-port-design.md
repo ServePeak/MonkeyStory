@@ -302,6 +302,13 @@ The plan therefore implements the interpreter completely but orders the builtin
 work by this measurement, and the oracle can only ever verify the 47 that this
 game reaches — the other 1,205 are covered by the decompiled-semantics tier.
 
+One corroboration worth recording, because it was measured twice by different
+methods: none of the 47 is a `d3d_*` builtin. That agrees with the render note's
+finding, from the other direction, that the game's own code never calls the 3D
+family — so the D3DX8 DLL the executable bundles is loaded, resolved, and unused.
+The whole `d3d_*` family, and D3DX8's matrix conventions with it, is
+completeness work with no way to test it against this game.
+
 ## Verification
 
 Three tiers, strongest first, and every task in the plan names the tier it
