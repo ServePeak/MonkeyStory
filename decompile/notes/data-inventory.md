@@ -65,9 +65,12 @@ empty index slot, not a resource.** That is what the sparse counts below mean.
   entry points, and FUN_00432FFC calls GetProcAddress 47 times), so the
   `d3d_*` builtins rest on D3DX8's matrix conventions.
 * **The previous port's asset counts were right.** Its 78 rooms, 46 sounds, 957
-  object slots and 984 sprite slots all match what is here. The one thing worth
-  noting is that it counted *slots* in some places and *resources* in others
-  (it reported 16 scripts and 3 fonts, where the stream holds 16 slots with 14
-  real scripts, and 4 slots with 3 real fonts) — a bookkeeping difference, not a
-  lost room. There is no evidence here that the old extraction dropped content,
-  so the old port's drift was in the engine, which is what the port replaces.
+  object slots and 984 sprite slots all match what is here, and its code volume
+  measures the same as mine (160,336 bytes of code-shaped text against 151,038
+  from the loader's own view, the difference being my stricter splitting of
+  runs, not missing code). The one thing worth noting is that it counted *slots*
+  in some places and *resources* in others (it reported 16 scripts and 3 fonts,
+  where the stream holds 16 slots with 14 real scripts, and 4 slots with 3 real
+  fonts) — a bookkeeping difference, not a lost room. There is no evidence here
+  that the old extraction dropped content, so the old port's drift was in the
+  engine, which is what the port replaces.

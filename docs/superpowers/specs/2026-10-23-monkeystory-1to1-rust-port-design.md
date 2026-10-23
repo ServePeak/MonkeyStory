@@ -10,15 +10,21 @@ settled)
 `MonkeyStoryv400.exe` is a GameMaker 8.1 game: a Windows PE32 built by
 GameMaker's Delphi runner, with the game's own content appended to the
 executable as a compressed data stream. The previous attempt
-(`~/Downloads/monkeystory-port`) reimplemented parts of the game's logic by
-hand and drifted from the original: rooms drew the wrong scenery, panels were
-missing, sizes were wrong, and every difference had to be argued case by case.
+(`~/Downloads/monkeystory-port`) drifted from the original: rooms drew the wrong
+scenery, panels were missing, sizes were wrong, and every difference had to be
+argued case by case.
 
-This time the port is mechanical and complete: the **runner's own semantics**
-are decompiled and implemented, and the **game's own code** (GML and
-drag-and-drop actions, recovered verbatim from the data) is executed by the
-port's interpreter. No game logic is rewritten by hand, and nothing about the
-runner is guessed.
+Measuring that attempt against what the decompiled loader reads shows where the
+difference actually was: its extraction of the game's assets and code was
+substantially right — its GML volume (160,336 bytes of code-shaped text) and its
+record counts match the loader's own view — while its runtime was written by
+hand rather than derived from the runner. So the parts of the game that are data
+were largely fine, and the parts that are *semantics* were guessed.
+
+This time the port is mechanical: the **runner's own semantics** are decompiled
+and implemented, and the **game's own code** (GML and drag-and-drop actions,
+recovered verbatim from the data) is executed by the port's interpreter. No game
+logic is rewritten by hand, and nothing about the runner is guessed.
 
 ## What "1:1" means here
 
@@ -169,6 +175,32 @@ Two of its consequences shape the work:
 * **The previous port's asset counts were right**, so the drift being corrected
   is in the engine, not in the extraction. That is where the port's effort and
   the ledger's attention belong.
+
+## What the game's own code needs
+
+Measured from the decoded code sections (`tools/gml_surface.py`, results in
+`decompile/notes/gml-surface.md`), which is the interpreter's real workload:
+
+* 183,353 bytes of GML across 2,150 code-shaped runs: scripts whole, object
+  events inline, room creation code.
+* **47 of the runner's 1,252 builtins are called by the game.** The rest of the
+  names it calls are its own scripts (`expbar`, `healthbar`, `get_integer`'s
+  neighbours, `get_nth`, `slotre`, `slotscr`, `slotmove`, `mpbar`).
+* By call count the workload is dominated by `draw_sprite` (594), `random`
+  (394), `round` (205), `string` (128), `show_message` (113), `ceil`/`floor`
+  (102 each), `keyboard_check` (82), `sound_loop` (81), `instance_create` and
+  `instance_destroy` (80 each), `place_meeting` (77), `draw_text` (76),
+  `sound_isplaying` (73).
+* The parser must handle: member access (3,254), `if` (998), array subscripts
+  (561), compound assignment (457), `else` (281), `self` (265), `argumentN`
+  (75), `break` (75), `case` (74), `with` (63), `global.` (50), `var` (36),
+  `switch` (18). It never sees `while`, `for`, `until`, `repeat`, `all`,
+  `noone`, `continue`, `exit`, `return`, `++`/`--`, `&&`/`||`, `div`/`mod`,
+  bit shifts or the bitwise builtins.
+
+The plan therefore implements the interpreter completely but orders the builtin
+work by this measurement, and the oracle can only ever verify the 47 that this
+game reaches — the other 1,205 are covered by the decompiled-semantics tier.
 
 ## Verification
 
