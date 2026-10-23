@@ -128,3 +128,27 @@ than implemented from a mapping that the measurements contradict.
 
 W and A share an ink height in font0 but W's tables are 0 and 1, which is another
 sign the numbers are a cursor that wraps at a row boundary rather than geometry.
+
+## The metric accessor, decompiled
+
+`draw_text` (`table_0055430c`) hands the string to `FUN_00549908`, and every
+per-character query in that drawer goes through `FUN_00518ee4(font, ch)`:
+
+```c
+ch = ch & 0xff;
+if (font->first <= ch && ch <= font->last)
+    return *(u32 *)(font + 0x101c + ch * 4);
+if (font->first < 0x21 && 0x1f < font->last)
+    return *(u32 *)(font + 0x109c);            // 0x101c + 0x20 * 4
+return *(u32 *)(font + 0x101c + font->first * 4);
+```
+
+So the number the drawer accumulates per character is **one 256-entry u32 table
+indexed by the character code**, at class offset `+0x101c`, with a fallback to the
+entry for `first_char` when the code is out of range. That is the advance.
+
+`+0x101c` is one of six 0x400-byte arrays, so this is the fifth of the six tables
+in the class, not the first: whatever the stream order maps to class order, the
+advance lives at `+0x101c`. The remaining five still need their accessors found -
+each is read somewhere in the drawer or the renderer - which is a bounded search
+now that one is pinned.
