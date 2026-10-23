@@ -152,3 +152,29 @@ in the class, not the first: whatever the stream order maps to class order, the
 advance lives at `+0x101c`. The remaining five still need their accessors found -
 each is read somewhere in the drawer or the renderer - which is a bounded search
 now that one is pinned.
+
+## The six tables, settled - and the mapping that is not
+
+`FUN_00518948`, the font builder, writes all six arrays, which names them:
+
+| class offset | table | evidence |
+| --- | --- | --- |
+| `+0x1c` | glyph **x** in the atlas | written where the builder places the glyph |
+| `+0x41c` | glyph **y** | written with it |
+| `+0x81c` | glyph **width** | the builder advances x by `width + 1` |
+| `+0xc1c` | glyph **height** | allocated alongside, not written per glyph |
+| `+0x101c` | **advance** | `= A + B + C`, the three character metrics |
+| `+0x141c` | **left bearing** | `= A` |
+
+So the six tables are understood, and the drawer's metric accessor
+(`FUN_00518ee4` -> `+0x101c`) indexes the advance.
+
+What is *not* settled is the stream-to-class mapping. Reading font0's stream
+tables gives, for every glyph, a zero in the height slot and widths that do not
+match the ink bounds measured off the atlas. Drawing from those numbers produces
+an empty string, which a test now asserts rather than hides.
+
+Two possibilities remain: the stream order is not the class order (the loader may
+transpose or reorder), or the height is a font-wide field rather than a per-glyph
+one and the per-glyph slot means something else. Settling it needs the font
+*loader* decompiled the way the builder was, which is the next step.
