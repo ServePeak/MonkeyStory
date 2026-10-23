@@ -1,0 +1,196 @@
+//! The instance and the variables the runner exposes on it.
+//!
+//! Field offsets are from `instance-fields.md`, derived from the accessors
+//! GameMaker itself calls: x +0x50, y +0x58, xprevious +0x70, yprevious +0x78,
+//! image_index +0x10, image_speed +0x18, alarms +0xd4 (twelve), destroyed +0x108.
+//! The values live here as plain fields; accessor names map onto them.
+
+use gmvm::value::Value;
+use std::collections::BTreeMap;
+
+/// The runner keeps twelve alarms.
+pub const ALARM_COUNT: usize = 12;
+
+#[derive(Debug, Clone)]
+pub struct Instance {
+    pub id: i32,
+    /// Index into the object table.
+    pub object: usize,
+    pub x: f64,
+    pub y: f64,
+    pub xprevious: f64,
+    pub yprevious: f64,
+    pub hspeed: f64,
+    pub vspeed: f64,
+    pub gravity: f64,
+    /// Degrees; 270 is downwards in GameMaker's y-down space.
+    pub gravity_direction: f64,
+    pub friction: f64,
+    pub image_index: f64,
+    pub image_speed: f64,
+    pub image_xscale: f64,
+    pub image_yscale: f64,
+    pub angle: f64,
+    pub depth: f64,
+    pub visible: bool,
+    pub solid: bool,
+    pub persistent: bool,
+    pub alarms: [i32; ALARM_COUNT],
+    /// The runner's alive flag at +0x108; false means destroyed.
+    pub alive: bool,
+    /// User-defined variables (ids ≥ 10000 in the runner).
+    pub vars: BTreeMap<String, Value>,
+}
+
+impl Instance {
+    pub fn new(id: i32, object: usize) -> Self {
+        Instance {
+            id,
+            object,
+            x: 0.0,
+            y: 0.0,
+            xprevious: 0.0,
+            yprevious: 0.0,
+            hspeed: 0.0,
+            vspeed: 0.0,
+            gravity: 0.0,
+            gravity_direction: 270.0,
+            friction: 0.0,
+            image_index: 0.0,
+            image_speed: 1.0,
+            image_xscale: 1.0,
+            image_yscale: 1.0,
+            angle: 0.0,
+            depth: 0.0,
+            visible: true,
+            solid: false,
+            persistent: false,
+            // -1 means "not armed", which is how the runner marks a free alarm.
+            alarms: [-1; ALARM_COUNT],
+            alive: true,
+            vars: BTreeMap::new(),
+        }
+    }
+
+    /// `speed`: the magnitude of the horizontal and vertical speeds.
+    pub fn speed(&self) -> f64 {
+        self.hspeed.hypot(self.vspeed)
+    }
+
+    /// `direction`: degrees, in GameMaker's y-down space.
+    pub fn direction(&self) -> f64 {
+        if self.hspeed == 0.0 && self.vspeed == 0.0 {
+            0.0
+        } else {
+            (-self.vspeed).atan2(self.hspeed).to_degrees().rem_euclid(360.0)
+        }
+    }
+
+    pub fn set_speed_direction(&mut self, speed: f64, direction: f64) {
+        let rad = direction.to_radians();
+        self.hspeed = speed * rad.cos();
+        self.vspeed = -speed * rad.sin();
+    }
+
+    fn real(name: &str, v: &Value) -> Option<f64> {
+        match v {
+            Value::Real(n) => Some(*n),
+            Value::Str(_) => {
+                let _ = name;
+                None
+            }
+        }
+    }
+
+    /// Read a builtin variable by the name GML uses. `None` for names this
+    /// instance does not carry (the caller then looks at user variables).
+    pub fn get(&self, name: &str) -> Option<Value> {
+        Some(Value::Real(match name {
+            "x" => self.x,
+            "y" => self.y,
+            "xprevious" => self.xprevious,
+            "yprevious" => self.yprevious,
+            "hspeed" => self.hspeed,
+            "vspeed" => self.vspeed,
+            "speed" => self.speed(),
+            "direction" => self.direction(),
+            "gravity" => self.gravity,
+            "gravity_direction" => self.gravity_direction,
+            "friction" => self.friction,
+            "image_index" => self.image_index,
+            "image_speed" => self.image_speed,
+            "image_xscale" => self.image_xscale,
+            "image_yscale" => self.image_yscale,
+            "image_angle" | "angle" => self.angle,
+            "depth" => self.depth,
+            "id" => self.id as f64,
+            "object_index" => self.object as f64,
+            "visible" => bool_num(self.visible),
+            "solid" => bool_num(self.solid),
+            "persistent" => bool_num(self.persistent),
+            _ => return None,
+        }))
+    }
+
+    /// Write a builtin variable. Returns false when the name is not one.
+    pub fn set(&mut self, name: &str, v: &Value) -> bool {
+        let n = match Self::real(name, v) {
+            Some(n) => n,
+            None => return false,
+        };
+        let b = n >= 0.5;
+        match name {
+            "x" => self.x = n,
+            "y" => self.y = n,
+            "xprevious" => self.xprevious = n,
+            "yprevious" => self.yprevious = n,
+            "hspeed" => self.hspeed = n,
+            "vspeed" => self.vspeed = n,
+            "speed" => {
+                let d = self.direction();
+                self.set_speed_direction(n, d);
+            }
+            "direction" => {
+                let s = self.speed();
+                self.set_speed_direction(s, n);
+            }
+            "gravity" => self.gravity = n,
+            "gravity_direction" => self.gravity_direction = n,
+            "friction" => self.friction = n,
+            "image_index" => self.image_index = n,
+            "image_speed" => self.image_speed = n,
+            "image_xscale" => self.image_xscale = n,
+            "image_yscale" => self.image_yscale = n,
+            "image_angle" | "angle" => self.angle = n,
+            "depth" => self.depth = n,
+            "visible" => self.visible = b,
+            "solid" => self.solid = b,
+            "persistent" => self.persistent = b,
+            _ => return false,
+        }
+        true
+    }
+
+    /// `alarm[0..11]`: out of range is the runner's own refusal.
+    pub fn alarm(&self, i: usize) -> Option<i32> {
+        self.alarms.get(i).copied()
+    }
+
+    pub fn set_alarm(&mut self, i: usize, v: i32) -> bool {
+        match self.alarms.get_mut(i) {
+            Some(slot) => {
+                *slot = v;
+                true
+            }
+            None => false,
+        }
+    }
+}
+
+fn bool_num(b: bool) -> f64 {
+    if b {
+        1.0
+    } else {
+        0.0
+    }
+}

@@ -1,0 +1,6 @@
+//! The runtime: instances, the frame loop, events, alarms and collision.
+//!
+//! The frame order comes from `FUN_0053e53c` — see
+//! `decompile/notes/execution-model.md` — not from the GM documentation.
+
+pub mod instance;
