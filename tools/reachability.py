@@ -104,6 +104,30 @@ def main():
     todo = [a for a in reachable if a not in assigned and a not in identified]
     todo.sort(key=lambda a: -funcs[a][1])
 
+    # Cluster the unexamined work by the subsystem its callees belong to, so the
+    # queue reads as "renderer: n, VM: n, ..." rather than one number.
+    def cluster(a):
+        callees = edges.get(a, ())
+        names = [funcs[c][0] for c in callees if c in funcs]
+        joined = " ".join(names)
+        if "00528" in " ".join(c[-4:] for c in callees) or "00526" in " ".join(c[-4:] for c in callees):
+            return "GML VM"
+        if any(c.startswith("0x004a2") or c.startswith("0x004a3") or c.startswith("0x004a4") for c in callees):
+            return "renderer"
+        if any(c.startswith("0x004b0") or c.startswith("0x004b1") or c.startswith("0x004b2") for c in callees):
+            return "event/instance runtime"
+        if any(c.startswith("0x00481") or c.startswith("0x004a7") for c in callees):
+            return "data/format"
+        if any(c.startswith("0x0053") for c in callees):
+            return "game loop"
+        if any(c.startswith("0x0051") or c.startswith("0x0054") or c.startswith("0x0055") for c in callees):
+            return "builtins/audio/dialog"
+        return "other engine"
+
+    groups = defaultdict(list)
+    for a in todo:
+        groups[cluster(a)].append(a)
+
     lines = []
     lines.append("\n## Reachable engine code\n")
     lines.append("Breadth-first from the engine's entry points, following only unnamed engine")
@@ -114,6 +138,11 @@ def main():
     lines.append(f"| ported | {len(ported)} | |")
     lines.append(f"| identified by a note | {len(known)} | |")
     lines.append(f"| **reachable, unexamined** | **{len(todo)}** | **{sum(funcs[a][1] for a in todo)}** |")
+    lines.append("\nBy the subsystem their callees belong to:\n")
+    lines.append("| cluster | functions |")
+    lines.append("| --- | --- |")
+    for name, group in sorted(groups.items(), key=lambda kv: -len(kv[1])):
+        lines.append(f"| {name} | {len(group)} |")
     lines.append("\nLargest reachable functions with no module and no note:\n")
     lines.append("| address | bytes | name |")
     lines.append("| --- | --- | --- |")

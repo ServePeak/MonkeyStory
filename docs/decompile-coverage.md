@@ -187,6 +187,17 @@ functions, which drops the VCL and Windows call graph.
 | identified by a note | 196 | |
 | **reachable, unexamined** | **737** | **95055** |
 
+By the subsystem their callees belong to:
+
+| cluster | functions |
+| --- | --- |
+| other engine | 635 |
+| game loop | 39 |
+| renderer | 21 |
+| builtins/audio/dialog | 17 |
+| event/instance runtime | 13 |
+| data/format | 12 |
+
 Largest reachable functions with no module and no note:
 
 | address | bytes | name |
@@ -221,8 +232,8 @@ Largest reachable functions with no module and no note:
 | `0x00407230` | 551 | FUN_00407230 |
 | `0x0051eae8` | 544 | FUN_0051eae8 |
 | `0x0042a6c4` | 533 | FUN_0042a6c4 |
-| `0x0052c950` | 528 | FUN_0052c950 |
 | `0x004bc7c8` | 528 | FUN_004bc7c8 |
+| `0x0052c950` | 528 | FUN_0052c950 |
 | `0x0047b34c` | 524 | FUN_0047b34c |
 | `0x00401c10` | 523 | FUN_00401c10 |
 | `0x004a3124` | 521 | FUN_004a3124 |
