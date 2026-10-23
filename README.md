@@ -5,9 +5,11 @@ The runner's own semantics are decompiled and implemented; the game's own GML an
 drag-and-drop actions are read out of the executable and executed verbatim. No
 game logic is rewritten by hand.
 
-**Status: evidence stage.** The decompilation, the data decoder and the subsystem
-notes exist and are verified. The design is drafted and awaiting review; no port
-code has been written yet, deliberately — the design comes first.
+**Status: engine running.** The decompilation, the data decoder and the subsystem
+notes exist and are verified; the five plans are executed, and the seven crates
+below read the executable, run the game's GML and drag-and-drop actions, draw its
+rooms and play its sounds. The remaining gap to the game as shipped is named in
+`docs/decompile-coverage.md`: the runner functions not yet ported.
 
 ## Ground rules
 
