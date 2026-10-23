@@ -14,3 +14,7 @@ target/
 # Editor and OS noise
 .DS_Store
 *.swp
+
+# Python bytecode from the analysis tools
+__pycache__/
+*.pyc
