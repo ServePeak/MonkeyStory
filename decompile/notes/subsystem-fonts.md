@@ -65,3 +65,22 @@ because the handler decides it and that is cheaper to read than to guess.
   read from the `draw_text` handler rather than inferred.
 * Whether the engine scales glyphs or only blits them, which decides whether the
   port needs a resampling path for text at all.
+
+## Progress on the tables (measured, not settled)
+
+Reading the 256-entry tables for three characters in each font gives a shape that
+rules some guesses out but does not settle the others:
+
+| font | char | tables |
+| --- | --- | --- |
+| font0 | A | 0, 18, 38, 0, 0, 0 |
+| font0 | g | 0, 1, 18, 0, 0, 0 |
+| font0 | 0 | 0, 9, 4, 0, 0, 0 |
+| leveldrawer | A | 0, 22, 46, 0, 0, 0 |
+| Discriptionfont | A | 0, 16, 68, 0, 0, 0 |
+
+Table 0 and tables 3..5 are zero for these characters, so the metrics live in
+tables 1 and 2. Table 2 is not an advance (it descends A -> g -> 0), and table 1
+is not a y coordinate (A and g share 18 in font0 while their shapes occupy
+different rows). The next step is to rasterise the atlas and read the glyph
+positions off it, which the renderer can now do.
