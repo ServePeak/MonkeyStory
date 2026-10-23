@@ -197,17 +197,27 @@ for every claim. The parts the port hangs on:
 2. pre-step: each instance's motion fields `+0x50..0x5c` are copied to
    `+0x70..0x7c` (the previous-frame snapshot, `xprevious` first), then
    `FUN_004ab3e8` applies gravity, friction and direction into `+0x50..0x5c`;
-3. `FUN_0053a8b4(1)` — **begin step**;
+3. `FUN_0053a8b4(1)` — the first step phase;
 4. in order, each gated on room state `PTR_DAT_0058f604 == -1`: **timeline**
    (`FUN_0053b184`), **alarm** (`FUN_0053a7dc`, which decays `alarm[0..11]` at
    instance `+0xd4`), **keyboard** (`FUN_0053a038`), **joystick** (`FUN_0053a5cc`),
-   **mouse** (`FUN_0053a43c`), then `FUN_0053a8b4(0)` — **end step**;
+   **mouse** (`FUN_0053a43c`), then `FUN_0053a8b4(0)`;
 5. only if no phase warped the room: the motion loop (`FUN_004ac034`,
    `FUN_004ac2d4`, `FUN_004b20b0(inst, inst, 7, 8)`), then `FUN_0053ab34` —
-   **draw begin and draw** over 8 views, then **collision** (`FUN_00539bb4`,
-   inheritance-aware), then `FUN_0053a8b4(2)` — **end of draw**;
+   the draw begin and draw pass over 8 views, then **collision**
+   (`FUN_00539bb4`, inheritance-aware), then `FUN_0053a8b4(2)`;
 6. post-draw: `x += hspeed` per instance with camera clamping
    (`FUN_004ab370`), a frame counter, and `FUN_00513ec8` presents.
+
+The *sequence* above is read from the code and verified. **The labels are not.**
+`FUN_0053a8b4(n)` dispatches the n-th entry of the Step event list — the event
+tables live at `0x006d2f78`, twelve entries initialised by `FUN_00539b48`, of
+which `+0xc` is index 3, the Step slot — so which GML sub-event each call
+corresponds to (GameMaker's step sub-events are numbered 0, 1 and 2 for the
+normal, begin and end step, which would make the order begin, step, end with the
+end step after the draw pass) is being confirmed from how that list is built and
+consumed. The plan must not assume the friendly names until that check lands; the
+*call order* is what parity depends on.
 
 Every phase re-checks the room-state word; the first one that changes it (a room
 goto) short-circuits the chain, so the remaining step events *and the whole draw
