@@ -114,37 +114,34 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
         }
         // The rest of the condition family reads a named instance variable.
         "action_if_life" | "action_if_lives" | "action_if_score" => {
-            let var = if name.contains("life") { "lives" } else { "score" };
             let op = num_arg(args, 1) as i64;
             let value = num_arg(args, 0);
-            let id = world.self_id;
-            let current = world
-                .get_ref(id)
-                .and_then(|i| i.vars.get(var).and_then(num))
-                .unwrap_or(0.0);
-            Ok(Value::Real(if compare(current, op, value) { 1.0 } else { 0.0 }))
+            let current = if name.contains("life") { world.lives } else { world.score };
+            return Ok(Value::Real(if compare(current, op, value) { 1.0 } else { 0.0 }));
         }
         "action_set_life" | "action_set_lives" => {
-            let id = world.self_id;
-            if let Ok(inst) = world.get(id) {
-                inst.vars.insert("lives".into(), Value::Real(num_arg(args, 0)));
-            }
+            let value = num_arg(args, 0);
+            world.lives = if world.action_relative { world.lives + value } else { value };
             Ok(Value::Real(0.0))
         }
-        "action_restart_game" => {
+        "action_restart_game" | "game_restart" => {
             world.restart = true;
+            Ok(Value::Real(0.0))
+        }
+        "action_end_game" | "game_end" => {
+            // The runner sets the quit flag the main loop watches; the binary
+            // reads `world.quit` and closes.
+            world.quit = true;
             Ok(Value::Real(0.0))
         }
         // A 3D surface action: nothing to do in a 2D port.
         "action_surface" => Ok(Value::Real(0.0)),
         "action_if_health" => {
+            // `FUN_0054d4e8` reads the health global (0x0058d49c) and compares it
+            // with the value under the operator in the second parameter.
             let value = num_arg(args, 0);
             let op = num_arg(args, 1) as i64;
-            let health = world
-                .self_id
-                .clone();
-            let current = world.get_ref(health).map(|i| i.vars.get("health").and_then(num).unwrap_or(0.0)).unwrap_or(0.0);
-            Ok(Value::Real(if compare(current, op, value) { 1.0 } else { 0.0 }))
+            Ok(Value::Real(if compare(world.health, op, value) { 1.0 } else { 0.0 }))
         }
         "action_if_object" => {
             // FUN_004e49f0 -> FUN_004e46fc: an instance of the named object
@@ -229,18 +226,20 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             }
             Ok(Value::Real(0.0))
         }
+        // `action_set_health` / `_score` / `_life` write the runner's globals,
+        // and the record's relative flag makes them adds: a monster's damage is
+        // `action_set_health("-Monkey.damagetaken", relative)` and a potion is
+        // `action_set_health("50", relative)`, while a respawn is
+        // `action_set_health("1000", relative)` — which reads as "add 1000", and
+        // is how the runner's own handler does it (`0054cf28`).
         "action_set_health" => {
-            let id = world.self_id;
-            if let Ok(inst) = world.get(id) {
-                inst.vars.insert("health".into(), Value::Real(num_arg(args, 0)));
-            }
+            let value = num_arg(args, 0);
+            world.health = if world.action_relative { world.health + value } else { value };
             Ok(Value::Real(0.0))
         }
         "action_set_score" => {
-            let id = world.self_id;
-            if let Ok(inst) = world.get(id) {
-                inst.vars.insert("score".into(), Value::Real(num_arg(args, 0)));
-            }
+            let value = num_arg(args, 0);
+            world.score = if world.action_relative { world.score + value } else { value };
             Ok(Value::Real(0.0))
         }
         // Motion: absolute or relative to the caller's position.
@@ -1046,24 +1045,9 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             let answer = world.messages.ask(&crate::message::Message::message(text));
             Ok(Value::Real(answer.button as f64))
         }
-        "action_font" | "action_color" | "action_draw_line" => Ok(Value::Real(0.0)),
         // Drawing reaches the renderer, which the runtime does not own; these
         // are accepted and do nothing here.
         n if n.starts_with("draw_") || n.starts_with("display_") => Ok(Value::Real(0.0)),
-        "sound_stop_all" => {
-            world.audio.stop_all();
-            Ok(Value::Real(0.0))
-        }
-        "action_end_game" | "game_end" => {
-            // The runner sets the quit flag the main loop watches; the binary
-            // reads `world.quit` and closes.
-            world.quit = true;
-            Ok(Value::Real(0.0))
-        }
-        "action_restart_game" | "game_restart" => {
-            world.restart = true;
-            Ok(Value::Real(0.0))
-        }
         "sound_loop" => {
             let Some(name) = sound_key(world, args, 0) else { return Ok(Value::Real(0.0)) };
             let playing = start_sound(world, &name, true);

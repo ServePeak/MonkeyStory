@@ -343,6 +343,32 @@ impl World {
         self.object_get(object, field, None).ok()
     }
 
+    /// The three variables the runner keeps in globals rather than in the
+    /// instance table: `score`, `lives` and `health`. They matter because the
+    /// game writes them from *other* instances — a monster's damage runs
+    /// `action_set_health("-Monkey.damagetaken", relative)` — so they belong to
+    /// the world, not to whoever happened to be the caller.
+    pub fn world_variable(&self, name: &str) -> Option<Value> {
+        Some(Value::Real(match name {
+            "score" => self.score,
+            "lives" => self.lives,
+            "health" => self.health,
+            _ => return None,
+        }))
+    }
+
+    /// Write one of those, answering whether the name was one of them.
+    pub fn set_world_variable(&mut self, name: &str, value: &Value) -> bool {
+        let Value::Real(n) = value else { return false };
+        match name {
+            "score" => self.score = *n,
+            "lives" => self.lives = *n,
+            "health" => self.health = *n,
+            _ => return false,
+        }
+        true
+    }
+
     /// A built-in variable whose value is computed rather than stored. The
     /// bounding box is the one the game's own code reads (`Monkey.bbox_bottom`
     /// decides whether a ledge opens), and GameMaker's edges are inclusive,
@@ -859,9 +885,14 @@ impl Host for World {
         if let Some(v) = self.view_var(name, index) {
             return Ok(Some(v));
         }
-        // The input and keyboard globals are not instance variables: GameMaker
-        // reads them anywhere, including room creation code, where no instance is
-        // bound. They are resolved before the instance lookup for that reason.
+        // The score/lives/health globals and the input variables are not
+        // instance variables: GameMaker reads them anywhere, including room
+        // creation code and through another object, so they resolve first.
+        if index.is_none() {
+            if let Some(v) = self.world_variable(name) {
+                return Ok(Some(v));
+            }
+        }
         if index.is_none() {
             match name {
                 "mouse_x" => return Ok(Some(Value::Real(self.input.mouse_x))),
@@ -921,6 +952,9 @@ impl Host for World {
     }
 
     fn instance_set(&mut self, who: Who, name: &str, index: Option<u32>, value: Value) -> Result<bool, Error> {
+        if index.is_none() && self.set_world_variable(name, &value) {
+            return Ok(true);
+        }
         if name == "keyboard_string" {
             if let Value::Str(s) = &value {
                 self.keyboard_string = s.to_string();
@@ -995,6 +1029,11 @@ impl Host for World {
         let Some(first) = ids.first().copied() else {
             return Ok(Value::Real(0.0));
         };
+        if index.is_none() {
+            if let Some(v) = self.world_variable(field) {
+                return Ok(v);
+            }
+        }
         let inst = self.instances.iter().find(|i| i.id == first).expect("live instance");
         if index.is_none() {
             if let Some(v) = inst.get(field) {
@@ -1008,6 +1047,9 @@ impl Host for World {
     }
 
     fn object_set(&mut self, object: &str, field: &str, index: Option<u32>, value: Value) -> Result<(), Error> {
+        if index.is_none() && self.set_world_variable(field, &value) {
+            return Ok(());
+        }
         let idx = self
             .objects
             .iter()

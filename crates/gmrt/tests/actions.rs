@@ -446,18 +446,17 @@ fn the_potion_key_heals_and_spends_the_potion() {
         None => world.create(0),
     };
     world.self_id = player;
+    // `health` is one of the runner's globals (a monster's damage writes it from
+    // its own instance), and `redpot` is the player's own variable.
+    world.health = 10.0;
     if let Ok(inst) = world.get(player) {
-        inst.vars.insert("health".into(), Value::Real(10.0));
         inst.vars.insert("redpot".into(), Value::Real(2.0));
     }
 
     gmrt::events::dispatch(&mut world, player, 9, 100).expect("the key event runs");
 
     let inst = world.get_ref(player).expect("the player");
-    let health = inst.vars.get("health").and_then(|v| match v {
-        Value::Real(n) => Some(*n),
-        _ => None,
-    });
+    let health = Some(world.health);
     let potions = inst.vars.get("redpot").and_then(|v| match v {
         Value::Real(n) => Some(*n),
         _ => None,

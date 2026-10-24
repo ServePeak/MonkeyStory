@@ -344,3 +344,82 @@ fn the_dice_chance_is_one_in_the_parameter() {
         (0..200).map(|_| roll(&mut world, 3.0) as i64).collect();
     assert_eq!(answers.len(), 2, "both outcomes appear: {answers:?}");
 }
+
+/// Damage and score are world state, and the setters are adds when the record
+/// says so.
+///
+/// A monster does not touch the player: `NUB!!!!!`'s step event runs
+/// `action_set_health("-Monkey.damagetaken", relative)`, and the *global* health
+/// is what changes. The port kept health in the caller's own variables, so the
+/// monster's damage went to the monster. `action_set_score` is relative in 78 of
+/// its 82 uses, which is how the score accumulates at all.
+#[test]
+fn a_monsters_damage_reaches_the_players_health() {
+    let Some((game, _stream)) = load() else { return };
+    let cage = game
+        .rooms
+        .iter()
+        .position(|r| r.as_ref().map(|r| r.name == "Monkey Cage").unwrap_or(false))
+        .expect("the cage");
+    let room = game.rooms[cage].as_ref().unwrap();
+    let mut world = mkboot::world(&game, room).expect("a world");
+    world.current_room = Some(cage as i32);
+    mkboot::start(&mut world, room).expect("the room starts");
+
+    // The monster, which is not the player and has no health of its own here.
+    let monster_slot = *game.resources.get("NUB!!!!!").expect("the monster") as usize;
+    let monster = world.create(monster_slot);
+    world.self_id = monster;
+    world.health = 100.0;
+    world.score = 0.0;
+    // `Monkey.damagetaken` is the player's variable, set by the game when he is
+    // hit; the monster's action subtracts it from the global health.
+    let player_slot = *game.resources.get("Monkey").expect("the player") as usize;
+    let existing = world.live().find(|i| i.object == player_slot).map(|i| i.id);
+    let player = match existing {
+        Some(id) => id,
+        None => world.create(player_slot),
+    };
+    if let Ok(inst) = world.get(player) {
+        inst.vars.insert("damagetaken".into(), Value::Real(37.0));
+    }
+
+    // The monster's own record: its parameter text and its relative flag.
+    let damage = game
+        .objects
+        .iter()
+        .flatten()
+        .filter(|o| o.name == "NUB!!!!!")
+        .flat_map(|o| o.events.iter())
+        .flat_map(|e| e.actions.iter())
+        .find(|a| a.name == "action_set_health")
+        .expect("the monster damages with action_set_health")
+        .clone();
+    assert!(damage.relative, "its record is relative");
+    assert!(
+        damage.str_params[0].contains("damagetaken"),
+        "and it subtracts the player's damage taken: {:?}",
+        damage.str_params[0]
+    );
+    // The argument is an expression, exactly as the runtime evaluates it.
+    let argument = world
+        .eval_expression(damage.str_params[0].trim())
+        .expect("the parameter evaluates");
+    assert_eq!(argument, Value::Real(-37.0));
+    world.action_relative = damage.relative;
+    gmrt::builtins::call(&mut world, "action_set_health", &[argument]).expect("the action runs");
+    assert_eq!(world.health, 63.0, "100 minus the 37 the game's record subtracts");
+
+    world.action_relative = true;
+    gmrt::builtins::call(&mut world, "action_set_score", &[Value::Real(5.0)]).expect("the action runs");
+    gmrt::builtins::call(&mut world, "action_set_score", &[Value::Real(5.0)]).expect("the action runs");
+    assert_eq!(world.score, 10.0, "score adds up rather than being overwritten");
+    world.action_relative = false;
+    gmrt::builtins::call(&mut world, "action_set_score", &[Value::Real(3.0)]).expect("the action runs");
+    assert_eq!(world.score, 3.0, "and sets when the record is absolute");
+
+    // Reading it back through another instance sees the same global.
+    use gmvm::host::Host;
+    let seen = world.object_get("Monkey", "health", None).expect("the read runs");
+    assert_eq!(seen, Value::Real(63.0), "Monkey.health is the global");
+}
