@@ -348,9 +348,9 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
         // `action_if_sound` (0x0054bb90 -> 0x00487354 handle, 0x00485c90 the
         // playing test): is the sound with this index playing right now.
         "action_if_sound" => {
-            let index = num_arg(args, 0) as i32;
-            let name = world.sound_name(index);
-            let playing = name.map(|n| world.audio.is_playing(&n)).unwrap_or(false);
+            let playing = sound_key(world, args, 0)
+                .map(|name| world.audio.is_playing(&name))
+                .unwrap_or(false);
             Ok(Value::Real(if playing { 1.0 } else { 0.0 }))
         }
         // `action_if_question` (0x0054c918): a yes/no dialog; the result is
@@ -904,13 +904,27 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
         }
         // Drawing, sound, messages and fonts reach layers the runtime does not
         // own; accepted and ignored until those plans land.
-        "action_message" | "action_sound" | "action_font" | "action_color"
-        | "action_draw_line" => Ok(Value::Real(0.0)),
+        // The DnD "play sound" action: (sound, loop). Its sound parameter is the
+        // resource index, as every GameMaker sound function's is.
+        "action_sound" => {
+            let looping = num_arg(args, 1) > 0.0;
+            if let Some(name) = sound_key(world, args, 0) {
+                start_sound(world, &name, looping);
+            }
+            Ok(Value::Real(0.0))
+        }
+        // "Stop sound": the same index.
+        "action_end_sound" => {
+            if let Some(name) = sound_key(world, args, 0) {
+                world.audio.stop(&name);
+            }
+            Ok(Value::Real(0.0))
+        }
+        "action_message" | "action_font" | "action_color" | "action_draw_line" => Ok(Value::Real(0.0)),
         // Drawing reaches the renderer, which the runtime does not own; these
         // are accepted and do nothing here.
         n if n.starts_with("draw_") || n.starts_with("display_") => Ok(Value::Real(0.0)),
-        // The five sound builtins the game calls, through the audio seam.
-        "action_end_sound" | "sound_stop_all" => {
+        "sound_stop_all" => {
             world.audio.stop_all();
             Ok(Value::Real(0.0))
         }
@@ -925,37 +939,20 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             Ok(Value::Real(0.0))
         }
         "sound_loop" => {
-            let name = str_arg(args, 0);
-            let _ = std::fs::create_dir_all(&world.audio_dir);
-            let dir = world.audio_dir.clone();
-            let outcome = {
-                let audio = &mut *world.audio;
-                let sounds = world.sounds.clone();
-                let music = &mut world.music;
-                music.play(&sounds, audio, &name, true, &dir)
-            };
-            Ok(Value::Real(if matches!(outcome, gmsnd::music::Outcome::Playing { .. }) { 1.0 } else { 0.0 }))
+            let Some(name) = sound_key(world, args, 0) else { return Ok(Value::Real(0.0)) };
+            let playing = start_sound(world, &name, true);
+            Ok(Value::Real(if playing { 1.0 } else { 0.0 }))
         }
         "sound_play" => {
-            let name = str_arg(args, 0);
-            if let Some(e) = world.sounds.get(&name) {
-                let entry = e.clone();
-                if entry.kind == gmsnd::table::Kind::Effect {
-                    world.audio.play_effect(&name, &entry.bytes);
-                } else {
-                    let _ = std::fs::create_dir_all(&world.audio_dir);
-                    let dir = world.audio_dir.clone();
-                    let sounds = world.sounds.clone();
-                    let audio = &mut *world.audio;
-                    let music = &mut world.music;
-                    let _ = music.play(&sounds, audio, &name, false, &dir);
-                }
+            if let Some(name) = sound_key(world, args, 0) {
+                start_sound(world, &name, false);
             }
             Ok(Value::Real(0.0))
         }
         "sound_stop" => {
-            let name = str_arg(args, 0);
-            world.audio.stop(&name);
+            if let Some(name) = sound_key(world, args, 0) {
+                world.audio.stop(&name);
+            }
             Ok(Value::Real(0.0))
         }
         "sound_stop_all" => {
@@ -963,8 +960,10 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             Ok(Value::Real(0.0))
         }
         "sound_isplaying" => {
-            let name = str_arg(args, 0);
-            Ok(Value::Real(if world.audio.is_playing(&name) { 1.0 } else { 0.0 }))
+            let playing = sound_key(world, args, 0)
+                .map(|name| world.audio.is_playing(&name))
+                .unwrap_or(false);
+            Ok(Value::Real(if playing { 1.0 } else { 0.0 }))
         }
         // Input: the runner reads a 256-entry key table, and rounds the argument
         // with the x87 helper before indexing it.
@@ -1007,6 +1006,44 @@ fn set_field(world: &mut World, field: &str, value: f64) -> Result<Value, Error>
         inst.set(field, &Value::Real(value));
     }
     Ok(Value::Real(0.0))
+}
+
+/// The sound a GameMaker call names. The functions take the resource *index*
+/// (the game writes `sound_loop(HenesysBGM)`, which its compiler turns into the
+/// slot), while the audio seam and the sound table are keyed by name — so the
+/// index is resolved here, and a string that is already a name still works.
+fn sound_key(world: &World, args: &[Value], i: usize) -> Option<String> {
+    match args.get(i) {
+        Some(Value::Real(n)) => world.sound_name(*n as i32),
+        Some(Value::Str(s)) => {
+            let text = s.trim();
+            match text.parse::<i32>() {
+                Ok(n) => world.sound_name(n).or_else(|| Some(text.to_string())),
+                Err(_) => Some(text.to_string()),
+            }
+        }
+        None => None,
+    }
+}
+
+/// Start a sound: music becomes a file for the file-oriented backend (the
+/// runner's MCI model), an effect goes out as bytes. Returns whether anything is
+/// now playing, which is what `sound_loop` answers.
+fn start_sound(world: &mut World, name: &str, looping: bool) -> bool {
+    let Some(entry) = world.sounds.get(name).cloned() else { return false };
+    if entry.kind == gmsnd::table::Kind::Effect {
+        world.audio.play_effect(name, &entry.bytes, looping);
+        return true;
+    }
+    let _ = std::fs::create_dir_all(&world.audio_dir);
+    let dir = world.audio_dir.clone();
+    let sounds = world.sounds.clone();
+    let audio = &mut *world.audio;
+    let music = &mut world.music;
+    matches!(
+        music.play(&sounds, audio, name, looping, &dir),
+        gmsnd::music::Outcome::Playing { .. }
+    )
 }
 
 /// A global boolean, which GameMaker models as a real holding 0 or 1.

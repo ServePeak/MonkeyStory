@@ -223,7 +223,7 @@ fn if_sound_follows_the_backend() {
     let answer = call(&mut world, "action_if_sound", &[real(6.0)]).unwrap();
     assert_eq!(answer, Value::Real(0.0), "nothing is playing yet");
 
-    world.audio.play_effect(&name, &[]);
+    world.audio.play_effect(&name, &[], false);
     let answer = call(&mut world, "action_if_sound", &[real(6.0)]).unwrap();
     assert_eq!(answer, Value::Real(1.0), "now it is");
     assert_eq!(world.sound_name(999), None, "and an empty slot is not");

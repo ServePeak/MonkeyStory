@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Call {
     Music { name: String, path: String, looping: bool, bytes: usize },
-    Effect { name: String, bytes: usize },
+    Effect { name: String, bytes: usize, looping: bool },
     Stop { name: String },
     StopAll,
 }
@@ -17,7 +17,7 @@ pub trait Backend: std::fmt::Debug {
     /// Play music from a file. Returns false when the file cannot be opened —
     /// which is what MCI does with the eleven resources that are not music.
     fn play_music(&mut self, name: &str, path: &str, looping: bool) -> bool;
-    fn play_effect(&mut self, name: &str, bytes: &[u8]);
+    fn play_effect(&mut self, name: &str, bytes: &[u8], looping: bool);
     fn stop(&mut self, name: &str);
     fn stop_all(&mut self);
     fn is_playing(&self, name: &str) -> bool;
@@ -63,8 +63,12 @@ impl Backend for NullBackend {
         true
     }
 
-    fn play_effect(&mut self, name: &str, bytes: &[u8]) {
-        self.calls.lock().unwrap().push(Call::Effect { name: name.to_string(), bytes: bytes.len() });
+    fn play_effect(&mut self, name: &str, bytes: &[u8], looping: bool) {
+        self.calls.lock().unwrap().push(Call::Effect {
+            name: name.to_string(),
+            bytes: bytes.len(),
+            looping,
+        });
         self.playing.lock().unwrap().insert(name.to_string(), true);
     }
 

@@ -279,6 +279,12 @@ impl World {
         self.instances.iter().filter(|i| i.alive).count()
     }
 
+    /// Take the audio backend out, for a caller that is about to build the next
+    /// room's world and wants the same player to keep going.
+    pub fn audio_for_handover(&mut self) -> Box<dyn crate::audio::Backend> {
+        std::mem::replace(&mut self.audio, Box::new(gmsnd::backend::NullBackend::new()))
+    }
+
     /// Where a room sits in the room order, if it is in it.
     pub fn room_position(&self, room: i32) -> Option<usize> {
         self.room_order.iter().position(|r| *r == room)

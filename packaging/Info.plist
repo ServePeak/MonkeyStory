@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key>
+    <string>MonkeyStory</string>
+    <key>CFBundleDisplayName</key>
+    <string>Monkey Story</string>
+    <key>CFBundleIdentifier</key>
+    <string>org.monkeystory.port</string>
+    <key>CFBundleVersion</key>
+    <string>4.0.0</string>
+    <key>CFBundleShortVersionString</key>
+    <string>4.0 (port)</string>
+    <key>CFBundleExecutable</key>
+    <string>monkeystory</string>
+    <key>CFBundleIconFile</key>
+    <string>MonkeyStory</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>11.0</string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <key>LSApplicationCategoryType</key>
+    <string>public.app-category.games</string>
+    <key>NSHumanReadableCopyright</key>
+    <string>Monkey Story's art and design belong to its authors; this is a port of the GameMaker 8.1 build.</string>
+</dict>
+</plist>

@@ -557,6 +557,7 @@ dependencies = [
  "gmdata",
  "gmrt",
  "gmvm",
+ "miniz_oxide",
  "mkboot",
  "pollster",
  "thiserror 2.0.21",

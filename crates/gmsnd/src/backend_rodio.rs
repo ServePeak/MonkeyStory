@@ -53,12 +53,16 @@ impl Backend for RodioBackend {
         true
     }
 
-    fn play_effect(&mut self, name: &str, bytes: &[u8]) {
+    fn play_effect(&mut self, name: &str, bytes: &[u8], looping: bool) {
         let Ok(source) = rodio::Decoder::new(Cursor::new(bytes.to_vec())) else { return };
-        if let Some(sink) = self.sink(name) {
-            sink.append(source);
-            sink.play();
+        let Some(sink) = self.sink(name) else { return };
+        // `sound_loop` on a memory sound is `sndPlaySound` with the loop flag.
+        if looping {
+            sink.append(source.repeat_infinite());
+        } else {
+            sink.append(source.buffered());
         }
+        sink.play();
     }
 
     fn stop(&mut self, name: &str) {

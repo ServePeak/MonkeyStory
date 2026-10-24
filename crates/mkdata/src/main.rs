@@ -9,6 +9,8 @@
 //!                                and one example site, as TSV
 //!   mkdata <game.exe> --actions  each drag-and-drop action the object events
 //!                                use, with a count and one example site, as TSV
+//!   mkdata <game.exe> --keys     the key codes the keyboard events bind, with
+//!                                how many instances bind each, as TSV
 //!   mkdata <game.exe> --room-order
 //!                                the room order (magic 700) the runner's
 //!                                room_goto_next / room_first walk, with names
@@ -42,6 +44,7 @@ fn main() -> ExitCode {
         "--actions" => action_sites(path),
         "--action-params" => action_params(path, args.get(2).map(|s| s.as_str())),
         "--room-order" => room_order(path),
+        "--keys" => key_bindings(path),
         other => Err(format!("unknown mode {other}").into()),
     };
     match result {
@@ -64,6 +67,31 @@ fn inventory_of(path: &str) -> Result<String, Box<dyn std::error::Error>> {
     let stream = parse(&unshuffle(&preamble, payload)?)?;
     let inv = inventory::build(&stream)?;
     Ok(inventory::render(&inv))
+}
+
+/// The key codes the keyboard families bind: 5 (Keyboard, a held key), 9 (Key
+/// Press) and 10 (Key Release). The sub-event is the key code, so this is the
+/// input map the front end has to forward.
+fn key_bindings(path: &str) -> Result<String, Box<dyn std::error::Error>> {
+    let (game, _stream) = mkboot::load(std::path::Path::new(path))?;
+    let mut counts: BTreeMap<(u32, i32), usize> = BTreeMap::new();
+    for o in game.objects.iter().flatten() {
+        for e in &o.events {
+            if matches!(e.group, 5 | 9 | 10) {
+                *counts.entry((e.group, e.kind)).or_insert(0) += 1;
+            }
+        }
+    }
+    let mut out = String::new();
+    for ((group, kind), count) in counts {
+        let family = match group {
+            5 => "Keyboard",
+            9 => "KeyPress",
+            _ => "KeyRelease",
+        };
+        out.push_str(&format!("{family}\t{kind}\t{count}\n"));
+    }
+    Ok(out)
 }
 
 /// The room order: the sequence `room_first`, `room_last`, `room_goto_next`,

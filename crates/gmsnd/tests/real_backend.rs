@@ -29,11 +29,11 @@ fn a_real_backend_plays_a_wav_effect_to_its_end() {
     wav.extend_from_slice(&data_len.to_le_bytes());
     wav.extend_from_slice(&vec![0u8; data_len as usize]);
 
-    backend.play_effect("beep", &wav);
+    backend.play_effect("beep", &wav, false);
     assert!(backend.is_playing("beep"), "it started");
     std::thread::sleep(std::time::Duration::from_millis(300));
     assert!(!backend.is_playing("beep"), "and it finished");
-    backend.play_effect("beep", &wav);
+    backend.play_effect("beep", &wav, false);
     backend.stop_all();
     assert!(!backend.is_playing("beep"));
 }

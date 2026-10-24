@@ -13,6 +13,6 @@ gmdata = { path = "../gmdata" }
 gmvm = { path = "../gmvm" }
 gmrt = { path = "../gmrt" }
 gmgfx = { path = "../gmgfx" }
-gmsnd = { path = "../gmsnd" }
+gmsnd = { path = "../gmsnd", features = ["real"] }
 mkboot = { path = "../mkboot" }
 minifb = "0.28"

@@ -34,13 +34,14 @@ fn script(frame: usize) -> Input {
     }
 }
 
-/// How many frames each room runs. The wide run lives behind
-/// `MONKEYSTORY_SWEEP_FRAMES` so the suite stays quick.
+/// How many frames each room runs. A room takes about a fifth of a second per
+/// frame, so the default stays modest and the long probe is an environment
+/// variable away: `MONKEYSTORY_SWEEP_FRAMES=60`.
 fn frames_per_room() -> usize {
     std::env::var("MONKEYSTORY_SWEEP_FRAMES")
         .ok()
         .and_then(|v| v.parse().ok())
-        .unwrap_or(24)
+        .unwrap_or(6)
 }
 
 #[test]
@@ -54,6 +55,9 @@ fn every_room_runs_the_scripted_input() {
         let Some(room) = room else { continue };
         let mut world = mkboot::world(&game, room).expect("a world");
         world.current_room = Some(slot as i32);
+        // The loader's order for a room: Create events, the room's creation
+        // code, then Room Start.
+        mkboot::start(&mut world, room).expect("the room starts");
         let mut recording = Recording::default();
         for f in 0..frames {
             match frame(&mut world, &mut recording, &script(f), (room.width, room.height)) {
@@ -89,6 +93,11 @@ fn every_room_starts() {
         match mkboot::world(&game, room) {
             Ok(mut world) => {
                 world.current_room = Some(slot as i32);
+                if let Err(e) = mkboot::start(&mut world, room) {
+                    failures.push(format!("{slot} ({}): {e}", room.name));
+                    rooms += 1;
+                    continue;
+                }
                 let mut recording = Recording::default();
                 if let Err(e) = frame(&mut world, &mut recording, &Input::empty(), (room.width, room.height)) {
                     failures.push(format!("{slot} ({}): {e}", room.name));

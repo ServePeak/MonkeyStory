@@ -69,6 +69,39 @@ impl Canvas {
         std::fs::File::create(path)?.write_all(&out)
     }
 
+    /// Write the frame as a PNG, optionally scaled by an integer factor with
+    /// nearest-neighbour sampling. PPM is the pixel-exact form the tests use;
+    /// this is the one images and icons want.
+    pub fn save_png(&self, path: &str, scale: u32) -> std::io::Result<()> {
+        let scale = scale.max(1);
+        let (w, h) = (self.width * scale, self.height * scale);
+        // Raw scanlines with filter byte 0, which is what PNG expects.
+        let mut raw = Vec::with_capacity((h * (1 + w * 4)) as usize);
+        for y in 0..h {
+            raw.push(0);
+            let sy = y / scale;
+            for x in 0..w {
+                let sx = x / scale;
+                let at = ((sy * self.width + sx) * 4) as usize;
+                // BGRA in, RGBA out.
+                raw.push(self.pixels[at + 2]);
+                raw.push(self.pixels[at + 1]);
+                raw.push(self.pixels[at]);
+                raw.push(self.pixels[at + 3]);
+            }
+        }
+        let mut png = Vec::with_capacity(raw.len() / 3 + 128);
+        png.extend_from_slice(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]);
+        let mut ihdr = Vec::with_capacity(13);
+        ihdr.extend_from_slice(&w.to_be_bytes());
+        ihdr.extend_from_slice(&h.to_be_bytes());
+        ihdr.extend_from_slice(&[8, 6, 0, 0, 0]);
+        chunk(&mut png, b"IHDR", &ihdr);
+        chunk(&mut png, b"IDAT", &miniz_oxide::deflate::compress_to_vec_zlib(&raw, 6));
+        chunk(&mut png, b"IEND", &[]);
+        std::fs::write(path, png)
+    }
+
     /// A cheap stable fingerprint of the buffer, for frame comparisons.
     pub fn fingerprint(&self) -> u64 {
         let mut h: u64 = 0xcbf2_9ce4_8422_2325;
@@ -112,5 +145,41 @@ mod tests {
         assert_eq!(a.fingerprint(), b.fingerprint());
         b.set(0, 0, [0, 0, 0, 255]);
         assert_ne!(a.fingerprint(), b.fingerprint());
+    }
+}
+
+/// One PNG chunk: length, type, data, CRC over type and data.
+fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
+    out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+    let mut crc = Crc32::new();
+    crc.update(kind);
+    crc.update(data);
+    out.extend_from_slice(kind);
+    out.extend_from_slice(data);
+    out.extend_from_slice(&crc.finish().to_be_bytes());
+}
+
+/// The CRC-32 PNG uses, table-free (the frames are small).
+struct Crc32 {
+    value: u32,
+}
+
+impl Crc32 {
+    fn new() -> Self {
+        Crc32 { value: 0xffff_ffff }
+    }
+
+    fn update(&mut self, bytes: &[u8]) {
+        for byte in bytes {
+            self.value ^= *byte as u32;
+            for _ in 0..8 {
+                let mask = if self.value & 1 != 0 { 0xedb8_8320 } else { 0 };
+                self.value = (self.value >> 1) ^ mask;
+            }
+        }
+    }
+
+    fn finish(self) -> u32 {
+        self.value ^ 0xffff_ffff
     }
 }

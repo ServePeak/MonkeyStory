@@ -9,6 +9,7 @@ gmdata = { path = "../gmdata" }
 gmvm = { path = "../gmvm" }
 gmrt = { path = "../gmrt" }
 thiserror = "2"
+miniz_oxide = "0.8"
 wgpu = "23"
 pollster = "0.4"
 

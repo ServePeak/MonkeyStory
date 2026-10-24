@@ -7,6 +7,7 @@
 //! room. Room changes from the game's own GML rebuild the world, run the new
 //! room's creation code and resize the window to the new port.
 
+mod keys;
 mod sweep;
 
 use gmgfx::renderer::{FrameRenderer, ViewRect};
@@ -15,11 +16,35 @@ use gmrt::world::World;
 use minifb::{Key, MouseButton, MouseMode, Window, WindowOptions};
 use std::time::{Duration, Instant};
 
+/// Where the game's data is. An explicit argument wins; then the app bundle's
+/// own copy (`Contents/Resources/gamedata`), then a copy beside the executable,
+/// then the one in Downloads, which is where it usually lives on a Mac. The
+/// port reads the original executable rather than a converted copy, so this is
+/// the one file it needs.
 fn exe_path() -> std::path::PathBuf {
-    std::env::args()
-        .nth(1)
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| std::path::PathBuf::from("MonkeyStoryv400.exe"))
+    if let Some(arg) = std::env::args().nth(1) {
+        return std::path::PathBuf::from(arg);
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            for candidate in [
+                dir.join("../Resources/gamedata/MonkeyStoryv400.exe"),
+                dir.join("gamedata/MonkeyStoryv400.exe"),
+                dir.join("MonkeyStoryv400.exe"),
+            ] {
+                if candidate.exists() {
+                    return candidate;
+                }
+            }
+        }
+    }
+    if let Some(home) = std::env::var_os("HOME") {
+        let downloads = std::path::PathBuf::from(home).join("Downloads/MonkeyStoryv400.exe");
+        if downloads.exists() {
+            return downloads;
+        }
+    }
+    std::path::PathBuf::from("MonkeyStoryv400.exe")
 }
 
 /// A room the binary is currently playing.
@@ -43,6 +68,7 @@ impl Scene {
         textures: &std::collections::BTreeMap<i32, Vec<gmgfx::texture::Texture>>,
         backgrounds: &std::collections::BTreeMap<u32, gmgfx::texture::Texture>,
         carried: Vec<gmrt::instance::Instance>,
+        audio: &mut Option<Box<dyn gmrt::audio::Backend>>,
     ) -> Result<Scene, Box<dyn std::error::Error>> {
         let room = game
             .rooms
@@ -50,6 +76,11 @@ impl Scene {
             .and_then(|r| r.as_ref())
             .ok_or_else(|| format!("room slot {slot} is empty"))?;
         let mut world = mkboot::world_with(game, room, carried)?;
+        // The runner's music is a device-level player: it keeps going across a
+        // room change, so the same backend is handed to each room's world.
+        if let Some(backend) = audio.take() {
+            world.audio = backend;
+        }
         // The loader's order: Create events, the room's own creation code,
         // then Game Start.
         mkboot::start(&mut world, room)?;
@@ -96,6 +127,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             typed_at = rest.parse().ok();
         }
     }
+    let mut png: Option<(String, u32)> = None;
+    for arg in std::env::args() {
+        if let Some(rest) = arg.strip_prefix("--png=") {
+            let mut it = rest.splitn(2, ':');
+            let path = it.next().unwrap_or_default().to_string();
+            let scale = it.next().and_then(|v| v.parse().ok()).unwrap_or(1);
+            png = Some((path, scale));
+        }
+    }
     for arg in std::env::args() {
         if let Some(rest) = arg.strip_prefix("--click=") {
             let mut it = rest.split(',');
@@ -105,6 +145,37 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         }
+    }
+    // `--keymap`: the keys the game's events bind, against the front end's
+    // table. A bound key with no entry is a key that silently does nothing.
+    if room_arg == "--keymap" {
+        let (game, _stream) = mkboot::load(&path)?;
+        let mut bound: std::collections::BTreeMap<u32, usize> = std::collections::BTreeMap::new();
+        for o in game.objects.iter().flatten() {
+            for e in &o.events {
+                if matches!(e.group, 5 | 9 | 10) {
+                    *bound.entry(e.kind as u32).or_insert(0) += 1;
+                }
+            }
+        }
+        let mapped: std::collections::BTreeSet<u32> = keys::TABLE.iter().map(|(_, vk)| *vk).collect();
+        let mut unbound = Vec::new();
+        for (code, count) in &bound {
+            if code == &0 {
+                continue;
+            }
+            let front_end = if mapped.contains(code) { "yes" } else { "NO" };
+            if front_end == "NO" {
+                unbound.push(*code);
+            }
+            println!("{code}\t{count}\t{front_end}");
+        }
+        println!("# {} keys bound, {} mapped by the front end", bound.len(), mapped.len());
+        if !unbound.is_empty() {
+            eprintln!("keys the game binds but the front end cannot send: {unbound:?}");
+            return Ok(());
+        }
+        return Ok(());
     }
     if let Some(n) = room_arg.strip_prefix("--sweep=").and_then(|n| n.parse().ok()) {
         let (game, _stream) = mkboot::load(&path)?;
@@ -129,7 +200,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         mkboot::room_slot(&game, &room_arg).ok_or_else(|| format!("no room named {room_arg}"))?
     };
-    let mut scene = Scene::enter(&game, slot, &textures, &backgrounds, Vec::new())?;
+    // A real output device when the platform has one; the runtime then plays
+    // the game's music and effects instead of recording that it was asked to.
+    let mut audio: Option<Box<dyn gmrt::audio::Backend>> = match gmsnd::backend_rodio::RodioBackend::new() {
+        Some(backend) => {
+            eprintln!("audio: an output device was opened");
+            Some(Box::new(backend))
+        }
+        None => {
+            eprintln!("audio: no output device; sounds are recorded, not played");
+            None
+        }
+    };
+    let mut scene = Scene::enter(&game, slot, &textures, &backgrounds, Vec::new(), &mut audio)?;
     eprintln!(
         "{}: {}x{}, {} instances, {} objects, {} sprites",
         scene.name, scene.room_width, scene.room_height, scene.world.count(), game.objects.len(), game.sprites.len()
@@ -173,7 +256,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // event) and carries the persistent instances into the new room.
             let _ = mkboot::end_room(&mut scene.world);
             let carried = scene.world.take_persistent();
-            match Scene::enter(&game, slot, &textures, &backgrounds, carried) {
+            audio = Some(scene.world.audio_for_handover());
+            match Scene::enter(&game, slot, &textures, &backgrounds, carried, &mut audio) {
                 Ok(next) => {
                     scene = next;
                     buffer = vec![0u32; (scene.surface.0 * scene.surface.1) as usize];
@@ -188,15 +272,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         let mut input = Input::empty();
         if let Some(win) = window.as_ref() {
-            for (key, code) in [
-                (Key::Left, 37u32),
-                (Key::Right, 39),
-                (Key::Up, 38),
-                (Key::Down, 40),
-                (Key::Space, 32),
-            ] {
-                if win.is_key_down(key) {
+            // Every key the game binds, not a handful: the game's own events
+            // use the whole keyboard (arrows, letters, function keys, numpad,
+            // insert/delete/home/end/page keys), and `--keymap` prints the
+            // table against them.
+            for key in win.get_keys() {
+                if let Some(code) = keys::vk_code(key) {
                     input.keys.push(code);
+                }
+            }
+            // The window knows the edges itself, and passes them on.
+            for key in win.get_keys_pressed(minifb::KeyRepeat::No) {
+                if let Some(code) = keys::vk_code(key) {
+                    input.pressed.push(code);
+                }
+                if let Some(ch) = keys::typed_char(key) {
+                    input.chars.push(ch as u32);
+                }
+            }
+            for key in win.get_keys_released() {
+                if let Some(code) = keys::vk_code(key) {
+                    input.released.push(code);
                 }
             }
             if let Some((x, y)) = win.get_mouse_pos(MouseMode::Discard) {
@@ -257,6 +353,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             std::thread::sleep(seat - last.elapsed());
         }
         last = Instant::now();
+    }
+
+    if let Some((path, scale)) = png.as_ref() {
+        scene.renderer.canvas.save_png(path, *scale)?;
+        eprintln!("wrote {path} at {scale}x");
     }
 
     if headless.is_some() {
