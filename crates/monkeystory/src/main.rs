@@ -271,7 +271,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 scene.surface.1 as usize,
                 WindowOptions::default(),
             )?;
-            win.set_target_fps(30);
+            win.set_target_fps(60);
             Some(win)
         }
     };
