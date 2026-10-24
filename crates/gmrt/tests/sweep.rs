@@ -184,3 +184,82 @@ fn no_room_draws_through_more_than_one_view() {
     assert!(multi.is_empty(), "rooms the front end would half-draw: {multi:?}");
     assert!(enabled > 50, "rooms that do draw through a view: {enabled}");
 }
+
+/// Every piece of GML the game carries parses.
+///
+/// A body that does not parse is a body the port silently cannot run — which is
+/// how the Load object's `get_string('Username:', ...)` hid: single-quoted
+/// strings are legal GameMaker and our lexer refused them, so the title screen's
+/// Load button had nothing to run. Parameters are expressions (the runtime wraps
+/// them in an assignment to parse them as one), except the ones the editor wrote
+/// as a resource reference — `mp recov.x`, an instance of an object whose own
+/// name has a space — which the runtime resolves by name.
+#[test]
+fn every_code_body_the_game_carries_parses() {
+    let Some((game, _stream)) = load() else { return };
+    let room = game.rooms.iter().flatten().next().expect("a room");
+    let mut world = mkboot::world(&game, room).expect("a world");
+    let mut bodies = 0;
+    let mut failures: Vec<String> = Vec::new();
+
+    let mut check_statement = |site: String, text: &str, failures: &mut Vec<String>, bodies: &mut usize| {
+        if text.trim().is_empty() {
+            return;
+        }
+        *bodies += 1;
+        if let Err(e) = gmvm::parser::parse(text) {
+            failures.push(format!("{site}: {e}"));
+        }
+    };
+    let mut check_expression = |site: String, raw: &str, failures: &mut Vec<String>, bodies: &mut usize| {
+        if raw.trim().is_empty() {
+            return;
+        }
+        *bodies += 1;
+        let wrapped = format!("__parameter = ({raw})");
+        if gmvm::parser::parse(&wrapped).is_err() && world.resource_reference(raw).is_none() {
+            failures.push(format!("{site}: {raw:?} is neither an expression nor a resource reference"));
+        }
+    };
+
+    for (i, o) in game.objects.iter().enumerate() {
+        let Some(o) = o else { continue };
+        for e in &o.events {
+            for a in &e.actions {
+                let site = format!("object {i} ({}) {}/{} {}", o.name, e.group, e.kind, a.name);
+                if a.f0c == 7 {
+                    if let Some(code) = a.str_params.first() {
+                        check_statement(format!("{site} code"), code, &mut failures, &mut bodies);
+                    }
+                    continue;
+                }
+                if a.f0c == 6 {
+                    if let (Some(target), Some(value)) = (a.str_params.first(), a.str_params.get(1)) {
+                        let text = if a.relative {
+                            format!("{target} = {target} + ({value})")
+                        } else {
+                            format!("{target} = {value}")
+                        };
+                        check_statement(format!("{site} assign"), &text, &mut failures, &mut bodies);
+                    }
+                }
+                for (index, param) in a.str_params.iter().enumerate() {
+                    // Type 0 is an expression; 1 and 2 are strings, 3 and 4
+                    // dropdowns, 5 a sprite, 6 a sound.
+                    if a.int_params.get(index).copied().unwrap_or(0) == 0 {
+                        check_expression(format!("{site} parameter {index}"), param, &mut failures, &mut bodies);
+                    }
+                }
+            }
+        }
+    }
+    for s in game.scripts.iter().flatten() {
+        check_statement(format!("script ({})", s.name), &s.source, &mut failures, &mut bodies);
+    }
+    for r in game.rooms.iter().flatten() {
+        check_statement(format!("room ({}) creation", r.name), &r.creation_code, &mut failures, &mut bodies);
+    }
+    assert!(bodies > 2000, "bodies checked: {bodies}");
+    assert!(failures.is_empty(), "{} of {bodies} bodies do not parse: {failures:#?}", failures.len());
+    eprintln!("parsed {bodies} bodies");
+}

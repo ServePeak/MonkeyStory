@@ -122,6 +122,9 @@ pub struct World {
     pub mouse_over: std::collections::BTreeSet<i32>,
     /// GM's `keyboard_string`: typed characters since the game cleared it.
     pub keyboard_string: String,
+    /// The key that is down (`keyboard_key`, the runner's `DAT_006c8670`): the
+    /// last key pressed, cleared when that key is released.
+    pub keyboard_key: u32,
     /// `keyboard_lastchar` and `keyboard_lastkey`.
     pub keyboard_lastchar: String,
     pub keyboard_lastkey: u32,
@@ -192,6 +195,7 @@ impl Default for World {
             resources: HashMap::new(),
             globals: HashMap::new(),
             keyboard_string: String::new(),
+            keyboard_key: 0,
             keyboard_lastchar: String::new(),
             keyboard_lastkey: 0,
             mouse_over: std::collections::BTreeSet::new(),
@@ -312,11 +316,40 @@ impl World {
         at.checked_sub(1).and_then(|i| self.room_order.get(i).copied())
     }
 
+    /// A parameter written as a resource reference: the name of an object and
+    /// one of its variables, like `mp recov.x`. The game has objects whose names
+    /// contain a space (`mp recov`, `mprecovinc`), so this text is *not* an
+    /// expression GameMaker could compile either; the runner takes it as a
+    /// reference to the first instance of that object rather than as code.
+    pub fn resource_reference(&mut self, text: &str) -> Option<Value> {
+        let (object, field) = text.rsplit_once('.')?;
+        let (object, field) = (object.trim(), field.trim());
+        if object.is_empty() || field.is_empty() || object.contains(|c: char| c.is_ascii_digit()) {
+            return None;
+        }
+        if !self.objects.iter().any(|d| d.name == object) {
+            return None;
+        }
+        // An object with no live instance reads 0, which is what GameMaker does
+        // with `obj.var` when there is nothing of that object in the room.
+        self.object_get(object, field, None).ok()
+    }
+
     /// A built-in variable whose value is computed rather than stored. The
     /// bounding box is the one the game's own code reads (`Monkey.bbox_bottom`
     /// decides whether a ledge opens), and GameMaker's edges are inclusive,
     /// which is what `collision::bbox` already returns.
     pub fn computed_var(&self, id: i32, name: &str) -> Option<Value> {
+        // The sprite's own size, which is what `sprite_width`/`sprite_height`
+        // report — not the scaled box the collision code uses.
+        if matches!(name, "sprite_width" | "sprite_height") {
+            let inst = self.get_ref(id)?;
+            let info = self.sprites.get(&self.sprite_of(inst))?;
+            return Some(Value::Real(match name {
+                "sprite_width" => info.width,
+                _ => info.height,
+            }));
+        }
         let b = self.bbox_of(id)?;
         Some(Value::Real(match name {
             "bbox_left" => b.left,
@@ -673,6 +706,14 @@ impl World {
                 self.keyboard_lastkey = *key;
             }
         }
+        // `keyboard_key` follows the runner: the key-down sets it, releasing
+        // that same key clears it, and other keys do not disturb it.
+        if let Some(key) = pressed.last() {
+            self.keyboard_key = *key;
+        }
+        if released.contains(&self.keyboard_key) {
+            self.keyboard_key = 0;
+        }
         self.input = crate::frame::Input {
             keys: new.keys,
             pressed,
@@ -810,6 +851,26 @@ impl Host for World {
         if let Some(v) = self.view_var(name, index) {
             return Ok(Some(v));
         }
+        // The input and keyboard globals are not instance variables: GameMaker
+        // reads them anywhere, including room creation code, where no instance is
+        // bound. They are resolved before the instance lookup for that reason.
+        if index.is_none() {
+            match name {
+                "mouse_x" => return Ok(Some(Value::Real(self.input.mouse_x))),
+                "mouse_y" => return Ok(Some(Value::Real(self.input.mouse_y))),
+                "mouse_button" => {
+                    return Ok(Some(Value::Real(self.input.mouse.first().map(|b| *b as f64).unwrap_or(0.0))))
+                }
+                "keyboard_key" => return Ok(Some(Value::Real(self.keyboard_key as f64))),
+                "keyboard_lastchar" => return Ok(Some(Value::Str(self.keyboard_lastchar.as_str().into()))),
+                "keyboard_string" => return Ok(Some(Value::Str(self.keyboard_string.as_str().into()))),
+                "keyboard_lastkey" => return Ok(Some(Value::Real(self.keyboard_lastkey as f64))),
+                "mouse_lastbutton" => {
+                    return Ok(Some(Value::Real(self.mouse_lastbutton.map(|b| b as f64).unwrap_or(0.0))))
+                }
+                _ => {}
+            }
+        }
         let id = self.who(who);
         let Some(inst) = self.instances.iter().find(|i| i.id == id) else {
             // Room creation code runs with no instance bound: only resources and
@@ -846,20 +907,6 @@ impl Host for World {
             }
             if let Some(v) = self.constants.get(name) {
                 return Ok(Some(Value::Real(*v)));
-            }
-            match name {
-                "mouse_x" => return Ok(Some(Value::Real(self.input.mouse_x))),
-                "mouse_y" => return Ok(Some(Value::Real(self.input.mouse_y))),
-                "mouse_button" => {
-                    return Ok(Some(Value::Real(self.input.mouse.first().map(|b| *b as f64).unwrap_or(0.0))))
-                }
-                "keyboard_lastchar" => return Ok(Some(Value::Str(self.keyboard_lastchar.as_str().into()))),
-                "keyboard_string" => return Ok(Some(Value::Str(self.keyboard_string.as_str().into()))),
-                "keyboard_lastkey" => return Ok(Some(Value::Real(self.keyboard_lastkey as f64))),
-                "mouse_lastbutton" => {
-                    return Ok(Some(Value::Real(self.mouse_lastbutton.map(|b| b as f64).unwrap_or(0.0))))
-                }
-                _ => {}
             }
         }
         Ok(Some(inst.vars.get(&key(name, index)).cloned().unwrap_or(Value::Real(0.0))))

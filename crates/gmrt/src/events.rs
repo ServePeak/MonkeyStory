@@ -233,9 +233,16 @@ fn eval_param(world: &mut World, text: &str) -> Value {
     }
     match world.eval_expression(t) {
         Ok(v) => v,
-        // A parameter that does not parse as an expression is text the action
-        // wants verbatim (a variable name, a message).
-        Err(_) => Value::Str(t.into()),
+        // A parameter can also be a resource reference written by the editor:
+        // `mp recov.x`, the position of an instance of an object whose name has
+        // a space in it. It is not an expression, and the runner resolves it by
+        // name.
+        Err(_) => match world.resource_reference(t) {
+            Some(v) => v,
+            // Otherwise it is text the action wants verbatim (a variable name,
+            // a message).
+            None => Value::Str(t.into()),
+        },
     }
 }
 

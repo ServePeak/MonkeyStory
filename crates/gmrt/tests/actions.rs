@@ -292,8 +292,9 @@ fn the_whole_behaviour_surface_is_implemented() {
                     }
                 }
                 for (index, param) in a.str_params.iter().enumerate() {
-                    let code = a.int_params.get(index).copied().unwrap_or(0);
-                    if code == 0 || code == 1 {
+                    // Only type 0 is an expression; the string and dropdown
+                    // codes carry data, not code.
+                    if a.int_params.get(index).copied().unwrap_or(0) == 0 {
                         note(&mut called, format!("{site} {}", a.name), param);
                     }
                 }

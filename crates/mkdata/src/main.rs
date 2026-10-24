@@ -286,19 +286,35 @@ fn code_bodies(path: &str) -> Result<Vec<Body>, Box<dyn std::error::Error>> {
                         }
                     }
                 }
-                // A parameter whose type code is an expression (0, or 1 for a
-                // literal real) is GML and belongs in the scan: a call inside
-                // `action_move_to("Monkey.x+25", ...)` is still a call the
-                // runtime has to answer. The other type codes are values with
-                // their own meaning — 2 a string literal, 4 a dropdown, 5 a
-                // sprite, 6 a sound — and their text is data, not code.
+                // A "Set Variable" record (kind 6) is an assignment: the first
+                // text parameter is the target, the second the value, and the
+                // relative flag makes it an add. Spelling it out is what the
+                // runtime does, and it is what makes the target visible to a
+                // reader of this dump — and to the undefined-name scan, which
+                // would otherwise call `Monkey.level` an unknown variable.
+                if a.f0c == 6 {
+                    if let (Some(target), Some(value)) = (a.str_params.first(), a.str_params.get(1)) {
+                        let text = if a.relative {
+                            format!("{target} = {target} + ({value})")
+                        } else {
+                            format!("{target} = {value}")
+                        };
+                        bodies.push(Body { site: format!("{site} [assign]"), text });
+                    }
+                }
+                // A parameter is GML only when its type code is 0, which is
+                // what the game's own records show: 0 an expression
+                // (`Monkey.x+25`), 1 and 2 strings (`score: `, `/`), 3 and 4
+                // dropdowns (an alarm slot, a comparison operator), 5 a sprite,
+                // 6 a sound. Only the expressions belong in a call scan.
                 let params: Vec<String> = a
                     .str_params
                     .iter()
                     .enumerate()
                     .filter(|(i, p)| {
-                        let code = a.int_params.get(*i).copied().unwrap_or(0);
-                        (code == 0 || code == 1) && p.trim() != "0" && !p.trim().is_empty()
+                        a.int_params.get(*i).copied().unwrap_or(0) == 0
+                            && p.trim() != "0"
+                            && !p.trim().is_empty()
                     })
                     .map(|(_, p)| p.clone())
                     .collect();

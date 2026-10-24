@@ -144,11 +144,12 @@ impl<'a> Lexer<'a> {
 
     fn string(&mut self) -> Result<String, Error> {
         let start = self.pos;
+        let quote = self.src[self.pos];
         self.pos += 1; // opening quote
         let mut out = Vec::new();
         while self.pos < self.src.len() {
             let c = self.src[self.pos];
-            if c == b'"' {
+            if c == quote {
                 self.pos += 1;
                 // GM stores strings as bytes; keep the escapes the data uses.
                 return Ok(String::from_utf8_lossy(&out).into_owned());
@@ -160,6 +161,7 @@ impl<'a> Lexer<'a> {
                     b'r' => b'\r',
                     b't' => b'\t',
                     b'"' => b'"',
+                    b'\'' => b'\'',
                     b'\\' => b'\\',
                     other => other,
                 });
@@ -191,7 +193,9 @@ pub fn lex(src: &str) -> Result<Vec<Tok>, Error> {
             out.push(Tok { kind: TokKind::Num(n), pos });
             continue;
         }
-        if c == b'"' {
+        if c == b'"' || c == b'\'' {
+            // GameMaker accepts a string in single or double quotes, and the
+            // game uses both: the Load object's prompt is `get_string('Username:', ...)`.
             let s = lx.string()?;
             out.push(Tok { kind: TokKind::Str(s), pos });
             continue;

@@ -2,7 +2,7 @@
 
 use gmrt::frame::Input;
 use gmrt::world::World;
-use gmvm::host::Host;
+use gmvm::host::{Host, Who};
 use gmvm::value::Value;
 
 fn r(v: f64) -> Value {
@@ -70,4 +70,23 @@ fn an_explicit_press_is_honoured() {
     w.set_input(Input { keys: vec![37], ..Input::empty() });
     w.set_input(Input { released: vec![37], ..Input::empty() });
     assert_eq!(w.call("keyboard_check_released", &[r(37.0)]).unwrap(), r(1.0));
+}
+
+/// `keyboard_key` is the runner's `DAT_006c8670`: the key that went down, and it
+/// clears when *that* key goes up — another key's release does not disturb it
+/// (`0051432c` clears it only when the released code matches).
+#[test]
+fn keyboard_key_holds_the_key_that_went_down() {
+    // It is a variable, not a function: read it the way GML does.
+    let key = |w: &mut World| w.instance_get(Who::Self_, "keyboard_key", None).unwrap();
+    let mut w = World::default();
+    assert_eq!(key(&mut w), Some(r(0.0)), "nothing is down");
+    w.set_input(Input { keys: vec![37], ..Input::empty() });
+    assert_eq!(key(&mut w), Some(r(37.0)), "left went down");
+    w.set_input(Input { keys: vec![37, 39], ..Input::empty() });
+    assert_eq!(key(&mut w), Some(r(39.0)), "then right");
+    w.set_input(Input { keys: vec![39], ..Input::empty() });
+    assert_eq!(key(&mut w), Some(r(39.0)), "left's release leaves it");
+    w.set_input(Input { keys: vec![], ..Input::empty() });
+    assert_eq!(key(&mut w), Some(r(0.0)), "its own release clears it");
 }

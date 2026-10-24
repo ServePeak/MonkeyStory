@@ -157,3 +157,50 @@ fn the_bounding_box_variables_are_computed_from_position_and_sprite() {
     w.self_id = bare;
     assert_eq!(w.instance_get(Who::Self_, "bbox_bottom", None).unwrap(), Some(r(0.0)));
 }
+
+/// `sprite_width` and `sprite_height` are the sprite's own size, not the scaled
+/// bounding box: the game's monsters read them (`basemonster` does, in a
+/// collision event).
+#[test]
+fn sprite_size_variables_report_the_sprites_own_size() {
+    let mut w = world();
+    w.sprites.insert(
+        5,
+        gmrt::world::SpriteInfo { width: 30.0, height: 40.0, xorigin: 10.0, yorigin: 12.0, ..Default::default() },
+    );
+    w.objects[0].sprite = 5;
+    let id = w.create(0);
+    w.self_id = id;
+    if let Ok(inst) = w.get(id) {
+        inst.image_xscale = 2.0;
+        inst.image_yscale = 3.0;
+    }
+    assert_eq!(w.instance_get(Who::Self_, "sprite_width", None).unwrap(), Some(r(30.0)));
+    assert_eq!(w.instance_get(Who::Self_, "sprite_height", None).unwrap(), Some(r(40.0)));
+    // The box does scale, which is what keeps the two apart: at x = 0 the left
+    // edge is -10*2 and the right is that plus 30*2, less one for the inclusive
+    // edge.
+    assert_eq!(w.instance_get(Who::Self_, "bbox_right", None).unwrap(), Some(r(39.0)), "-20 + 60 - 1");
+}
+
+/// A parameter the editor wrote as a resource reference: `mp recov.x`, where the
+/// object's own name has a space in it. The game has such objects, and the
+/// runtime resolves the text by name instead of compiling it.
+#[test]
+fn a_resource_reference_names_an_instance_by_its_object() {
+    let mut w = world();
+    w.objects.push(object("mp recov", -1));
+    let id = w.create(3);
+    if let Ok(inst) = w.get(id) {
+        inst.x = 321.0;
+        inst.y = 654.0;
+        inst.vars.insert("shown".into(), Value::Real(7.0));
+    }
+    assert_eq!(w.resource_reference("mp recov.x"), Some(r(321.0)));
+    assert_eq!(w.resource_reference("mp recov.y"), Some(r(654.0)));
+    assert_eq!(w.resource_reference("mp recov.shown"), Some(r(7.0)));
+    // An object with no instance reads 0, and a name that is not an object is
+    // not a reference at all.
+    assert_eq!(w.resource_reference("nothing here.x"), None);
+    assert_eq!(w.resource_reference("mp recov"), None, "no field");
+}
