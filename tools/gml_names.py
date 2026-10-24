@@ -160,8 +160,8 @@ def main():
         lines.append("| `{0}` | {1} | {2} |".format(name, info["count"], "; ".join(info["sites"])))
     lines.append("")
     lines.append("A name that survives all of that is one the *game* does not define either, so")
-    lines.append("the runner reads 0 there too and the port matches it by reading 0: `No` is a")
-    lines.append("misspelling in the debug script, and `fouthjob` is read once and never set.")
+    lines.append("the runner reads 0 there too and the port matches it by reading 0: `fouthjob`")
+    lines.append("is read once, in one job-advance condition, and never set anywhere.")
     text = "\n".join(lines) + "\n"
     if write:
         with open(write, "w") as f:

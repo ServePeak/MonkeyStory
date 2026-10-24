@@ -113,28 +113,36 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // The game boots into the room order's first entry, not slot 0: the order
     // starts at "Monkey Story" and slot 0 is "Monkey Cage". `FUN_004b0e78`
     // returns `*DAT_006c73f4`, the first entry.
-    let mut room_arg = std::env::args().nth(2).unwrap_or_default();
+    // Flags are read wherever they appear, and the first argument that is not a
+    // flag is the room to start in. Positional parsing was a trap: `--headless`
+    // only worked in one of two slots, and the rest of a command line silently
+    // did nothing.
+    let mut room_arg = String::new();
     let mut headless: Option<u32> = None;
-    // A headless click, for driving the game's own buttons without a display:
-    // `--click=x,y` holds the left button for a few frames at that point.
+    let mut png: Option<(String, u32)> = None;
     let mut click: Option<(f64, f64)> = None;
     let mut typed: Option<String> = None;
     let mut typed_at: Option<usize> = None;
-    for arg in std::env::args() {
-        if let Some(rest) = arg.strip_prefix("--type=") {
-            typed = Some(rest.to_string());
-        }
-        if let Some(rest) = arg.strip_prefix("--type-at=") {
-            typed_at = rest.parse().ok();
-        }
-    }
-    let mut png: Option<(String, u32)> = None;
-    // `--click-at=<frame>:<x>,<y>` (repeatable) and `--hold=<vk>:<from>:<to>`
-    // (repeatable): a scripted player, for soaking a map without hands.
+    let mut message_shot: Option<String> = None;
     let mut scripted_clicks: Vec<(u32, f64, f64)> = Vec::new();
     let mut scripted_holds: Vec<(u32, u32, u32)> = Vec::new();
-    for arg in std::env::args() {
-        if let Some(rest) = arg.strip_prefix("--click-at=") {
+    let mut keymap = false;
+    let mut sweep: Option<u32> = None;
+    for arg in std::env::args().skip(2) {
+        if let Some(rest) = arg.strip_prefix("--headless=") {
+            headless = rest.parse().ok();
+        } else if let Some(rest) = arg.strip_prefix("--png=") {
+            let mut it = rest.splitn(2, ':');
+            let path = it.next().unwrap_or_default().to_string();
+            let scale = it.next().and_then(|v| v.parse().ok()).unwrap_or(1);
+            png = Some((path, scale));
+        } else if let Some(rest) = arg.strip_prefix("--message-shot=") {
+            message_shot = Some(rest.to_string());
+        } else if let Some(rest) = arg.strip_prefix("--type=") {
+            typed = Some(rest.to_string());
+        } else if let Some(rest) = arg.strip_prefix("--type-at=") {
+            typed_at = rest.parse().ok();
+        } else if let Some(rest) = arg.strip_prefix("--click-at=") {
             let mut parts = rest.splitn(2, ':');
             if let (Some(frame), Some(point)) = (parts.next(), parts.next()) {
                 let mut xy = point.split(',');
@@ -144,45 +152,31 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
             }
-        }
-        if let Some(rest) = arg.strip_prefix("--hold=") {
+        } else if let Some(rest) = arg.strip_prefix("--hold=") {
             let parts: Vec<&str> = rest.split(':').collect();
             if parts.len() == 3 {
                 if let (Ok(key), Ok(from), Ok(to)) = (parts[0].parse(), parts[1].parse(), parts[2].parse()) {
                     scripted_holds.push((key, from, to));
                 }
             }
-        }
-    }
-    // `--message-shot=<path>`: write the first message box out as a PNG, for
-    // looking at a box the game drew without needing a player to click it.
-    let mut message_shot: Option<String> = None;
-    for arg in std::env::args() {
-        if let Some(rest) = arg.strip_prefix("--message-shot=") {
-            message_shot = Some(rest.to_string());
-        }
-    }
-    for arg in std::env::args() {
-        if let Some(rest) = arg.strip_prefix("--png=") {
-            let mut it = rest.splitn(2, ':');
-            let path = it.next().unwrap_or_default().to_string();
-            let scale = it.next().and_then(|v| v.parse().ok()).unwrap_or(1);
-            png = Some((path, scale));
-        }
-    }
-    for arg in std::env::args() {
-        if let Some(rest) = arg.strip_prefix("--click=") {
+        } else if let Some(rest) = arg.strip_prefix("--click=") {
             let mut it = rest.split(',');
             if let (Some(x), Some(y)) = (it.next(), it.next()) {
                 if let (Ok(x), Ok(y)) = (x.parse(), y.parse()) {
                     click = Some((x, y));
                 }
             }
+        } else if let Some(rest) = arg.strip_prefix("--sweep=") {
+            sweep = rest.parse().ok();
+        } else if arg == "--keymap" {
+            keymap = true;
+        } else if !arg.starts_with("--") && room_arg.is_empty() {
+            room_arg = arg;
         }
     }
     // `--keymap`: the keys the game's events bind, against the front end's
     // table. A bound key with no entry is a key that silently does nothing.
-    if room_arg == "--keymap" {
+    if keymap {
         let (game, _stream) = mkboot::load(&path)?;
         let mut bound: std::collections::BTreeMap<u32, usize> = std::collections::BTreeMap::new();
         for o in game.objects.iter().flatten() {
@@ -211,18 +205,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         return Ok(());
     }
-    if let Some(n) = room_arg.strip_prefix("--sweep=").and_then(|n| n.parse().ok()) {
+    if let Some(n) = sweep {
         let (game, _stream) = mkboot::load(&path)?;
         let runs = sweep::sweep(&game, n);
         sweep::report(&runs, n);
         return Ok(());
-    }
-    if let Some(n) = room_arg.strip_prefix("--headless=").and_then(|n| n.parse().ok()) {
-        headless = Some(n);
-        room_arg.clear();
-    }
-    if let Some(n) = std::env::args().nth(3).and_then(|a| a.strip_prefix("--headless=").and_then(|n| n.parse().ok())) {
-        headless = Some(n);
     }
 
     eprintln!("reading {}", path.display());

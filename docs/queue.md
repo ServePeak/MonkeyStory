@@ -1,7 +1,7 @@
 # The unexamined queue, classified
 
 Reached from the runner's entry points, unnamed, with no module and no note:
-**739 functions, 95145 bytes**. Each is grouped by the subsystem its own strings and
+**734 functions, 94089 bytes**. Each is grouped by the subsystem its own strings and
 callees name, which separates the platform code this port replaces from the
 engine code whose behaviour it reproduces in Rust.
 
@@ -9,10 +9,10 @@ engine code whose behaviour it reproduces in Rust.
 | --- | --- | --- |
 | unlabelled engine code (no strings) | 199 | 25280 |
 | near note:execution-model | 169 | 19864 |
-| near note:collision | 76 | 9497 |
+| near note:collision | 75 | 8610 |
 | near note:render | 70 | 10406 |
-| near note:data-formats | 64 | 6707 |
-| near note:gml | 43 | 6399 |
+| near note:data-formats | 61 | 6631 |
+| near note:gml | 42 | 6306 |
 | near note:fonts | 41 | 3342 |
 | near note:data-inventory | 23 | 2002 |
 | near gmrt/motion | 19 | 3685 |
@@ -44,8 +44,8 @@ engine code whose behaviour it reproduces in Rust.
 | `0x00532024` | 237 | 6/0/0 |  |
 | `0x0040b818` | 226 | 4/0/0 |  |
 | `0x005348c0` | 221 | 5/0/0 |  |
-| `0x0040bd44` | 220 | 3/0/0 |  |
 | `0x0040bc24` | 220 | 4/0/0 |  |
+| `0x0040bd44` | 220 | 3/0/0 |  |
 | `0x00531f48` | 218 | 2/0/0 |  |
 | `0x0040c43f` | 212 | 0/0/0 |  |
 | `0x004675d0` | 195 | 3/0/0 |  |
@@ -59,8 +59,8 @@ engine code whose behaviour it reproduces in Rust.
 | `0x0047cf5c` | 149 | 1/0/0 |  |
 | `0x0040a2e0` | 145 | 0/0/0 |  |
 | `0x005374f8` | 143 | 6/0/0 |  |
-| `0x005312ac` | 139 | 0/0/0 |  |
 | `0x00410abc` | 139 | 5/0/0 |  |
+| `0x005312ac` | 139 | 0/0/0 |  |
 | `0x005357f8` | 137 | 0/0/0 |  |
 | `0x00444794` | 136 | 6/0/0 |  |
 | `0x00457100` | 135 | 4/0/0 |  |
@@ -82,8 +82,8 @@ engine code whose behaviour it reproduces in Rust.
 | `0x00407230` | 551 | 1/0/9 | Software\Borland\Locales / Software\Borland\Locales |
 | `0x004bc7c8` | 528 | 7/0/0 |  |
 | `0x004bded4` | 421 | 0/0/0 |  |
-| `0x0040706c` | 416 | 1/0/6 | kernel32.dll / GetLongPathNameA |
 | `0x00469eb4` | 416 | 6/0/7 |  |
+| `0x0040706c` | 416 | 1/0/6 | kernel32.dll / GetLongPathNameA |
 | `0x00406d94` | 395 | 8/0/1 |  |
 | `0x004bd8f0` | 350 | 2/0/0 |  |
 | `0x0053f11c` | 332 | 7/0/0 | ___________________________________________ |
@@ -114,14 +114,13 @@ engine code whose behaviour it reproduces in Rust.
 | `0x00443c9c` | 118 | 3/1/2 |  |
 | ... | | | 129 more |
 
-## near note:collision (76)
+## near note:collision (75)
 
 | address | bytes | calls (engine/vcl/import) | strings |
 | --- | --- | --- | --- |
 | `0x004ae4dc` | 1308 | 12/0/0 |  |
 | `0x004018a8` | 947 | 3/0/2 |  |
 | `0x00401df0` | 889 | 6/0/1 |  |
-| `0x004aea0c` | 887 | 5/0/0 |  |
 | `0x00401c10` | 523 | 4/0/2 |  |
 | `0x0040360c` | 427 | 0/0/9 |  |
 | `0x004adab4` | 404 | 5/0/0 |  |
@@ -157,8 +156,9 @@ engine code whose behaviour it reproduces in Rust.
 | `0x0040217c` | 48 | 1/0/0 |  |
 | `0x004038d8` | 47 | 0/0/0 |  |
 | `0x004ad610` | 46 | 0/0/0 |  |
+| `0x004015f8` | 45 | 0/0/0 |  |
 | `0x004033f4` | 45 | 0/0/0 |  |
-| ... | | | 36 more |
+| ... | | | 35 more |
 
 ## near note:render (70)
 
@@ -182,15 +182,15 @@ engine code whose behaviour it reproduces in Rust.
 | `0x00470b40` | 244 | 2/0/7 |  |
 | `0x0045af68` | 216 | 4/0/3 |  |
 | `0x0049b8b4` | 206 | 0/0/0 |  |
-| `0x00539f84` | 180 | 4/0/0 |  |
 | `0x00539e1c` | 180 | 4/0/0 |  |
 | `0x00539ed0` | 180 | 4/0/0 |  |
+| `0x00539f84` | 180 | 4/0/0 |  |
 | `0x0049c798` | 164 | 1/0/0 |  |
 | `0x0049c090` | 156 | 2/0/0 |  |
 | `0x004a3a38` | 156 | 2/0/0 |  |
 | `0x004a0c98` | 152 | 2/0/0 |  |
-| `0x0053a120` | 148 | 3/0/0 |  |
 | `0x0053a538` | 148 | 3/0/0 |  |
+| `0x0053a120` | 148 | 3/0/0 |  |
 | `0x0049e774` | 132 | 0/0/0 |  |
 | `0x0049ac98` | 130 | 2/0/0 |  |
 | `0x0049b0f4` | 127 | 4/0/0 |  |
@@ -201,12 +201,12 @@ engine code whose behaviour it reproduces in Rust.
 | `0x004cdf94` | 98 | 3/0/0 |  |
 | `0x00470af0` | 78 | 0/0/1 |  |
 | `0x004a35bc` | 78 | 2/0/0 |  |
-| `0x004709cc` | 75 | 2/0/1 |  |
 | `0x004a1a90` | 75 | 1/0/0 |  |
+| `0x004709cc` | 75 | 2/0/1 |  |
 | `0x00470aa8` | 72 | 0/0/3 |  |
 | ... | | | 30 more |
 
-## near note:data-formats (64)
+## near note:data-formats (61)
 
 | address | bytes | calls (engine/vcl/import) | strings |
 | --- | --- | --- | --- |
@@ -226,33 +226,33 @@ engine code whose behaviour it reproduces in Rust.
 | `0x004a5aa4` | 128 | 1/0/0 |  |
 | `0x00487d10` | 127 | 6/0/0 |  |
 | `0x00480fd8` | 116 | 0/0/0 |  |
-| `0x004872d8` | 108 | 3/0/0 |  |
 | `0x004a63dc` | 108 | 3/0/0 |  |
 | `0x004a7cac` | 108 | 3/0/0 |  |
+| `0x004872d8` | 108 | 3/0/0 |  |
 | `0x0048104c` | 101 | 0/0/0 |  |
 | `0x004a78c8` | 85 | 1/0/0 |  |
 | `0x00487ca4` | 75 | 1/0/0 |  |
 | `0x0041e45c` | 75 | 3/0/0 |  |
 | `0x004a5a58` | 74 | 1/0/0 |  |
-| `0x004a7804` | 73 | 1/0/0 |  |
 | `0x00488020` | 73 | 0/0/0 |  |
+| `0x004a7804` | 73 | 1/0/0 |  |
 | `0x0041e530` | 72 | 3/0/0 |  |
 | `0x0048814c` | 68 | 3/0/0 |  |
 | `0x004888a0` | 66 | 3/0/0 |  |
 | `0x0041e1f4` | 66 | 3/0/0 |  |
-| `0x00487c4c` | 65 | 3/0/0 |  |
 | `0x00487c08` | 65 | 3/0/0 |  |
+| `0x00487c4c` | 65 | 3/0/0 |  |
 | `0x00487bc8` | 62 | 0/0/0 |  |
 | `0x0041e130` | 60 | 3/0/0 |  |
 | `0x004a638c` | 60 | 1/0/0 | <undefined> |
 | `0x00487b8c` | 59 | 3/0/0 |  |
-| `0x0041df6c` | 55 | 2/0/0 |  |
 | `0x0041e4f8` | 55 | 2/0/0 |  |
+| `0x0041df6c` | 55 | 2/0/0 |  |
 | `0x0041dfa4` | 55 | 2/0/0 |  |
 | `0x004875a4` | 42 | 0/0/0 |  |
-| ... | | | 24 more |
+| ... | | | 21 more |
 
-## near note:gml (43)
+## near note:gml (42)
 
 | address | bytes | calls (engine/vcl/import) | strings |
 | --- | --- | --- | --- |
@@ -263,15 +263,15 @@ engine code whose behaviour it reproduces in Rust.
 | `0x00541f18` | 293 | 7/0/0 |  |
 | `0x00541b88` | 286 | 7/0/0 |  |
 | `0x00541de8` | 286 | 7/0/0 |  |
-| `0x00541a58` | 286 | 7/0/0 |  |
 | `0x00541cb8` | 286 | 7/0/0 |  |
+| `0x00541a58` | 286 | 7/0/0 |  |
 | `0x00543180` | 276 | 6/0/0 | Program ends before end of the code. |
 | `0x0054351c` | 268 | 6/0/0 |  |
 | `0x00541984` | 194 | 6/0/0 |  |
 | `0x005262bc` | 184 | 6/0/0 |  |
 | `0x00543638` | 139 | 6/0/0 |  |
-| `0x005438a0` | 135 | 5/0/0 |  |
 | `0x00543938` | 135 | 5/0/0 |  |
+| `0x005438a0` | 135 | 5/0/0 |  |
 | `0x00525a70` | 133 | 3/0/0 |  |
 | `0x0052b84c` | 132 | 7/0/0 |  |
 | `0x00525cf4` | 130 | 4/0/0 |  |
@@ -280,7 +280,6 @@ engine code whose behaviour it reproduces in Rust.
 | `0x005434a4` | 120 | 4/0/0 |  |
 | `0x00525ba4` | 97 | 4/0/0 |  |
 | `0x00525a10` | 95 | 4/0/0 |  |
-| `0x00525b44` | 93 | 4/0/0 |  |
 | `0x005433bc` | 90 | 1/0/0 |  |
 | `0x00543424` | 79 | 2/0/0 | Left hand side must be a real value. |
 | `0x005263d8` | 76 | 4/0/0 |  |
@@ -290,13 +289,14 @@ engine code whose behaviour it reproduces in Rust.
 | `0x0052a144` | 54 | 3/0/0 |  |
 | `0x004e5d00` | 43 | 3/0/0 |  |
 | `0x0052a218` | 40 | 1/0/0 |  |
-| `0x004e5eb9` | 38 | 2/0/0 |  |
 | `0x00526434` | 38 | 2/0/0 |  |
 | `0x00543394` | 38 | 0/0/0 |  |
+| `0x004e5eb9` | 38 | 2/0/0 |  |
 | `0x0052a97c` | 34 | 0/0/0 |  |
 | `0x0052b7d8` | 18 | 1/0/0 |  |
 | `0x0052bb00` | 15 | 0/0/0 |  |
-| ... | | | 3 more |
+| `0x004e5e82` | 10 | 2/0/0 |  |
+| ... | | | 2 more |
 
 ## near note:fonts (41)
 
@@ -319,18 +319,18 @@ engine code whose behaviour it reproduces in Rust.
 | `0x0042bff0` | 74 | 4/0/0 |  |
 | `0x0042a634` | 69 | 3/0/0 |  |
 | `0x0042be90` | 48 | 1/0/2 |  |
-| `0x0042b960` | 44 | 1/0/1 |  |
 | `0x0042be64` | 44 | 2/0/2 |  |
+| `0x0042b960` | 44 | 1/0/1 |  |
 | `0x0042a698` | 42 | 1/0/0 | \rMS Sans Serif / \rMS Sans Serif |
 | `0x0042b830` | 40 | 1/0/1 |  |
 | `0x0042bbb4` | 37 | 0/0/2 |  |
 | `0x0042b808` | 37 | 0/0/2 |  |
-| `0x0042a900` | 33 | 2/0/0 |  |
 | `0x0042bc04` | 33 | 1/0/1 |  |
-| `0x0042bce8` | 29 | 1/0/0 |  |
+| `0x0042a900` | 33 | 2/0/0 |  |
 | `0x0042bc2c` | 29 | 1/0/0 |  |
-| `0x0042bf9c` | 24 | 2/0/0 |  |
+| `0x0042bce8` | 29 | 1/0/0 |  |
 | `0x0042bfb4` | 24 | 2/0/0 |  |
+| `0x0042bf9c` | 24 | 2/0/0 |  |
 | `0x00429930` | 17 | 0/0/0 |  |
 | `0x0042a1b8` | 16 | 0/0/1 |  |
 | `0x0042a1fc` | 14 | 0/0/1 |  |
@@ -338,8 +338,8 @@ engine code whose behaviour it reproduces in Rust.
 | `0x0042bbdc` | 13 | 0/0/0 |  |
 | `0x0042bfd8` | 11 | 1/0/0 |  |
 | `0x0042bfcc` | 11 | 1/0/0 |  |
-| `0x004299b0` | 10 | 0/0/1 |  |
 | `0x004299a4` | 10 | 0/0/1 |  |
+| `0x004299b0` | 10 | 0/0/1 |  |
 | `0x0042aa3c` | 8 | 0/0/0 |  |
 | `0x0042b188` | 8 | 0/0/0 |  |
 | ... | | | 1 more |
@@ -403,8 +403,8 @@ engine code whose behaviour it reproduces in Rust.
 | `0x0047b808` | 643 | 5/0/0 | stream error / buffer error |
 | `0x0047b34c` | 524 | 3/0/0 | insufficient memory / 1.1.4 |
 | `0x0047b0cc` | 309 | 5/0/0 |  |
-| `0x0047bd10` | 157 | 1/0/0 |  |
 | `0x0047ba8c` | 157 | 0/0/0 |  |
+| `0x0047bd10` | 157 | 1/0/0 |  |
 | `0x0047b64c` | 126 | 2/0/0 |  |
 | `0x0047b7b4` | 81 | 1/0/0 |  |
 | `0x0047b78c` | 39 | 0/0/0 |  |

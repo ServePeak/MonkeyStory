@@ -9,11 +9,11 @@ the notes in `decompile/notes/` to identify one without writing it.
 | --- | --- | --- |
 | total analysed | 12529 | 1163128 |
 | ported, assigned to a module | 37 | |
-| identified by a note, not yet ported | 315 | |
+| identified by a note, not yet ported | 320 | |
 | vtable-named VCL methods | 1262 | |
 | named library functions | 1 | |
 | thunks and imports | 1951 | |
-| unnamed engine code, unexamined | 5535 | 894893 |
+| unnamed engine code, unexamined | 5530 | 893837 |
 
 ## Assigned to a module
 
@@ -41,11 +41,11 @@ the notes in `decompile/notes/` to identify one without writing it.
 | `subsystem-render.md` | 60 |
 | `subsystem-collision.md` | 58 |
 | `subsystem-data-formats.md` | 13 |
+| `subsystem-io.md` | 10 |
 | `subsystem-fonts.md` | 7 |
 | `remaining-queue.md` | 7 |
 | `instance-fields.md` | 4 |
 | `data-inventory.md` | 3 |
-| `subsystem-io.md` | 3 |
 
 ## Unnamed engine code, largest first
 
@@ -174,7 +174,7 @@ Neither ported nor identified by any note. This is the queue.
 | `0x004049b2` | 8 | orphan_004049b2 |
 | `0x004049bc` | 10 | FUN_004049bc |
 
-... and 8843 more, all listed in `docs/decompile-coverage.md.full.txt`.
+... and 8838 more, all listed in `docs/decompile-coverage.md.full.txt`.
 
 ## Reachable engine code
 
@@ -185,19 +185,19 @@ functions, which drops the VCL and Windows call graph.
 | --- | --- | --- |
 | reachable | 947 | 145674 |
 | ported | 14 | |
-| identified by a note | 203 | |
-| **reachable, unexamined** | **730** | **84725** |
+| identified by a note | 208 | |
+| **reachable, unexamined** | **725** | **83669** |
 
 By the subsystem their callees belong to:
 
 | cluster | functions |
 | --- | --- |
-| other engine | 628 |
+| other engine | 625 |
 | game loop | 39 |
 | renderer | 21 |
 | builtins/audio/dialog | 17 |
 | event/instance runtime | 13 |
-| data/format | 12 |
+| data/format | 10 |
 
 Largest reachable functions with no module and no note:
 
@@ -209,7 +209,6 @@ Largest reachable functions with no module and no note:
 | `0x004a459c` | 985 | FUN_004a459c |
 | `0x004018a8` | 947 | FUN_004018a8 |
 | `0x00401df0` | 889 | FUN_00401df0 |
-| `0x004aea0c` | 887 | FUN_004aea0c |
 | `0x0046a9d8` | 867 | FUN_0046a9d8 |
 | `0x00537f08` | 831 | FUN_00537f08 |
 | `0x004beca4` | 783 | FUN_004beca4 |
@@ -239,9 +238,10 @@ Largest reachable functions with no module and no note:
 | `0x005297ac` | 505 | FUN_005297ac |
 | `0x00541558` | 465 | FUN_00541558 |
 | `0x0049b9cc` | 464 | FUN_0049b9cc |
-| `0x0051d70c` | 433 | FUN_0051d70c |
 | `0x0051d4d4` | 433 | FUN_0051d4d4 |
+| `0x0051d70c` | 433 | FUN_0051d70c |
 | `0x0040360c` | 427 | FUN_0040360c |
 | `0x0051859c` | 424 | FUN_0051859c |
+| `0x0052a750` | 423 | FUN_0052a750 |
 
-... and 690 more, all listed in `docs/decompile-coverage.md.full.txt`.
+... and 685 more, all listed in `docs/decompile-coverage.md.full.txt`.
