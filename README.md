@@ -5,13 +5,15 @@ The runner's own semantics are decompiled and implemented; the game's own GML an
 drag-and-drop actions are read out of the executable and executed verbatim. No
 game logic is rewritten by hand.
 
-**Status: the game's opening runs.** The decompilation, the data decoder and the
-subsystem notes exist and are verified; the eight crates below read the
-executable, run the game's own GML and drag-and-drop actions, draw through the
-room's view, play its sounds, and drive the game from the title screen through
-character creation into the first map, where the player walks with the arrow
-keys. `docs/action-surface.md` is the behaviour surface — all 10,671 drag-and-drop
-actions the objects use and the 11 calls the scripts and room code make — and
+**Status: the game plays.** The decompilation, the data decoder and the subsystem
+notes exist and are verified; the crates below read the executable, run the
+game's own GML and drag-and-drop actions, draw through the room's view, play its
+music and effects through an output device, take the whole keyboard, and show the
+game's own message boxes and prompts — from the title screen through character
+creation into the maps, where the player walks, jumps, swings at the monsters and
+teleports between maps. `docs/action-surface.md` is the behaviour surface — the 10,671 drag-and-drop
+actions the objects use, the 636 code actions and the 3,194 assignments beside
+them, and every call the scripts and room code make — and
 `tools/action_parity.py --check` fails if any of them stops being implemented.
 `docs/decompile-coverage.md` carries the remaining gap two ways: the ledger of
 every analysed runner function, and a reachability pass that ranks the engine

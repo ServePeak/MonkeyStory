@@ -7,6 +7,7 @@
 //! Enter before it returns the button. A headless run has no window: it answers
 //! the first button, so a sweep keeps its place.
 
+use crate::keys;
 use gmrt::message::{Answer, Message, MessageHost};
 use minifb::{Key, MouseButton, Window};
 use parking_lot::Mutex;
@@ -90,23 +91,48 @@ fn draw_box(
             buffer[((y0 + y) * w + x0 + x) as usize] = panel[(y * box_w + x) as usize];
         }
     }
-    // One button strip per button, along the bottom, so a click's target is
-    // visible even when the captions are not.
-    let count = message.buttons.len().max(1) as u32;
-    let strip = 90u32.min(box_w / (count + 1)).max(24);
-    for i in 0..count {
-        let total = count * strip + (count - 1) * 10;
-        let bx = x0 + (box_w - total) / 2 + i * (strip + 10);
-        let by = y0 + box_h - 32;
-        for y in by..(by + 22).min(y0 + box_h - 4) {
-            for x in bx..(bx + strip).min(x0 + box_w - 4) {
-                let edge = x < bx + 2 || y < by + 2 || x + 2 >= bx + strip || y + 2 >= by + 22;
+    // One strip per button, along the bottom, so a click's target is visible even
+    // when the captions are not — and so a click can be answered with the button
+    // it landed on rather than always the first.
+    for (bx, by, bw, bh) in button_rects((x0, y0, box_w, box_h), message.buttons.len().max(1) as u32) {
+        for y in by..(by + bh).min(y0 + box_h - 4) {
+            for x in bx..(bx + bw).min(x0 + box_w - 4) {
+                let edge = x < bx + 2 || y < by + 2 || x + 2 >= bx + bw || y + 2 >= by + bh;
                 if edge {
                     buffer[(y * w + x) as usize] = BORDER;
                 }
             }
         }
     }
+}
+
+/// The rectangle of each button, in the order they are shown. The host hit-tests
+/// a click against these, so the layout is not duplicated between drawing and
+/// answering.
+fn button_rects(box_rect: (u32, u32, u32, u32), count: u32) -> Vec<(u32, u32, u32, u32)> {
+    let (x0, y0, box_w, box_h) = box_rect;
+    let strip = 90u32.min(box_w / (count + 1)).max(24);
+    let total = count * strip + count.saturating_sub(1) * 10;
+    let left = x0 + (box_w.saturating_sub(total)) / 2;
+    (0..count)
+        .map(|i| {
+            let bx = left + i * (strip + 10);
+            let by = y0 + box_h - 32;
+            (bx, by, strip, 22)
+        })
+        .collect()
+}
+
+/// Which button a click at `(x, y)` picks: 1-based, or 1 when it lands on the box
+/// but not on a button, which is what a click anywhere on a message does.
+fn button_at(box_rect: (u32, u32, u32, u32), count: u32, x: f64, y: f64) -> i32 {
+    for (i, (bx, by, bw, bh)) in button_rects(box_rect, count).into_iter().enumerate() {
+        let inside = x >= bx as f64 && x < (bx + bw) as f64 && y >= by as f64 && y < (by + bh) as f64;
+        if inside {
+            return i as i32 + 1;
+        }
+    }
+    1
 }
 
 /// The name the game's font table gives a slot, for matching `message_text_font`.
@@ -192,17 +218,59 @@ impl WindowHost {
         let window = window.as_mut()?;
         let _ = window.update_with_buffer(&self.shared.buffer.lock(), w as usize, h as usize);
 
-        // Wait for the player, as the runner's modal loop does.
+        // Wait for the player, as the runner's modal loop does: a click answers
+        // the button it landed on, and a prompt takes what is typed.
         let started = Instant::now();
+        let box_rect = (x0, y0, box_w, box_h);
+        let count = message.buttons.len().max(1) as u32;
+        let mut typed = message.default.clone();
         loop {
             if !window.is_open() {
                 return Some(Answer::button(0));
             }
             let keys = window.get_keys_pressed(minifb::KeyRepeat::No);
             let clicked = window.get_mouse_down(MouseButton::Left);
-            let enter = keys.iter().any(|k| matches!(k, Key::Enter | Key::Space | Key::NumPadEnter));
+            let enter = keys.iter().any(|k| matches!(k, Key::Enter | Key::NumPadEnter));
             let escape = keys.iter().any(|k| matches!(k, Key::Escape));
-            if clicked || enter {
+            if message.input.is_some() {
+                // A prompt: digits, letters, backspace, then Enter.
+                for key in &keys {
+                    if *key == Key::Backspace {
+                        typed.pop();
+                    } else if let Some(ch) = keys::typed_char(*key) {
+                        if message.input == Some(gmrt::message::Input::Number) && !ch.is_ascii_digit() && ch != '-' {
+                            continue;
+                        }
+                        typed.push(ch);
+                    }
+                }
+                if enter {
+                    return Some(Answer { button: 1, text: typed });
+                }
+                if !keys.is_empty() {
+                    // Show what has been typed, so the player can see it.
+                    let mut buffer = self.shared.buffer.lock();
+                    let line = format!("{}{}", message.text, typed);
+                    if let Some(font) = self.shared.fonts.values().next() {
+                        let mut canvas = gmgfx::canvas::Canvas::new(w, h);
+                        for (i, px) in buffer.iter().enumerate() {
+                            let at = i * 4;
+                            canvas.pixels[at] = (*px & 0xFF) as u8;
+                            canvas.pixels[at + 1] = ((*px >> 8) & 0xFF) as u8;
+                            canvas.pixels[at + 2] = ((*px >> 16) & 0xFF) as u8;
+                            canvas.pixels[at + 3] = 255;
+                        }
+                        gmgfx::text::draw_text(&mut canvas, font, &line, x0 as f64 + 10.0, y0 as f64 + 30.0, [0, 0, 0, 255]);
+                        for (i, px) in canvas.pixels.chunks_exact(4).enumerate() {
+                            buffer[i] = ((px[2] as u32) << 16) | ((px[1] as u32) << 8) | px[0] as u32;
+                        }
+                    }
+                    let _ = window.update_with_buffer(&buffer, w as usize, h as usize);
+                }
+            } else if clicked {
+                let (mx, my) = window.get_mouse_pos(minifb::MouseMode::Discard).unwrap_or((0.0, 0.0));
+                return Some(Answer { button: button_at(box_rect, count, mx as f64, my as f64), text: message.default.clone() });
+            } else if enter || keys.iter().any(|k| *k == Key::Space) {
                 return Some(Answer::button(1));
             }
             if escape {
@@ -211,7 +279,7 @@ impl WindowHost {
             // A headless run has no player; the caller says how long to wait.
             if let Some(frames) = *self.shared.headless_frames.lock() {
                 if frames == 0 {
-                    return Some(Answer::button(1));
+                    return Some(Answer { button: 1, text: typed });
                 }
             }
             if started.elapsed() > Duration::from_secs(30) {
@@ -237,5 +305,42 @@ impl MessageHost for WindowHost {
 impl std::fmt::Debug for Shared {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("Shared")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A click picks the button it landed on, which is what an extended message
+    /// needs: `show_message_ext` returns 1, 2 or 3.
+    #[test]
+    fn a_click_picks_the_button_under_it() {
+        let box_rect = (100, 100, 300, 120);
+        let rects = button_rects(box_rect, 3);
+        assert_eq!(rects.len(), 3, "one rectangle per button");
+        for (i, (bx, by, bw, bh)) in rects.iter().enumerate() {
+            let centre = (*bx as f64 + *bw as f64 / 2.0, *by as f64 + *bh as f64 / 2.0);
+            assert_eq!(button_at(box_rect, 3, centre.0, centre.1), i as i32 + 1, "button {}", i + 1);
+        }
+        // A click that misses every button, and a box with no buttons at all,
+        // both answer the first.
+        assert_eq!(button_at(box_rect, 3, 5.0, 5.0), 1);
+        assert_eq!(button_at(box_rect, 1, 5.0, 5.0), 1);
+    }
+
+    /// The buttons sit inside the box and do not overlap.
+    #[test]
+    fn the_buttons_stay_inside_the_box() {
+        let box_rect = (100, 100, 300, 120);
+        let (x0, y0, w, h) = box_rect;
+        let mut last_end = x0;
+        for (bx, by, bw, bh) in button_rects(box_rect, 4) {
+            assert!(bx >= x0 && bw > 0, "inside the box horizontally");
+            assert!(by >= y0 && by + bh <= y0 + h, "inside the box vertically");
+            assert!(bx >= last_end, "no overlap");
+            last_end = bx + bw;
+        }
+        assert!(last_end <= x0 + w, "and the last one ends inside");
     }
 }

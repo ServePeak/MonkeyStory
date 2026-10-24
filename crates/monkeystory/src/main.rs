@@ -129,6 +129,31 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     let mut png: Option<(String, u32)> = None;
+    // `--click-at=<frame>:<x>,<y>` (repeatable) and `--hold=<vk>:<from>:<to>`
+    // (repeatable): a scripted player, for soaking a map without hands.
+    let mut scripted_clicks: Vec<(u32, f64, f64)> = Vec::new();
+    let mut scripted_holds: Vec<(u32, u32, u32)> = Vec::new();
+    for arg in std::env::args() {
+        if let Some(rest) = arg.strip_prefix("--click-at=") {
+            let mut parts = rest.splitn(2, ':');
+            if let (Some(frame), Some(point)) = (parts.next(), parts.next()) {
+                let mut xy = point.split(',');
+                if let (Some(x), Some(y), Ok(frame)) = (xy.next(), xy.next(), frame.parse::<u32>()) {
+                    if let (Ok(x), Ok(y)) = (x.parse(), y.parse()) {
+                        scripted_clicks.push((frame, x, y));
+                    }
+                }
+            }
+        }
+        if let Some(rest) = arg.strip_prefix("--hold=") {
+            let parts: Vec<&str> = rest.split(':').collect();
+            if parts.len() == 3 {
+                if let (Ok(key), Ok(from), Ok(to)) = (parts[0].parse(), parts[1].parse(), parts[2].parse()) {
+                    scripted_holds.push((key, from, to));
+                }
+            }
+        }
+    }
     // `--message-shot=<path>`: write the first message box out as a PNG, for
     // looking at a box the game drew without needing a player to click it.
     let mut message_shot: Option<String> = None;
@@ -365,6 +390,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 input.mouse_x = x;
                 input.mouse_y = y;
                 input.mouse.push(0);
+            }
+        }
+        // The scripted player: clicks at their frames, and keys held over a range
+        // of frames, which is how the game's own movement and menus are driven.
+        for (frame, x, y) in &scripted_clicks {
+            if (*frame..frame + 4).contains(&frames_run) {
+                input.mouse_x = *x;
+                input.mouse_y = *y;
+                input.mouse.push(0);
+                if frames_run == *frame {
+                    input.mouse_pressed.push(0);
+                }
+            }
+        }
+        for (key, from, to) in &scripted_holds {
+            if (*from..*to).contains(&frames_run) {
+                input.keys.push(*key);
+                if frames_run == *from {
+                    input.pressed.push(*key);
+                }
+            } else if frames_run == *to {
+                input.released.push(*key);
             }
         }
 
