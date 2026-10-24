@@ -18,3 +18,6 @@ target/
 # Python bytecode from the analysis tools
 __pycache__/
 *.pyc
+
+# The macOS app bundle: built by packaging/build_app.sh from the sources.
+packaging/MonkeyStory.app/
