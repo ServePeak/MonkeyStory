@@ -6,3 +6,4 @@ license.workspace = true
 
 [dependencies]
 gmdata = { path = "../gmdata" }
+mkboot = { path = "../mkboot" }

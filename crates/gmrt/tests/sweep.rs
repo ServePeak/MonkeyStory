@@ -1,0 +1,103 @@
+//! Every room, started and stepped with input.
+//!
+//! The scene tests check the game's opening and the action tests check the
+//! actions one at a time. This is the wide probe: it starts each of the game's
+//! rooms and drives it with a rotating input script, so the events that only
+//! fire in a later map — the teleporters, the monsters, the shops — are
+//! exercised too. Any behaviour the runtime cannot do shows up here by name.
+
+use gmdata::fixtures::executable;
+use gmrt::frame::{frame, Input};
+use gmrt::render::Recording;
+
+fn load() -> Option<(mkboot::Game, gmdata::stream::Stream)> {
+    let path = executable()?;
+    let (game, stream) = mkboot::load(std::path::Path::new(&path)).ok()?;
+    Some((game, stream))
+}
+
+/// A rotating script: walk each way, then press the keys the game binds.
+fn script(frame: usize) -> Input {
+    const KEYS: [u32; 8] = [37, 39, 38, 40, 32, 90, 88, 13];
+    let key = KEYS[(frame / 4) % KEYS.len()];
+    let held = if frame % 8 < 6 { vec![key] } else { vec![] };
+    let pressed = if frame % 4 == 0 { vec![key] } else { vec![] };
+    let button = if frame % 7 == 0 { vec![0] } else { vec![] };
+    Input {
+        keys: held,
+        pressed,
+        mouse: button.clone(),
+        mouse_pressed: button,
+        mouse_x: 200.0 + (frame % 5) as f64 * 30.0,
+        mouse_y: 150.0 + (frame % 3) as f64 * 40.0,
+        ..Input::empty()
+    }
+}
+
+/// How many frames each room runs. The wide run lives behind
+/// `MONKEYSTORY_SWEEP_FRAMES` so the suite stays quick.
+fn frames_per_room() -> usize {
+    std::env::var("MONKEYSTORY_SWEEP_FRAMES")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(24)
+}
+
+#[test]
+fn every_room_runs_the_scripted_input() {
+    let Some((game, _stream)) = load() else { return };
+    let frames = frames_per_room();
+    let mut failures: Vec<(String, String)> = Vec::new();
+    let mut rooms = 0;
+    let mut warped = 0;
+    for (slot, room) in game.rooms.iter().enumerate() {
+        let Some(room) = room else { continue };
+        let mut world = mkboot::world(&game, room).expect("a world");
+        world.current_room = Some(slot as i32);
+        let mut recording = Recording::default();
+        for f in 0..frames {
+            match frame(&mut world, &mut recording, &script(f), (room.width, room.height)) {
+                Ok(()) => {}
+                Err(e) => {
+                    failures.push((format!("{slot} ({}) frame {f}", room.name), e.to_string()));
+                    break;
+                }
+            }
+            // The probe is per room: a warp asked for mid-run is noted and
+            // cleared rather than followed, because the frame after it belongs
+            // to the next room's own probe.
+            if world.room_change.take().is_some() {
+                warped += 1;
+            }
+        }
+        rooms += 1;
+    }
+    assert!(rooms > 70, "the game's rooms were probed: {rooms}");
+    assert!(failures.is_empty(), "rooms with a missing behaviour: {failures:#?}");
+    eprintln!("sweep: {rooms} rooms, {frames} frames each, {warped} warps asked for");
+}
+
+/// The same probe with the *room start* events only: proves every room's create
+/// code and instance construction runs, independent of input.
+#[test]
+fn every_room_starts() {
+    let Some((game, _stream)) = load() else { return };
+    let mut failures: Vec<String> = Vec::new();
+    let mut rooms = 0;
+    for (slot, room) in game.rooms.iter().enumerate() {
+        let Some(room) = room else { continue };
+        match mkboot::world(&game, room) {
+            Ok(mut world) => {
+                world.current_room = Some(slot as i32);
+                let mut recording = Recording::default();
+                if let Err(e) = frame(&mut world, &mut recording, &Input::empty(), (room.width, room.height)) {
+                    failures.push(format!("{slot} ({}): {e}", room.name));
+                }
+            }
+            Err(e) => failures.push(format!("{slot} ({}): {e}", room.name)),
+        }
+        rooms += 1;
+    }
+    assert_eq!(rooms, 78, "the game's rooms");
+    assert!(failures.is_empty(), "rooms that do not start: {failures:#?}");
+}

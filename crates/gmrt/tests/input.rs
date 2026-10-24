@@ -56,3 +56,18 @@ fn mouse_buttons_are_checkable() {
     assert_eq!(w.call("mouse_check_button", &[r(1.0)]).unwrap(), r(1.0));
     assert_eq!(w.call("mouse_check_button", &[r(0.0)]).unwrap(), r(0.0));
 }
+
+/// A window loop knows the edges itself, so the lists it passes are honoured
+/// rather than thrown away in favour of the difference between held keys.
+#[test]
+fn an_explicit_press_is_honoured() {
+    let mut w = World::default();
+    w.set_input(Input { pressed: vec![37], ..Input::empty() });
+    assert_eq!(w.call("keyboard_check_pressed", &[r(37.0)]).unwrap(), r(1.0));
+    assert_eq!(w.call("keyboard_check", &[r(37.0)]).unwrap(), r(0.0), "not held");
+
+    let mut w = World::default();
+    w.set_input(Input { keys: vec![37], ..Input::empty() });
+    w.set_input(Input { released: vec![37], ..Input::empty() });
+    assert_eq!(w.call("keyboard_check_released", &[r(37.0)]).unwrap(), r(1.0));
+}

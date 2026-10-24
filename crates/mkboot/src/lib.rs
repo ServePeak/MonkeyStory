@@ -131,6 +131,9 @@ pub fn world_with(
     let mut w = World::default();
     w.room_width = room.width;
     w.room_height = room.height;
+    // The room order is a permutation of the room table, so the port cannot
+    // infer "next room" from an index.
+    w.room_order = game.room_order.iter().map(|r| *r as i32).collect();
     w.views = gmrt::view::Views::from_room(room);
     // An object's identity is its slot, so gaps keep their position: a gap gets
     // a definition no instance can use (no sprite, no events, no parent).
@@ -184,12 +187,20 @@ pub fn world_with(
         if let Ok(entry) = w.get(id) {
             entry.x = inst.fields[0] as f64;
             entry.y = inst.fields[1] as f64;
+            // The room position is where `action_move_start` returns to.
+            entry.xstart = entry.x;
+            entry.ystart = entry.y;
         }
     }
     w.restore_persistent(carried);
     // Sounds are keyed by name because that is how the GML reaches them after
     // the name-to-slot step above.
     let sounds: Vec<Sound> = game.sounds.iter().flatten().cloned().collect();
+    for (slot, s) in game.sounds.iter().enumerate() {
+        if let Some(s) = s {
+            w.sound_names.insert(slot as i32, s.name.clone());
+        }
+    }
     w.sounds = gmsnd::table::Table::from_sounds(&sounds);
     w.resources = game.resources.clone();
     w.serial = game.serial.clone();

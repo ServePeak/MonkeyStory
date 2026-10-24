@@ -102,6 +102,11 @@ pub struct World {
     pub persistent: Vec<Instance>,
     /// The room the world is currently in, as an index into the game's rooms.
     pub current_room: Option<i32>,
+    /// The room order (the data's magic-700 section): the sequence
+    /// `room_first`, `room_last`, `room_goto_next`, `room_goto_previous` and
+    /// the DnD room actions walk. It is a permutation of the room table in this
+    /// game, so `next room` is not `room + 1`.
+    pub room_order: Vec<i32>,
     /// The current room's size, for `room_width`/`room_height` and the views.
     pub room_width: u32,
     pub room_height: u32,
@@ -124,6 +129,9 @@ pub struct World {
     pub mouse_lastbutton: Option<u32>,
     /// Sprite slot to name, for `sprite_get_name`.
     pub sprite_names: BTreeMap<i32, String>,
+    /// Sound slot to name: the DnD actions address sounds by index, the audio
+    /// seam by name.
+    pub sound_names: BTreeMap<i32, String>,
     /// The runner's built-in constants: `c_red`, `vk_left`, `ev_draw`, ...
     /// They are values in the runner's name table, not variables.
     pub constants: HashMap<String, f64>,
@@ -176,6 +184,7 @@ impl Default for World {
             scripts: HashMap::new(),
             sprites: BTreeMap::new(),
             current_room: None,
+            room_order: Vec::new(),
             persistent: Vec::new(),
             room_width: 0,
             room_height: 0,
@@ -188,6 +197,7 @@ impl Default for World {
             mouse_over: std::collections::BTreeSet::new(),
             mouse_lastbutton: None,
             sprite_names: BTreeMap::new(),
+            sound_names: BTreeMap::new(),
             constants: crate::constants::table(),
             draw: crate::draw::DrawList::default(),
             restart: false,
@@ -267,6 +277,65 @@ impl World {
 
     pub fn count(&self) -> usize {
         self.instances.iter().filter(|i| i.alive).count()
+    }
+
+    /// Where a room sits in the room order, if it is in it.
+    pub fn room_position(&self, room: i32) -> Option<usize> {
+        self.room_order.iter().position(|r| *r == room)
+    }
+
+    /// `room_first`: the first room in the order.
+    pub fn room_first(&self) -> Option<i32> {
+        self.room_order.first().copied()
+    }
+
+    /// `room_last`: the last room in the order.
+    pub fn room_last(&self) -> Option<i32> {
+        self.room_order.last().copied()
+    }
+
+    /// The room `room_goto_next` goes to, or `None` at the end of the order.
+    pub fn room_next(&self, room: i32) -> Option<i32> {
+        let at = self.room_position(room)?;
+        self.room_order.get(at + 1).copied()
+    }
+
+    /// The room `room_goto_previous` goes to, or `None` at the start.
+    pub fn room_previous(&self, room: i32) -> Option<i32> {
+        let at = self.room_position(room)?;
+        at.checked_sub(1).and_then(|i| self.room_order.get(i).copied())
+    }
+
+    /// The sound resource at a slot, which `action_if_sound` and the sound
+    /// actions address by index.
+    pub fn sound_name(&self, slot: i32) -> Option<String> {
+        self.sound_names.get(&slot).cloned()
+    }
+
+    /// Would `id` collide if it stood at `(x, y)`? `against_all` is the DnD
+    /// "against: all objects" flag; otherwise only solid instances count, which
+    /// is what `FUN_004e4c88` checks. The caller is never its own obstacle.
+    pub fn collides_at(&self, id: i32, x: f64, y: f64, against_all: bool) -> bool {
+        let Some(me) = self.get_ref(id) else { return false };
+        let sprite = self.sprite_of(me);
+        let Some(info) = self.sprites.get(&sprite) else { return false };
+        let (xs, ys) = (me.image_xscale, me.image_yscale);
+        let w = info.width * xs;
+        let h = info.height * ys;
+        let probe = crate::collision::bbox(x, y, w, h, info.xorigin * xs, info.yorigin * ys);
+        for other in self.live() {
+            if other.id == id {
+                continue;
+            }
+            if !against_all && !other.solid {
+                continue;
+            }
+            let Some(b) = self.bbox_of(other.id) else { continue };
+            if probe.overlaps(&b) {
+                return true;
+            }
+        }
+        false
     }
 
     /// Resolve `who` to an instance id.
@@ -542,10 +611,17 @@ impl World {
     pub fn set_input(&mut self, new: crate::frame::Input) {
         let previous: std::collections::BTreeSet<u32> = self.input.keys.iter().copied().collect();
         let now: std::collections::BTreeSet<u32> = new.keys.iter().copied().collect();
-        let mut released: Vec<u32> = previous.difference(&now).copied().collect();
+        // A window loop reports the edges it saw, so the caller's lists are
+        // honoured; a caller that only reports held keys gets the edges derived
+        // from the change since the previous frame.
+        let mut released: std::collections::BTreeSet<u32> = previous.difference(&now).copied().collect();
+        released.extend(new.released.iter().copied());
+        let mut released: Vec<u32> = released.into_iter().collect();
         released.sort_unstable();
         self.released = released.clone();
-        let mut pressed: Vec<u32> = now.difference(&previous).copied().collect();
+        let mut pressed: std::collections::BTreeSet<u32> = now.difference(&previous).copied().collect();
+        pressed.extend(new.pressed.iter().copied());
+        let mut pressed: Vec<u32> = pressed.into_iter().collect();
         pressed.sort_unstable();
         let previous_mouse: std::collections::BTreeSet<u32> = self.input.mouse.iter().copied().collect();
         let now_mouse: std::collections::BTreeSet<u32> = new.mouse.iter().copied().collect();

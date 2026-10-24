@@ -1,77 +1,389 @@
-//! Which actions the game actually calls, and the semantics of the ones it calls.
+//! The drag-and-drop actions the game's objects use, each driven through the
+//! runtime's own entry point and checked against the runner's behaviour.
+//!
+//! These are the actions the objects use that the runtime did not implement:
+//! `action_next_room`, `action_if_next_room`, `action_previous_room`,
+//! `action_move_start`, `action_change_object`, `action_create_object_motion`,
+//! `action_move_contact`, `action_if_sound`, `action_if_question` and
+//! `action_set_caption`. The parameter layouts come from the records
+//! (`mkdata --action-params`) and the behaviour from the decompiled handlers
+//! named in each test.
 
-use gmdata::container::{find_header, find_preamble, unshuffle};
 use gmdata::fixtures::executable;
-use gmdata::object::{read as read_object, Object};
-use gmdata::stream::parse as parse_stream;
-use std::collections::BTreeMap;
+use gmrt::world::World;
+use gmvm::value::Value;
 
-fn objects() -> Option<Vec<Object>> {
-    let bytes = std::fs::read(executable()?).ok()?;
-    let header = find_header(&bytes).expect("header");
-    let preamble = find_preamble(&bytes, header).expect("preamble");
-    let data = bytes[preamble.payload_offset..preamble.payload_offset + preamble.payload_len].to_vec();
-    let stream = parse_stream(&unshuffle(&preamble, data).expect("key")).expect("stream");
-    Some(
-        stream.sections[7]
-            .records
-            .iter()
-            .filter_map(|r| read_object(&r.decode().ok()?).ok())
-            .collect(),
-    )
+fn load() -> Option<(mkboot::Game, gmdata::stream::Stream)> {
+    let path = executable()?;
+    let (game, stream) = mkboot::load(std::path::Path::new(&path)).ok()?;
+    Some((game, stream))
+}
+
+fn enter(game: &mkboot::Game, index: usize) -> World {
+    let room = game.rooms[index].as_ref().expect("a room");
+    let mut w = mkboot::world(game, room).expect("a world");
+    w.current_room = Some(index as i32);
+    w
+}
+
+fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, gmvm::error::Error> {
+    gmrt::builtins::call(world, name, args)
+}
+
+fn real(n: f64) -> Value {
+    Value::Real(n)
 }
 
 #[test]
-fn report_the_action_surface() {
-    let Some(list) = objects() else { return };
-    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
-    let mut kinds: BTreeMap<u32, usize> = BTreeMap::new();
-    for o in &list {
+fn the_room_order_is_a_permutation_and_next_room_follows_it() {
+    let Some((game, _stream)) = load() else { return };
+    // The order is not the room table: position 0 is the title (room 1) and
+    // position 1 is the cage (room 0), so `room + 1` would be wrong.
+    assert_eq!(game.room_order[0], 1, "the title is the first room");
+    assert_eq!(game.room_order[1], 0, "then the cage");
+
+    let title = game.room_order[0] as usize;
+    let mut world = enter(&game, title);
+    assert_eq!(world.room_first(), Some(1));
+    assert_eq!(world.room_last(), Some(game.room_order[game.room_order.len() - 1] as i32));
+    assert_eq!(world.room_next(1), Some(0), "the title's next room is the cage");
+
+    // `action_next_room` (0x0054bbf8 -> 0x004e5794) asks for the next room.
+    call(&mut world, "action_next_room", &[real(0.0)]).expect("the action runs");
+    assert_eq!(world.room_change, Some(0), "the cage is asked for");
+}
+
+#[test]
+fn a_room_warp_past_the_last_room_is_an_error() {
+    let Some((game, _stream)) = load() else { return };
+    let last = *game.room_order.last().unwrap() as usize;
+    let mut world = enter(&game, last);
+    // `action_if_next_room` (0x0054bc80) is false in the last room.
+    let answer = call(&mut world, "action_if_next_room", &[]).expect("a condition");
+    assert_eq!(answer, Value::Real(0.0), "there is no next room");
+    // And the warp itself reports the runner's message instead of moving.
+    let err = call(&mut world, "action_next_room", &[real(0.0)]).unwrap_err();
+    assert!(
+        format!("{err}").contains("next room after the last room"),
+        "the runner's own message: {err}"
+    );
+    assert_eq!(world.room_change, None, "no room was asked for");
+}
+
+#[test]
+fn move_start_returns_to_the_rooms_position() {
+    let Some((game, _stream)) = load() else { return };
+    let cage = game.rooms.iter().position(|r| r.as_ref().map(|r| r.name == "Monkey Cage").unwrap_or(false));
+    let Some(cage) = cage else { return };
+    let mut world = enter(&game, cage);
+    let id = world.live().next().expect("an instance").id;
+    let (x0, y0) = {
+        let inst = world.get_ref(id).unwrap();
+        (inst.xstart, inst.ystart)
+    };
+    assert_eq!((x0, y0), {
+        let inst = world.get_ref(id).unwrap();
+        (inst.x, inst.y)
+    }, "the start position is where the room put it");
+
+    world.self_id = id;
+    if let Ok(inst) = world.get(id) {
+        inst.x += 100.0;
+        inst.y += 50.0;
+    }
+    call(&mut world, "action_move_start", &[]).expect("the action runs");
+    let inst = world.get_ref(id).unwrap();
+    assert_eq!((inst.x, inst.y), (x0, y0), "back at the start");
+}
+
+#[test]
+fn change_object_carries_the_state_and_runs_both_events() {
+    let Some((game, _stream)) = load() else { return };
+    // Object 509 (Monkeypartnerstat) changes into 508 in its Create event.
+    let Some(room) = game.rooms.iter().position(|r| {
+        r.as_ref()
+            .map(|r| r.instances.iter().any(|i| i.fields[2] == 509))
+            .unwrap_or(false)
+    }) else {
+        return;
+    };
+    let mut world = enter(&game, room);
+    let id = world
+        .live()
+        .find(|i| i.object == 509)
+        .map(|i| i.id)
+        .expect("the changing instance");
+    world.self_id = id;
+    if let Ok(inst) = world.get(id) {
+        inst.x = 41.0;
+        inst.y = 42.0;
+        inst.vars.insert("kept".into(), Value::Real(9.0));
+    }
+    call(&mut world, "action_change_object", &[real(508.0), real(0.0)]).expect("the action runs");
+    assert!(world.get_ref(id).is_none(), "the old instance is gone");
+    let new = world
+        .live()
+        .find(|i| i.object == 508)
+        .expect("the new instance exists");
+    assert_eq!((new.x, new.y), (41.0, 42.0), "it carries the position");
+    assert_eq!(new.vars.get("kept"), Some(&Value::Real(9.0)), "and the variables");
+}
+
+#[test]
+fn change_object_into_a_missing_object_is_an_error() {
+    let Some((game, _stream)) = load() else { return };
+    let mut world = enter(&game, game.room_order[0] as usize);
+    let id = world.live().next().unwrap().id;
+    world.self_id = id;
+    let err = call(&mut world, "action_change_object", &[real(9999.0), real(0.0)]).unwrap_err();
+    assert!(format!("{err}").contains("non-existing object"), "{err}");
+}
+
+#[test]
+fn create_object_motion_sets_position_speed_and_direction() {
+    let Some((game, _stream)) = load() else { return };
+    let mut world = enter(&game, game.room_order[0] as usize);
+    let id = world.live().next().unwrap().id;
+    world.self_id = id;
+    // Object 540 is what Zomsecondform spawns: at (x, y), speed 15, 180°.
+    call(
+        &mut world,
+        "action_create_object_motion",
+        &[real(540.0), real(120.0), real(64.0), real(15.0), real(180.0)],
+    )
+    .expect("the action runs");
+    let spawned = world.live().find(|i| i.object == 540).expect("it was created");
+    assert_eq!((spawned.x, spawned.y), (120.0, 64.0), "at the asked position");
+    assert!((spawned.speed() - 15.0).abs() < 1e-9, "speed 15: {}", spawned.speed());
+    assert!((spawned.direction() - 180.0).abs() < 1e-9, "direction 180: {}", spawned.direction());
+    assert!((spawned.hspeed + 15.0).abs() < 1e-9, "leftwards: {}", spawned.hspeed);
+}
+
+#[test]
+fn move_contact_stops_at_a_solid() {
+    let Some((game, _stream)) = load() else { return };
+    let cage = game
+        .rooms
+        .iter()
+        .position(|r| r.as_ref().map(|r| r.name == "Monkey Cage").unwrap_or(false))
+        .expect("the cage");
+    let mut world = enter(&game, cage);
+    let me = world.live().next().expect("the room has instances").id;
+    world.self_id = me;
+
+    // The cage is a grid of solid walls, so the mover needs a clear runway
+    // before the action can be about the contact rather than the start.
+    let (w, h) = (world.room_width as i32, world.room_height as i32);
+    let mut runway = None;
+    'search: for y in (0..h).step_by(4) {
+        for x in (0..w - 80).step_by(4) {
+            let clear = (0..80).all(|d| !world.collides_at(me, x as f64 + d as f64, y as f64, false));
+            if clear {
+                runway = Some((x as f64, y as f64));
+                break 'search;
+            }
+        }
+    }
+    let Some((x, y)) = runway else {
+        panic!("the room has no clear runway to walk");
+    };
+    if let Ok(inst) = world.get(me) {
+        inst.x = x;
+        inst.y = y;
+    }
+    // A solid to walk into, 40 pixels along the runway.
+    let wall = world.create(3);
+    if let Ok(inst) = world.get(wall) {
+        inst.x = x + 40.0;
+        inst.y = y;
+        inst.solid = true;
+    }
+
+    call(&mut world, "action_move_contact", &[real(0.0), real(200.0), real(0.0)])
+        .expect("the action runs");
+    let moved = world.get_ref(me).unwrap().x;
+    assert!(moved > x, "it moved right: {x} -> {moved}");
+    let box_me = world.bbox_of(me).expect("a box");
+    let box_wall = world.bbox_of(wall).expect("a box");
+    assert!(
+        box_me.right <= box_wall.left + 1.0,
+        "it stopped in contact: right {} vs wall left {}",
+        box_me.right,
+        box_wall.left
+    );
+    assert!(box_me.right > box_wall.left - 4.0, "and reached it rather than stopping early");
+}
+
+#[test]
+fn if_sound_follows_the_backend() {
+    let Some((game, _stream)) = load() else { return };
+    let mut world = enter(&game, game.room_order[0] as usize);
+    // Sound 6 is what object 65 asks about.
+    let name = world.sound_name(6).expect("sound 6 exists");
+    let answer = call(&mut world, "action_if_sound", &[real(6.0)]).unwrap();
+    assert_eq!(answer, Value::Real(0.0), "nothing is playing yet");
+
+    world.audio.play_effect(&name, &[]);
+    let answer = call(&mut world, "action_if_sound", &[real(6.0)]).unwrap();
+    assert_eq!(answer, Value::Real(1.0), "now it is");
+    assert_eq!(world.sound_name(999), None, "and an empty slot is not");
+}
+
+#[test]
+fn question_and_caption_write_what_the_runner_writes() {
+    let Some((game, _stream)) = load() else { return };
+    let mut world = enter(&game, game.room_order[0] as usize);
+    let answer = call(&mut world, "action_if_question", &[Value::Str("Are you sure?".into())]).unwrap();
+    assert_eq!(answer, Value::Real(1.0), "a headless yes");
+
+    // The record from object 23 (Prep): show score 1, "score: ", the rest 1/0.
+    call(
+        &mut world,
+        "action_set_caption",
+        &[
+            real(1.0),
+            Value::Str("score: ".into()),
+            real(0.0),
+            Value::Str("lives: ".into()),
+            real(1.0),
+            Value::Str("health: ".into()),
+        ],
+    )
+    .expect("the action runs");
+    assert_eq!(world.globals.get("show_score"), Some(&Value::Real(1.0)));
+    assert_eq!(world.globals.get("show_lives"), Some(&Value::Real(0.0)));
+    assert_eq!(world.globals.get("show_health"), Some(&Value::Real(1.0)));
+    assert_eq!(world.globals.get("caption_score"), Some(&Value::Str("score: ".into())));
+    assert_eq!(world.globals.get("caption_lives"), Some(&Value::Str("lives: ".into())));
+    assert_eq!(world.globals.get("caption_set"), Some(&Value::Real(1.0)), "the HUD flag is armed");
+}
+
+/// Every drag-and-drop action the game's objects use, and every identifier its
+/// scripts and room creation code call, is implemented here. This is the guard
+/// against a behaviour the game can reach that the runtime would answer with
+/// "not implemented": the list comes from the game data, not from a hand count.
+#[test]
+fn the_whole_behaviour_surface_is_implemented() {
+    let Some((game, _stream)) = load() else { return };
+    let mut used: std::collections::BTreeSet<String> = Default::default();
+    for o in game.objects.iter().flatten() {
         for e in &o.events {
             for a in &e.actions {
-                *kinds.entry(a.f04).or_default() += 1;
-                *kinds.entry(1000 + a.f0c).or_default() += 1;
-                if !a.name.is_empty() && !a.name.starts_with("action_") {
-                    *counts.entry(a.name.clone()).or_default() += 1;
-                }
                 if !a.name.is_empty() {
-                    *counts.entry(a.name.clone()).or_default() += 1;
+                    used.insert(a.name.clone());
                 }
             }
         }
     }
-    eprintln!("f04 kinds: {kinds:?}");
-    let mut f08s: BTreeMap<u32, usize> = BTreeMap::new();
-    let mut flags: BTreeMap<String, usize> = BTreeMap::new();
-    for o in &list {
-        for e in &o.events {
-            for a in &e.actions {
-                *f08s.entry(a.f08).or_default() += 1;
-                *flags.entry(format!("{}{}{}", a.bool16 as u8, a.bool20 as u8, a.bool24 as u8)).or_default() += 1;
-            }
+    for s in game.scripts.iter().flatten() {
+        for word in calls_in(&s.source) {
+            used.insert(word);
         }
     }
-    let mut top: Vec<(u32, usize)> = f08s.into_iter().collect();
-    top.sort_by(|a, b| b.1.cmp(&a.1));
-    eprintln!("f08 top: {:?}", &top[..top.len().min(12)]);
-    eprintln!("flags: {flags:?}");
-    let mut v: Vec<(String, usize)> = counts.into_iter().collect();
-    v.sort_by(|a, b| b.1.cmp(&a.1));
-    eprintln!("distinct actions: {}", v.len());
-    for (name, n) in v.iter().take(30) {
-        eprintln!("  {n:5} {name}");
+    for r in game.rooms.iter().flatten() {
+        for word in calls_in(&r.creation_code) {
+            used.insert(word);
+        }
     }
-    // The shape of a conditional: what action_if_variable carries.
-    let mut shown = 0;
-    for o in &list {
-        for e in &o.events {
-            for a in &e.actions {
-                if a.name == "action_if_variable" && shown < 3 {
-                    eprintln!("if_variable kind={} ints={:?} strs={:?}", a.f0c, a.int_params, a.str_params);
-                    shown += 1;
+    assert!(used.len() > 40, "the surface is not empty: {}", used.len());
+    let missing: Vec<&String> = used.iter().filter(|n| !gmrt::builtins::implements(n)).collect();
+    assert!(missing.is_empty(), "the runtime cannot do: {missing:?}");
+}
+
+/// The identifiers a piece of GML calls, ignoring statement keywords.
+fn calls_in(source: &str) -> Vec<String> {
+    const KEYWORDS: [&str; 16] = [
+        "switch", "if", "while", "for", "repeat", "with", "do", "else", "until", "case", "return",
+        "var", "globalvar", "exit", "break", "continue",
+    ];
+    let mut text = String::with_capacity(source.len());
+    let mut chars = source.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => {
+                text.push(' ');
+                for d in chars.by_ref() {
+                    if d == '"' {
+                        break;
+                    }
                 }
             }
+            '/' if chars.peek() == Some(&'/') => {
+                for d in chars.by_ref() {
+                    if d == '\n' {
+                        text.push('\n');
+                        break;
+                    }
+                }
+            }
+            _ => text.push(c),
         }
     }
-    assert!(!v.is_empty());
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i].is_alphabetic() || chars[i] == '_' {
+            let start = i;
+            while i < chars.len() && (chars[i].is_alphanumeric() || chars[i] == '_') {
+                i += 1;
+            }
+            let word: String = chars[start..i].iter().collect();
+            let mut j = i;
+            while j < chars.len() && chars[j] == ' ' {
+                j += 1;
+            }
+            if j < chars.len() && chars[j] == '(' && !KEYWORDS.contains(&word.as_str()) {
+                out.push(word);
+            }
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
+/// A teleporter: object 173 (`TelenextmapCage`) runs `action_next_room` on Key
+/// Press of the up key, once the player is standing on it. Standing there and
+/// pressing it must ask for the *next room in the room order*, not for the room
+/// table's next index. The event is dispatched directly because the room model
+/// is the subject here; the frame's own Key Press dispatch is covered by the
+/// input tests.
+#[test]
+fn a_teleporter_goes_to_the_next_room_in_the_order() {
+    let Some((game, _stream)) = load() else { return };
+    let room = game
+        .rooms
+        .iter()
+        .position(|r| {
+            r.as_ref()
+                .map(|r| r.instances.iter().any(|i| i.fields[2] == 173))
+                .unwrap_or(false)
+        })
+        .expect("some room carries the teleporter");
+    let mut world = enter(&game, room);
+    let teleporter = world
+        .live()
+        .find(|i| i.object == 173)
+        .map(|i| i.id)
+        .expect("the teleporter instance");
+    let (tx, ty) = {
+        let t = world.get_ref(teleporter).unwrap();
+        (t.x, t.y)
+    };
+    let player = world.create(0);
+    for id in [player, teleporter] {
+        if let Ok(inst) = world.get(id) {
+            inst.x = tx;
+            inst.y = ty;
+        }
+    }
+
+    // The teleporter's own event: key press, key code 38 (up).
+    gmrt::events::dispatch(&mut world, teleporter, 9, 38).expect("the event runs");
+
+    let at = world.room_position(room as i32).expect("the room is in the order");
+    let expected = game.room_order[at + 1] as i32;
+    assert_eq!(world.room_change, Some(expected), "the order's next room");
+    assert_ne!(expected, room as i32 + 1, "which is not simply the next index");
 }

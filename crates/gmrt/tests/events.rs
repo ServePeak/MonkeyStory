@@ -80,6 +80,9 @@ fn actions_run_in_file_order() {
 #[test]
 fn a_block_runs_its_members_and_ends_at_the_marker() {
     let mut w = World::default();
+    // The block creates a *second* object, which has no Create event: an object
+    // whose Create event creates another instance of itself would run that same
+    // event for ever, in GameMaker as much as here.
     w.objects.push(def(
         "a",
         vec![Event {
@@ -87,16 +90,19 @@ fn a_block_runs_its_members_and_ends_at_the_marker() {
             kind: 0,
             actions: vec![
                 action(1, "", vec![]),
-                action(0, "action_create_object", vec![0]),
+                action(0, "action_create_object", vec![1]),
                 action(2, "", vec![]),
                 action(0, "action_kill_object", vec![]),
             ],
         }],
         -1,
     ));
+    w.objects.push(def("b", vec![], -1));
     let id = w.create(0);
     dispatch(&mut w, id, 0, 0).unwrap();
-    assert_eq!(w.count(), 1, "the block created once and the tail killed the caller");
+    assert!(w.get_ref(id).is_none(), "the tail killed the caller");
+    assert_eq!(w.count(), 1, "the block created one instance");
+    assert!(w.live().all(|i| i.object == 1), "and it is the second object");
 }
 
 #[test]

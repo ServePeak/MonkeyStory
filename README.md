@@ -10,9 +10,12 @@ subsystem notes exist and are verified; the eight crates below read the
 executable, run the game's own GML and drag-and-drop actions, draw through the
 room's view, play its sounds, and drive the game from the title screen through
 character creation into the first map, where the player walks with the arrow
-keys. `docs/decompile-coverage.md` carries the remaining gap two ways: the ledger
-of every analysed runner function, and a reachability pass that ranks the 883
-engine functions the game can reach but the port has not examined.
+keys. `docs/action-surface.md` is the behaviour surface — all 10,671 drag-and-drop
+actions the objects use and the 11 calls the scripts and room code make — and
+`tools/action_parity.py --check` fails if any of them stops being implemented.
+`docs/decompile-coverage.md` carries the remaining gap two ways: the ledger of
+every analysed runner function, and a reachability pass that ranks the engine
+functions the game can reach but the port has not examined.
 
 ## Ground rules
 

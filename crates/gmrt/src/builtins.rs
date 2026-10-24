@@ -8,6 +8,19 @@ use crate::world::World;
 use gmvm::error::Error;
 use gmvm::value::Value;
 
+/// Whether the runtime implements a name at all. The dispatcher is asked with a
+/// throwaway world and no arguments: only its own "not implemented" answer means
+/// no, every other error (a missing instance, a bad index) still proves that the
+/// name is handled here. This is what the surface test walks the game's own
+/// action list through.
+pub fn implements(name: &str) -> bool {
+    let mut world = World::default();
+    match call(&mut world, name, &[]) {
+        Err(Error::Message(m)) => !m.contains("is not implemented in the runtime yet"),
+        _ => true,
+    }
+}
+
 pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Error> {
     match name {
         // Destroy the calling instance.
@@ -145,10 +158,51 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             world.room_change = Some(target as i32);
             Ok(Value::Real(0.0))
         }
-        "room_goto_next" => {
+        // `FUN_004e5794` / `FUN_004e571c`: walk the room order. At its end the
+        // runner prints its message and latches the error state instead of
+        // warping, which the port reports as the error it is.
+        "room_goto_next" | "action_next_room" => {
             let current = world.current_room.unwrap_or(0);
-            world.room_change = Some(current + 1);
+            match world.room_next(current) {
+                Some(next) => world.room_change = Some(next),
+                None => {
+                    return Err(Error::Message(leak(
+                        "Moving to next room after the last room.".to_string(),
+                    )))
+                }
+            }
             Ok(Value::Real(0.0))
+        }
+        "room_goto_previous" => {
+            let current = world.current_room.unwrap_or(0);
+            match world.room_previous(current) {
+                Some(previous) => world.room_change = Some(previous),
+                None => {
+                    return Err(Error::Message(leak(
+                        "Moving to previous room before the first room.".to_string(),
+                    )))
+                }
+            }
+            Ok(Value::Real(0.0))
+        }
+        // The four readers, all defined on the room order (`FUN_004b0e78`
+        // room_first, `FUN_004b0e80` room_last, `FUN_004b0e90`/`e0c4` the
+        // neighbours). `room_next`/`room_previous` return -1 at the ends.
+        "room_first" => Ok(Value::Real(world.room_first().map(|r| r as f64).unwrap_or(-1.0))),
+        "room_last" => Ok(Value::Real(world.room_last().map(|r| r as f64).unwrap_or(-1.0))),
+        "room_next" => {
+            let room = num_arg(args, 0) as i32;
+            Ok(Value::Real(match world.room_next(room) {
+                Some(next) => next as f64,
+                None => -1.0,
+            }))
+        }
+        "room_previous" => {
+            let room = num_arg(args, 0) as i32;
+            Ok(Value::Real(match world.room_position(room) {
+                Some(0) | None => -1.0,
+                Some(_) => world.room_previous(room).map(|r| r as f64).unwrap_or(-1.0),
+            }))
         }
         // Setters: the common shape action_set_X writes X on the caller.
         "action_set_gravity" => set_field(world, "gravity", num_arg(args, 0)),
@@ -272,8 +326,145 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             Ok(Value::Real(0.0))
         }
         "action_previous_room" => {
-            let cur = world.current_room.unwrap_or(0);
-            world.room_change = Some(cur - 1);
+            // `FUN_004e571c`: the room before this one in the room order.
+            let current = world.current_room.unwrap_or(0);
+            match world.room_previous(current) {
+                Some(previous) => world.room_change = Some(previous),
+                None => {
+                    return Err(Error::Message(leak(
+                        "Moving to previous room before the first room.".to_string(),
+                    )))
+                }
+            }
+            Ok(Value::Real(0.0))
+        }
+        // `action_if_next_room` (0x0054bc80): the result is
+        // `room_last != current_room_index`, so it is false in the last room.
+        "action_if_next_room" => {
+            let here = world.current_room.unwrap_or(0);
+            let answer = world.room_last().map(|last| last != here).unwrap_or(false);
+            Ok(Value::Real(if answer { 1.0 } else { 0.0 }))
+        }
+        // `action_if_sound` (0x0054bb90 -> 0x00487354 handle, 0x00485c90 the
+        // playing test): is the sound with this index playing right now.
+        "action_if_sound" => {
+            let index = num_arg(args, 0) as i32;
+            let name = world.sound_name(index);
+            let playing = name.map(|n| world.audio.is_playing(&n)).unwrap_or(false);
+            Ok(Value::Real(if playing { 1.0 } else { 0.0 }))
+        }
+        // `action_if_question` (0x0054c918): a yes/no dialog; the result is
+        // whether the player chose the first button. A headless run answers yes,
+        // which is what `show_question` does here.
+        "action_if_question" => Ok(Value::Real(1.0)),
+        // `action_set_caption` (0x0054d860): three (show, caption) pairs, in the
+        // order the data stores them. Setting any caption arms the flag the HUD
+        // gate reads (`*0x0058f964`), which is why it is set unconditionally.
+        "action_set_caption" => {
+            set_global_bool(world, "show_score", num_arg(args, 0) == 1.0);
+            world.globals.insert("caption_score".into(), Value::Str(str_arg(args, 1).into()));
+            set_global_bool(world, "show_lives", num_arg(args, 2) == 1.0);
+            world.globals.insert("caption_lives".into(), Value::Str(str_arg(args, 3).into()));
+            set_global_bool(world, "show_health", num_arg(args, 4) == 1.0);
+            world.globals.insert("caption_health".into(), Value::Str(str_arg(args, 5).into()));
+            set_global_bool(world, "caption_set", true);
+            Ok(Value::Real(0.0))
+        }
+        // `action_move_start` (0x0054b0a4 -> 0x004abf7c): back to the position
+        // the instance had when the room started (fields +0x60/+0x68).
+        "action_move_start" => {
+            let id = world.self_id;
+            if let Ok(inst) = world.get(id) {
+                let (x, y) = (inst.xstart, inst.ystart);
+                inst.x = x;
+                inst.y = y;
+            }
+            Ok(Value::Real(0.0))
+        }
+        // `action_change_object` (0x0054b8d0 -> 0x004e532c): the parameters are
+        // (object, performs events). The old instance is destroyed, the new one
+        // takes its state, and when the flag is set both events run.
+        "action_change_object" => {
+            let object = num_arg(args, 0) as i32;
+            let performs_events = num_arg(args, 1) > 0.0;
+            let id = world.self_id;
+            if !(0..world.objects.len() as i32).contains(&object) {
+                return Err(Error::Message(leak(format!(
+                    "Asking to change into non-existing object: {object}"
+                ))));
+            }
+            if performs_events {
+                world.dispatch_event(id, 1, 0)?;
+            }
+            let new = world.create(object as usize);
+            if let (Some(old), Ok(fresh)) = (world.get_ref(id).cloned(), world.get(new)) {
+                fresh.x = old.x;
+                fresh.y = old.y;
+                fresh.xstart = old.xstart;
+                fresh.ystart = old.ystart;
+                fresh.hspeed = old.hspeed;
+                fresh.vspeed = old.vspeed;
+                fresh.depth = old.depth;
+                fresh.image_index = old.image_index;
+                fresh.image_speed = old.image_speed;
+                fresh.vars = old.vars.clone();
+            }
+            world.destroy(id);
+            if performs_events {
+                world.dispatch_event(new, 0, 0)?;
+            }
+            Ok(Value::Real(0.0))
+        }
+        // `action_create_object_motion` (0x0054b684): object, x, y, speed,
+        // direction. Position is relative to the caller when the action's
+        // relative flag is set; the created instance is turned by setting its
+        // direction first, then its speed, then its Create event runs.
+        "action_create_object_motion" => {
+            let object = num_arg(args, 0) as i32;
+            if !(0..world.objects.len() as i32).contains(&object) {
+                return Err(Error::Message(leak(format!(
+                    "Creating instance for non-existing object: {object}"
+                ))));
+            }
+            let relative = world.action_relative;
+            let id = world.self_id;
+            let (ox, oy) = world.get_ref(id).map(|i| (i.x, i.y)).unwrap_or((0.0, 0.0));
+            let (x, y) = (num_arg(args, 1), num_arg(args, 2));
+            let (x, y) = if relative { (ox + x, oy + y) } else { (x, y) };
+            let new = world.create(object as usize);
+            if let Ok(inst) = world.get(new) {
+                inst.x = x;
+                inst.y = y;
+                inst.xstart = x;
+                inst.ystart = y;
+                inst.set_speed_direction(num_arg(args, 3), num_arg(args, 4));
+            }
+            world.dispatch_event(new, 0, 0)?;
+            Ok(Value::Real(0.0))
+        }
+        // `action_move_contact` (0x0054b2e8 -> 0x004e4cb8): step one pixel at a
+        // time in `direction`, up to `maximum distance` (1000 when that is not
+        // positive), stopping the moment the next pixel would collide. The
+        // third parameter selects "against: all objects" (≥0.5) or solid only.
+        "action_move_contact" => {
+            let direction = num_arg(args, 0);
+            let maximum = num_arg(args, 1);
+            let against_all = num_arg(args, 2) >= 0.5;
+            let steps = if maximum > 0.0 { gm_round(maximum) as i64 } else { 1000 };
+            let id = world.self_id;
+            let radius = direction.to_radians();
+            let (dx, dy) = (radius.cos(), radius.sin());
+            for _ in 0..steps.max(0) {
+                let Some(inst) = world.get_ref(id) else { break };
+                let (nx, ny) = (inst.x + dx, inst.y + dy);
+                if world.collides_at(id, nx, ny, against_all) {
+                    break;
+                }
+                if let Ok(inst) = world.get(id) {
+                    inst.x = nx;
+                    inst.y = ny;
+                }
+            }
             Ok(Value::Real(0.0))
         }
         // ---- maths and strings the game's own code leans on ----
@@ -816,6 +1007,13 @@ fn set_field(world: &mut World, field: &str, value: f64) -> Result<Value, Error>
         inst.set(field, &Value::Real(value));
     }
     Ok(Value::Real(0.0))
+}
+
+/// A global boolean, which GameMaker models as a real holding 0 or 1.
+fn set_global_bool(world: &mut World, name: &str, value: bool) {
+    world
+        .globals
+        .insert(name.to_string(), Value::Real(if value { 1.0 } else { 0.0 }));
 }
 
 /// The key code the runner indexes its table with: rounded, and 0 (vk_nokey)
