@@ -350,13 +350,51 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             Ok(Value::Real(0.0))
         }
         "action_bounce" => {
-            // A bounce: invert both components and step back.
+            // `0x54b320 -> 0x004e4ec0`: the first parameter is "against all
+            // objects" (it compares it with 0.5) and the second is the precise
+            // flag (compared with 1.0). The runner backs the instance out of what
+            // it is inside — one pixel at a time, up to 35 tries — and then
+            // reverses the component that caused the collision, not both.
+            let against_all = num_arg(args, 0) >= 0.5;
             let id = world.self_id;
+            let (hs, vs) = match world.get_ref(id) {
+                Some(inst) => (inst.hspeed, inst.vspeed),
+                None => return Ok(Value::Real(0.0)),
+            };
+            // `signum` would answer 1 for a zero, and a still axis must stay
+            // still: the bounce only steps along the axes it is moving on.
+            let sign = |v: f64| if v > 0.0 { 1.0 } else if v < 0.0 { -1.0 } else { 0.0 };
+            let (sx, sy) = (sign(hs), sign(vs));
+            for _ in 0..35 {
+                let (x, y) = match world.get_ref(id) {
+                    Some(inst) => (inst.x, inst.y),
+                    None => return Ok(Value::Real(0.0)),
+                };
+                if !world.collides_at(id, x, y, against_all) {
+                    break;
+                }
+                if let Ok(inst) = world.get(id) {
+                    inst.x = x - sx;
+                    inst.y = y - sy;
+                }
+            }
+            let (x, y) = match world.get_ref(id) {
+                Some(inst) => (inst.x, inst.y),
+                None => return Ok(Value::Real(0.0)),
+            };
+            let blocked_h = sx != 0.0 && world.collides_at(id, x + sx, y, against_all);
+            let blocked_v = sy != 0.0 && world.collides_at(id, x, y + sy, against_all);
             if let Ok(inst) = world.get(id) {
-                inst.hspeed = -inst.hspeed;
-                inst.vspeed = -inst.vspeed;
-                inst.x += inst.hspeed;
-                inst.y += inst.vspeed;
+                match (blocked_h, blocked_v) {
+                    (true, false) => inst.hspeed = -hs,
+                    (false, true) => inst.vspeed = -vs,
+                    // Nothing is in the way, or both are: the runner's own
+                    // fallback turns both around.
+                    _ => {
+                        inst.hspeed = -hs;
+                        inst.vspeed = -vs;
+                    }
+                }
             }
             Ok(Value::Real(0.0))
         }

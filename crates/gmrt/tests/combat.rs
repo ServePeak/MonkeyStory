@@ -423,3 +423,62 @@ fn a_monsters_damage_reaches_the_players_health() {
     let seen = world.object_get("Monkey", "health", None).expect("the read runs");
     assert_eq!(seen, Value::Real(63.0), "Monkey.health is the global");
 }
+
+/// A bounce reverses the axis that hit something, and backs the instance out of
+/// the wall first — it does not turn both components around and shove it
+/// further in. The runner's own core is `004e4ec0`, called with "against all"
+/// from the first parameter and the precise flag from the second.
+#[test]
+fn a_bounce_reverses_the_axis_that_hit() {
+    let Some((game, _stream)) = load() else { return };
+    let cage = game
+        .rooms
+        .iter()
+        .position(|r| r.as_ref().map(|r| r.name == "Monkey Cage").unwrap_or(false))
+        .expect("the cage");
+    let room = game.rooms[cage].as_ref().unwrap();
+    let mut world = mkboot::world(&game, room).expect("a world");
+    world.current_room = Some(cage as i32);
+    mkboot::start(&mut world, room).expect("the room starts");
+
+    // A clear runway, with a wall at the end, and a mover heading right into it.
+    let mover = world.live().next().expect("an instance").id;
+    world.self_id = mover;
+    let (w, h) = (world.room_width as i32, world.room_height as i32);
+    let mut runway = None;
+    'search: for y in (0..h).step_by(4) {
+        for x in (0..w - 80).step_by(4) {
+            let clear = (0..60).all(|d| !world.collides_at(mover, x as f64 + d as f64, y as f64, false));
+            if clear {
+                runway = Some((x as f64, y as f64));
+                break 'search;
+            }
+        }
+    }
+    let Some((x, y)) = runway else { return };
+    let wall = world.create(3);
+    if let Ok(inst) = world.get(wall) {
+        inst.x = x + 60.0;
+        inst.y = y;
+        inst.solid = true;
+    }
+    if let Ok(inst) = world.get(mover) {
+        inst.x = x + 30.0;
+        inst.y = y;
+        inst.hspeed = 4.0;
+        inst.vspeed = 0.0;
+    }
+    // Put it inside the wall, which is where a bounce finds it.
+    let wall_left = world.bbox_of(wall).expect("a box").left;
+    if let Ok(inst) = world.get(mover) {
+        inst.x = x + 58.0;
+        let _ = wall_left;
+    }
+    gmrt::builtins::call(&mut world, "action_bounce", &[Value::Real(0.0), Value::Real(0.0)])
+        .expect("the bounce runs");
+    let inst = world.get_ref(mover).expect("the mover");
+    assert!(inst.hspeed < 0.0, "it turned around: {}", inst.hspeed);
+    assert_eq!(inst.vspeed, 0.0, "and left the vertical alone");
+    let after = world.bbox_of(mover).expect("a box");
+    assert!(after.left < wall_left, "and it is out of the wall: {} vs {wall_left}", after.left);
+}
