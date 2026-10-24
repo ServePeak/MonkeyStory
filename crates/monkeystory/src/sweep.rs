@@ -5,10 +5,10 @@
 //! reported with the message, not swallowed, so a regression in the interpreter
 //! or a missing builtin shows up as a failing room instead of a quiet frame.
 
-use mkboot::Game;
 use gmrt::frame::{frame, Input};
 use gmrt::render::Recording;
 use gmrt::world::World;
+use mkboot::Game;
 
 /// What one room did during the sweep.
 pub struct RoomRun {
@@ -23,7 +23,18 @@ pub fn sweep(game: &Game, frames: u32) -> Vec<RoomRun> {
     let mut out = Vec::with_capacity(game.rooms.len());
     for room in game.rooms.iter().flatten() {
         let (w, h) = (room.width, room.height);
-        let mut world: World = match mkboot::world(game, room) { Ok(w) => w, Err(e) => { out.push(RoomRun { name: room.name.clone(), frames: 0, instances: 0, error: Some(format!("world: {e}")) }); continue } };
+        let mut world: World = match mkboot::world(game, room) {
+            Ok(w) => w,
+            Err(e) => {
+                out.push(RoomRun {
+                    name: room.name.clone(),
+                    frames: 0,
+                    instances: 0,
+                    error: Some(format!("world: {e}")),
+                });
+                continue;
+            }
+        };
         // The loader's order: Create events, room creation code, Game Start.
         if let Err(e) = mkboot::start(&mut world, room) {
             out.push(RoomRun {
@@ -70,6 +81,11 @@ pub fn report(runs: &[RoomRun], frames: u32) {
         total
     );
     for r in failed {
-        println!("  FAILED {:35} after {} frames: {}", r.name, r.frames, r.error.as_deref().unwrap_or(""));
+        println!(
+            "  FAILED {:35} after {} frames: {}",
+            r.name,
+            r.frames,
+            r.error.as_deref().unwrap_or("")
+        );
     }
 }

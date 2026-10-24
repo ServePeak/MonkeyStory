@@ -92,7 +92,12 @@ impl Scene {
         renderer.fonts = mkboot::fonts(game);
         renderer.view = views.draw_rect().map(|_| ViewRect::of(&views.list[0]));
         renderer.canvas.fill_gm_colour(room.colour);
-        renderer.layers(true, &room.backgrounds, backgrounds, (room.width, room.height));
+        renderer.layers(
+            true,
+            &room.backgrounds,
+            backgrounds,
+            (room.width, room.height),
+        );
         renderer.room(room.colour, &mkboot::tiles(room), backgrounds);
         Ok(Scene {
             slot,
@@ -146,7 +151,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let mut parts = rest.splitn(2, ':');
             if let (Some(frame), Some(point)) = (parts.next(), parts.next()) {
                 let mut xy = point.split(',');
-                if let (Some(x), Some(y), Ok(frame)) = (xy.next(), xy.next(), frame.parse::<u32>()) {
+                if let (Some(x), Some(y), Ok(frame)) = (xy.next(), xy.next(), frame.parse::<u32>())
+                {
                     if let (Ok(x), Ok(y)) = (x.parse(), y.parse()) {
                         scripted_clicks.push((frame, x, y));
                     }
@@ -155,7 +161,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         } else if let Some(rest) = arg.strip_prefix("--hold=") {
             let parts: Vec<&str> = rest.split(':').collect();
             if parts.len() == 3 {
-                if let (Ok(key), Ok(from), Ok(to)) = (parts[0].parse(), parts[1].parse(), parts[2].parse()) {
+                if let (Ok(key), Ok(from), Ok(to)) =
+                    (parts[0].parse(), parts[1].parse(), parts[2].parse())
+                {
                     scripted_holds.push((key, from, to));
                 }
             }
@@ -186,7 +194,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         }
-        let mapped: std::collections::BTreeSet<u32> = keys::TABLE.iter().map(|(_, vk)| *vk).collect();
+        let mapped: std::collections::BTreeSet<u32> =
+            keys::TABLE.iter().map(|(_, vk)| *vk).collect();
         let mut unbound = Vec::new();
         for (code, count) in &bound {
             if code == &0 {
@@ -198,7 +207,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             println!("{code}\t{count}\t{front_end}");
         }
-        println!("# {} keys bound, {} mapped by the front end", bound.len(), mapped.len());
+        println!(
+            "# {} keys bound, {} mapped by the front end",
+            bound.len(),
+            mapped.len()
+        );
         if !unbound.is_empty() {
             eprintln!("keys the game binds but the front end cannot send: {unbound:?}");
             return Ok(());
@@ -217,32 +230,47 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let textures = mkboot::textures(&game);
     let backgrounds = mkboot::backgrounds(&game);
     let slot = if room_arg.is_empty() {
-        game.room_order.first().copied().map(|s| s as usize).unwrap_or(0)
+        game.room_order
+            .first()
+            .copied()
+            .map(|s| s as usize)
+            .unwrap_or(0)
     } else {
         mkboot::room_slot(&game, &room_arg).ok_or_else(|| format!("no room named {room_arg}"))?
     };
     // A real output device when the platform has one; the runtime then plays
     // the game's music and effects instead of recording that it was asked to.
-    let mut audio: Option<Box<dyn gmrt::audio::Backend>> = match gmsnd::backend_rodio::RodioBackend::new() {
-        Some(backend) => {
-            eprintln!("audio: an output device was opened");
-            Some(Box::new(backend))
-        }
-        None => {
-            eprintln!("audio: no output device; sounds are recorded, not played");
-            None
-        }
-    };
+    let mut audio: Option<Box<dyn gmrt::audio::Backend>> =
+        match gmsnd::backend_rodio::RodioBackend::new() {
+            Some(backend) => {
+                eprintln!("audio: an output device was opened");
+                Some(Box::new(backend))
+            }
+            None => {
+                eprintln!("audio: no output device; sounds are recorded, not played");
+                None
+            }
+        };
     let mut scene = Scene::enter(&game, slot, &textures, &backgrounds, Vec::new(), &mut audio)?;
     eprintln!(
         "{}: {}x{}, {} instances, {} objects, {} sprites",
-        scene.name, scene.room_width, scene.room_height, scene.world.count(), game.objects.len(), game.sprites.len()
+        scene.name,
+        scene.room_width,
+        scene.room_height,
+        scene.world.count(),
+        game.objects.len(),
+        game.sprites.len()
     );
 
     let window = match headless {
         Some(_) => None,
         None => {
-            let mut win = Window::new(&scene.name, scene.surface.0 as usize, scene.surface.1 as usize, WindowOptions::default())?;
+            let mut win = Window::new(
+                &scene.name,
+                scene.surface.0 as usize,
+                scene.surface.1 as usize,
+                WindowOptions::default(),
+            )?;
             win.set_target_fps(30);
             Some(win)
         }
@@ -253,10 +281,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         window: std::sync::Arc::new(parking_lot::Mutex::new(window)),
         buffer: std::sync::Arc::new(parking_lot::Mutex::new(vec![
             0u32;
-            (scene.surface.0 * scene.surface.1) as usize
+            (scene.surface.0 * scene.surface.1)
+                as usize
         ])),
         size: std::sync::Arc::new(parking_lot::Mutex::new(scene.surface)),
-        headless_frames: std::sync::Arc::new(parking_lot::Mutex::new(headless)),
         shot: std::sync::Arc::new(parking_lot::Mutex::new(message_shot)),
         fonts: std::sync::Arc::new(mkboot::fonts(&game)),
         backgrounds: std::sync::Arc::new(backgrounds.clone()),
@@ -268,7 +296,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // The host lives in a World, so it is handed over on a room change the same
     // way the audio backend is.
     let take_host = |world: &mut gmrt::world::World| -> Box<dyn gmrt::message::MessageHost> {
-        std::mem::replace(&mut world.messages, Box::new(gmrt::message::AutoHost::new()))
+        std::mem::replace(
+            &mut world.messages,
+            Box::new(gmrt::message::AutoHost::new()),
+        )
     };
     let window = &shared.window;
     let mut frames_run = 0u32;
@@ -308,7 +339,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     scene = next;
                     *shared.size.lock() = scene.surface;
                     shared.buffer.lock().clear();
-                    shared.buffer.lock().resize((scene.surface.0 * scene.surface.1) as usize, 0);
+                    shared
+                        .buffer
+                        .lock()
+                        .resize((scene.surface.0 * scene.surface.1) as usize, 0);
                     message_host = take_host(&mut scene.world);
                     scene.world.messages = message_host;
                     if let Some(win) = window.lock().as_mut() {
@@ -320,44 +354,50 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
 
         let mut input = Input::empty();
+        // The window is locked only long enough to read it: the frame that
+        // follows may show a message box, and the host takes the same lock.
         {
-        let window_guard = window.lock();
-        if let Some(win) = window_guard.as_ref() {
-            // Every key the game binds, not a handful: the game's own events
-            // use the whole keyboard (arrows, letters, function keys, numpad,
-            // insert/delete/home/end/page keys), and `--keymap` prints the
-            // table against them.
-            for key in win.get_keys() {
-                if let Some(code) = keys::vk_code(key) {
-                    input.keys.push(code);
+            let window_guard = window.lock();
+            if let Some(win) = window_guard.as_ref() {
+                // Every key the game binds, not a handful: the game's own events
+                // use the whole keyboard (arrows, letters, function keys, numpad,
+                // insert/delete/home/end/page keys), and `--keymap` prints the
+                // table against them.
+                for key in win.get_keys() {
+                    if let Some(code) = keys::vk_code(key) {
+                        input.keys.push(code);
+                    }
                 }
-            }
-            // The window knows the edges itself, and passes them on.
-            for key in win.get_keys_pressed(minifb::KeyRepeat::No) {
-                if let Some(code) = keys::vk_code(key) {
-                    input.pressed.push(code);
+                // The window knows the edges itself, and passes them on.
+                for key in win.get_keys_pressed(minifb::KeyRepeat::No) {
+                    if let Some(code) = keys::vk_code(key) {
+                        input.pressed.push(code);
+                    }
+                    if let Some(ch) = keys::typed_char(key) {
+                        input.chars.push(ch as u32);
+                    }
                 }
-                if let Some(ch) = keys::typed_char(key) {
-                    input.chars.push(ch as u32);
+                for key in win.get_keys_released() {
+                    if let Some(code) = keys::vk_code(key) {
+                        input.released.push(code);
+                    }
                 }
-            }
-            for key in win.get_keys_released() {
-                if let Some(code) = keys::vk_code(key) {
-                    input.released.push(code);
+                if let Some((x, y)) = win.get_mouse_pos(MouseMode::Discard) {
+                    input.mouse_x = x as f64;
+                    input.mouse_y = y as f64;
                 }
-            }
-            if let Some((x, y)) = win.get_mouse_pos(MouseMode::Discard) {
-                input.mouse_x = x as f64;
-                input.mouse_y = y as f64;
-            }
-            for (button, id) in [(MouseButton::Left, 0u32), (MouseButton::Right, 1), (MouseButton::Middle, 2)] {
-                if win.get_mouse_down(button) {
-                    input.mouse.push(id);
+                for (button, id) in [
+                    (MouseButton::Left, 0u32),
+                    (MouseButton::Right, 1),
+                    (MouseButton::Middle, 2),
+                ] {
+                    if win.get_mouse_down(button) {
+                        input.mouse.push(id);
+                    }
                 }
             }
         }
-        }
-            // A headless typing test: `--type=NAME` types one character per frame
+        // A headless typing test: `--type=NAME` types one character per frame
         // from frame 10, which is what a player does at the name prompt.
         if let Some(name) = typed.as_ref() {
             let idx = frames_run as usize;
@@ -402,10 +442,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
 
-        scene.renderer.layers(true, &room_layers(&game, scene.slot), &scene.backgrounds, (scene.room_width, scene.room_height));
-        scene.renderer.room(room_colour(&game, scene.slot), &scene.tiles, &scene.backgrounds);
-        frame(&mut scene.world, &mut scene.renderer, &input, (scene.room_width, scene.room_height))?;
-        scene.renderer.layers(false, &room_layers(&game, scene.slot), &scene.backgrounds, (scene.room_width, scene.room_height));
+        scene.renderer.layers(
+            true,
+            &room_layers(&game, scene.slot),
+            &scene.backgrounds,
+            (scene.room_width, scene.room_height),
+        );
+        scene.renderer.room(
+            room_colour(&game, scene.slot),
+            &scene.tiles,
+            &scene.backgrounds,
+        );
+        frame(
+            &mut scene.world,
+            &mut scene.renderer,
+            &input,
+            (scene.room_width, scene.room_height),
+        )?;
+        scene.renderer.layers(
+            false,
+            &room_layers(&game, scene.slot),
+            &scene.backgrounds,
+            (scene.room_width, scene.room_height),
+        );
         frames_run += 1;
 
         // The canvas is BGRA bytes; minifb wants 0RGB u32.

@@ -36,8 +36,12 @@ fn draw_box(
                 for x in 0..box_w {
                     let tx = (x as f64 / box_w as f64 * tex.width as f64) as u32;
                     let ty = (y as f64 / box_h as f64 * tex.height as f64) as u32;
-                    let p = tex.pixel(tx.min(tex.width.saturating_sub(1)), ty.min(tex.height.saturating_sub(1)));
-                    panel[(y * box_w + x) as usize] = ((p[2] as u32) << 16) | ((p[1] as u32) << 8) | p[0] as u32;
+                    let p = tex.pixel(
+                        tx.min(tex.width.saturating_sub(1)),
+                        ty.min(tex.height.saturating_sub(1)),
+                    );
+                    panel[(y * box_w + x) as usize] =
+                        ((p[2] as u32) << 16) | ((p[1] as u32) << 8) | p[0] as u32;
                 }
             }
         }
@@ -58,7 +62,12 @@ fn draw_box(
         .fonts
         .keys()
         .copied()
-        .find(|slot| style.text_font.0.eq_ignore_ascii_case(&font_name(*slot, shared)))
+        .find(|slot| {
+            style
+                .text_font
+                .0
+                .eq_ignore_ascii_case(&font_name(*slot, shared))
+        })
         .or_else(|| shared.fonts.keys().copied().next());
     if let Some(slot) = font_slot {
         if let Some(font) = shared.fonts.get(&slot) {
@@ -79,7 +88,14 @@ fn draw_box(
             }
             for (i, caption) in message.buttons.iter().enumerate() {
                 let at = (box_h - 26) as f64;
-                gmgfx::text::draw_text(&mut canvas, font, caption, 30.0 + i as f64 * 100.0, at, rgba);
+                gmgfx::text::draw_text(
+                    &mut canvas,
+                    font,
+                    caption,
+                    30.0 + i as f64 * 100.0,
+                    at,
+                    rgba,
+                );
             }
             for (i, px) in canvas.pixels.chunks_exact(4).enumerate() {
                 panel[i] = ((px[2] as u32) << 16) | ((px[1] as u32) << 8) | px[0] as u32;
@@ -94,7 +110,9 @@ fn draw_box(
     // One strip per button, along the bottom, so a click's target is visible even
     // when the captions are not — and so a click can be answered with the button
     // it landed on rather than always the first.
-    for (bx, by, bw, bh) in button_rects((x0, y0, box_w, box_h), message.buttons.len().max(1) as u32) {
+    for (bx, by, bw, bh) in
+        button_rects((x0, y0, box_w, box_h), message.buttons.len().max(1) as u32)
+    {
         for y in by..(by + bh).min(y0 + box_h - 4) {
             for x in bx..(bx + bw).min(x0 + box_w - 4) {
                 let edge = x < bx + 2 || y < by + 2 || x + 2 >= bx + bw || y + 2 >= by + bh;
@@ -127,7 +145,8 @@ fn button_rects(box_rect: (u32, u32, u32, u32), count: u32) -> Vec<(u32, u32, u3
 /// but not on a button, which is what a click anywhere on a message does.
 fn button_at(box_rect: (u32, u32, u32, u32), count: u32, x: f64, y: f64) -> i32 {
     for (i, (bx, by, bw, bh)) in button_rects(box_rect, count).into_iter().enumerate() {
-        let inside = x >= bx as f64 && x < (bx + bw) as f64 && y >= by as f64 && y < (by + bh) as f64;
+        let inside =
+            x >= bx as f64 && x < (bx + bw) as f64 && y >= by as f64 && y < (by + bh) as f64;
         if inside {
             return i as i32 + 1;
         }
@@ -137,7 +156,11 @@ fn button_at(box_rect: (u32, u32, u32, u32), count: u32, x: f64, y: f64) -> i32 
 
 /// The name the game's font table gives a slot, for matching `message_text_font`.
 fn font_name(slot: i32, shared: &Shared) -> String {
-    shared.fonts.get(&slot).map(|f| f.name.clone()).unwrap_or_default()
+    shared
+        .fonts
+        .get(&slot)
+        .map(|f| f.name.clone())
+        .unwrap_or_default()
 }
 
 /// Write the buffer out as a PNG, which is `gmgfx`'s writer: the box may have to
@@ -164,8 +187,6 @@ pub struct Shared {
     pub window: Arc<Mutex<Option<Window>>>,
     pub buffer: Arc<Mutex<Vec<u32>>>,
     pub size: Arc<Mutex<(u32, u32)>>,
-    /// How long a headless run shows a box before it answers itself.
-    pub headless_frames: Arc<Mutex<Option<u32>>>,
     /// Where to write the box the first time one is drawn, for looking at. This
     /// is how the drawing is verified without a player to click.
     pub shot: Arc<Mutex<Option<String>>>,
@@ -188,7 +209,10 @@ pub struct WindowHost {
 
 impl WindowHost {
     pub fn new(shared: Shared) -> Self {
-        WindowHost { shared, seen: Vec::new() }
+        WindowHost {
+            shared,
+            seen: Vec::new(),
+        }
     }
 
     /// Draw the box and take the button the player picks. `None` when there is no
@@ -209,7 +233,15 @@ impl WindowHost {
             if buffer.len() != (w * h) as usize {
                 buffer.resize((w * h) as usize, 0);
             }
-            draw_box(&mut buffer, w, h, (x0, y0, box_w, box_h), message, &style, &self.shared);
+            draw_box(
+                &mut buffer,
+                w,
+                h,
+                (x0, y0, box_w, box_h),
+                message,
+                &style,
+                &self.shared,
+            );
         }
         if let Some(path) = self.shared.shot.lock().take() {
             write_shot(&self.shared.buffer.lock(), w, h, &path);
@@ -230,7 +262,9 @@ impl WindowHost {
             }
             let keys = window.get_keys_pressed(minifb::KeyRepeat::No);
             let clicked = window.get_mouse_down(MouseButton::Left);
-            let enter = keys.iter().any(|k| matches!(k, Key::Enter | Key::NumPadEnter));
+            let enter = keys
+                .iter()
+                .any(|k| matches!(k, Key::Enter | Key::NumPadEnter));
             let escape = keys.iter().any(|k| matches!(k, Key::Escape));
             if message.input.is_some() {
                 // A prompt: digits, letters, backspace, then Enter.
@@ -238,14 +272,20 @@ impl WindowHost {
                     if *key == Key::Backspace {
                         typed.pop();
                     } else if let Some(ch) = keys::typed_char(*key) {
-                        if message.input == Some(gmrt::message::Input::Number) && !ch.is_ascii_digit() && ch != '-' {
+                        if message.input == Some(gmrt::message::Input::Number)
+                            && !ch.is_ascii_digit()
+                            && ch != '-'
+                        {
                             continue;
                         }
                         typed.push(ch);
                     }
                 }
                 if enter {
-                    return Some(Answer { button: 1, text: typed });
+                    return Some(Answer {
+                        button: 1,
+                        text: typed,
+                    });
                 }
                 if !keys.is_empty() {
                     // Show what has been typed, so the player can see it.
@@ -260,28 +300,38 @@ impl WindowHost {
                             canvas.pixels[at + 2] = ((*px >> 16) & 0xFF) as u8;
                             canvas.pixels[at + 3] = 255;
                         }
-                        gmgfx::text::draw_text(&mut canvas, font, &line, x0 as f64 + 10.0, y0 as f64 + 30.0, [0, 0, 0, 255]);
+                        gmgfx::text::draw_text(
+                            &mut canvas,
+                            font,
+                            &line,
+                            x0 as f64 + 10.0,
+                            y0 as f64 + 30.0,
+                            [0, 0, 0, 255],
+                        );
                         for (i, px) in canvas.pixels.chunks_exact(4).enumerate() {
-                            buffer[i] = ((px[2] as u32) << 16) | ((px[1] as u32) << 8) | px[0] as u32;
+                            buffer[i] =
+                                ((px[2] as u32) << 16) | ((px[1] as u32) << 8) | px[0] as u32;
                         }
                     }
                     let _ = window.update_with_buffer(&buffer, w as usize, h as usize);
                 }
             } else if clicked {
-                let (mx, my) = window.get_mouse_pos(minifb::MouseMode::Discard).unwrap_or((0.0, 0.0));
-                return Some(Answer { button: button_at(box_rect, count, mx as f64, my as f64), text: message.default.clone() });
+                let (mx, my) = window
+                    .get_mouse_pos(minifb::MouseMode::Discard)
+                    .unwrap_or((0.0, 0.0));
+                return Some(Answer {
+                    button: button_at(box_rect, count, mx as f64, my as f64),
+                    text: message.default.clone(),
+                });
             } else if enter || keys.iter().any(|k| *k == Key::Space) {
                 return Some(Answer::button(1));
             }
             if escape {
                 return Some(Answer::button(0));
             }
-            // A headless run has no player; the caller says how long to wait.
-            if let Some(frames) = *self.shared.headless_frames.lock() {
-                if frames == 0 {
-                    return Some(Answer { button: 1, text: typed });
-                }
-            }
+            // Nobody has answered in half a minute: the window is up but the
+            // player is not there, so the box gives its first button rather than
+            // holding the game for ever.
             if started.elapsed() > Duration::from_secs(30) {
                 return Some(Answer::button(1));
             }
@@ -297,7 +347,10 @@ impl MessageHost for WindowHost {
             Some(answer) => answer,
             // No window: the first button, or the game's own default for a
             // prompt, so a headless run behaves like the auto host.
-            None => Answer { button: 1, text: message.default.clone() },
+            None => Answer {
+                button: 1,
+                text: message.default.clone(),
+            },
         }
     }
 }
@@ -321,7 +374,12 @@ mod tests {
         assert_eq!(rects.len(), 3, "one rectangle per button");
         for (i, (bx, by, bw, bh)) in rects.iter().enumerate() {
             let centre = (*bx as f64 + *bw as f64 / 2.0, *by as f64 + *bh as f64 / 2.0);
-            assert_eq!(button_at(box_rect, 3, centre.0, centre.1), i as i32 + 1, "button {}", i + 1);
+            assert_eq!(
+                button_at(box_rect, 3, centre.0, centre.1),
+                i as i32 + 1,
+                "button {}",
+                i + 1
+            );
         }
         // A click that misses every button, and a box with no buttons at all,
         // both answer the first.
