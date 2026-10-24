@@ -253,3 +253,58 @@ fn a_ledge_opens_for_a_jumping_player_and_closes_behind_him() {
     let inst = world.get_ref(ledge).expect("the same instance");
     assert_eq!((inst.x, inst.y), (px, py - 30.0), "it stayed where it was");
 }
+
+/// `action_move` and its direction pad, which is 561 of the game's actions.
+///
+/// The first parameter is nine characters with a `1` on every direction the
+/// action allows. The runner's table (0x54add9-0x54ae77) reads them as the 3x3
+/// grid with y down — 1 = 225, 2 = 270, 3 = 315, 4 = 180, 5 = stop, 6 = 0,
+/// 7 = 135, 8 = 90, 9 = 45 — sets the speed from the second parameter, and then
+/// picks one of the marked directions *at random* (it re-rolls `random(9)` until
+/// it lands on a `1`). `000101000`, which the game uses 72 times, marks left and
+/// right, so a monster with it wanders both ways.
+#[test]
+fn the_direction_pad_picks_a_marked_direction() {
+    let Some((game, _stream)) = load() else { return };
+    let cage = game
+        .rooms
+        .iter()
+        .position(|r| r.as_ref().map(|r| r.name == "Monkey Cage").unwrap_or(false))
+        .expect("the cage");
+    let room = game.rooms[cage].as_ref().unwrap();
+    let mut world = mkboot::world(&game, room).expect("a world");
+    world.current_room = Some(cage as i32);
+    mkboot::start(&mut world, room).expect("the room starts");
+    let existing = world.live().find(|i| i.object == 0).map(|i| i.id);
+    let id = match existing {
+        Some(id) => id,
+        None => world.create(0),
+    };
+    world.self_id = id;
+
+    let mut move_with = |world: &mut World, pad: &str, speed: f64| -> Result<f64, String> {
+        gmrt::builtins::call(world, "action_move", &[Value::Str(pad.into()), Value::Real(speed)])
+            .map(|_| world.get_ref(id).map(|i| i.direction()).unwrap_or(f64::NAN))
+            .map_err(|e| e.to_string())
+    };
+
+    // The game's own pads: right, left, and both.
+    assert!((move_with(&mut world, "000001000", 3.0).unwrap() - 0.0).abs() < 1e-9, "6 = right");
+    assert!((move_with(&mut world, "000100000", 3.0).unwrap() - 180.0).abs() < 1e-9, "4 = left");
+    assert!((move_with(&mut world, "000010000", 3.0).unwrap() - 0.0).abs() < 1e-9, "5 = stop, so no direction");
+    assert_eq!(world.get_ref(id).unwrap().speed(), 0.0, "and no speed");
+
+    // Every roll of the two-marked pad lands on one of the two, never elsewhere.
+    for _ in 0..40 {
+        let angle = move_with(&mut world, "000101000", 3.0).unwrap();
+        assert!(
+            (angle - 0.0).abs() < 1e-9 || (angle - 180.0).abs() < 1e-9,
+            "left or right only, got {angle}"
+        );
+        assert_eq!(world.get_ref(id).unwrap().speed(), 3.0, "at the asked speed");
+    }
+
+    // A pad with no mark is the runner's error, message and all.
+    let err = move_with(&mut world, "000000000", 3.0).unwrap_err();
+    assert!(err.contains("Wrong argument to action_move"), "{err}");
+}

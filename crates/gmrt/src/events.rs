@@ -220,10 +220,23 @@ fn following_block(actions: &[Action], from: usize) -> (std::ops::Range<usize>, 
 /// literal and compiles anything else to a `CCode` that is evaluated in the
 /// instance's scope when the action runs (CAction's `arg_refs` is -1 for a
 /// literal). `Monkey.x+25`, `mouse_x` and `129` all take this path.
-fn eval_param(world: &mut World, text: &str) -> Value {
+fn eval_param(world: &mut World, text: &str, kind: u32) -> Value {
     let t = text.trim();
     if t.is_empty() {
         return Value::Real(0.0);
+    }
+    // The editor records a type with every parameter, and only type 0 is code.
+    // The rest are values, and a value that happens to look like an expression
+    // has to stay the value: a caption of `Monkey` is the word, not the object's
+    // index, and a message is the message.
+    match kind {
+        1 | 2 => return Value::Str(t.into()),
+        3 | 4 | 5 | 6 | 10 | 11 | 12 | 13 => {
+            if let Ok(n) = t.parse::<f64>() {
+                return Value::Real(n);
+            }
+        }
+        _ => {}
     }
     if let Ok(n) = t.parse::<f64>() {
         return Value::Real(n);
@@ -251,8 +264,11 @@ fn action_args(world: &mut World, a: &Action) -> Vec<Value> {
     if a.str_params.is_empty() {
         a.int_params.iter().map(|n| Value::Real(*n as f64)).collect()
     } else {
-        let texts: Vec<String> = a.str_params.clone();
-        texts.iter().map(|t| eval_param(world, t)).collect()
+        a.str_params
+            .iter()
+            .enumerate()
+            .map(|(i, t)| eval_param(world, t, a.int_params.get(i).copied().unwrap_or(0)))
+            .collect()
     }
 }
 

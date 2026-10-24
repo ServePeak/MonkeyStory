@@ -256,14 +256,45 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             Ok(Value::Real(0.0))
         }
         "action_move" => {
-            // direction, speed, relative
-            let dir = num_arg(args, 0);
+            // `FUN_0054ad08` ("Move fixed"): the first parameter is the editor's
+            // nine-character direction pad, the second the speed. The runner
+            // sets the speed, then picks one of the marked directions *at
+            // random* — it re-rolls `random(9)` until it lands on a `1` — which
+            // is how the game's wandering monsters move: `000101000` marks left
+            // and right, and each call goes one way or the other.
+            let pad = match args.first() {
+                Some(Value::Str(s)) => s.to_string(),
+                _ => return Err(Error::Message(leak(WRONG_MOVE_ARGUMENT.to_string()))),
+            };
+            let marked = direction_pad(&pad)
+                .ok_or_else(|| Error::Message(leak(WRONG_MOVE_ARGUMENT.to_string())))?;
+            // A pad with no `1` on it is the runner's own error: it checks for
+            // one before it looks at anything else.
+            if pad_marks(&pad).is_empty() {
+                return Err(Error::Message(leak(WRONG_MOVE_ARGUMENT.to_string())));
+            }
             let speed = num_arg(args, 1);
-            let relative = num_arg(args, 2) >= 0.5;
+            // The runner re-rolls until it lands on a marked position; the marks
+            // are known, so the loop is bounded by them.
+            let marks = pad_marks(&pad);
+            let mut pick = marks.first().copied().unwrap_or(1) - 1;
+            for _ in 0..64 {
+                let roll = world.random(9) as usize;
+                if marks.contains(&(roll + 1)) {
+                    pick = roll;
+                    break;
+                }
+            }
             let id = world.self_id;
+            let relative = world.action_relative;
             if let Ok(inst) = world.get(id) {
-                let d = if relative { inst.direction() + dir } else { dir };
-                inst.set_speed_direction(speed, d);
+                let speed = if relative { inst.speed() + speed } else { speed };
+                match marked.get(pick).copied().flatten() {
+                    // The centre of the pad is the runner's stop case: it clears
+                    // both the direction and the speed.
+                    None => inst.set_speed_direction(0.0, 0.0),
+                    Some(angle) => inst.set_speed_direction(speed, angle),
+                }
             }
             Ok(Value::Real(0.0))
         }
@@ -1118,6 +1149,49 @@ fn read_variable(world: &mut World, name: &str) -> f64 {
         .flatten()
         .and_then(|v| num(&v))
         .unwrap_or(0.0)
+}
+
+/// The runner's own text for a first parameter that is not a direction pad.
+const WRONG_MOVE_ARGUMENT: &str = "Wrong argument to action_move().";
+
+/// Which of the nine pad positions carry a `1`, as 1-based positions.
+fn pad_marks(pad: &str) -> Vec<usize> {
+    pad.as_bytes()
+        .iter()
+        .enumerate()
+        .filter(|(_, b)| **b == b'1')
+        .map(|(i, _)| i + 1)
+        .collect()
+}
+
+/// The direction pad, position by position, as the runner's table has it
+/// (`0x54add9`-`0x54ae77`): 1 = 225, 2 = 270, 3 = 315, 4 = 180, 5 = stop,
+/// 6 = 0, 7 = 135, 8 = 90, 9 = 45 degrees — the 3x3 grid with y down. `None`
+/// marks a position that is not set, and the stop position carries `None` too.
+fn direction_pad(pad: &str) -> Option<Vec<Option<f64>>> {
+    const ANGLES: [Option<f64>; 9] = [
+        Some(225.0),
+        Some(270.0),
+        Some(315.0),
+        Some(180.0),
+        None,
+        Some(0.0),
+        Some(135.0),
+        Some(90.0),
+        Some(45.0),
+    ];
+    if pad.len() != 9 {
+        return None;
+    }
+    let mut out = vec![None; 9];
+    for (i, b) in pad.as_bytes().iter().enumerate() {
+        match b {
+            b'0' => {}
+            b'1' => out[i] = ANGLES[i],
+            _ => return None,
+        }
+    }
+    Some(out)
 }
 
 fn num(v: &Value) -> Option<f64> {
