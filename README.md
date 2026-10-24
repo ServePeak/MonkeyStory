@@ -15,8 +15,10 @@ actions the objects use and the 11 calls the scripts and room code make — and
 `tools/action_parity.py --check` fails if any of them stops being implemented.
 `docs/decompile-coverage.md` carries the remaining gap two ways: the ledger of
 every analysed runner function, and a reachability pass that ranks the engine
-functions the game can reach but the port has not examined. `docs/queue.md`
-classifies what is left — by subsystem, and by address block — and
+functions the game can reach but the port has not examined. `tools/gml_names.py` audits the other direction — the variables the game's
+GML mentions that nothing in the port defines, which is how a missing
+`bbox_bottom` or `keyboard_key` is found before a player does (`docs/gml-names.md`).
+`docs/queue.md` classifies what is left — by subsystem, and by address block — and
 `decompile/notes/remaining-queue.md` says how to read it.
 
 ## Ground rules

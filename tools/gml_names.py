@@ -41,6 +41,10 @@ KEYWORDS = {
 # Words that are GameMaker's own syntax rather than variables.
 LITERALS = {"true", "false", "pi", "self", "other", "all", "noone", "global"}
 
+# Script arguments are bound by the interpreter, so they are defined names even
+# though nothing in the port's sources spells them out.
+ARGUMENTS = {"argument{}".format(i) for i in range(16)}
+
 
 def run(*args):
     return subprocess.run([MK, *args], check=True, capture_output=True, text=True).stdout
@@ -50,10 +54,11 @@ def strip_strings_and_comments(source):
     out = []
     chars = iter(source)
     for c in chars:
-        if c == '"':
+        if c == '"' or c == "'":
+            quote = c
             out.append(" ")
             for d in chars:
-                if d == '"':
+                if d == quote:
                     break
         elif c == "/":
             # A comment runs to the end of the line.
@@ -104,7 +109,7 @@ def main():
     game_assigns = set()
     for _site, lines in bodies:
         text = strip_strings_and_comments("\n".join(lines))
-        for token in re.findall(r"([A-Za-z_][A-Za-z0-9_.]*)\s*(?:=|\(|\)|\+=|-=|\*=|/=|\|=)", text):
+        for token in re.findall(r"([A-Za-z_][A-Za-z0-9_.]*)\s*(?:=|\(|\)|\+=|-=|\*=|/=|\|=|\[)", text):
             game_assigns.add(token.split(".")[-1])
         for token in re.findall(r"\bvar\s+([A-Za-z_][A-Za-z0-9_]*)", text):
             game_assigns.add(token)
@@ -117,7 +122,9 @@ def main():
         declared = set(re.findall(r"\bvar\s+([A-Za-z_][A-Za-z0-9_]*)", text))
         for token in re.findall(r"[A-Za-z_][A-Za-z0-9_.]*", text):
             name = token.split(".")[-1] if "." in token else token
-            if name in KEYWORDS or name in LITERALS or name in scripts or name in resources:
+            if name in KEYWORDS or name in LITERALS or name in ARGUMENTS:
+                continue
+            if name in scripts or name in resources:
                 continue
             if name in called or name in assigned or name in declared:
                 continue
@@ -132,7 +139,18 @@ def main():
             if len(entry["sites"]) < 3 and site not in entry["sites"]:
                 entry["sites"].append(site)
 
-    ordered = sorted(unknown.items(), key=lambda kv: -kv[1]["count"])
+    # `mp recov` is an object whose name has a space in it: `mp` on its own is
+    # part of that name, not a variable the game reads.
+    resource_words = set()
+    for name in resources:
+        if " " in name:
+            resource_words.update(name.split())
+
+    ordered = [
+        (name, info)
+        for name, info in sorted(unknown.items(), key=lambda kv: -kv[1]["count"])
+        if name not in resource_words
+    ]
     lines = ["# Variables the game reads that the port does not define\n"]
     lines.append("{0} names, most frequent first. Each one currently reads 0 in the port:".format(len(ordered)))
     lines.append("a condition on it is quietly false, which is how `bbox_bottom` hid.\n")
@@ -140,6 +158,10 @@ def main():
     lines.append("| --- | --- | --- |")
     for name, info in ordered:
         lines.append("| `{0}` | {1} | {2} |".format(name, info["count"], "; ".join(info["sites"])))
+    lines.append("")
+    lines.append("A name that survives all of that is one the *game* does not define either, so")
+    lines.append("the runner reads 0 there too and the port matches it by reading 0: `No` is a")
+    lines.append("misspelling in the debug script, and `fouthjob` is read once and never set.")
     text = "\n".join(lines) + "\n"
     if write:
         with open(write, "w") as f:

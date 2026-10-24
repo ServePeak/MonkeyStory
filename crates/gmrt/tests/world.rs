@@ -204,3 +204,33 @@ fn a_resource_reference_names_an_instance_by_its_object() {
     assert_eq!(w.resource_reference("nothing here.x"), None);
     assert_eq!(w.resource_reference("mp recov"), None, "no field");
 }
+
+/// Arrays, which the game's inventory scripts lean on (`Monkey.slot[1] = ...`,
+/// 22 uses each in `slotscr`, `slotmove` and `slotre`).
+///
+/// GameMaker keeps them in the same variable map as scalars, with the index in
+/// the name; two indices encode `row * 32000 + col`. The test drives them the
+/// way the game does — through the interpreter, reading back through the
+/// instance — because the point is the whole path, not the map.
+#[test]
+fn arrays_round_trip_through_the_interpreter() {
+    let mut w = world();
+    let id = w.create(0);
+    w.self_id = id;
+    w.run_instance_code("slot[1] = 5").expect("writing an array element");
+    w.run_instance_code("slot[2] = slot[1] + 1").expect("reading one back");
+    w.run_instance_code("Monkey.slot[3] = slot[2] * 2").expect("and through an object");
+    w.run_instance_code("grid[2][3] = 11").expect("a second index");
+    w.run_instance_code("x = slot[1]").expect("a read into a built-in field");
+    w.run_instance_code("y = grid[2][3]").expect("and a two-index read");
+
+    let inst = w.get_ref(id).expect("the instance");
+    assert_eq!(inst.vars.get("slot[1]"), Some(&r(5.0)), "the first element");
+    assert_eq!(inst.vars.get("slot[2]"), Some(&r(6.0)), "the second");
+    assert_eq!(inst.vars.get("slot[3]"), Some(&r(12.0)), "and the one written by object");
+    // A two-index element is row * 32000 + col, which is how the runner encodes
+    // it, so it lands under that name.
+    assert_eq!(inst.vars.get(&format!("grid[{}]", 2 * 32000 + 3)), Some(&r(11.0)), "the grid cell");
+    assert_eq!(inst.x, 5.0, "the read reached a built-in field");
+    assert_eq!(inst.y, 11.0, "and so did the two-index read");
+}
