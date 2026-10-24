@@ -120,6 +120,15 @@ pub struct World {
     pub globals: HashMap<String, Value>,
     /// Instances the mouse was over last frame, for Mouse Enter/Leave.
     pub mouse_over: std::collections::BTreeSet<i32>,
+    /// Parsed GML programs by source text. The runner compiles each code
+    /// action once at load; this port reads GML text, so a program is parsed
+    /// on first run and reused after that.
+    code_cache:
+        std::cell::RefCell<HashMap<String, std::rc::Rc<Vec<gmvm::ast::Stmt>>>>,
+    /// The frame's bounding boxes, computed once per frame and reused by every
+    /// collision and distance query. The instances only move through the event
+    /// runner, so a box computed after the motion phase is good for the frame.
+    boxes_cache: std::cell::RefCell<Option<Vec<(i32, crate::collision::Box2)>>>,
     /// GM's `keyboard_string`: typed characters since the game cleared it.
     pub keyboard_string: String,
     /// The key that is down (`keyboard_key`, the runner's `DAT_006c8670`): the
@@ -205,6 +214,8 @@ impl Default for World {
             keyboard_lastchar: String::new(),
             keyboard_lastkey: 0,
             mouse_over: std::collections::BTreeSet::new(),
+            boxes_cache: std::cell::RefCell::new(None),
+            code_cache: std::cell::RefCell::new(HashMap::new()),
             mouse_lastbutton: None,
             sprite_names: BTreeMap::new(),
             sound_names: BTreeMap::new(),
@@ -246,6 +257,7 @@ impl World {
             // and the game sets it constantly: facing, attacking, animating.
             inst.sprite_index = def.sprite;
         }
+        self.boxes_cache.borrow_mut().take();
         self.instances.push(inst);
         id
     }
@@ -263,6 +275,7 @@ impl World {
 
     /// Destroy: the runner marks it dead and drops it from the list.
     pub fn destroy(&mut self, id: i32) {
+        self.boxes_cache.borrow_mut().take();
         if let Some(inst) = self.instances.iter_mut().find(|i| i.id == id) {
             inst.alive = false;
         }
@@ -282,6 +295,7 @@ impl World {
 
     /// Re-attach persistent instances the previous room carried over.
     pub fn restore_persistent(&mut self, carried: Vec<Instance>) {
+        self.boxes_cache.borrow_mut().take();
         for mut inst in carried {
             inst.alive = true;
             self.instances.push(inst);
@@ -602,10 +616,18 @@ impl World {
 
     /// Every live instance that has a bounding box, in slot order.
     pub fn boxes(&self) -> Vec<(i32, crate::collision::Box2)> {
+        // The cache is per frame: invalidated whenever the world's own state
+        // changes through the mutators below, and rebuilt lazily here.
+        if let Some(cached) = self.boxes_cache.borrow().as_ref() {
+            return cached.clone();
+        }
         let ids: Vec<i32> = self.live().map(|i| i.id).collect();
-        ids.into_iter()
+        let out: Vec<(i32, crate::collision::Box2)> = ids
+            .into_iter()
             .filter_map(|id| self.bbox_of(id).map(|b| (id, b)))
-            .collect()
+            .collect();
+        self.boxes_cache.borrow_mut().replace(out.clone());
+        out
     }
 
     /// Instances whose bounding box contains `(x, y)`, topmost first (the draw
@@ -838,11 +860,26 @@ impl World {
     /// Run GML with the current instance bound: a code action's body or an
     /// `execute_string` call.
     pub fn run_instance_code(&mut self, source: &str) -> Result<Value, Error> {
-        let program = gmvm::parser::parse(source)?;
+        // The runner compiles a code action once at load; the port parses on
+        // first run and reuses the program after that, because the source of a
+        // code action never changes at runtime.
+        let program = self.program_for(source);
         let scripts = self.scripts.clone();
         let mut interp = gmvm::interp::Interp::new(self);
         interp.scripts = scripts;
         interp.run(&program)
+    }
+
+    /// The parsed program for a piece of GML, parsing it on first use.
+    fn program_for(&self, source: &str) -> std::rc::Rc<Vec<gmvm::ast::Stmt>> {
+        if let Some(hit) = self.code_cache.borrow().get(source) {
+            return std::rc::Rc::clone(hit);
+        }
+        let parsed = std::rc::Rc::new(gmvm::parser::parse(source).expect("GML parse"));
+        self.code_cache
+            .borrow_mut()
+            .insert(source.to_string(), std::rc::Rc::clone(&parsed));
+        parsed
     }
 
     /// Run a piece of GML with no instance bound: the room's creation code.

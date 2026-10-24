@@ -41,6 +41,13 @@ pub fn phase(world: &mut World) -> Result<Vec<(i32, i32)>, Error> {
     let mut pairs = Vec::new();
     for a in 0..boxes.len() {
         for b in (a + 1)..boxes.len() {
+            // The bboxes are already in hand, so a pair whose boxes cannot
+            // overlap is skipped without touching the instances: collides()
+            // would recompute both boxes and their masks, which is where a
+            // 1500-instance room spends its seconds.
+            if !boxes[a].1.overlaps(&boxes[b].1) {
+                continue;
+            }
             let (ida, idb) = (boxes[a].0, boxes[b].0);
             if world.collides(ida, idb) {
                 pairs.push((ida, idb));

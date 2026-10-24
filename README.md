@@ -23,6 +23,29 @@ GML mentions that nothing in the port defines, which is how a missing
 `docs/queue.md` classifies what is left — by subsystem, and by address block — and
 `decompile/notes/remaining-queue.md` says how to read it.
 
+## Building and running
+
+```
+cargo run --release -p monkeystory -- /path/to/MonkeyStoryv400.exe
+```
+
+The runtime reads the user's own `MonkeyStoryv400.exe`; nothing else is needed.
+
+On macOS, `packaging/build_app.sh` builds the binary and bundles it as
+`packaging/MonkeyStory.app`, with the game's executable copied into
+`Contents/Resources/gamedata/` where the binary's own search order finds it:
+
+```
+packaging/build_app.sh [path-to-MonkeyStoryv400.exe]
+open packaging/MonkeyStory.app
+```
+
+The headless harness the tests use is the same binary:
+`--headless=N` runs N frames and stops, `--png=path` writes the last frame, and
+`--click-at=frame:x,y`, `--type=text`, `--type-at=frame`, `--hold=key:from:to`
+drive the input the way a player's would. `--keymap` prints the key table
+against the bindings the game's events declare.
+
 ## Ground rules
 
 * **Evidence or nothing.** Every claim about behaviour carries the runner address
@@ -49,6 +72,7 @@ GML mentions that nothing in the port defines, which is how a missing
 | `decompile/` | the Ghidra project scripts, the export method, and what it produced |
 | `decompile/notes/` | the subsystem notes: data format, execution model, GML surface |
 | `tools/` | the analysis tools the evidence comes from |
+| `packaging/` | the macOS bundle and its Info.plist |
 
 ## What is known, in one screen
 
@@ -58,23 +82,3 @@ GML mentions that nothing in the port defines, which is how a missing
   Delphi classes recovered from RTTI with their instance sizes. Its own classes
   declare no virtual methods, so the engine is static calls — which is why the
   engine's code is reached by address, not by name.
-* **Data**: header at 0x1E8480 (magic `0x0012D591`), a shuffled asset payload
-  undone by `FUN_00481884`, and nine sections holding 2,273 records — 46 sounds,
-  907 sprites, 154 backgrounds, 14 scripts, 3 fonts, 878 objects, 78 rooms, no
-  paths and no timelines. The game's code is stored as GML *text*; the runner
-  compiles it before its VM runs it.
-* **Workload**: 1,252 builtins exist in the runner; this game calls 47 of them.
-  `decompile/notes/gml-surface.md` lists them and the language constructs the
-  parser must handle.
-
-## Regenerating the evidence
-
-`decompile/README.md` has the whole pipeline: Ghidra analysis, the Delphi RTTI
-recovery, the coverage and function exports, about four minutes end to end. The
-data side is one command:
-
-```sh
-python3 tools/unshuffle_inventory.py /path/to/MonkeyStoryv400.exe --names 6
-python3 tools/gml_surface.py /path/to/MonkeyStoryv400.exe decompile/out/builtins.csv
-python3 tools/function_ledger.py decompile/out docs/ledger/assignments.tsv docs/decompile-coverage.md
-```

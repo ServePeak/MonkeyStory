@@ -23,7 +23,9 @@ use std::time::{Duration, Instant};
 /// port reads the original executable rather than a converted copy, so this is
 /// the one file it needs.
 fn exe_path() -> std::path::PathBuf {
-    if let Some(arg) = std::env::args().nth(1) {
+    // The first argument that is not a flag: `--headless=30` is not a path, and
+    // taking it as one broke every flag-only command line.
+    if let Some(arg) = std::env::args().skip(1).find(|a| !a.starts_with("--")) {
         return std::path::PathBuf::from(arg);
     }
     if let Ok(exe) = std::env::current_exe() {
