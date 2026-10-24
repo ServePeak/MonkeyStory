@@ -183,3 +183,73 @@ fn the_jump_key_only_jumps_from_the_ground() {
         value(&world, player, "vspeed")
     );
 }
+
+/// Jump-through platforms: `instance_change` in the game's own step events.
+///
+/// Object 834 (`SolidJump`) turns itself into `NotSolidjump` when the player is
+/// within 128 pixels and his bounding box is below the platform; object 835
+/// turns back when he is above it. That is how the game lets him jump up through
+/// a ledge and then stand on it.
+#[test]
+fn a_ledge_opens_for_a_jumping_player_and_closes_behind_him() {
+    let Some((game, _stream)) = load() else { return };
+    let cage = game
+        .rooms
+        .iter()
+        .position(|r| r.as_ref().map(|r| r.name == "Monkey Cage").unwrap_or(false))
+        .expect("the cage");
+    let room = game.rooms[cage].as_ref().unwrap();
+    let mut world = mkboot::world(&game, room).expect("a world");
+    world.current_room = Some(cage as i32);
+    mkboot::start(&mut world, room).expect("the room starts");
+
+    let solid = slot_of(&game, "SolidJump");
+    let soft = slot_of(&game, "NotSolidjump");
+    let existing = world.live().find(|i| i.object == 0).map(|i| i.id);
+    let player = match existing {
+        Some(id) => id,
+        None => world.create(0),
+    };
+    world.self_id = player;
+    // A clear stretch of the map, with a ledge placed over the player.
+    let (px, py) = (100.0, 200.0);
+    if let Ok(inst) = world.get(player) {
+        inst.x = px;
+        inst.y = py;
+        inst.vspeed = 0.0;
+    }
+    let ledge = world.create(solid);
+    if let Ok(inst) = world.get(ledge) {
+        inst.x = px;
+        inst.y = py - 30.0;
+    }
+    let mut recording = Recording::default();
+    let size = (world.room_width, world.room_height);
+
+    // Below the ledge: it opens, so he can rise through it.
+    frame(&mut world, &mut recording, &Input::empty(), size).expect("the frame runs");
+    assert_eq!(
+        world.get_ref(ledge).map(|i| i.object),
+        Some(soft),
+        "the ledge opened for him"
+    );
+
+    // Above it: it closes again, so he can stand. "Above" is the game's own
+    // test — his bounding box's bottom edge clear of the ledge's y — so the
+    // sprite's height decides how high that is (66 pixels for the Monkey).
+    if let Ok(inst) = world.get(player) {
+        // The Monkey's box is 66 tall, so his bottom edge clears the ledge's y
+        // once his top is more than 66 above it: 90 is comfortably above 170.
+        inst.y = 90.0;
+        inst.vspeed = 0.0;
+    }
+    frame(&mut world, &mut recording, &Input::empty(), size).expect("the frame runs");
+    assert_eq!(
+        world.get_ref(ledge).map(|i| i.object),
+        Some(solid),
+        "and closed once he was above it"
+    );
+    // The instance kept its identity and its place through both changes.
+    let inst = world.get_ref(ledge).expect("the same instance");
+    assert_eq!((inst.x, inst.y), (px, py - 30.0), "it stayed where it was");
+}

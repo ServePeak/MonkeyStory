@@ -312,6 +312,21 @@ impl World {
         at.checked_sub(1).and_then(|i| self.room_order.get(i).copied())
     }
 
+    /// A built-in variable whose value is computed rather than stored. The
+    /// bounding box is the one the game's own code reads (`Monkey.bbox_bottom`
+    /// decides whether a ledge opens), and GameMaker's edges are inclusive,
+    /// which is what `collision::bbox` already returns.
+    pub fn computed_var(&self, id: i32, name: &str) -> Option<Value> {
+        let b = self.bbox_of(id)?;
+        Some(Value::Real(match name {
+            "bbox_left" => b.left,
+            "bbox_right" => b.right,
+            "bbox_top" => b.top,
+            "bbox_bottom" => b.bottom,
+            _ => return None,
+        }))
+    }
+
     /// The sound resource at a slot, which `action_if_sound` and the sound
     /// actions address by index.
     pub fn sound_name(&self, slot: i32) -> Option<String> {
@@ -821,6 +836,9 @@ impl Host for World {
             if let Some(v) = inst.get(name) {
                 return Ok(Some(v));
             }
+            if let Some(v) = self.computed_var(id, name) {
+                return Ok(Some(v));
+            }
         }
         if index.is_none() {
             if let Some(slot) = self.resources.get(name) {
@@ -925,6 +943,9 @@ impl Host for World {
         let inst = self.instances.iter().find(|i| i.id == first).expect("live instance");
         if index.is_none() {
             if let Some(v) = inst.get(field) {
+                return Ok(v);
+            }
+            if let Some(v) = self.computed_var(first, field) {
                 return Ok(v);
             }
         }

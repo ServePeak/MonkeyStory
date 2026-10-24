@@ -108,3 +108,52 @@ fn object_accessors_read_the_first_instance() {
     assert_eq!(w.object_get("Monkey", "x", None).unwrap(), r(7.0));
     assert!(w.object_get("NoSuchObject", "x", None).is_err());
 }
+
+/// The bounding-box variables. The game reads them (`Monkey.bbox_bottom` is what
+/// decides whether a jump-through ledge opens), and GameMaker's edges are
+/// inclusive: right and bottom are the last pixel inside, not one past it.
+#[test]
+fn the_bounding_box_variables_are_computed_from_position_and_sprite() {
+    let mut w = world();
+    w.sprites.insert(
+        5,
+        gmrt::world::SpriteInfo { width: 30.0, height: 40.0, xorigin: 10.0, yorigin: 12.0, ..Default::default() },
+    );
+    w.objects[0].sprite = 5;
+    let id = w.create(0);
+    if let Ok(inst) = w.get(id) {
+        inst.x = 100.0;
+        inst.y = 200.0;
+    }
+    w.self_id = id;
+    assert_eq!(w.instance_get(Who::Self_, "bbox_left", None).unwrap(), Some(r(90.0)), "x - xorigin");
+    assert_eq!(w.instance_get(Who::Self_, "bbox_top", None).unwrap(), Some(r(188.0)), "y - yorigin");
+    assert_eq!(
+        w.instance_get(Who::Self_, "bbox_right", None).unwrap(),
+        Some(r(119.0)),
+        "the last pixel inside: left + width - 1"
+    );
+    assert_eq!(
+        w.instance_get(Who::Self_, "bbox_bottom", None).unwrap(),
+        Some(r(227.0)),
+        "the last pixel inside: top + height - 1"
+    );
+    // The same variables through an object's name, which is how the game reads
+    // another instance's box.
+    assert_eq!(w.object_get("Monkey", "bbox_bottom", None).unwrap(), r(227.0));
+    // A child object reads its own instance's box, not the parent's first.
+    let baby = w.create(1);
+    if let Ok(inst) = w.get(baby) {
+        inst.x = 10.0;
+        inst.y = 20.0;
+    }
+    assert_eq!(
+        w.object_get("BabyMonkey", "bbox_bottom", None).unwrap(),
+        r(47.0),
+        "20 - 12 + 40 - 1"
+    );
+    // A sprite-less instance has no box, and the variables read 0.
+    let bare = w.create(2);
+    w.self_id = bare;
+    assert_eq!(w.instance_get(Who::Self_, "bbox_bottom", None).unwrap(), Some(r(0.0)));
+}
