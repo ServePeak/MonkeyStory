@@ -93,9 +93,12 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             Ok(Value::Real(if action_compare(count, op, value) { 1.0 } else { 0.0 }))
         }
         "action_if" => {
-            // A bare condition: the first argument is the value already.
+            // `0x54c7c8`: the parameter is an expression and the action hands its
+            // value straight on; the runner tests a condition as non-zero. The
+            // game's own use is `action_if(hspeed)` on its monsters, whose speed
+            // is negative half the time.
             let v = num_arg(args, 0);
-            Ok(Value::Real(if v >= 0.5 { 1.0 } else { 0.0 }))
+            Ok(Value::Real(if v != 0.0 { 1.0 } else { 0.0 }))
         }
         "action_if_dice" => {
             // `table_0054c9bc`: the parameter is a "one in N" divisor, not a

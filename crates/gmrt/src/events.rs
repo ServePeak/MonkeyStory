@@ -284,7 +284,10 @@ fn condition_holds(world: &mut World, a: &Action) -> Result<bool, Error> {
         eprintln!("  cond {:?} {:?} -> {:?}", a.name, args, v);
     }
     match v {
-        Value::Real(n) => Ok(n >= 0.5),
+        // GameMaker tests a condition as non-zero, not as "at least a half".
+        // The game leans on this: `action_if(hspeed)` on a monster that walks
+        // left has hspeed = -3, and the runner takes the true branch.
+        Value::Real(n) => Ok(n != 0.0),
         Value::Str(_) => Ok(false),
     }
 }

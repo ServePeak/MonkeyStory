@@ -145,3 +145,33 @@ fn an_unknown_builtin_names_itself_in_the_error() {
     assert!(format!("{err}").contains("action_no_such_thing"), "{err}");
     let _: Option<Value> = None;
 }
+
+/// A condition's result is true when it is not zero, not when it is at least a
+/// half. The game's monsters are the reason: `action_if(hspeed)` on a monster
+/// walking left has hspeed = -3, and that is true.
+#[test]
+fn a_condition_is_true_when_it_is_not_zero() {
+    for (value, expected) in [(-3.0, true), (0.25, true), (0.0, false), (1.0, true)] {
+        let mut w = World::default();
+        w.objects.push(def(
+            "a",
+            vec![Event {
+                group: 0,
+                kind: 0,
+                actions: vec![
+                    action(0, "action_if", vec![]),
+                    action(0, "action_create_object", vec![1]),
+                ],
+            }],
+            -1,
+        ));
+        w.objects.push(def("b", vec![], -1));
+        // The parameter is an expression: a literal for the test.
+        let id = w.create(0);
+        let event = &mut w.objects[0].events;
+        event[0].actions[0].str_params = vec![format!("{value}")];
+        w.self_id = id;
+        dispatch(&mut w, id, 0, 0).expect("the event runs");
+        assert_eq!(w.count(), if expected { 2 } else { 1 }, "value {value} is {expected}");
+    }
+}
