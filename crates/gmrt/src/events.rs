@@ -99,14 +99,21 @@ pub fn run_actions(world: &mut World, actions: &[Action]) -> Result<(), Error> {
                 continue;
             }
             6 => {
-                // An assignment action (kind 6): the first text parameter is
-                // the target, the second the value. Both are GML, so the
-                // runner compiles `target = value`; `Monkey.baseatt = 3` and
-                // `petexp = -petmexp` are the same record shape.
+                // A "Set Variable" action (kind 6): the first text parameter is
+                // the target, the second the value, both GML. The record's
+                // relative flag is the action's "relative" checkbox, which adds
+                // to the variable instead of assigning: `health += 50` and
+                // `Monkey.redpot += -1` in the potion keys are relative records,
+                // while `Monkey.basemaxhp = 100` is not. 553 of the records are
+                // relative and 2,641 absolute, so the flag is load-bearing.
                 if let (Some(target), Some(value)) = (a.str_params.first(), a.str_params.get(1)) {
                     let target = target.trim();
                     if !target.is_empty() {
-                        let source = format!("{target} = {value}");
+                        let source = if a.relative {
+                            format!("{target} = {target} + ({value})")
+                        } else {
+                            format!("{target} = {value}")
+                        };
                         world.run_instance_code(&source)?;
                     }
                 }

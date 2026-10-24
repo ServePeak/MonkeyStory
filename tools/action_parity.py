@@ -71,7 +71,10 @@ def main():
         "switch", "if", "while", "for", "repeat", "with", "do", "else", "until",
         "case", "return", "var", "globalvar", "exit", "break", "continue", "default",
     }
+    # A call resolves to the game's own script first, then to the runtime's
+    # builtins, then to a resource name (a sprite or sound constant).
     available = implemented()
+    available.update(n.strip() for n in run(game, "--scripts").splitlines() if n.strip())
     table = handlers()
 
     actions = []
@@ -90,11 +93,26 @@ def main():
 
     lines = []
     lines.append("# The behaviour surface\n")
-    lines.append("The objects carry no GML. Their events hold {0} drag-and-drop actions".format(
-        sum(a[1] for a in actions)))
-    lines.append("(each event list also opens with an empty-name leader record, which dispatches")
-    lines.append("nothing). What the game's own code does is the scripts and the room creation")
-    lines.append("code, whose calls are the second table.\n")
+    kinds = {}
+    for line in run(game, "--action-kinds").splitlines():
+        parts = line.split("\t")
+        if len(parts) == 4:
+            kinds[parts[1]] = (int(parts[2]), int(parts[3]))
+    total = sum(v[0] for v in kinds.values())
+    named = sum(v[1] for v in kinds.values())
+    lines.append("An object's behaviour is not only its drag-and-drop actions: an event's")
+    lines.append("records are {0} in all, and the record's kind field says what each is.\n".format(total))
+    lines.append("| record kind | records | named |")
+    lines.append("| --- | --- | --- |")
+    for kind, (count, with_name) in sorted(kinds.items(), key=lambda kv: -kv[1][0]):
+        lines.append("| {0} | {1} | {2} |".format(kind, count, with_name))
+    lines.append("\nThe {0} named actions are the behaviour on the first table below; the {1} code\n"
+                 "actions carry GML in their first text parameter, and an assignment's target and\n"
+                 "value are GML too, so both are scanned for calls along with the scripts and the\n"
+                 "room creation code.\n".format(
+                     named,
+                     kinds.get("code action", (0, 0))[0],
+                 ))
     lines.append("| | count | implemented |")
     lines.append("| --- | --- | --- |")
     lines.append("| drag-and-drop actions | {0} | {1} |".format(len(actions), len(actions) - len(missing_actions)))

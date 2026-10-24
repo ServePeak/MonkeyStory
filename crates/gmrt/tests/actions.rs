@@ -258,36 +258,70 @@ fn question_and_caption_write_what_the_runner_writes() {
     assert_eq!(world.globals.get("caption_set"), Some(&Value::Real(1.0)), "the HUD flag is armed");
 }
 
-/// Every drag-and-drop action the game's objects use, and every identifier its
-/// scripts and room creation code call, is implemented here. This is the guard
-/// against a behaviour the game can reach that the runtime would answer with
-/// "not implemented": the list comes from the game data, not from a hand count.
+/// Every action the game's objects use, and every identifier its own GML calls,
+/// is implemented here.
+///
+/// The list is the game's, not a hand count: the drag-and-drop actions of every
+/// event, the GML inside the 636 code actions (`str_params[0]` of kind 7), the
+/// expression parameters (type code 0) of the rest, the scripts, and the room
+/// creation code. A call resolves to a script, a resource constant, or a
+/// builtin, and this drives the runtime's own dispatcher for the last of those.
 #[test]
 fn the_whole_behaviour_surface_is_implemented() {
     let Some((game, _stream)) = load() else { return };
-    let mut used: std::collections::BTreeSet<String> = Default::default();
-    for o in game.objects.iter().flatten() {
+    let scripts: std::collections::BTreeSet<String> =
+        game.scripts.iter().flatten().map(|s| s.name.clone()).collect();
+    let mut called: std::collections::BTreeMap<String, String> = Default::default();
+    let mut actions: std::collections::BTreeSet<String> = Default::default();
+    let mut note = |called: &mut std::collections::BTreeMap<String, String>, where_: String, text: &str| {
+        for word in calls_in(text) {
+            called.entry(word).or_insert(where_.clone());
+        }
+    };
+    for (i, o) in game.objects.iter().enumerate() {
+        let Some(o) = o else { continue };
         for e in &o.events {
             for a in &e.actions {
+                let site = format!("object {i} ({}) {}/{}", o.name, e.group, e.kind);
                 if !a.name.is_empty() {
-                    used.insert(a.name.clone());
+                    actions.insert(a.name.clone());
+                }
+                if a.f0c == 7 {
+                    if let Some(code) = a.str_params.first() {
+                        note(&mut called, format!("{site} code"), code);
+                    }
+                }
+                for (index, param) in a.str_params.iter().enumerate() {
+                    let code = a.int_params.get(index).copied().unwrap_or(0);
+                    if code == 0 || code == 1 {
+                        note(&mut called, format!("{site} {}", a.name), param);
+                    }
                 }
             }
         }
     }
     for s in game.scripts.iter().flatten() {
-        for word in calls_in(&s.source) {
-            used.insert(word);
-        }
+        note(&mut called, format!("script ({})", s.name), &s.source);
     }
     for r in game.rooms.iter().flatten() {
-        for word in calls_in(&r.creation_code) {
-            used.insert(word);
-        }
+        note(&mut called, format!("room ({}) creation", r.name), &r.creation_code);
     }
-    assert!(used.len() > 40, "the surface is not empty: {}", used.len());
-    let missing: Vec<&String> = used.iter().filter(|n| !gmrt::builtins::implements(n)).collect();
-    assert!(missing.is_empty(), "the runtime cannot do: {missing:?}");
+
+    assert!(actions.len() > 40, "the action surface is not empty: {}", actions.len());
+    let missing_actions: Vec<&String> =
+        actions.iter().filter(|n| !gmrt::builtins::implements(n)).collect();
+    assert!(missing_actions.is_empty(), "the runtime cannot do: {missing_actions:?}");
+
+    assert!(called.len() > 40, "the call surface is not empty: {}", called.len());
+    let missing: Vec<(&String, &String)> = called
+        .iter()
+        .filter(|(name, _)| {
+            !scripts.contains(*name)
+                && !game.resources.contains_key(*name)
+                && !gmrt::builtins::implements(name)
+        })
+        .collect();
+    assert!(missing.is_empty(), "the runtime cannot call: {missing:?}");
 }
 
 /// The identifiers a piece of GML calls, ignoring statement keywords.
@@ -386,4 +420,52 @@ fn a_teleporter_goes_to_the_next_room_in_the_order() {
     let expected = game.room_order[at + 1] as i32;
     assert_eq!(world.room_change, Some(expected), "the order's next room");
     assert_ne!(expected, room as i32 + 1, "which is not simply the next index");
+}
+
+/// A real piece of the game's logic, end to end: the potion key.
+///
+/// Object 0's Key Press 100 (numpad 4) is
+/// `if health > 0 { if Monkey.redpot > 0 { block: sound 9; health += 50;
+/// Monkey.redpot += -1 } }` — conditions, a relative assignment action, and a
+/// sound by index. This asserts the *outcome*, which "no errors" cannot.
+#[test]
+fn the_potion_key_heals_and_spends_the_potion() {
+    let Some((game, _stream)) = load() else { return };
+    let cage = game
+        .rooms
+        .iter()
+        .position(|r| r.as_ref().map(|r| r.name == "Monkey Cage").unwrap_or(false))
+        .expect("the cage");
+    let mut world = enter(&game, cage);
+    let recorder = gmsnd::backend::NullBackend::new();
+    world.audio = Box::new(recorder.clone());
+    let existing = world.live().find(|i| i.object == 0).map(|i| i.id);
+    let player = match existing {
+        Some(id) => id,
+        None => world.create(0),
+    };
+    world.self_id = player;
+    if let Ok(inst) = world.get(player) {
+        inst.vars.insert("health".into(), Value::Real(10.0));
+        inst.vars.insert("redpot".into(), Value::Real(2.0));
+    }
+
+    gmrt::events::dispatch(&mut world, player, 9, 100).expect("the key event runs");
+
+    let inst = world.get_ref(player).expect("the player");
+    let health = inst.vars.get("health").and_then(|v| match v {
+        Value::Real(n) => Some(*n),
+        _ => None,
+    });
+    let potions = inst.vars.get("redpot").and_then(|v| match v {
+        Value::Real(n) => Some(*n),
+        _ => None,
+    });
+    assert_eq!(health, Some(60.0), "health += 50");
+    assert_eq!(potions, Some(1.0), "one potion spent");
+    assert!(
+        recorder.calls().iter().any(|c| matches!(c, gmsnd::backend::Call::Effect { name, .. } if name == "Itemuse")),
+        "the use sound played: {:?}",
+        recorder.calls()
+    );
 }

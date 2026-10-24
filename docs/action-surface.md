@@ -1,14 +1,26 @@
 # The behaviour surface
 
-The objects carry no GML. Their events hold 10671 drag-and-drop actions
-(each event list also opens with an empty-name leader record, which dispatches
-nothing). What the game's own code does is the scripts and the room creation
-code, whose calls are the second table.
+An object's behaviour is not only its drag-and-drop actions: an event's
+records are 20627 in all, and the record's kind field says what each is.
+
+| record kind | records | named |
+| --- | --- | --- |
+| standard action | 10673 | 10671 |
+| assignment | 3194 | 0 |
+| block end | 2650 | 0 |
+| block begin | 2623 | 0 |
+| else | 851 | 0 |
+| code action | 636 | 0 |
+
+The 10671 named actions are the behaviour on the first table below; the 636 code
+actions carry GML in their first text parameter, and an assignment's target and
+value are GML too, so both are scanned for calls along with the scripts and the
+room creation code.
 
 | | count | implemented |
 | --- | --- | --- |
 | drag-and-drop actions | 50 | 50 |
-| code calls | 11 | 11 |
+| code calls | 59 | 59 |
 
 ## Actions the objects use
 
@@ -69,14 +81,62 @@ code, whose calls are the second table.
 
 | call | uses | implemented |
 | --- | --- | --- |
-| `sound_loop` | 75 | yes |
-| `sound_isplaying` | 67 | yes |
-| `get_integer` | 42 | yes |
+| `draw_sprite` | 1226 | yes |
+| `random` | 419 | yes |
+| `get_nth` | 304 | yes |
+| `string` | 258 | yes |
+| `round` | 256 | yes |
+| `show_message` | 234 | yes |
+| `keyboard_check` | 166 | yes |
+| `instance_destroy` | 162 | yes |
+| `instance_create` | 160 | yes |
+| `place_meeting` | 156 | yes |
+| `draw_text` | 152 | yes |
+| `floor` | 127 | yes |
+| `instance_number` | 116 | yes |
+| `ceil` | 113 | yes |
+| `draw_set_color` | 101 | yes |
+| `get_integer` | 92 | yes |
+| `draw_rectangle` | 91 | yes |
+| `sound_loop` | 89 | yes |
+| `show_question` | 86 | yes |
+| `sound_isplaying` | 81 | yes |
+| `sound_play` | 54 | yes |
+| `draw_set_alpha` | 38 | yes |
+| `show_message_ext` | 37 | yes |
+| `keyboard_check_pressed` | 34 | yes |
+| `draw_sprite_stretched` | 32 | yes |
+| `slotmove` | 22 | yes |
+| `slotre` | 22 | yes |
+| `slotscr` | 22 | yes |
+| `room_goto` | 20 | yes |
 | `sound_stop` | 16 | yes |
-| `draw_set_color` | 15 | yes |
-| `draw_rectangle` | 13 | yes |
-| `room_goto` | 6 | yes |
-| `show_question` | 4 | yes |
-| `draw_sprite_part` | 2 | yes |
-| `show_message_ext` | 1 | yes |
+| `execute_string` | 14 | yes |
+| `sprite_get_name` | 14 | yes |
+| `message_background` | 12 | yes |
+| `message_size` | 12 | yes |
+| `game_save` | 10 | yes |
+| `keyboard_check_released` | 10 | yes |
+| `distance_to_object` | 8 | yes |
+| `message_text_font` | 8 | yes |
+| `instance_change` | 6 | yes |
+| `power` | 6 | yes |
+| `draw_sprite_part` | 4 | yes |
+| `Dragdraw` | 2 | yes |
+| `FangBladedraw` | 2 | yes |
+| `UndeadHP` | 2 | yes |
+| `YuriHPer` | 2 | yes |
+| `ZomLorddraw` | 2 | yes |
+| `abs` | 2 | yes |
+| `expbar` | 2 | yes |
+| `file_exists` | 2 | yes |
+| `game_load` | 2 | yes |
+| `get_string` | 2 | yes |
+| `healthbar` | 2 | yes |
+| `lengthdir_x` | 2 | yes |
+| `lengthdir_y` | 2 | yes |
+| `move_towards_point` | 2 | yes |
+| `mpbar` | 2 | yes |
+| `string_copy` | 2 | yes |
+| `string_length` | 2 | yes |
 | `sound_stop_all` | 1 | yes |

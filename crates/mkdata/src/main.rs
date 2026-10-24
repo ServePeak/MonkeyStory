@@ -11,6 +11,14 @@
 //!                                use, with a count and one example site, as TSV
 //!   mkdata <game.exe> --keys     the key codes the keyboard events bind, with
 //!                                how many instances bind each, as TSV
+//!   mkdata <game.exe> --key-events [code]
+//!                                what each key event does: object, family, key
+//!                                and the actions it runs, in order
+//!   mkdata <game.exe> --action-kinds
+//!                                how many action records of each kind the
+//!                                objects carry (named actions, code actions,
+//!                                assignments, block structure), as TSV
+//!   mkdata <game.exe> --scripts  the script names, one per line
 //!   mkdata <game.exe> --room-order
 //!                                the room order (magic 700) the runner's
 //!                                room_goto_next / room_first walk, with names
@@ -43,8 +51,11 @@ fn main() -> ExitCode {
         "--calls" => code_bodies(path).map(|bodies| render_calls(&calls(&bodies))),
         "--actions" => action_sites(path),
         "--action-params" => action_params(path, args.get(2).map(|s| s.as_str())),
+        "--scripts" => scripts(path),
+        "--action-kinds" => action_kinds(path),
         "--room-order" => room_order(path),
         "--keys" => key_bindings(path),
+        "--key-events" => key_events(path, args.get(2).and_then(|v| v.parse::<i32>().ok())),
         other => Err(format!("unknown mode {other}").into()),
     };
     match result {
@@ -69,6 +80,52 @@ fn inventory_of(path: &str) -> Result<String, Box<dyn std::error::Error>> {
     Ok(inventory::render(&inv))
 }
 
+/// How many action records of each kind the objects carry. The record's own
+/// kind field says what it is: 0 a standard (named) action, 1/2/3 the block
+/// structure, 5 a repeat, 6 a "set variable" assignment, 7 a code action whose
+/// GML lives in its first text parameter.
+fn action_kinds(path: &str) -> Result<String, Box<dyn std::error::Error>> {
+    let (game, _stream) = mkboot::load(std::path::Path::new(path))?;
+    let mut counts: BTreeMap<u32, (usize, usize)> = BTreeMap::new();
+    for o in game.objects.iter().flatten() {
+        for e in &o.events {
+            for a in &e.actions {
+                let entry = counts.entry(a.f0c).or_insert((0, 0));
+                entry.0 += 1;
+                if !a.name.is_empty() {
+                    entry.1 += 1;
+                }
+            }
+        }
+    }
+    let name = |kind: u32| match kind {
+        0 => "standard action",
+        1 => "block begin",
+        2 => "block end",
+        3 => "else",
+        5 => "repeat",
+        6 => "assignment",
+        7 => "code action",
+        _ => "other",
+    };
+    let mut out = String::new();
+    for (kind, (total, named)) in counts {
+        out.push_str(&format!("{kind}\t{}\t{total}\t{named}\n", name(kind)));
+    }
+    Ok(out)
+}
+
+/// The game's script names: what a call in the GML resolves to before any
+/// builtin is considered.
+fn scripts(path: &str) -> Result<String, Box<dyn std::error::Error>> {
+    let (game, _stream) = mkboot::load(std::path::Path::new(path))?;
+    let mut out = String::new();
+    for s in game.scripts.iter().flatten() {
+        out.push_str(&format!("{}\n", s.name));
+    }
+    Ok(out)
+}
+
 /// The key codes the keyboard families bind: 5 (Keyboard, a held key), 9 (Key
 /// Press) and 10 (Key Release). The sub-event is the key code, so this is the
 /// input map the front end has to forward.
@@ -90,6 +147,45 @@ fn key_bindings(path: &str) -> Result<String, Box<dyn std::error::Error>> {
             _ => "KeyRelease",
         };
         out.push_str(&format!("{family}\t{kind}\t{count}\n"));
+    }
+    Ok(out)
+}
+
+/// What each key event does: the object, the family and key, and the actions in
+/// the order the event runs them. This is the game's input map with its
+/// behaviour attached.
+fn key_events(path: &str, only: Option<i32>) -> Result<String, Box<dyn std::error::Error>> {
+    let (game, _stream) = mkboot::load(std::path::Path::new(path))?;
+    let mut out = String::new();
+    for (i, o) in game.objects.iter().enumerate() {
+        let Some(o) = o else { continue };
+        for e in &o.events {
+            if !matches!(e.group, 5 | 9 | 10) {
+                continue;
+            }
+            if only.map(|k| k != e.kind).unwrap_or(false) {
+                continue;
+            }
+            let names: Vec<String> = e
+                .actions
+                .iter()
+                .filter(|a| !a.name.is_empty())
+                .map(|a| {
+                    if a.str_params[0] == "0" || a.str_params[0].is_empty() {
+                        a.name.clone()
+                    } else {
+                        format!("{}({})", a.name, a.str_params[0])
+                    }
+                })
+                .collect();
+            out.push_str(&format!(
+                "{}/{}\tobject {i} ({})\t{}\n",
+                e.group,
+                e.kind,
+                o.name,
+                names.join(", ")
+            ));
+        }
     }
     Ok(out)
 }
@@ -179,11 +275,35 @@ fn code_bodies(path: &str) -> Result<Vec<Body>, Box<dyn std::error::Error>> {
         let Some(o) = o else { continue };
         for e in &o.events {
             for a in &e.actions {
-                if !a.code.is_empty() {
-                    bodies.push(Body {
-                        site: format!("object {i} ({}) {}/{} {}", o.name, e.group, e.kind, a.name),
-                        text: a.code.clone(),
-                    });
+                let site = format!("object {i} ({}) {}/{} {}", o.name, e.group, e.kind, a.name);
+                // A code action (kind 7) keeps its GML in the first text
+                // parameter: the record's own code field is empty for every
+                // action in this game.
+                if a.f0c == 7 {
+                    if let Some(code) = a.str_params.first() {
+                        if !code.trim().is_empty() {
+                            bodies.push(Body { site: format!("{site} [code]"), text: code.clone() });
+                        }
+                    }
+                }
+                // A parameter whose type code is an expression (0, or 1 for a
+                // literal real) is GML and belongs in the scan: a call inside
+                // `action_move_to("Monkey.x+25", ...)` is still a call the
+                // runtime has to answer. The other type codes are values with
+                // their own meaning — 2 a string literal, 4 a dropdown, 5 a
+                // sprite, 6 a sound — and their text is data, not code.
+                let params: Vec<String> = a
+                    .str_params
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, p)| {
+                        let code = a.int_params.get(*i).copied().unwrap_or(0);
+                        (code == 0 || code == 1) && p.trim() != "0" && !p.trim().is_empty()
+                    })
+                    .map(|(_, p)| p.clone())
+                    .collect();
+                if !params.is_empty() {
+                    bodies.push(Body { site: format!("{site} [params]"), text: params.join("\n") });
                 }
             }
         }

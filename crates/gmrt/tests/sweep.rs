@@ -110,3 +110,52 @@ fn every_room_starts() {
     assert_eq!(rooms, 78, "the game's rooms");
     assert!(failures.is_empty(), "rooms that do not start: {failures:#?}");
 }
+
+/// Every key event the game binds, dispatched in every room.
+///
+/// A room's commands live in Key Press events (the teleporters, the menus, the
+/// skill keys), so this walks the whole keyboard through all 78 rooms without
+/// waiting for frames: 36 keys against 78 rooms is what a long play session
+/// would reach, in a few seconds.
+#[test]
+fn every_room_runs_every_bound_key() {
+    let Some((game, _stream)) = load() else { return };
+    // The bound (family, key) pairs, from the objects' own event lists.
+    let mut bound: std::collections::BTreeSet<(u32, i32)> = Default::default();
+    for o in game.objects.iter().flatten() {
+        for e in &o.events {
+            if matches!(e.group, 5 | 9 | 10) {
+                bound.insert((e.group, e.kind));
+            }
+        }
+    }
+    assert!(bound.len() > 30, "the game binds a keyboard: {}", bound.len());
+
+    let mut failures: Vec<String> = Vec::new();
+    let mut dispatched = 0;
+    for (slot, room) in game.rooms.iter().enumerate() {
+        let Some(room) = room else { continue };
+        let mut world = mkboot::world(&game, room).expect("a world");
+        world.current_room = Some(slot as i32);
+        if let Err(e) = mkboot::start(&mut world, room) {
+            failures.push(format!("{slot} ({}): start: {e}", room.name));
+            continue;
+        }
+        for (group, key) in &bound {
+            let ids: Vec<i32> = world.live().map(|i| i.id).collect();
+            for id in ids {
+                if let Err(e) = world.dispatch_event(id, *group, *key as u32) {
+                    failures.push(format!("{slot} ({}): key {key} family {group}: {e}", room.name));
+                    break;
+                }
+                dispatched += 1;
+            }
+            // A key handler may have asked for a room change or ended the game;
+            // the probe keeps going with what is left of the room.
+            world.room_change = None;
+            world.quit = false;
+        }
+    }
+    assert!(failures.is_empty(), "keys with a missing behaviour: {failures:#?}");
+    eprintln!("key probe: {dispatched} event dispatches");
+}
