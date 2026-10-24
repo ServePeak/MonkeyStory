@@ -2,6 +2,7 @@
 //! backend must match.
 
 pub mod canvas;
+pub mod clip;
 pub mod draw;
 pub mod renderer;
 pub mod text;

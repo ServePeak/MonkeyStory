@@ -318,21 +318,27 @@ fn blit_tinted(dst: &mut Canvas, tex: &Texture, x: f64, y: f64, xs: f64, ys: f64
         blit(dst, tex, x, y, xs, ys, Blend::Normal);
         return;
     }
+    if !(x.is_finite() && y.is_finite() && xs.is_finite() && ys.is_finite()) {
+        return;
+    }
     let tint = bgr_to_rgba(colour, alpha);
     let w = (tex.width as f64 * xs.abs()).round().max(1.0) as i64;
     let h = (tex.height as f64 * ys.abs()).round().max(1.0) as i64;
     let x0 = x.round() as i64;
     let y0 = y.round() as i64;
-    for dy in 0..h {
-        for dx in 0..w {
-            let tx = ((dx as f64 / w as f64) * tex.width as f64) as u32;
-            let ty = ((dy as f64 / h as f64) * tex.height as f64) as u32;
+    let Some((dx_start, dx_end, dy_start, dy_end)) = crate::clip::visible(dst.width, dst.height, x0, y0, w, h) else {
+        return;
+    };
+    for dy in dy_start..dy_end {
+        for dx in dx_start..dx_end {
+            let tx = (((dx - x0) as f64 / w as f64) * tex.width as f64) as u32;
+            let ty = (((dy - y0) as f64 / h as f64) * tex.height as f64) as u32;
             let p = tex.pixel(tx.min(tex.width.saturating_sub(1)), ty.min(tex.height.saturating_sub(1)));
             if p[3] == 0 {
                 continue;
             }
             let a = (p[3] as f64 / 255.0) * (tint[3] as f64 / 255.0);
-            blend(dst, x0 + dx, y0 + dy, [
+            blend(dst, dx, dy, [
                 (p[0] as f64 * tint[0] as f64 / 255.0) as u8,
                 (p[1] as f64 * tint[1] as f64 / 255.0) as u8,
                 (p[2] as f64 * tint[2] as f64 / 255.0) as u8,
@@ -344,8 +350,11 @@ fn blit_tinted(dst: &mut Canvas, tex: &Texture, x: f64, y: f64, xs: f64, ys: f64
 
 fn draw_rect(dst: &mut Canvas, x1: f64, y1: f64, x2: f64, y2: f64, filled: bool, colour: u32, alpha: f64, _scale: f64) {
     let rgba = bgr_to_rgba(colour, alpha);
-    let (lx, rx) = (x1.min(x2).round() as i64, x1.max(x2).round() as i64);
-    let (ty, by) = (y1.min(y2).round() as i64, y1.max(y2).round() as i64);
+    // A rectangle the game computed by dividing by an unset variable is an
+    // infinity, which Direct3D clips away and a loop would chase for ever.
+    let Some((lx, rx, ty, by)) = crate::clip::clip_rect(dst.width, dst.height, x1, y1, x2, y2) else {
+        return;
+    };
     if filled {
         for y in ty..=by {
             for x in lx..=rx {
@@ -353,6 +362,8 @@ fn draw_rect(dst: &mut Canvas, x1: f64, y1: f64, x2: f64, y2: f64, filled: bool,
             }
         }
     } else {
+        // An outline keeps its edges where they are: only the parts of them that
+        // are on the canvas are drawn.
         for x in lx..=rx {
             blend(dst, x, ty, rgba);
             blend(dst, x, by, rgba);
@@ -365,10 +376,14 @@ fn draw_rect(dst: &mut Canvas, x1: f64, y1: f64, x2: f64, y2: f64, filled: bool,
 }
 
 fn draw_line(dst: &mut Canvas, x1: f64, y1: f64, x2: f64, y2: f64, colour: u32, alpha: f64) {
-    // Bresenham, which is what the runner's line drawing reduces to.
+    // Bresenham, which is what the runner's line drawing reduces to — on the
+    // part of the segment that is on the canvas.
     let rgba = bgr_to_rgba(colour, alpha);
-    let (mut x0, mut y0) = (x1.round() as i64, y1.round() as i64);
-    let (x1, y1) = (x2.round() as i64, y2.round() as i64);
+    let Some(((sx0, sy0), (sx1, sy1))) = crate::clip::clip_line(dst.width, dst.height, x1, y1, x2, y2) else {
+        return;
+    };
+    let (mut x0, mut y0) = (sx0, sy0);
+    let (x1, y1) = (sx1, sy1);
     let dx = (x1 - x0).abs();
     let sx = if x0 < x1 { 1 } else { -1 };
     let dy = -(y1 - y0).abs();
@@ -395,10 +410,24 @@ fn draw_ellipse(dst: &mut Canvas, x1: f64, y1: f64, x2: f64, y2: f64, _filled: b
     let rgba = bgr_to_rgba(colour, alpha);
     let (cx, cy) = ((x1 + x2) / 2.0, (y1 + y2) / 2.0);
     let (rx, ry) = ((x2 - x1).abs() / 2.0, (y2 - y1).abs() / 2.0);
-    if rx <= 0.0 || ry <= 0.0 {
+    if !(cx.is_finite() && cy.is_finite() && rx.is_finite() && ry.is_finite()) || rx <= 0.0 || ry <= 0.0 {
         return;
     }
-    let steps = ((rx + ry) * 4.0) as usize + 8;
+    // An ellipse that misses the canvas draws nothing, and one that covers it
+    // is walked at most around the canvas' own perimeter.
+    if crate::clip::clip_rect(
+        dst.width,
+        dst.height,
+        cx - rx,
+        cy - ry,
+        cx + rx,
+        cy + ry,
+    )
+    .is_none()
+    {
+        return;
+    }
+    let steps = (((rx + ry) * 4.0) as usize + 8).min(((dst.width + dst.height) as usize) * 8);
     for i in 0..steps {
         let t = i as f64 / steps as f64 * std::f64::consts::TAU;
         let x = cx + rx * t.cos();

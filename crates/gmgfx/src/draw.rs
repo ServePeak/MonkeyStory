@@ -19,19 +19,25 @@ pub fn blit(dst: &mut Canvas, tex: &Texture, dest_x: f64, dest_y: f64, xscale: f
     if tex.width == 0 || tex.height == 0 || xscale == 0.0 || yscale == 0.0 {
         return;
     }
+    if !(dest_x.is_finite() && dest_y.is_finite() && xscale.is_finite() && yscale.is_finite()) {
+        return;
+    }
     let w = (tex.width as f64 * xscale.abs()).round().max(1.0) as i64;
     let h = (tex.height as f64 * yscale.abs()).round().max(1.0) as i64;
     let x0 = dest_x.round() as i64;
     let y0 = dest_y.round() as i64;
-    for dy in 0..h {
-        for dx in 0..w {
-            let tx = ((dx as f64 / w as f64) * tex.width as f64) as u32;
-            let ty = ((dy as f64 / h as f64) * tex.height as f64) as u32;
+    // Only the part of the destination rectangle that lands on the canvas: a
+    // scale the game produced by dividing by an unset variable would otherwise
+    // walk for ever.
+    let Some((dx_start, dx_end, dy_start, dy_end)) = crate::clip::visible(dst.width, dst.height, x0, y0, w, h) else {
+        return;
+    };
+    for dy in dy_start..dy_end {
+        for dx in dx_start..dx_end {
+            let tx = (((dx - x0) as f64 / w as f64) * tex.width as f64) as u32;
+            let ty = (((dy - y0) as f64 / h as f64) * tex.height as f64) as u32;
             let src = tex.pixel(tx.min(tex.width.saturating_sub(1)), ty.min(tex.height.saturating_sub(1)));
-            let (x, y) = (x0 + dx, y0 + dy);
-            if !dst.in_bounds(x, y) {
-                continue;
-            }
+            let (x, y) = (dx, dy);
             match blend {
                 Blend::Normal => {
                     if src[3] == 0 {
