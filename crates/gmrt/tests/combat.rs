@@ -308,3 +308,39 @@ fn the_direction_pad_picks_a_marked_direction() {
     let err = move_with(&mut world, "000000000", 3.0).unwrap_err();
     assert!(err.contains("Wrong argument to action_move"), "{err}");
 }
+
+/// `action_if_dice`, which the game uses 512 times: the parameter is a "one in N"
+/// divisor. The runner (`table_0054c9bc`) treats a chance of 1 or less as
+/// certain, and otherwise rolls `random(chance * 1000)` and succeeds when the
+/// roll is 1000 or less — about one in `chance`.
+#[test]
+fn the_dice_chance_is_one_in_the_parameter() {
+    let mut world = World::default();
+    let roll = |world: &mut World, chance: f64| -> f64 {
+        match gmrt::builtins::call(world, "action_if_dice", &[Value::Real(chance)]).expect("the call runs") {
+            Value::Real(n) => n,
+            _ => -1.0,
+        }
+    };
+    // A chance of 1 or less is certain, which is the runner's first branch.
+    for chance in [0.0, 1.0] {
+        let hits = (0..20).filter(|_| roll(&mut world, chance) == 1.0).count();
+        assert_eq!(hits, 20, "a chance of {chance} always succeeds");
+    }
+    // The game's own values, rolled many times: about one in N, not all of them.
+    for (chance, low, high) in [(2.0, 0.35, 0.65), (3.0, 0.2, 0.45), (20.0, 0.0, 0.15), (50.0, 0.0, 0.1)] {
+        let rolls = 4000;
+        let hits: usize = (0..rolls).filter(|_| roll(&mut world, chance) == 1.0).count();
+        let rate = hits as f64 / rolls as f64;
+        assert!(
+            rate >= low && rate <= high,
+            "one in {chance}: {rate} (expected {:.3}..{:.3})",
+            1.0 / chance,
+            1.0 / chance
+        );
+    }
+    // Two calls do not always agree, so it is a roll and not a constant.
+    let answers: std::collections::BTreeSet<i64> =
+        (0..200).map(|_| roll(&mut world, 3.0) as i64).collect();
+    assert_eq!(answers.len(), 2, "both outcomes appear: {answers:?}");
+}

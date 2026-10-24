@@ -98,12 +98,19 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             Ok(Value::Real(if v >= 0.5 { 1.0 } else { 0.0 }))
         }
         "action_if_dice" => {
-            // The handler (table_0054c9bc) calls the LCG and compares against
-            // 1001. Ghidra loses the argument the LCG is scaled by, so the exact
-            // probability is still open; the generator itself is exact and
-            // seeded by the world, which keeps the port deterministic.
-            let n = num_arg(args, 0).max(1.0) as u32;
-            Ok(Value::Real(if world.random(n) < n { 1.0 } else { 0.0 }))
+            // `table_0054c9bc`: the parameter is a "one in N" divisor, not a
+            // number of dice. A chance of 1 (or less) is certain; otherwise the
+            // runner rolls `random(chance * 1000)` — `flds 1000.0; fmull arg0` —
+            // and succeeds when the roll is 1000 or less, which is a probability
+            // of about 1/chance. The game's own values are 2, 3, 20 and 50.
+            let chance = num_arg(args, 0);
+            let answer = if chance <= 1.0 {
+                true
+            } else {
+                let scale = (chance * 1000.0) as u32;
+                scale > 0 && world.random(scale) <= 1000
+            };
+            Ok(Value::Real(if answer { 1.0 } else { 0.0 }))
         }
         // The rest of the condition family reads a named instance variable.
         "action_if_life" | "action_if_lives" | "action_if_score" => {
