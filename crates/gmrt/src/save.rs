@@ -1,17 +1,21 @@
 //! `game_save` / `game_load`: the runner's MSAV state file.
 //!
-//! The writer (`FUN_004e5b10`) puts, in order: version 0x21c, the data file's
-//! serial, the current room index, transition kind, score, lives, health, room
-//! speed, frame counter, the draw flag, the globals block (via `FUN_00525b44`),
-//! the room count with each room's instances (`FUN_004aea0c`), and two more
-//! words. The reader `FUN_004e58c5` restores the same fields.
+//! The writer (`FUN_004e5b10`) puts, in order, with these types: a dword
+//! `0x21c`, a dword (the game's registration id), the room index as a dword, the
+//! transition kind, **score and lives as dwords**, **health as a double**, a
+//! dword the port does not interpret, the **frame counter as a dword**, the draw
+//! flag as a bool, the globals block (`FUN_00525b44`), then the room count and
+//! each loaded room's instances (`FUN_004aea0c`). The reader `FUN_004e58c5`
+//! takes them back in the same order.
 //!
-//! The port writes the fields it owns - the header words, the score/lives/
-//! health triple, the room index, and the current room's instances with their
-//! user variables - and skips the room-by-room instance dump the runner does
-//! for every loaded room. That gap is stated in `decompile/notes/subsystem-io.md`
-//! rather than hidden: a save made here restores the player's room and stats,
-//! not the off-room state of rooms that are not loaded.
+//! The port writes the fields it owns, in the runner's own order and types: the
+//! header, the room, the score/lives/health triple, the frame counter, the draw
+//! flag, and the current room's instances with their user variables. It writes
+//! the serial as a length-prefixed string where the runner writes a dword id,
+//! and it skips the room-by-room instance dump for rooms that are not loaded.
+//! Both differences are stated in `decompile/notes/subsystem-io.md` rather than
+//! hidden: a save made here restores the player's room and stats, not the
+//! off-room state.
 
 use std::path::Path;
 
@@ -38,11 +42,13 @@ pub fn write(path: &Path, save: &Save) -> std::io::Result<()> {
     put_str(&mut out, &save.serial);
     out.extend_from_slice(&(save.room as i32).to_le_bytes());
     out.extend_from_slice(&0i32.to_le_bytes()); // transition kind
-    out.extend_from_slice(&(save.score as f32).to_le_bytes());
-    out.extend_from_slice(&(save.lives as f32).to_le_bytes());
+    // Score and lives are dwords in the runner's writer; health is a double.
+    out.extend_from_slice(&(save.score as i32).to_le_bytes());
+    out.extend_from_slice(&(save.lives as i32).to_le_bytes());
     out.extend_from_slice(&save.health.to_le_bytes());
-    out.extend_from_slice(&save.frame.to_le_bytes());
-    out.extend_from_slice(&1u32.to_le_bytes()); // draw flag
+    out.extend_from_slice(&0u32.to_le_bytes()); // the dword the runner writes, uninterpreted
+    out.extend_from_slice(&(save.frame as u32).to_le_bytes());
+    out.push(1); // draw flag
     out.extend_from_slice(&(save.instances.len() as u32).to_le_bytes());
     for (object, x, y, vars) in &save.instances {
         out.extend_from_slice(&(*object as u32).to_le_bytes());
@@ -88,11 +94,13 @@ pub fn read(path: &Path) -> std::io::Result<Option<Save>> {
     let serial = str_at(&mut at).unwrap_or_default();
     let room = u32_at(&mut at).unwrap_or(0) as i32;
     let _transition = u32_at(&mut at);
-    let score = u32_at(&mut at).map(f32::from_bits).unwrap_or(0.0) as f64;
-    let lives = u32_at(&mut at).map(f32::from_bits).unwrap_or(0.0) as f64;
+    let score = u32_at(&mut at).unwrap_or(0) as i32 as f64;
+    let lives = u32_at(&mut at).unwrap_or(0) as i32 as f64;
     let health = f64_at(&mut at).unwrap_or(0.0);
-    let frame = f64_at(&mut at).map(|f| f as u64).unwrap_or(0);
-    let _draw = u32_at(&mut at);
+    let _unknown = u32_at(&mut at);
+    let frame = u32_at(&mut at).unwrap_or(0) as u64;
+    let _draw = bytes.get(at).copied();
+    at += 1;
     let count = u32_at(&mut at).unwrap_or(0) as usize;
     let mut instances = Vec::new();
     for _ in 0..count.min(1_000_000) {

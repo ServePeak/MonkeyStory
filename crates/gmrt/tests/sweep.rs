@@ -159,3 +159,28 @@ fn every_room_runs_every_bound_key() {
     assert!(failures.is_empty(), "keys with a missing behaviour: {failures:#?}");
     eprintln!("key probe: {dispatched} event dispatches");
 }
+
+/// How many views the rooms actually use.
+///
+/// The front end draws through the first view; GameMaker would draw through
+/// every visible one, each into its own port. If a room enabled two, the port
+/// would be missing a picture, so the assumption is asserted rather than
+/// assumed: the data has to keep it true.
+#[test]
+fn no_room_draws_through_more_than_one_view() {
+    let Some((game, _stream)) = load() else { return };
+    let mut multi: Vec<String> = Vec::new();
+    let mut enabled = 0;
+    for (slot, room) in game.rooms.iter().enumerate() {
+        let Some(room) = room else { continue };
+        let visible = room.views.iter().filter(|v| v.visible).count();
+        if visible > 1 {
+            multi.push(format!("{slot} ({}) has {visible} visible views", room.name));
+        }
+        if visible == 1 {
+            enabled += 1;
+        }
+    }
+    assert!(multi.is_empty(), "rooms the front end would half-draw: {multi:?}");
+    assert!(enabled > 50, "rooms that do draw through a view: {enabled}");
+}

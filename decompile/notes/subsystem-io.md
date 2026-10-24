@@ -73,16 +73,37 @@ directory is the executable's folder; `CreateDirectoryA` is there for the same
 reason. The game calls exactly one file builtin: `file_exists`, once. It calls no
 `ini_*` and no `registry_*`; those imports belong to the VCL.
 
-## Saves: open
+## Saves: settled, and where the `MSAV` files come from
 
-The sample saves begin with the ASCII magic `MSAV`, a version dword of 1, then
-`0x47`, then more fields. They are written before the offset we can attribute,
-and no `file_*` writing appears in the game's extracted code — the only file
-builtin it calls is `file_exists`. So where those saves come from is unresolved:
-either the save code is in a part of the game's code the text extraction did not
-reach, or they were written by something else. It does not block the port, which
-needs the file primitives whatever writes the saves; but it does mean "read an
-original save as a test fixture" is not yet available.
+The writer is `FUN_004e5b10`, and its call sequence settles the layout *and the
+types*:
+
+| # | written by | field |
+| --- | --- | --- |
+| 1 | `FUN_004813d0` (dword) | `0x21c` |
+| 2 | `FUN_004813d0` | `PTR_DAT_0058f764`, an id |
+| 3 | `FUN_004813d0` | the room index (`PTR_DAT_0058f408`) |
+| 4 | `FUN_004813d0` | the transition kind (`PTR_DAT_0058f43c`) |
+| 5 | `FUN_004813d0` | **score as a dword** (`PTR_DAT_0058f800`) |
+| 6 | `FUN_004813d0` | **lives as a dword** (`PTR_DAT_0058f56c`) |
+| 7 | `FUN_004813e4` (x87 double) | **health** (`PTR_DAT_0058f5fc`) |
+| 8 | `FUN_004813d0` | a dword (`PTR_DAT_0058f838`) |
+| 9 | `FUN_004813d0` | **the frame counter as a dword** (`PTR_DAT_0058f468`) |
+| 10 | `FUN_004814a8` (bool) | the draw flag |
+| 11 | `FUN_00525b44` | the globals block |
+| 12 | `FUN_004813d0` | the room count, then per room a bool and `FUN_004aea0c` |
+
+The reader is `FUN_004e58c5`. The port writes fields 1-11 in that order and with
+those types, with two stated differences: it writes the serial as a
+length-prefixed string where the runner writes the id dword, and it writes only
+the current room's instances rather than every loaded room's. The field types are
+the part that bites — writing the frame counter as a double, or score as a float,
+produces a file that reads back as something else.
+
+The files under the bundle's `saves/` that begin with the ASCII magic `MSAV`
+(version 1) are **not** the runner's format: the runner's first dword is `0x21c`,
+not the four bytes `MSAV`. They were written by the other port in that bundle,
+so they are not usable as fixtures for this one.
 
 ## Reachability, for the plan
 
