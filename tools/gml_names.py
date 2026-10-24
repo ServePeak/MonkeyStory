@@ -18,7 +18,10 @@ code), minus:
     `tools/action_parity.py` instead,
   * resource names (objects, sprites, sounds) and the built-in constants
     (`c_red`, `vk_left`, `ev_draw`),
-  * anything the port's own sources mention at all.
+  * anything the port's *variable resolvers* mention: `instance.rs`, `world.rs`
+    and the other files that answer a variable read. A name that only appears in
+    an action's own code is not a variable the runtime can read, which is how
+    `sprite_index` — used 118 times, and answered by nothing — stayed invisible.
 
 What is left is a list of variables the game reads that nothing in the port
 defines, most frequent first.
@@ -96,10 +99,27 @@ def main():
         elif bodies:
             bodies[-1][1].append(line)
 
+    # What counts as "the port defines it" is the *resolvers*, not every mention:
+    # a name that only appears in an action's own code (say `sprite_index` in
+    # `action_sprite_set`) is not a variable the runtime can read, which is
+    # exactly how `sprite_index` stayed invisible while the game used it 118
+    # times.
     port_text = []
     for base, _dirs, files in os.walk(os.path.join(ROOT, "crates")):
         for name in files:
-            if name.endswith(".rs"):
+            if not name.endswith(".rs"):
+                continue
+            if name in {
+                "instance.rs",
+                "world.rs",
+                "constants.rs",
+                "view.rs",
+                "save.rs",
+                "registry.rs",
+                "builtins.rs",
+                "events.rs",
+                "frame.rs",
+            }:
                 port_text.append(open(os.path.join(base, name), errors="ignore").read())
     port = "\n".join(port_text)
 
@@ -159,9 +179,11 @@ def main():
     for name, info in ordered:
         lines.append("| `{0}` | {1} | {2} |".format(name, info["count"], "; ".join(info["sites"])))
     lines.append("")
-    lines.append("A name that survives all of that is one the *game* does not define either, so")
-    lines.append("the runner reads 0 there too and the port matches it by reading 0: `fouthjob`")
-    lines.append("is read once, in one job-advance condition, and never set anywhere.")
+    lines.append("A name that survives all of that is one the *game* does not define either, so the")
+    lines.append("runner reads 0 there too and the port matches it by reading 0. The largest are")
+    lines.append("the minimap's `view_xview[map_view]` and its `horizontal_indent`/")
+    lines.append("`vertical_indent`, which the author never set; `Arial` is a font name passed as")
+    lines.append("a bare word to `message_text_font`, which GameMaker reads as 0 as well.")
     text = "\n".join(lines) + "\n"
     if write:
         with open(write, "w") as f:
