@@ -223,7 +223,7 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             let sprite = num_arg(args, 0) as i32;
             let id = world.self_id;
             if let Ok(inst) = world.get(id) {
-                inst.vars.insert("sprite_index".into(), Value::Real(sprite as f64));
+                inst.sprite_index = sprite;
                 inst.image_index = num_arg(args, 1);
                 inst.image_speed = num_arg(args, 2);
             }

@@ -18,6 +18,9 @@ pub struct Instance {
     pub object: usize,
     pub x: f64,
     pub y: f64,
+    /// The sprite this instance draws (`+0x04`), which starts as the object's
+    /// own and is what the game rewrites for every facing and attack.
+    pub sprite_index: i32,
     /// The position the instance had when the room started (`+0x60`/`+0x68`),
     /// which `action_move_start` returns to.
     pub xstart: f64,
@@ -51,6 +54,7 @@ impl Instance {
         Instance {
             id,
             object,
+            sprite_index: -1,
             x: 0.0,
             y: 0.0,
             xstart: 0.0,
@@ -112,6 +116,7 @@ impl Instance {
     /// instance does not carry (the caller then looks at user variables).
     pub fn get(&self, name: &str) -> Option<Value> {
         Some(Value::Real(match name {
+            "sprite_index" => self.sprite_index as f64,
             "x" => self.x,
             "y" => self.y,
             "xprevious" => self.xprevious,
@@ -146,6 +151,7 @@ impl Instance {
         };
         let b = n >= 0.5;
         match name {
+            "sprite_index" => self.sprite_index = n as i32,
             "x" => self.x = n,
             "y" => self.y = n,
             "xprevious" => self.xprevious = n,

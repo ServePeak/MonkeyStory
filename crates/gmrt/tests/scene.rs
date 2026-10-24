@@ -89,7 +89,10 @@ fn the_title_flow_reaches_the_cage_and_the_player_walks() {
     assert_eq!(room_name(&game, slot), "Inputname", "Play leads to character creation");
 
     let mut world = enter(&game, slot).expect("creation starts");
-    let next = clicks(&mut world, 306.0, 384.0, 60).expect("creation's Play asks for a room");
+    // The button's box shrinks to its hover sprite once the cursor enters it
+    // (GameMaker's box follows `sprite_index`, and this object has no mask), so
+    // the click has to land on the art itself, not on the idle box's corner.
+    let next = clicks(&mut world, 277.0, 357.0, 60).expect("creation's Play asks for a room");
     let slot = next as usize;
     let name = room_name(&game, slot).to_string();
     assert_eq!(name, "Monkey Cage", "creation's Play enters the first map");
@@ -186,7 +189,7 @@ fn a_play_session_runs_clean() {
     };
     let slot = clicks(&mut world, 183.0, 302.0, 40).expect("creation") as usize;
     let mut world = enter(&game, slot).expect("creation starts");
-    let slot = clicks(&mut world, 306.0, 384.0, 60).expect("the cage") as usize;
+    let slot = clicks(&mut world, 277.0, 357.0, 60).expect("the cage") as usize;
     let mut world = enter(&game, slot).expect("the cage starts");
     let id = world.live().find(|i| i.object == 0).expect("the player").id;
     let start = (world.get_ref(id).expect("player").x, world.get_ref(id).expect("player").y);

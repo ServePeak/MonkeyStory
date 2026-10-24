@@ -234,3 +234,55 @@ fn arrays_round_trip_through_the_interpreter() {
     assert_eq!(inst.x, 5.0, "the read reached a built-in field");
     assert_eq!(inst.y, 11.0, "and so did the two-index read");
 }
+
+/// `sprite_index` is the instance's own variable, and the draw follows it.
+///
+/// GameMaker gives a new instance its object's sprite as `sprite_index` — -1 when
+/// the object has none, even if a parent does — and the game sets it constantly:
+/// every facing, every attack, every animation frame. The port only ever wrote it
+/// from `action_sprite_set`, so a fresh read was 0 and the *draw* went straight to
+/// the object chain, which ignored what the game had set.
+#[test]
+fn sprite_index_starts_from_the_object_and_drives_the_draw() {
+    let mut w = world();
+    w.sprites.insert(5, gmrt::world::SpriteInfo { width: 30.0, height: 40.0, ..Default::default() });
+    w.sprites.insert(9, gmrt::world::SpriteInfo { width: 10.0, height: 10.0, ..Default::default() });
+    w.objects[0].sprite = 5;
+    w.objects[1].sprite = -1; // a child that inherits the parent's sprite
+    let id = w.create(0);
+    w.self_id = id;
+    assert_eq!(w.instance_get(Who::Self_, "sprite_index", None).unwrap(), Some(r(5.0)), "the object's sprite");
+    assert_eq!(w.sprite_of(w.get_ref(id).unwrap()), 5, "and that is what is drawn");
+
+    // Setting it changes the variable and the drawing.
+    if let Ok(inst) = w.get(id) {
+        inst.sprite_index = 9;
+    }
+    assert_eq!(w.instance_get(Who::Self_, "sprite_index", None).unwrap(), Some(r(9.0)));
+    assert_eq!(w.sprite_of(w.get_ref(id).unwrap()), 9, "the draw follows the variable");
+    assert_eq!(w.instance_get(Who::Self_, "sprite_width", None).unwrap(), Some(r(10.0)), "and so does the size");
+
+    // A child object with no sprite of its own reads -1 but draws the parent's.
+    let child = w.create(1);
+    w.self_id = child;
+    assert_eq!(w.instance_get(Who::Self_, "sprite_index", None).unwrap(), Some(r(-1.0)), "its own value is -1");
+    assert_eq!(w.sprite_of(w.get_ref(child).unwrap()), 5, "but the chain still draws the parent's sprite");
+}
+
+/// `xstart`/`ystart` are readable, and `action_move_start` is what returns to
+/// them.
+#[test]
+fn start_position_variables_are_readable() {
+    let mut w = world();
+    let id = w.create(0);
+    w.self_id = id;
+    if let Ok(inst) = w.get(id) {
+        inst.x = 12.0;
+        inst.y = 34.0;
+        inst.xstart = 12.0;
+        inst.ystart = 34.0;
+    }
+    assert_eq!(w.instance_get(Who::Self_, "xstart", None).unwrap(), Some(r(12.0)));
+    assert_eq!(w.instance_get(Who::Self_, "ystart", None).unwrap(), Some(r(34.0)));
+    assert_eq!(w.object_get("Monkey", "xstart", None).unwrap(), r(12.0), "and through an object");
+}

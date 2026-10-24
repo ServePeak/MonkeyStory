@@ -240,6 +240,11 @@ impl World {
             inst.visible = def.visible;
             inst.solid = def.solid;
             inst.persistent = def.persistent;
+            // `sprite_index` starts as the object's own sprite (which is -1 when
+            // it has none, even if a parent does). The draw walks the parent
+            // chain when it is -1, but the *variable* is the object's own value,
+            // and the game sets it constantly: facing, attacking, animating.
+            inst.sprite_index = def.sprite;
         }
         self.instances.push(inst);
         id
@@ -374,6 +379,10 @@ impl World {
     /// decides whether a ledge opens), and GameMaker's edges are inclusive,
     /// which is what `collision::bbox` already returns.
     pub fn computed_var(&self, id: i32, name: &str) -> Option<Value> {
+        if name == "xstart" || name == "ystart" {
+            let inst = self.get_ref(id)?;
+            return Some(Value::Real(if name == "xstart" { inst.xstart } else { inst.ystart }));
+        }
         // The sprite's own size, which is what `sprite_width`/`sprite_height`
         // report — not the scaled box the collision code uses.
         if matches!(name, "sprite_width" | "sprite_height") {
@@ -545,6 +554,12 @@ impl World {
     /// The sprite index an instance draws with: its own object's, or the
     /// nearest ancestor's when the object has none.
     pub fn sprite_of(&self, inst: &Instance) -> i32 {
+        // The instance's own `sprite_index` wins when it has one: the game sets
+        // it for every facing and every attack. The object chain is the fallback,
+        // which is what the runner does when the value is -1.
+        if inst.sprite_index >= 0 {
+            return inst.sprite_index;
+        }
         let mut o = inst.object as i32;
         let mut guard = 0;
         while guard < 64 {
