@@ -384,10 +384,15 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
                 .unwrap_or(false);
             Ok(Value::Real(if playing { 1.0 } else { 0.0 }))
         }
-        // `action_if_question` (0x0054c918): a yes/no dialog; the result is
-        // whether the player chose the first button. A headless run answers yes,
-        // which is what `show_question` does here.
-        "action_if_question" => Ok(Value::Real(1.0)),
+        // `action_if_question` (0x0054c918): a yes/no dialog, and the result is
+        // whether the player chose the first button. It goes through the same
+        // host as `show_question`, so a player decides it and a headless run
+        // answers yes.
+        "action_if_question" => {
+            let text = str_arg(args, 0);
+            let answer = world.messages.ask(&crate::message::Message::question(text));
+            Ok(Value::Real(if answer.button == 1 { 1.0 } else { 0.0 }))
+        }
         // `action_set_caption` (0x0054d860): three (show, caption) pairs, in the
         // order the data stores them. Setting any caption arms the flag the HUD
         // gate reads (`*0x0058f964`), which is why it is set unconditionally.
@@ -692,6 +697,12 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
         }
         "game_load" => {
             let name = str_arg(args, 0);
+            if name.trim().is_empty() {
+                // Nothing was asked for, so nothing was loaded. `file_exists`
+                // answers 0 for the same name, which is what the game's Load
+                // object checks before it gets here.
+                return Ok(Value::Real(0.0));
+            }
             let path = world.audio_dir.join(&name);
             let save = crate::save::read(&path).map_err(|e| Error::Message(crate::builtins::leak(format!("load failed: {e}"))))?;
             if let Some(save) = save {
@@ -707,15 +718,86 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
         }
         "file_exists" => {
             let name = str_arg(args, 0);
+            // An empty name is not a file, and a directory is not one either.
+            if name.trim().is_empty() {
+                return Ok(Value::Real(0.0));
+            }
             let path = world.audio_dir.join(&name);
-            Ok(Value::Real(if path.exists() { 1.0 } else { 0.0 }))
+            Ok(Value::Real(if path.is_file() { 1.0 } else { 0.0 }))
         }
-        // Dialogs: a headless run must not block. The answer is the first
-        // button, which is what a player pressing Enter gets.
-        "show_message" | "show_message_ext" => Ok(Value::Real(0.0)),
-        "show_question" => Ok(Value::Real(1.0)),
-        "get_string" | "get_integer" => Ok(Value::Real(0.0)),
-        "message_background" | "message_size" | "message_text_font" => Ok(Value::Real(0.0)),
+        // ---- message boxes ----
+        // The runner shows these in a form and runs a modal loop, so the event
+        // that asked waits for the answer. The runtime hands the message to the
+        // host and waits the same way; a headless host answers the first button
+        // (or the game's own default for a prompt) and records it.
+        "show_message" => {
+            let text = str_arg(args, 0);
+            let answer = world.messages.ask(&crate::message::Message::message(text));
+            Ok(Value::Real(answer.button as f64))
+        }
+        "show_message_ext" => {
+            let text = str_arg(args, 0);
+            let buttons: Vec<String> = (1..=3).map(|i| str_arg(args, i)).filter(|b| !b.is_empty()).collect();
+            let answer = world.messages.ask(&crate::message::Message::extended(text, buttons));
+            Ok(Value::Real(answer.button as f64))
+        }
+        "show_question" => {
+            let text = str_arg(args, 0);
+            let answer = world.messages.ask(&crate::message::Message::question(text));
+            // The runner's form returns the button, and GML sees 1 for the first.
+            Ok(Value::Real(if answer.button == 1 { 1.0 } else { 0.0 }))
+        }
+        "get_string" => {
+            let prompt = str_arg(args, 0);
+            let default = str_arg(args, 1);
+            let answer = world
+                .messages
+                .ask(&crate::message::Message::input(prompt, default, crate::message::Input::Text));
+            Ok(Value::Str(answer.text.as_str().into()))
+        }
+        "get_integer" => {
+            let prompt = str_arg(args, 0);
+            let default = str_arg(args, 1);
+            let answer = world
+                .messages
+                .ask(&crate::message::Message::input(prompt, default.clone(), crate::message::Input::Number));
+            let typed = if answer.text.trim().is_empty() { default } else { answer.text };
+            Ok(Value::Real(typed.trim().parse::<f64>().unwrap_or(0.0)))
+        }
+        // The look of the box, which the game sets before showing one.
+        "message_background" => {
+            world.message_style.background = Some(num_arg(args, 0) as i32);
+            Ok(Value::Real(0.0))
+        }
+        "message_size" => {
+            world.message_style.width = num_arg(args, 0).max(1.0) as u32;
+            world.message_style.height = num_arg(args, 1).max(1.0) as u32;
+            Ok(Value::Real(0.0))
+        }
+        "message_text_font" => {
+            world.message_style.text_font = (
+                str_arg(args, 0),
+                num_arg(args, 1).max(1.0) as u32,
+                num_arg(args, 2) as u32 & 0x00FF_FFFF,
+                num_arg(args, 3) as u32,
+            );
+            Ok(Value::Real(0.0))
+        }
+        "message_button_font" => {
+            world.message_style.button_font = (
+                str_arg(args, 0),
+                num_arg(args, 1).max(1.0) as u32,
+                num_arg(args, 2) as u32 & 0x00FF_FFFF,
+                num_arg(args, 3) as u32,
+            );
+            Ok(Value::Real(0.0))
+        }
+        "message_alpha" => {
+            world.message_style.alpha = num_arg(args, 0).clamp(0.0, 1.0);
+            Ok(Value::Real(0.0))
+        }
+        "message_button" | "message_mouse_color" | "message_input_color" | "message_position"
+        | "message_input_font" => Ok(Value::Real(0.0)),
         // Runtime-compiled code: the game builds sprite names and evaluates
         // them, so this is load-bearing, not a nicety.
         "distance_to_object" => {
@@ -951,7 +1033,13 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             }
             Ok(Value::Real(0.0))
         }
-        "action_message" | "action_font" | "action_color" | "action_draw_line" => Ok(Value::Real(0.0)),
+        // The DnD "show a message" action: the first parameter is the text.
+        "action_message" => {
+            let text = str_arg(args, 0);
+            let answer = world.messages.ask(&crate::message::Message::message(text));
+            Ok(Value::Real(answer.button as f64))
+        }
+        "action_font" | "action_color" | "action_draw_line" => Ok(Value::Real(0.0)),
         // Drawing reaches the renderer, which the runtime does not own; these
         // are accepted and do nothing here.
         n if n.starts_with("draw_") || n.starts_with("display_") => Ok(Value::Real(0.0)),

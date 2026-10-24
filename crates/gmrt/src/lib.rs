@@ -14,6 +14,7 @@ pub mod frame;
 pub mod render;
 pub mod save;
 pub mod instance;
+pub mod message;
 pub mod motion;
 pub mod view;
 pub mod world;

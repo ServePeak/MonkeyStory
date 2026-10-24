@@ -8,6 +8,7 @@
 //! room's creation code and resize the window to the new port.
 
 mod keys;
+mod messages;
 mod sweep;
 
 use gmgfx::renderer::{FrameRenderer, ViewRect};
@@ -128,6 +129,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     let mut png: Option<(String, u32)> = None;
+    // `--message-shot=<path>`: write the first message box out as a PNG, for
+    // looking at a box the game drew without needing a player to click it.
+    let mut message_shot: Option<String> = None;
+    for arg in std::env::args() {
+        if let Some(rest) = arg.strip_prefix("--message-shot=") {
+            message_shot = Some(rest.to_string());
+        }
+    }
     for arg in std::env::args() {
         if let Some(rest) = arg.strip_prefix("--png=") {
             let mut it = rest.splitn(2, ':');
@@ -218,7 +227,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         scene.name, scene.room_width, scene.room_height, scene.world.count(), game.objects.len(), game.sprites.len()
     );
 
-    let mut window = match headless {
+    let window = match headless {
         Some(_) => None,
         None => {
             let mut win = Window::new(&scene.name, scene.surface.0 as usize, scene.surface.1 as usize, WindowOptions::default())?;
@@ -226,15 +235,40 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Some(win)
         }
     };
-
-    let mut buffer = vec![0u32; (scene.surface.0 * scene.surface.1) as usize];
+    // The message host draws into the same buffer and presents through the same
+    // window, because it is called from inside the frame that is running.
+    let shared = messages::Shared {
+        window: std::sync::Arc::new(parking_lot::Mutex::new(window)),
+        buffer: std::sync::Arc::new(parking_lot::Mutex::new(vec![
+            0u32;
+            (scene.surface.0 * scene.surface.1) as usize
+        ])),
+        size: std::sync::Arc::new(parking_lot::Mutex::new(scene.surface)),
+        headless_frames: std::sync::Arc::new(parking_lot::Mutex::new(headless)),
+        shot: std::sync::Arc::new(parking_lot::Mutex::new(message_shot)),
+        fonts: std::sync::Arc::new(mkboot::fonts(&game)),
+        backgrounds: std::sync::Arc::new(backgrounds.clone()),
+        style: std::sync::Arc::new(parking_lot::Mutex::new(gmrt::message::Style::default())),
+    };
+    let mut message_host: Box<dyn gmrt::message::MessageHost> =
+        Box::new(messages::WindowHost::new(shared.clone()));
+    scene.world.messages = message_host;
+    // The host lives in a World, so it is handed over on a room change the same
+    // way the audio backend is.
+    let take_host = |world: &mut gmrt::world::World| -> Box<dyn gmrt::message::MessageHost> {
+        std::mem::replace(&mut world.messages, Box::new(gmrt::message::AutoHost::new()))
+    };
+    let window = &shared.window;
     let mut frames_run = 0u32;
     let mut last = Instant::now();
 
     loop {
-        if let Some(win) = window.as_ref() {
-            if !win.is_open() || win.is_key_down(Key::Escape) {
-                break;
+        {
+            let window = window.lock();
+            if let Some(win) = window.as_ref() {
+                if !win.is_open() || win.is_key_down(Key::Escape) {
+                    break;
+                }
             }
         }
         if let Some(n) = headless {
@@ -260,10 +294,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             match Scene::enter(&game, slot, &textures, &backgrounds, carried, &mut audio) {
                 Ok(next) => {
                     scene = next;
-                    buffer = vec![0u32; (scene.surface.0 * scene.surface.1) as usize];
-                    if let Some(win) = window.as_mut() {
+                    *shared.size.lock() = scene.surface;
+                    shared.buffer.lock().clear();
+                    shared.buffer.lock().resize((scene.surface.0 * scene.surface.1) as usize, 0);
+                    message_host = take_host(&mut scene.world);
+                    scene.world.messages = message_host;
+                    if let Some(win) = window.lock().as_mut() {
                         win.set_title(&scene.name);
-                        let _ = (scene.surface.0, scene.surface.1);
                     }
                 }
                 Err(e) => eprintln!("room change to {slot} failed: {e}"),
@@ -271,7 +308,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
 
         let mut input = Input::empty();
-        if let Some(win) = window.as_ref() {
+        {
+        let window_guard = window.lock();
+        if let Some(win) = window_guard.as_ref() {
             // Every key the game binds, not a handful: the game's own events
             // use the whole keyboard (arrows, letters, function keys, numpad,
             // insert/delete/home/end/page keys), and `--keymap` prints the
@@ -305,6 +344,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         }
+        }
             // A headless typing test: `--type=NAME` types one character per frame
         // from frame 10, which is what a player does at the name prompt.
         if let Some(name) = typed.as_ref() {
@@ -336,13 +376,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         // The canvas is BGRA bytes; minifb wants 0RGB u32.
         let px = &scene.renderer.canvas.pixels;
-        for i in 0..buffer.len() {
-            let b = px[i * 4] as u32;
-            let g = px[i * 4 + 1] as u32;
-            let r = px[i * 4 + 2] as u32;
-            buffer[i] = (r << 16) | (g << 8) | b;
+        {
+            let mut buffer = shared.buffer.lock();
+            for i in 0..buffer.len() {
+                let b = px[i * 4] as u32;
+                let g = px[i * 4 + 1] as u32;
+                let r = px[i * 4 + 2] as u32;
+                buffer[i] = (r << 16) | (g << 8) | b;
+            }
         }
-        if let Some(win) = window.as_mut() {
+        let mut window_mutex = window.lock();
+        if let Some(win) = window_mutex.as_mut() {
+            let buffer = shared.buffer.lock();
             win.update_with_buffer(&buffer, scene.surface.0 as usize, scene.surface.1 as usize)?;
         }
 

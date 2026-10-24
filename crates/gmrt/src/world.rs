@@ -154,6 +154,12 @@ pub struct World {
     pub health: f64,
     /// The data file's serial, written into saves.
     pub serial: String,
+    /// Whoever shows the game's message boxes. The auto host answers them, so a
+    /// headless run keeps its place and can still say what the game asked.
+    pub messages: Box<dyn crate::message::MessageHost>,
+    /// The message box's style, which the game sets with `message_background`,
+    /// `message_size`, `message_text_font` and friends before it shows one.
+    pub message_style: crate::message::Style,
     /// The audio backend. The null one records calls, so a headless run proves
     /// the behaviour without a device.
     pub audio: Box<dyn crate::audio::Backend>,
@@ -212,6 +218,8 @@ impl Default for World {
             health: 0.0,
             serial: String::new(),
             rng: 0,
+            messages: Box::new(crate::message::AutoHost::new()),
+            message_style: crate::message::Style::default(),
             audio: Box::new(gmsnd::backend::NullBackend::new()),
             sounds: gmsnd::table::Table::default(),
             music: gmsnd::music::MusicPlayer::default(),

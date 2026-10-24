@@ -572,6 +572,7 @@ dependencies = [
  "gmsnd",
  "gmvm",
  "mkboot",
+ "parking_lot",
  "thiserror 2.0.21",
 ]
 
@@ -973,6 +974,7 @@ dependencies = [
  "gmvm",
  "minifb",
  "mkboot",
+ "parking_lot",
 ]
 
 [[package]]

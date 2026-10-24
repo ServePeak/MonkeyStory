@@ -1,0 +1,156 @@
+//! Message boxes: the seam between the game's `show_message` and whoever is
+//! watching.
+//!
+//! The runner shows these in a Delphi form and runs a *modal* loop
+//! (`FUN_00440f2c`, "message pump"), so the event that asked does not continue
+//! until the player answers. A port cannot run that loop itself — the window
+//! belongs to the front end — so the seam is a trait: the runtime hands the
+//! message over and waits for the answer, exactly as the runner waits.
+//!
+//! `AutoHost` is the host for a run with no player (tests, headless sweeps): it
+//! answers with the first button, or with the default the game passed to
+//! `get_integer`/`get_string`, and records what it was shown so a test can say
+//! the game asked.
+
+use parking_lot::Mutex;
+use std::sync::Arc;
+
+/// What the game asked to show.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Message {
+    pub text: String,
+    /// `show_message_ext`'s up to three button captions; empty for a plain
+    /// message, which has one implicit OK.
+    pub buttons: Vec<String>,
+    /// The default `get_string`/`get_integer` start from.
+    pub default: String,
+    /// Whether the player is asked to type something.
+    pub input: Option<Input>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Input {
+    Text,
+    Number,
+}
+
+impl Message {
+    pub fn message(text: impl Into<String>) -> Self {
+        Message { text: text.into(), buttons: Vec::new(), default: String::new(), input: None }
+    }
+
+    pub fn question(text: impl Into<String>) -> Self {
+        Message { text: text.into(), buttons: vec!["Yes".into(), "No".into()], default: String::new(), input: None }
+    }
+
+    pub fn extended(text: impl Into<String>, buttons: Vec<String>) -> Self {
+        Message { text: text.into(), buttons, default: String::new(), input: None }
+    }
+
+    pub fn input(text: impl Into<String>, default: impl Into<String>, kind: Input) -> Self {
+        Message { text: text.into(), buttons: Vec::new(), default: default.into(), input: Some(kind) }
+    }
+}
+
+/// The player's answer.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Answer {
+    /// The button, 1-based; 0 when the box was dismissed.
+    pub button: i32,
+    /// What was typed, for the input kinds.
+    pub text: String,
+}
+
+impl Answer {
+    pub fn button(button: i32) -> Self {
+        Answer { button, text: String::new() }
+    }
+}
+
+/// Whoever shows the game's messages. The runtime waits for `ask` to return, so
+/// an implementation that never answers hangs the game exactly as the runner
+/// would.
+pub trait MessageHost: std::fmt::Debug {
+    fn ask(&mut self, message: &Message) -> Answer;
+}
+
+/// The host for a run with no player: the first button, or the game's own
+/// default for a prompt. It records every message, so a test can assert that the
+/// game asked rather than that nothing happened.
+#[derive(Debug, Default, Clone)]
+pub struct AutoHost {
+    seen: Arc<Mutex<Vec<Message>>>,
+}
+
+impl AutoHost {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn seen(&self) -> Vec<Message> {
+        self.seen.lock().clone()
+    }
+}
+
+impl MessageHost for AutoHost {
+    fn ask(&mut self, message: &Message) -> Answer {
+        self.seen.lock().push(message.clone());
+        Answer { button: 1, text: message.default.clone() }
+    }
+}
+
+/// A host that answers a queue of buttons, one per message, and then the first
+/// button. Tests use it to drive a yes/no branch either way.
+#[derive(Debug, Default, Clone)]
+pub struct ScriptedHost {
+    answers: Arc<Mutex<Vec<i32>>>,
+    seen: Arc<Mutex<Vec<Message>>>,
+}
+
+impl ScriptedHost {
+    pub fn new(answers: Vec<i32>) -> Self {
+        ScriptedHost { answers: Arc::new(Mutex::new(answers)), seen: Arc::new(Mutex::new(Vec::new())) }
+    }
+
+    pub fn seen(&self) -> Vec<Message> {
+        self.seen.lock().clone()
+    }
+}
+
+impl MessageHost for ScriptedHost {
+    fn ask(&mut self, message: &Message) -> Answer {
+        self.seen.lock().push(message.clone());
+        let mut answers = self.answers.lock();
+        let button = if answers.is_empty() { 1 } else { answers.remove(0) };
+        let text = if matches!(message.input, Some(_)) && button == 0 { String::new() } else { message.default.clone() };
+        Answer { button, text }
+    }
+}
+
+/// The look the game gives its message boxes before it shows one. The Load
+/// object sets all three: `message_background(background87)`,
+/// `message_text_font(Arial, 10, c_black, 0)`, `message_size(356, 217)`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Style {
+    /// The background resource the box is drawn with.
+    pub background: Option<i32>,
+    pub width: u32,
+    pub height: u32,
+    /// The text font: name, size, colour, style.
+    pub text_font: (String, u32, u32, u32),
+    pub button_font: (String, u32, u32, u32),
+    pub alpha: f64,
+}
+
+impl Default for Style {
+    fn default() -> Self {
+        Style {
+            background: None,
+            width: 320,
+            height: 120,
+            text_font: (String::new(), 12, 0, 0),
+            button_font: (String::new(), 12, 0, 0),
+            alpha: 1.0,
+        }
+    }
+}

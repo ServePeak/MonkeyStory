@@ -68,7 +68,11 @@ pub fn write(path: &Path, save: &Save) -> std::io::Result<()> {
 pub fn read(path: &Path) -> std::io::Result<Option<Save>> {
     let bytes = match std::fs::read(path) {
         Ok(b) => b,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        // A missing file, a directory, a name that is not one: none of them is
+        // a save, and none of them is an error the game should see.
+        Err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::IsADirectory) => {
+            return Ok(None)
+        }
         Err(e) => return Err(e),
     };
     let mut at = 0;

@@ -16,3 +16,4 @@ gmgfx = { path = "../gmgfx" }
 gmsnd = { path = "../gmsnd", features = ["real"] }
 mkboot = { path = "../mkboot" }
 minifb = "0.28"
+parking_lot = "0.12"

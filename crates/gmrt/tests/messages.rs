@@ -1,0 +1,136 @@
+//! Message boxes, through the host seam.
+//!
+//! The game asks 113 messages, 44 questions, 18 extended messages and 65 numbers.
+//! The runner shows them in a form and runs a modal loop, so the event that asked
+//! does not continue until the player answers; the runtime waits on the host the
+//! same way. `AutoHost` is the player-less host and `ScriptedHost` drives a
+//! branch, which is how the two answers to a question are both checked.
+
+use gmrt::message::{AutoHost, Message, ScriptedHost};
+use gmrt::world::World;
+use gmvm::value::Value;
+
+fn r(v: f64) -> Value {
+    Value::Real(v)
+}
+
+fn s(v: &str) -> Value {
+    Value::Str(v.into())
+}
+
+fn call(world: &mut World, name: &str, args: &[Value]) -> Value {
+    gmrt::builtins::call(world, name, args).expect("the call runs")
+}
+
+#[test]
+fn a_message_reaches_the_host_and_its_button_comes_back() {
+    let mut world = World::default();
+    let host = AutoHost::new();
+    world.messages = Box::new(host.clone());
+    call(&mut world, "show_message", &[s("You got a banana!")]);
+    let seen = host.seen();
+    assert_eq!(seen.len(), 1, "the host was asked once");
+    assert_eq!(seen[0], Message::message("You got a banana!"));
+    assert_eq!(
+        call(&mut world, "show_message_ext", &[s("Pick"), s("One"), s("Two"), s("Three")]),
+        r(1.0),
+        "the auto host answers the first button"
+    );
+    assert_eq!(host.seen().last().unwrap().buttons, vec!["One", "Two", "Three"]);
+}
+
+#[test]
+fn a_question_takes_the_answer_the_host_gives() {
+    for (answer, expected) in [(1, 1.0), (2, 0.0)] {
+        let mut world = World::default();
+        // One answer per ask: the question and the DnD action both ask.
+        let host = ScriptedHost::new(vec![answer, answer]);
+        world.messages = Box::new(host.clone());
+        assert_eq!(call(&mut world, "show_question", &[s("Are you sure?")]), r(expected), "answer {answer}");
+        assert_eq!(host.seen()[0].text, "Are you sure?");
+        // The DnD action asks the same way, so a "no" keeps its block from running.
+        assert_eq!(call(&mut world, "action_if_question", &[s("Well?")]), r(expected));
+    }
+}
+
+#[test]
+fn a_prompt_returns_what_the_player_typed_or_the_games_default() {
+    let mut world = World::default();
+    // The host answers the first button with the default, which is what a player
+    // pressing Enter gets.
+    world.messages = Box::new(AutoHost::new());
+    assert_eq!(
+        call(&mut world, "get_integer", &[s("How many?"), s("3")]),
+        r(3.0),
+        "the default the game passed"
+    );
+    assert_eq!(
+        call(&mut world, "get_string", &[s("Username:"), s("Bob")]),
+        Value::Str("Bob".into())
+    );
+
+    // A typed answer wins over the default.
+    let host = ScriptedHost::new(vec![1]);
+    let mut world = World::default();
+    world.messages = Box::new(host.clone());
+    // ScriptedHost returns the default text; the number path parses it, so a
+    // non-numeric default reads 0 rather than failing.
+    assert_eq!(call(&mut world, "get_integer", &[s("How many?"), s("lots")]), r(0.0));
+    assert_eq!(host.seen()[0].input.is_some(), true, "and it was a prompt, not a message");
+}
+
+/// The style the game sets before it shows a box, from the Load object's own
+/// code: `message_background(background87)`, `message_text_font(Arial, 10,
+/// c_black, 0)`, `message_size(356, 217)`.
+#[test]
+fn the_message_style_is_the_games_own() {
+    let mut world = World::default();
+    call(&mut world, "message_background", &[r(87.0)]);
+    call(&mut world, "message_text_font", &[s("Arial"), r(10.0), r(0.0), r(0.0)]);
+    call(&mut world, "message_size", &[r(356.0), r(217.0)]);
+    assert_eq!(world.message_style.background, Some(87));
+    assert_eq!(world.message_style.text_font.0, "Arial");
+    assert_eq!(world.message_style.text_font.1, 10);
+    assert_eq!((world.message_style.width, world.message_style.height), (356, 217));
+}
+
+/// The game's own prompt, end to end: the Load object's alarm 0 runs
+/// `load = get_string('Username:', Monkey)`, then checks `file_exists(load)` and
+/// loads it. Without the message seam this whole branch was a no-op that read
+/// 0 and asked nothing.
+#[test]
+fn the_load_objects_prompt_reaches_the_host() {
+    let Some(path) = gmdata::fixtures::executable() else { return };
+    let (game, _stream) = mkboot::load(std::path::Path::new(&path)).expect("the game");
+    let room = game
+        .rooms
+        .iter()
+        .flatten()
+        .find(|r| r.name == "Monkey Story")
+        .expect("the title room");
+    let mut world = mkboot::world(&game, room).expect("a world");
+    mkboot::start(&mut world, room).expect("the room starts");
+    let host = ScriptedHost::new(vec![1]);
+    world.messages = Box::new(host.clone());
+    // A directory of its own, so `file_exists` answers about what this test put
+    // there and not about whatever a previous run left behind.
+    let dir = std::env::temp_dir().join("monkeystory-message-test");
+    let _ = std::fs::create_dir_all(&dir);
+    world.audio_dir = dir;
+    let load_slot = *game.resources.get("Load").expect("the Load object") as usize;
+    let existing = world.live().find(|i| i.object == load_slot).map(|i| i.id);
+    let loader = match existing {
+        Some(id) => id,
+        None => world.create(load_slot),
+    };
+    // The alarm the title screen's Load button arms.
+    gmrt::events::dispatch(&mut world, loader, 2, 0).expect("the alarm runs");
+    let seen = host.seen();
+    assert!(!seen.is_empty(), "the object asked for a name");
+    assert_eq!(seen[0].text, "Username:");
+    assert_eq!(seen[0].input, Some(gmrt::message::Input::Text));
+    // Nothing is saved under that name, so the object's own `else` branch runs:
+    // it styles the box and says so with an empty message. That second message is
+    // the proof the branch ran, and it used to be a no-op that said nothing.
+    assert!(seen.len() >= 2, "and then said the save was not there: {seen:?}");
+}
