@@ -376,13 +376,17 @@ impl World {
         }))
     }
 
-    /// Write one of those, answering whether the name was one of them.
+    /// Write one of those, answering whether the name was one of them. A bare
+    /// write to `room` is the other global the game makes: GM8's manual, on
+    /// `room` — *"You can change the room by assigning a value to it"* — so the
+    /// assignment sets the pending room change, exactly as `room_goto` does.
     pub fn set_world_variable(&mut self, name: &str, value: &Value) -> bool {
         let Value::Real(n) = value else { return false };
         match name {
             "score" => self.score = *n,
             "lives" => self.lives = *n,
             "health" => self.health = *n,
+            "room" => self.room_change = Some(*n as i32),
             _ => return false,
         }
         true
