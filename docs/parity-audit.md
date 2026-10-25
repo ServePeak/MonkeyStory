@@ -70,7 +70,7 @@ the plan says.
 | 4 | Wire `wgpu_renderer` into the tested seam | the same draw-order test | **done** (`78a840a`, ancestor of HEAD: wgpu path matched to the rasterizer pixel-for-pixel, `gpu_parity.rs` green) |
 | 5 | Sweep clean at 120 frames | `--sweep=120` exit 0 | **done** (78 rooms, 120 frames each: 78 clean, 0 failed, 43261 instances live) |
 | 6 | Wine oracle: the original and the port, same scripted frames, pixel diff | a diff script under `tools/` | blocked on a Wine install (no Wine on this machine; installing it is out of this session's reach) |
-| 7 | Audio parity: `sound_isplaying` against a real device | manual or an audio harness | open (needs a real audio device run; headless tests cannot hear) |
+| 7 | Audio parity: `sound_isplaying` against a real device | manual or an audio harness | grounded: all 74 `sound_isplaying` uses are the same keepalive (`if sound_isplaying(BGM)=0 { sound_loop(BGM) }`) over 14 BGM names; `builtins.rs` implements `sound_play/loop/stop/stop_all`, the shipped binary opens a real rodio device (`main.rs:246`) and `gmrt --test audio` passes 6/6 against the real game. Remaining: one listening run on real hardware to confirm loop continuity. |
 
 Post-steps-1–5 full verification: `cargo test --workspace` with `MONKEYSTORY_EXE`
 set — **248 passed, 0 failed** (without the env var the game-dependent tests skip
