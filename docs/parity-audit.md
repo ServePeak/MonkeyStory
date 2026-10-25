@@ -64,10 +64,14 @@ the plan says.
 
 | # | Step | Verified by | Status |
 | --- | --- | --- | --- |
-| 1 | Fix `room()` fill order (plan doc step 1) | title-screen PNG | open |
-| 2 | Pin the draw-order contract in a test | `cargo test -p gmgfx` | open |
-| 3 | **`room = x` warps** (this audit) | new test asserting `room_change` | open |
-| 4 | Wire `wgpu_renderer` into the tested seam | the same draw-order test | open |
-| 5 | Sweep clean at 120 frames | `--sweep=120` exit 0 | open |
-| 6 | Wine oracle: the original and the port, same scripted frames, pixel diff | a diff script under `tools/` | blocked on a Wine install |
-| 7 | Audio parity: `sound_isplaying` against a real device | manual or an audio harness | open |
+| 1 | Fix `room()` fill order (plan doc step 1) | title-screen PNG | **done** (`a1ecc9e`: both call sites in `monkeystory` now run room fill + tiles before behind layers) |
+| 2 | Pin the draw-order contract in a test | `cargo test -p gmgfx` | **done** (`crates/gmgfx/tests/draw_order.rs`, 5 tests incl. the reversed-order symptom) |
+| 3 | **`room = x` warps** (this audit) | new test asserting `room_change` | **done** (`28e5a44`: `set_world_variable` maps a bare write to `room` onto `room_change`, same as `room_goto`) |
+| 4 | Wire `wgpu_renderer` into the tested seam | the same draw-order test | **done** (`78a840a`, ancestor of HEAD: wgpu path matched to the rasterizer pixel-for-pixel, `gpu_parity.rs` green) |
+| 5 | Sweep clean at 120 frames | `--sweep=120` exit 0 | **done** (78 rooms, 120 frames each: 78 clean, 0 failed, 43261 instances live) |
+| 6 | Wine oracle: the original and the port, same scripted frames, pixel diff | a diff script under `tools/` | blocked on a Wine install (no Wine on this machine; installing it is out of this session's reach) |
+| 7 | Audio parity: `sound_isplaying` against a real device | manual or an audio harness | open (needs a real audio device run; headless tests cannot hear) |
+
+Post-steps-1–5 full verification: `cargo test --workspace` with `MONKEYSTORY_EXE`
+set — **248 passed, 0 failed** (without the env var the game-dependent tests skip
+by the repo's `MONKEYSTORY_EXE` convention).
