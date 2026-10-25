@@ -1,0 +1,73 @@
+# The parity audit — every surface, and what is still not 1:1
+
+This is the audit behind `docs/parity-plan.md`: not one bug, the full sweep of
+every surface the port must match, with the evidence for each and the check
+that closes it.
+
+## What was audited
+
+| Surface | Game's actual use | Port state | Evidence |
+| --- | --- | --- | --- |
+| DnD actions | 30 distinct `action_*` kinds | all registered | `grep -oE "action_[a-z_0-9]+" /tmp/gml4.txt` vs `crates/gmrt/src/builtins.rs` |
+| Builtins called | 63 distinct names | all resolve; 2 were `switch`/`with` (statements, not builtins) and are in `gmvm::interp` | same grep vs the registry |
+| `execute_string` | 3 uses, all `return <expr>` | implemented in `builtins.rs:875` (reached via `host.call`, not the registry) | read of the dispatch path |
+| Script arguments | `argument0..15` | bound per call in `gmvm::interp::call_script` | `crates/gmvm/src/interp.rs:348` |
+| `div` / `mod` | operators, not functions | `BinOp::IntDiv` / `BinOp::Mod` at parser precedence 10 | `crates/gmvm/src/parser.rs:373` |
+| Colour constants | `c_aqua` … `c_yellow` | all 24 in `constants.rs` | grep |
+| Key constants | `vk_alt` … `vk_up` | all 33 in `constants.rs` | grep |
+| View variables | `view_xview`, `view_yview` only | all 12 view vars read+write in `world.rs:473-530` | grep |
+| Builtin reads | 21 distinct (see table in the audit run) | all resolve except `room` — see below | `python` residue audit |
+| Room sweep | 78 rooms, 120 frames | 78 clean, 0 failed | `--sweep=120` exit 0 |
+| Save/load | `game_save("save")` ×5, `game_load("load")` ×1 | MSAV layout in `crates/gmrt/src/save.rs`, 3 tests green | `cargo test -p gmrt --test save` |
+| instance_change | 1 use (NotSolidjump → SolidJump) | swaps `object_index`, runs no Create event — matches GM8 | `builtins.rs:664` |
+
+## The gaps this audit found
+
+### 1. `room = <value>` must warp, and the port stores a variable instead
+
+GM8's manual: *"room — Index of the current room. You can change the room by
+assigning a value to it."* The game uses it twice:
+
+- `Undeadbanana`'s step: `room=MonkeyWood` after the quest pickup
+- `YuriEW`'s step: `room=MonkeyForest`
+
+The port's `instance_set` (`crates/gmrt/src/world.rs:1006`) has no `"room"`
+case, so the assignment lands in the instance's variable map and nothing
+warps. **The two quest-completion teleports silently do nothing.**
+
+Fix: in `instance_set` (and `set_world_variable`), a bare write to `"room"`
+with a value that resolves to a room index sets `world.room_change`, exactly
+as `room_goto` does at `builtins.rs:163`.
+
+Verified by: a test that assigns `room = MonkeyWood` and asserts the frame
+loop reports a pending room change to that slot.
+
+### 2. The frame-assembly order (already in `docs/parity-plan.md`)
+
+`FrameRenderer::room` fills the canvas after the background layers blit. The
+title screen's `background5` is painted and immediately wiped. Fix and gate as
+the plan says.
+
+### 3. What this audit could NOT check (the honest remainder)
+
+- **Pixel-level parity of the compositor**: the software `blend()` path's
+  rounding against Direct3D's fixed-point blend. No oracle exists yet; the
+  Wine comparison from the design spec is still unbuilt.
+- **Audio timing**: `sound_isplaying` is called 74 times and gates quest
+  music restarts. The port's answer depends on the rodio backend's real
+  device state, which headless tests cannot hear.
+- **The runner's own event-order corner cases** the sweep does not reach:
+  room-transition ordering with persistent instances and `game_load` mid-step.
+  The tests cover the happy path only.
+
+## The plan, in one table
+
+| # | Step | Verified by | Status |
+| --- | --- | --- | --- |
+| 1 | Fix `room()` fill order (plan doc step 1) | title-screen PNG | open |
+| 2 | Pin the draw-order contract in a test | `cargo test -p gmgfx` | open |
+| 3 | **`room = x` warps** (this audit) | new test asserting `room_change` | open |
+| 4 | Wire `wgpu_renderer` into the tested seam | the same draw-order test | open |
+| 5 | Sweep clean at 120 frames | `--sweep=120` exit 0 | open |
+| 6 | Wine oracle: the original and the port, same scripted frames, pixel diff | a diff script under `tools/` | blocked on a Wine install |
+| 7 | Audio parity: `sound_isplaying` against a real device | manual or an audio harness | open |
