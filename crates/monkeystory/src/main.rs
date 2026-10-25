@@ -93,14 +93,14 @@ impl Scene {
         renderer.textures = textures.clone();
         renderer.fonts = mkboot::fonts(game);
         renderer.view = views.draw_rect().map(|_| ViewRect::of(&views.list[0]));
-        renderer.canvas.fill_gm_colour(room.colour);
+        // GM8 draw order: clear colour, room tiles, behind layers, instances.
+        renderer.room(room.colour, &mkboot::tiles(room), backgrounds);
         renderer.layers(
             true,
             &room.backgrounds,
             backgrounds,
             (room.width, room.height),
         );
-        renderer.room(room.colour, &mkboot::tiles(room), backgrounds);
         Ok(Scene {
             slot,
             name: room.name.clone(),
@@ -444,16 +444,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
 
+        // GM8 draw order: clear colour + room tiles, behind layers, then the
+        // frame's draw ops (the runner clears the room before its layers).
+        scene.renderer.room(
+            room_colour(&game, scene.slot),
+            &scene.tiles,
+            &scene.backgrounds,
+        );
         scene.renderer.layers(
             true,
             &room_layers(&game, scene.slot),
             &scene.backgrounds,
             (scene.room_width, scene.room_height),
-        );
-        scene.renderer.room(
-            room_colour(&game, scene.slot),
-            &scene.tiles,
-            &scene.backgrounds,
         );
         frame(
             &mut scene.world,

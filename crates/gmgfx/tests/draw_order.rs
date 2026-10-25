@@ -1,0 +1,141 @@
+//! Contract test for the GM8 draw order (docs/parity-audit.md §2).
+//!
+//! The runner composites a frame in this fixed order:
+//!
+//!   room clear colour + tiles  →  behind background layers  →  instance draw ops  →  foreground background layers
+//!
+//! `FrameRenderer::room()` fills the canvas with the room's clear colour, so it
+//! MUST run before the behind background layers — otherwise the fill erases
+//! them (the title screen's background5 painted-then-wiped symptom). These
+//! tests pin that order with pixel assertions on a synthetic canvas, so a
+//! regression to `layers(true)` before `room()` is caught without the binary.
+
+use gmgfx::canvas::Canvas;
+use gmgfx::draw::blit;
+use gmgfx::draw::Blend;
+use gmgfx::renderer::FrameRenderer;
+use gmgfx::texture::Texture;
+use gmdata::room::BackgroundLayer;
+use gmrt::draw::Op;
+use std::collections::BTreeMap;
+
+/// A uniform texture of the given size and raw BGRA pixel.
+fn tex(w: u32, h: u32, px: [u8; 4]) -> Texture {
+    Texture {
+        width: w,
+        height: h,
+        pixels: px
+            .iter()
+            .cycle()
+            .take((w * h * 4) as usize)
+            .copied()
+            .collect(),
+    }
+}
+
+/// GM colours pack as 0xRRGGBB: the low byte is blue, the high byte is red.
+/// fill_gm_colour(0x0000FF) is pure blue → canvas BGRA [255, 0, 0, 255].
+const ROOM_BLUE: u32 = 0x0000_FF;
+
+/// A behind (non-foreground) background layer at (0,0) with no tiling.
+fn behind_layer(bg: u32) -> BackgroundLayer {
+    BackgroundLayer {
+        enabled: true,
+        foreground: false,
+        background: bg,
+        x: 0,
+        y: 0,
+        tile_h: false,
+        tile_v: false,
+        hspeed: 0,
+        vspeed: 0,
+        stretch: false,
+    }
+}
+
+/// Textures for the tests: index 0 is green, index 1 is red.
+fn textures() -> BTreeMap<u32, Texture> {
+    BTreeMap::from([(0, tex(8, 8, [0, 255, 0, 255])), (1, tex(8, 8, [255, 0, 0, 255]))])
+}
+
+#[test]
+fn behind_layers_survive_room_fill() {
+    // The GM8 order: room() first, then the behind layers. The layer pixels
+    // must still be on the canvas afterwards — the fill must not come last.
+    let mut r = FrameRenderer::new(32, 32);
+    r.room(ROOM_BLUE, &[], &textures());
+    r.layers(true, &[behind_layer(0)], &textures(), (32, 32));
+    assert_eq!(r.canvas.get(0, 0), [0, 255, 0, 255], "behind layer pixel");
+    assert_eq!(r.canvas.get(31, 31), [255, 0, 0, 255], "fill shows past the layer's 8x8 extent");
+}
+
+#[test]
+fn room_fill_wipes_everything_before_it() {
+    // The wrong order — layers first, room() second — is exactly the bug this
+    // test exists to catch: the fill erases the layer. Pin the symptom so a
+    // regression to that order fails here.
+    let mut r = FrameRenderer::new(32, 32);
+    r.layers(true, &[behind_layer(0)], &textures(), (32, 32));
+    r.room(ROOM_BLUE, &[], &textures());
+    assert_eq!(r.canvas.get(0, 0), [255, 0, 0, 255], "fill erased the layer — the bug");
+}
+
+#[test]
+fn sprite_draws_on_top_of_behind_layers() {
+    // Instances draw after the behind layers: a sprite op must overwrite the
+    // layer pixel beneath it.
+    let mut r = FrameRenderer::new(32, 32);
+    r.room(ROOM_BLUE, &[], &textures());
+    r.layers(true, &[behind_layer(0)], &textures(), (32, 32));
+    r.textures = BTreeMap::from([(7, vec![tex(4, 4, [0, 0, 255, 255])])]);
+    r.origins = BTreeMap::from([(7, (0.0, 0.0))]);
+    r.op(&Op::Sprite {
+        sprite: 7,
+        subimg: 0.0,
+        x: 0.0,
+        y: 0.0,
+        xscale: 1.0,
+        yscale: 1.0,
+        colour: 0xFFFFFF,
+        alpha: 1.0,
+    });
+    assert_eq!(r.canvas.get(0, 0), [0, 0, 255, 255], "sprite over layer");
+    assert_eq!(r.canvas.get(5, 5), [0, 255, 0, 255], "layer still visible past the sprite's 4x4 extent");
+}
+
+#[test]
+fn foreground_layers_draw_after_sprites() {
+    // A foreground layer at the sprite's pixel wins: the runner draws it in
+    // the end-of-frame pass, after every instance.
+    let mut r = FrameRenderer::new(32, 32);
+    r.room(ROOM_BLUE, &[], &textures());
+    r.layers(true, &[behind_layer(0)], &textures(), (32, 32));
+    r.textures = BTreeMap::from([(7, vec![tex(4, 4, [0, 0, 255, 255])])]);
+    r.origins = BTreeMap::from([(7, (0.0, 0.0))]);
+    r.op(&Op::Sprite {
+        sprite: 7,
+        subimg: 0.0,
+        x: 0.0,
+        y: 0.0,
+        xscale: 1.0,
+        yscale: 1.0,
+        colour: 0xFFFFFF,
+        alpha: 1.0,
+    });
+    let mut front = behind_layer(0);
+    front.foreground = true;
+    r.layers(false, &[front], &textures(), (32, 32));
+    assert_eq!(r.canvas.get(0, 0), [0, 255, 0, 255], "foreground layer over the sprite");
+}
+
+#[test]
+fn canvas_pixel_is_bgra() {
+    // The pixel layout everything above relies on: GM's 0xRRGGBB packs blue in
+    // the low byte, and the canvas stores BGRA.
+    let mut c = Canvas::new(2, 2);
+    c.fill_gm_colour(ROOM_BLUE);
+    assert_eq!(c.get(0, 0), [255, 0, 0, 255]);
+    let t = tex(1, 1, [10, 20, 30, 255]);
+    blit(&mut c, &t, 0.0, 0.0, 1.0, 1.0, Blend::Normal);
+    assert_eq!(c.get(0, 0), [10, 20, 30, 255]);
+}
