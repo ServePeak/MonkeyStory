@@ -22,6 +22,7 @@ typedef enum {
     TWIN_E_BAD_MAGIC  = -2,   /* a record/container magic mismatch */
     TWIN_E_ALLOC      = -3,   /* the twin's allocator refused */
     TWIN_E_INFLATE    = -4,   /* zlib uncompress failed */
+    TWIN_E_VM         = -5,   /* GML VM runtime error (FUN_0053ee54) */
 } twin_status;
 
 /* --- shared constants (from data-inventory.md, cited) -------------- */

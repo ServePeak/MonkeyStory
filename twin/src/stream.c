@@ -10,6 +10,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+static const struct twin_stream_vt MS_VT;
+
 static uint32_t fs_read_dword(struct twin_stream *s) {
     /* FUN_004812f0: read 4 bytes little-endian, advance. */
     uint32_t v = 0;
@@ -32,9 +34,12 @@ static void fs_skip(struct twin_stream *s, uint32_t n) {
     s->pos += (size_t)n * 4u; /* the caller skips DWORDS (see the notes) */
 }
 
+static const struct twin_stream_vt MS_VT;  /* fwd: defined below */
+
 static struct twin_stream *fs_create_memory(struct twin_stream *s, uint32_t cap) {
     (void)s;
     struct twin_stream *m = calloc(1, sizeof(*m));
+    m->vt = &MS_VT; /* the created stream is a TMemoryStream (MS_VT) */
     m->base = calloc(cap ? cap : 1, 1);
     m->len = cap;
     return m;

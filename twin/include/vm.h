@@ -41,6 +41,7 @@ typedef enum {
     TWIN_OP_CALL        = 0x06, /* function/script call (FUN_00526fc0) */
     TWIN_OP_VAR_SELF    = 0x07, /* variable reference, self (FUN_00527530) */
     TWIN_OP_VAR_OTHER   = 0x08, /* variable reference, other (FUN_00527530) */
+    TWIN_OP_IF          = 0x0d, /* if / then / else (FUN_00527f28) */
     TWIN_OP_WHILE       = 0x10,
     TWIN_OP_DOUNTIL     = 0x11,
     TWIN_OP_FOR         = 0x12,
@@ -137,14 +138,15 @@ typedef struct twin_scope {
 } twin_scope;
 
 /* --- program / machine ---------------------------------------------- */
-/* The twin compiles the CCode tree into a flat instruction array
- * (56-byte nodes), then interprets it with the FUN_005288ac dispatch
- * table. child_count/child index live in the node; the interpreter
- * walks them like FUN_0052882c walks CCode children. */
+/* The twin keeps the CCode tree as a flat instruction array (56-byte
+ * nodes, children contiguous), then interprets it with the FUN_005288ac
+ * dispatch table — the same walk FUN_0052882c does over CCode children. */
 typedef struct twin_program {
     twin_instr   *code;   /* flat array of 56-byte instruction nodes */
     int32_t       count;
-    twin_value   *consts; /* literal pool (strings owned here) */
+    twin_value   *consts; /* literal pool (opcode 5 copies from here;
+                              the original copies CCode+0x10 via
+                              FUN_0040674c in FUN_00528b3c) */
     int32_t       nconsts;
 } twin_program;
 
@@ -154,8 +156,7 @@ typedef struct twin_vm {
     twin_value   *stack;      /* FUN_00526fc0's 16-slot arg buffer */
     int32_t       sp;
     int32_t      *error_flag; /* PTR_DAT_0058f71c (FUN_00528b3c) */
-    int32_t       pc;         /* instruction pointer into prog.code */
-    int32_t       error;      /* last error, or TWIN_OK */
+    int32_t       error;      /* last TWIN_E_* error, or TWIN_OK */
     char          error_msg[128];
 } twin_vm;
 
@@ -180,7 +181,7 @@ int twin_vm_unary_op(twin_vm *vm, int op, twin_value *v);
 int twin_varlist_read(twin_varlist *list, int32_t var_id, twin_value *out);
 int twin_varlist_write(twin_varlist *list, int32_t var_id, const twin_value *v);
 
-/* Stack (the machine's value stack; FUN_00526fc0's discipline). */
+/* Stack (the machine's value buffer; FUN_00526fc0's discipline). */
 int twin_vm_push(twin_vm *vm, const twin_value *v);
 int twin_vm_pop(twin_vm *vm, twin_value *v);
 

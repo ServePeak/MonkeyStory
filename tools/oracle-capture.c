@@ -3,6 +3,13 @@
 // area, writes a top-down 32-bit BMP.
 //
 //   capture.exe <out.bmp> [delay_ms]
+//
+// STATUS (2026-10-26, parity-audit step 6): this GDI path is DEAD for the
+// original's D3D8 output — Wine isolates the D3D swapchain from GDI, so
+// every BitBlt variant returns all-black pixels. The working capture path
+// is the in-process Present hook: tools/d3d8_hook/ (d3d8_hook.dll, injected
+// with WINEDLLOVERRIDES="d3d8=n" plus a d3d8_real.dll copy; see that
+// directory's README). Keep this tool for GDI-rendered windows only.
 #include <windows.h>
 #include <stdio.h>
 #include <stdlib.h>
