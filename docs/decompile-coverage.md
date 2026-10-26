@@ -7,13 +7,13 @@ the notes in `decompile/notes/` to identify one without writing it.
 
 | | functions | bytes |
 | --- | --- | --- |
-| total analysed | 12529 | 1163128 |
+| total analysed | 13170 | 1189961 |
 | ported, assigned to a module | 37 | |
-| identified by a note, not yet ported | 320 | |
+| identified by a note, not yet ported | 321 | |
 | vtable-named VCL methods | 1262 | |
 | named library functions | 1 | |
-| thunks and imports | 1951 | |
-| unnamed engine code, unexamined | 5530 | 893837 |
+| thunks and imports | 2402 | |
+| unnamed engine code, unexamined | 5580 | 918378 |
 
 ## Assigned to a module
 
@@ -36,7 +36,7 @@ the notes in `decompile/notes/` to identify one without writing it.
 
 | note | functions cited |
 | --- | --- |
-| `execution-model.md` | 137 |
+| `execution-model.md` | 138 |
 | `subsystem-gml.md` | 96 |
 | `subsystem-render.md` | 60 |
 | `subsystem-collision.md` | 58 |
@@ -68,12 +68,22 @@ Neither ported nor identified by any note. This is the queue.
 | `0x00401c10` | 523 | FUN_00401c10 |
 | `0x00401df0` | 889 | FUN_00401df0 |
 | `0x0040217c` | 48 | FUN_0040217c |
+| `0x004021ac` | 33 | FUN_004021ac |
+| `0x004021d0` | 61 | FUN_004021d0 |
+| `0x00402210` | 58 | FUN_00402210 |
+| `0x0040224c` | 281 | FUN_0040224c |
+| `0x00402368` | 22 | FUN_00402368 |
 | `0x00402380` | 181 | split_00402380 |
+| `0x00402438` | 46 | swept_p_402438_clean_clean_clean_clean |
 | `0x00402468` | 105 | FUN_00402468 |
 | `0x004024d4` | 64 | orphan_004024d4 |
 | `0x00402514` | 86 | FUN_00402514 |
+| `0x0040256c` | 330 | swept_p_40256c_clean_clean_clean_clean |
+| `0x004026b8` | 938 | swept_p_4026b8_clean_clean_clean_clean |
 | `0x00402b30` | 66 | FUN_00402b30 |
 | `0x00402b74` | 293 | FUN_00402b74 |
+| `0x00402c9c` | 144 | FUN_00402c9c |
+| `0x00402d2c` | 81 | FUN_00402d2c |
 | `0x00402d80` | 23 | FUN_00402d80 |
 | `0x00402d98` | 27 | FUN_00402d98 |
 | `0x00402db4` | 23 | FUN_00402db4 |
@@ -95,6 +105,7 @@ Neither ported nor identified by any note. This is the queue.
 | `0x00403088` | 29 | FUN_00403088 |
 | `0x004030a8` | 144 | FUN_004030a8 |
 | `0x0040315e` | 6 | orphan_0040315e |
+| `0x00403164` | 7 | orphan_00403164 |
 | `0x004031a8` | 250 | FUN_004031a8 |
 | `0x004032a4` | 81 | FUN_004032a4 |
 | `0x004032fc` | 7 | orphan_004032fc |
@@ -162,86 +173,5 @@ Neither ported nor identified by any note. This is the queue.
 | `0x00404338` | 71 | FUN_00404338 |
 | `0x00404380` | 11 | FUN_00404380 |
 | `0x0040438c` | 35 | FUN_0040438c |
-| `0x004043b0` | 86 | FUN_004043b0 |
-| `0x00404408` | 258 | FUN_00404408 |
-| `0x00404514` | 169 | FUN_00404514 |
-| `0x00404800` | 47 | FUN_00404800 |
-| `0x00404830` | 145 | FUN_00404830 |
-| `0x004048f4` | 10 | FUN_004048f4 |
-| `0x00404908` | 7 | FUN_00404908 |
-| `0x00404910` | 17 | FUN_00404910 |
-| `0x00404924` | 135 | FUN_00404924 |
-| `0x004049b2` | 8 | orphan_004049b2 |
-| `0x004049bc` | 10 | FUN_004049bc |
 
-... and 8838 more, all listed in `docs/decompile-coverage.md.full.txt`.
-
-## Reachable engine code
-
-Breadth-first from the engine's entry points, following only unnamed engine
-functions, which drops the VCL and Windows call graph.
-
-| | functions | bytes |
-| --- | --- | --- |
-| reachable | 947 | 145674 |
-| ported | 14 | |
-| identified by a note | 208 | |
-| **reachable, unexamined** | **725** | **83669** |
-
-By the subsystem their callees belong to:
-
-| cluster | functions |
-| --- | --- |
-| other engine | 625 |
-| game loop | 39 |
-| renderer | 21 |
-| builtins/audio/dialog | 17 |
-| event/instance runtime | 13 |
-| data/format | 10 |
-
-Largest reachable functions with no module and no note:
-
-| address | bytes | name |
-| --- | --- | --- |
-| `0x004befb4` | 1967 | FUN_004befb4 |
-| `0x004ae4dc` | 1308 | FUN_004ae4dc |
-| `0x004bda50` | 1132 | FUN_004bda50 |
-| `0x004a459c` | 985 | FUN_004a459c |
-| `0x004018a8` | 947 | FUN_004018a8 |
-| `0x00401df0` | 889 | FUN_00401df0 |
-| `0x0046a9d8` | 867 | FUN_0046a9d8 |
-| `0x00537f08` | 831 | FUN_00537f08 |
-| `0x004beca4` | 783 | FUN_004beca4 |
-| `0x004ab990` | 774 | FUN_004ab990 |
-| `0x004be088` | 771 | FUN_004be088 |
-| `0x004abc98` | 724 | FUN_004abc98 |
-| `0x004804f4` | 713 | FUN_004804f4 |
-| `0x004a3d84` | 699 | FUN_004a3d84 |
-| `0x004a3ad8` | 659 | FUN_004a3ad8 |
-| `0x0047b808` | 643 | FUN_0047b808 |
-| `0x005379d8` | 640 | FUN_005379d8 |
-| `0x004a99e4` | 623 | FUN_004a99e4 |
-| `0x0042ff7f` | 614 | FUN_0042ff7f |
-| `0x004be7f8` | 596 | FUN_004be7f8 |
-| `0x004be394` | 590 | FUN_004be394 |
-| `0x0052a9a0` | 578 | FUN_0052a9a0 |
-| `0x00407230` | 551 | FUN_00407230 |
-| `0x0051eae8` | 544 | FUN_0051eae8 |
-| `0x0042a6c4` | 533 | FUN_0042a6c4 |
-| `0x004bc7c8` | 528 | FUN_004bc7c8 |
-| `0x0052c950` | 528 | FUN_0052c950 |
-| `0x0047b34c` | 524 | FUN_0047b34c |
-| `0x00401c10` | 523 | FUN_00401c10 |
-| `0x004a3124` | 521 | FUN_004a3124 |
-| `0x00537594` | 513 | FUN_00537594 |
-| `0x0049b6b4` | 506 | FUN_0049b6b4 |
-| `0x005297ac` | 505 | FUN_005297ac |
-| `0x00541558` | 465 | FUN_00541558 |
-| `0x0049b9cc` | 464 | FUN_0049b9cc |
-| `0x0051d4d4` | 433 | FUN_0051d4d4 |
-| `0x0051d70c` | 433 | FUN_0051d70c |
-| `0x0040360c` | 427 | FUN_0040360c |
-| `0x0051859c` | 424 | FUN_0051859c |
-| `0x0052a750` | 423 | FUN_0052a750 |
-
-... and 685 more, all listed in `docs/decompile-coverage.md.full.txt`.
+... and 9027 more, all listed in `docs/decompile-coverage.md.full.txt`.

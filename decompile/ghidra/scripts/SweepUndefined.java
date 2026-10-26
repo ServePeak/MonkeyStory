@@ -164,7 +164,7 @@ public class SweepUndefined extends GhidraScript {
         for (AddressRange r : runs.values()) {
             long a = r.getMinAddress().getOffset();
             long end = r.getMaxAddress().getOffset();
-            for (long p = a; p <= end && p < a + 0x8000; p += 4) {
+                for (long p = a; p <= end; p += 1) {
                 Address at = toAddr(p);
                 if (getInstructionAt(at) != null) {
                     continue;
@@ -176,6 +176,7 @@ public class SweepUndefined extends GhidraScript {
                     continue;
                 }
                 if (createFunction(at, "swept_p_" + Long.toHexString(p)) != null) {
+                    disassemble(at);
                     fromPrologues++;
                 }
             }

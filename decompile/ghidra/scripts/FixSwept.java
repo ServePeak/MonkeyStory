@@ -33,11 +33,36 @@ public class FixSwept extends GhidraScript {
         while (fit.hasNext()) {
             Function f = fit.next();
             if (f.getName().startsWith("swept_p_")) {
-                try {
-                    removeFunction(f);
-                    removed++;
-                } catch (Throwable t) {
-                    log.println("could not remove " + f.getEntryPoint() + " " + t);
+                // A prologue hit is a *lead*, not proof — but it is proof
+                // enough when the body decodes cleanly: real instructions
+                // and a terminating flow within the claimed body. Only
+                // bodies that fail that check are guesses to remove.
+                long bytes = f.getBody() == null ? 0 : f.getBody().getNumAddresses();
+                boolean clean = false;
+                if (bytes >= 5 && f.getBody() != null) {
+                    InstructionIterator tit = currentProgram.getListing().getInstructions(f.getBody(), true);
+                    int count = 0;
+                    boolean terminal = false;
+                    while (tit.hasNext()) {
+                        Instruction ins = tit.next();
+                        count++;
+                        if (ins.getFlowType().isTerminal()) {
+                            terminal = true;
+                        }
+                    }
+                    clean = terminal && count >= 3;
+                }
+                if (clean) {
+                    // Keep it, but flag the name so quality reporting can
+                    // distinguish swept evidence from the analyser's own.
+                    f.setName(f.getName() + "_clean", ghidra.program.model.symbol.SourceType.USER_DEFINED);
+                } else {
+                    try {
+                        removeFunction(f);
+                        removed++;
+                    } catch (Throwable t) {
+                        log.println("could not remove " + f.getEntryPoint() + " " + t);
+                    }
                 }
             }
         }
