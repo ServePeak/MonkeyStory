@@ -1,0 +1,330 @@
+/*
+ * d3d8_hook.c — Wine d3d8.dll forwarder: hooks IDirect3DDevice8::Present,
+ * dumps the backbuffer to a BMP per frame, then forwards to the real
+ * d3d8.dll.
+ *
+ * Injection (Wine):
+ *   1. Build:  i686-w64-mingw32-gcc -shared -mdll -o d3d8_hook.dll
+ *              d3d8_hook.c -Wl,--out-implib,libd3d8_hook.a
+ *              -Wl,--kill-at  (stdcall names)
+ *   2. Rename: cp ~/.wine/drive_c/windows/syswow64/d3d8.dll \
+ *                 ~/.wine/drive_c/windows/syswow64/d3d8_real.dll
+ *              cp d3d8_hook.dll ~/.wine/drive_c/windows/syswow64/d3d8.dll
+ *   3. Run:    WINEDLLOVERRIDES="d3d8=n" D3D8_HOOK_DIR=/tmp/frames \
+ *              wine MonkeyStoryv400.exe
+ *
+ * Env vars:
+ *   D3D8_HOOK_DIR   output directory for frame_NNNNNN.bmp (default ".")
+ *   D3D8_HOOK_EVERY dump every Nth frame (default 1 = every frame)
+ *   D3D8_HOOK_MAX   stop writing after this many files (default 100000)
+ */
+
+#include <windows.h>
+#include <d3d8.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+/* ------------------------------------------------------------------ */
+/* Real d3d8.dll, loaded once at DLL_PROCESS_ATTACH                    */
+/* ------------------------------------------------------------------ */
+
+static HMODULE g_real_d3d8;
+typedef IDirect3D8 *(WINAPI *Direct3DCreate8_fn)(UINT SDKVersion);
+
+static IDirect3D8 *(WINAPI *real_Direct3DCreate8)(UINT SDKVersion);
+static void        (WINAPI *real_DebugSetMute)(void);
+static int          (WINAPI *real_D3D8GetSWInfo)(void);
+static HRESULT      (WINAPI *real_ValidatePixelShader)(const DWORD *, const DWORD *, WINBOOL, char *);
+static HRESULT      (WINAPI *real_ValidateVertexShader)(const DWORD *, const DWORD *, WINBOOL, char *);
+
+/* ------------------------------------------------------------------ */
+/* Config                                                              */
+/* ------------------------------------------------------------------ */
+
+static unsigned g_every = 1;     /* dump every Nth frame          */
+static unsigned g_max   = 100000;/* stop after this many files    */
+static unsigned g_seq;           /* total Present calls seen      */
+static unsigned g_written;       /* files written so far          */
+static char     g_dir[MAX_PATH] = ".";
+
+/* ------------------------------------------------------------------ */
+/* Backbuffer capture + BMP writer                                     */
+/* ------------------------------------------------------------------ */
+
+static void write_bmp(const char *path, int w, int h, const unsigned char *bgra)
+{
+    FILE *f = fopen(path, "wb");
+    if (!f) { fprintf(stderr, "d3d8_hook: cannot open %s\n", path); return; }
+    int row = w * 4;
+    int pad = (4 - (row % 4)) % 4;
+    int data = (row + pad) * h;
+    unsigned char header[54] = {0};
+    header[0] = 'B'; header[1] = 'M';
+    *(int *)(header + 2) = 54 + data;
+    *(int *)(header + 10) = 54;
+    *(int *)(header + 14) = 40;
+    *(int *)(header + 18) = w;
+    *(int *)(header + 22) = h;
+    *(short *)(header + 26) = 1;
+    *(short *)(header + 28) = 32;
+    *(int *)(header + 34) = data;
+    fwrite(header, 1, 54, f);
+    /* BMP rows are bottom-up; backbuffer LockRect gives top-down, so
+     * write the rows reversed. */
+    for (int y = h - 1; y >= 0; y--)
+        fwrite(bgra + y * row, 1, row, f);
+    fclose(f);
+}
+
+/* Copy the device's backbuffer (surface 0) into a system-memory surface
+ * we can LockRect, and write it out as a BMP. */
+static void capture_frame(IDirect3DDevice8 *dev)
+{
+    IDirect3DSurface8 *backbuf = NULL;
+    IDirect3DSurface8 *sys = NULL;
+    D3DSURFACE_DESC desc;
+    D3DLOCKED_RECT lr;
+    char path[MAX_PATH];
+    HRESULT hr;
+
+    if (FAILED(IDirect3DDevice8_GetBackBuffer(dev, 0, D3DBACKBUFFER_TYPE_MONO,
+                                              &backbuf)) || !backbuf)
+        return;
+    if (FAILED(IDirect3DSurface8_GetDesc(backbuf, &desc)))
+        goto out;
+
+    hr = IDirect3DDevice8_CreateImageSurface(dev, desc.Width, desc.Height,
+                                             desc.Format, &sys);
+    if (FAILED(hr) || !sys)
+        goto out;
+
+    RECT whole = { 0, 0, (LONG)desc.Width, (LONG)desc.Height };
+    POINT zero = { 0, 0 };
+    if (FAILED(IDirect3DDevice8_CopyRects(dev, backbuf, &whole, 1, sys, &zero)))
+        goto out;
+
+    if (FAILED(IDirect3DSurface8_LockRect(sys, &lr, NULL, D3DLOCK_READONLY)))
+        goto out;
+
+    snprintf(path, sizeof(path), "%s/frame_%06u.bmp", g_dir, g_written + 1);
+    write_bmp(path, desc.Width, desc.Height, (const unsigned char *)lr.pBits);
+    g_written++;
+
+    IDirect3DSurface8_UnlockRect(sys);
+
+out:
+    if (sys)     IDirect3DSurface8_Release(sys);
+    if (backbuf) IDirect3DSurface8_Release(backbuf);
+}
+
+/* ------------------------------------------------------------------ */
+/* Present hook: invoked for every IDirect3DDevice8::Present           */
+/* ------------------------------------------------------------------ */
+
+typedef HRESULT (STDMETHODCALLTYPE *Present_t)(IDirect3DDevice8 *,
+                                               const RECT *, const RECT *,
+                                               HWND, const RGNDATA *);
+
+static Present_t real_Present;
+
+static HRESULT STDMETHODCALLTYPE hooked_Present(IDirect3DDevice8 *self,
+                                                const RECT *src,
+                                                const RECT *dst,
+                                                HWND dst_window_override,
+                                                const RGNDATA *dirty)
+{
+    g_seq++;
+    if (g_written < g_max && (g_seq - 1) % g_every == 0)
+        capture_frame(self);
+
+    return real_Present(self, src, dst, dst_window_override, dirty);
+}
+
+/* ------------------------------------------------------------------ */
+/* Vtable patch: swap the Present slot on a freshly created device     */
+/* ------------------------------------------------------------------ */
+
+/* IDirect3DDevice8 vtable (from d3d8.h):
+ *   0 QueryInterface  1 AddRef  2 Release
+ *   3 TestCooperativeLevel            4 GetAvailableTextureMem
+ *   5 ResourceManagerDiscardBytes     6 GetDirect3D
+ *   7 GetDeviceCaps                   8 GetDisplayMode
+ *   9 GetCreationParameters          10 SetCursorProperties
+ *   11 SetCursorPosition             12 ShowCursor
+ *   13 CreateAdditionalSwapChain     14 Reset
+ *   15 Present
+ */
+#define VTBL_SLOT_PRESENT 15
+static void hook_device(IDirect3DDevice8 *dev)
+{
+    void **vtable = *(void ***)dev;
+    DWORD old_protect;
+
+    if (vtable[VTBL_SLOT_PRESENT] == (void *)hooked_Present)
+        return;
+    real_Present = (Present_t)vtable[VTBL_SLOT_PRESENT];
+
+    if (!VirtualProtect(&vtable[VTBL_SLOT_PRESENT], sizeof(void *),
+                        PAGE_EXECUTE_READWRITE, &old_protect)) {
+        fprintf(stderr, "d3d8_hook: VirtualProtect failed\n");
+        return;
+    }
+    vtable[VTBL_SLOT_PRESENT] = (void *)hooked_Present;
+    VirtualProtect(&vtable[VTBL_SLOT_PRESENT], sizeof(void *),
+                   old_protect, &old_protect);
+    fprintf(stderr, "d3d8_hook: Present hooked (slot %d, dir %s, every %u)\n",
+            VTBL_SLOT_PRESENT, g_dir, g_every);
+}
+
+/* ------------------------------------------------------------------ */
+/* IDirect3D8::CreateDevice hook (vtable slot 16)                      */
+/* ------------------------------------------------------------------ */
+
+typedef HRESULT (STDMETHODCALLTYPE *CreateDevice_t)(IDirect3D8 *, UINT,
+                                                    D3DDEVTYPE, HWND, DWORD,
+                                                    D3DPRESENT_PARAMETERS *,
+                                                    IDirect3DDevice8 **);
+
+static CreateDevice_t real_CreateDevice;
+
+static HRESULT STDMETHODCALLTYPE hooked_CreateDevice(
+    IDirect3D8 *self, UINT adapter, D3DDEVTYPE type, HWND focus,
+    DWORD flags, D3DPRESENT_PARAMETERS *pp, IDirect3DDevice8 **out_dev)
+{
+    HRESULT hr = real_CreateDevice(self, adapter, type, focus, flags, pp,
+                                   out_dev);
+    if (SUCCEEDED(hr) && out_dev && *out_dev)
+        hook_device(*out_dev);
+    return hr;
+}
+
+/* IDirect3D8 vtable (from d3d8.h):
+ *   0 QueryInterface  1 AddRef  2 Release
+ *   3 RegisterSoftwareDevice          4 GetAdapterCount
+ *   5 GetAdapterIdentifier            6 GetAdapterModeCount
+ *   7 EnumAdapterModes                8 GetAdapterDisplayMode
+ *   9 CheckDeviceType                10 CheckDeviceFormat
+ *   11 CheckDeviceMultiSampleType    12 CheckDepthStencilMatch
+ *   13 GetDeviceCaps                 14 GetAdapterMonitor
+ *   15 CreateDevice
+ */
+#define VTBL_SLOT_CREATEDEVICE 15
+
+static void hook_d3d8(IDirect3D8 *d3d8)
+{
+    void **vtable = *(void ***)d3d8;
+    DWORD old_protect;
+
+    if (vtable[VTBL_SLOT_CREATEDEVICE] == (void *)hooked_CreateDevice)
+        return;
+    real_CreateDevice = (CreateDevice_t)vtable[VTBL_SLOT_CREATEDEVICE];
+
+    if (!VirtualProtect(&vtable[VTBL_SLOT_CREATEDEVICE], sizeof(void *),
+                        PAGE_EXECUTE_READWRITE, &old_protect)) {
+        fprintf(stderr, "d3d8_hook: VirtualProtect failed\n");
+        return;
+    }
+    vtable[VTBL_SLOT_CREATEDEVICE] = (void *)hooked_CreateDevice;
+    VirtualProtect(&vtable[VTBL_SLOT_CREATEDEVICE], sizeof(void *),
+                   old_protect, &old_protect);
+    fprintf(stderr, "d3d8_hook: CreateDevice hooked\n");
+}
+
+/* ------------------------------------------------------------------ */
+/* Exported forwarders (the 5 real d3d8.dll ordinals)                  */
+/* ------------------------------------------------------------------ */
+
+__declspec(dllexport)
+IDirect3D8 *WINAPI Direct3DCreate8(UINT SDKVersion)
+{
+    IDirect3D8 *d3d8 = real_Direct3DCreate8(SDKVersion);
+    if (d3d8) {
+        fprintf(stderr, "d3d8_hook: Direct3DCreate8(%u) -> %p\n",
+                SDKVersion, (void *)d3d8);
+        hook_d3d8(d3d8);
+    }
+    return d3d8;
+}
+
+__declspec(dllexport) void WINAPI DebugSetMute(void)
+{
+    real_DebugSetMute();
+}
+
+__declspec(dllexport) int WINAPI D3D8GetSWInfo(void)
+{
+    return real_D3D8GetSWInfo();
+}
+
+__declspec(dllexport) HRESULT WINAPI ValidatePixelShader(
+    const DWORD *pixelshader, const DWORD *declaredtypes, WINBOOL return_error,
+    char *errorstring)
+{
+    return real_ValidatePixelShader(pixelshader, declaredtypes,
+                                    return_error, errorstring);
+}
+
+__declspec(dllexport) HRESULT WINAPI ValidateVertexShader(
+    const DWORD *vertexshader, const DWORD *declaredtypes, WINBOOL return_error,
+    char *errorstring)
+{
+    return real_ValidateVertexShader(vertexshader, declaredtypes,
+                                     return_error, errorstring);
+}
+
+/* ------------------------------------------------------------------ */
+/* DLL lifetime                                                        */
+/* ------------------------------------------------------------------ */
+
+static void read_env(void)
+{
+    const char *s;
+
+    if ((s = getenv("D3D8_HOOK_DIR")) && *s) {
+        strncpy(g_dir, s, sizeof(g_dir) - 1);
+        g_dir[sizeof(g_dir) - 1] = '\0';
+    }
+    if ((s = getenv("D3D8_HOOK_EVERY")) && *s)
+        g_every = (unsigned)strtoul(s, NULL, 0);
+    if (g_every == 0)
+        g_every = 1;
+    if ((s = getenv("D3D8_HOOK_MAX")) && *s)
+        g_max = (unsigned)strtoul(s, NULL, 0);
+    if (g_max == 0)
+        g_max = 1;
+}
+
+BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
+{
+    (void)reserved;
+
+    if (reason != DLL_PROCESS_ATTACH)
+        return TRUE;
+
+    DisableThreadLibraryCalls(inst);
+    read_env();
+
+    /* The real d3d8.dll sits next to us under its renamed file. */
+    g_real_d3d8 = LoadLibraryA("d3d8_real.dll");
+    if (!g_real_d3d8) {
+        fprintf(stderr, "d3d8_hook: cannot load d3d8_real.dll\n");
+        return FALSE;
+    }
+
+#define BIND(name) \
+    real_##name = (void *)GetProcAddress(g_real_d3d8, #name); \
+    if (!real_##name) { \
+        fprintf(stderr, "d3d8_hook: missing export " #name "\n"); \
+        return FALSE; \
+    }
+    BIND(Direct3DCreate8)
+    BIND(DebugSetMute)
+    BIND(D3D8GetSWInfo)
+    BIND(ValidatePixelShader)
+    BIND(ValidateVertexShader)
+#undef BIND
+
+    fprintf(stderr, "d3d8_hook: loaded (dir %s, every %u, max %u)\n",
+            g_dir, g_every, g_max);
+    return TRUE;
+}

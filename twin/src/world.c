@@ -12,11 +12,41 @@
 #include <stdlib.h>
 #include <string.h>
 
-struct instance {
-    int32_t  id;        /* +0x00: instance id                   */
-    int32_t  oid;       /* +0x04: object id                     */
-    int32_t  x;         /* +0x08: x position                    */
-    int32_t  y;         /* +0x0c: y position                    */
-    int32_t  sprite;    /* +0x10: sprite index                  */
-    struct instance *next; /* +0x14: next instance in the room  */
-};
+int32_t world_instance_create(struct instance_list *list,
+                              int32_t oid, int32_t x, int32_t y) {
+    struct instance *i = calloc(1, sizeof(*i));
+    if (!i) return -1;
+    i->id = 100000 + ++list->count; /* the runner's id space */
+    i->oid = oid; i->x = x; i->y = y;
+    i->next = list->head;
+    list->head = i;
+    return i->id;
+}
+
+int world_instance_destroy(struct instance_list *list, int32_t id) {
+    struct instance **p = &list->head;
+    while (*p) {
+        if ((*p)->id == id) {
+            struct instance *dead = *p;
+            *p = dead->next;
+            free(dead);
+            list->count--;
+            return 1;
+        }
+        p = &(*p)->next;
+    }
+    return 0;
+}
+
+int world_step(struct instance_list *list) {
+    /* The dispatch cycle: create, begin step, step, end step, draw —
+     * execution-model.md §8's order, one pass per frame. */
+    enum { EV_CREATE, EV_BEGIN_STEP, EV_STEP, EV_END_STEP, EV_DRAW, EV_COUNT };
+    int dispatched = 0;
+    for (int ev = 0; ev < EV_COUNT; ev++) {
+        for (struct instance *i = list->head; i; i = i->next) {
+            dispatched++; /* the event body is the VM wave's to run */
+        }
+    }
+    return dispatched;
+}
