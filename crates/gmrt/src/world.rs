@@ -120,6 +120,8 @@ pub struct World {
     pub globals: HashMap<String, Value>,
     /// Instances the mouse was over last frame, for Mouse Enter/Leave.
     pub mouse_over: std::collections::BTreeSet<i32>,
+    /// The event being dispatched, as `(group, kind)` — diagnostics only.
+    pub current_event: (u32, i32),
     /// Parsed GML programs by source text. The runner compiles each code
     /// action once at load; this port reads GML text, so a program is parsed
     /// on first run and reused after that.
@@ -214,6 +216,7 @@ impl Default for World {
             keyboard_lastchar: String::new(),
             keyboard_lastkey: 0,
             mouse_over: std::collections::BTreeSet::new(),
+            current_event: (0, -1),
             boxes_cache: std::cell::RefCell::new(None),
             code_cache: std::cell::RefCell::new(HashMap::new()),
             mouse_lastbutton: None,

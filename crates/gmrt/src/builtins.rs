@@ -32,6 +32,10 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
         // Create an instance of the object named by the first argument, at the
         // second and third (defaulting to the caller's position).
         "action_create_object" => {
+            if std::env::var_os("MONKEYSTORY_TRACE_CREATE").is_some() {
+                let oname = world.objects.get(world.get_ref(world.self_id).map(|r| r.object).unwrap_or(usize::MAX)).map(|o| o.name.clone()).unwrap_or_default();
+                eprintln!("dnd-create: object {} (self {} = {}) event {}/{}", args.first().and_then(num).unwrap_or(-1.0), world.self_id, oname, world.current_event.0, world.current_event.1);
+            }
             let object = args.first().and_then(num).unwrap_or(0.0) as usize;
             let (x, y) = (args.get(1).and_then(num), args.get(2).and_then(num));
             let parent = world.self_id;
@@ -631,7 +635,8 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
         // ---- instances ----
         "instance_create" => {
             if std::env::var_os("MONKEYSTORY_TRACE_CREATE").is_some() {
-                eprintln!("create: object {} at {},{} (self {})", num_arg(args, 0), num_arg(args, 1), num_arg(args, 2), world.self_id);
+                let oname = world.objects.get(world.get_ref(world.self_id).map(|r| r.object).unwrap_or(usize::MAX)).map(|o| o.name.clone()).unwrap_or_default();
+                eprintln!("create: object {} at {},{} (self {} = {})", num_arg(args, 2), num_arg(args, 0), num_arg(args, 1), world.self_id, oname);
             }
             let object = num_arg(args, 2).max(0.0) as usize;
             let (mut x, mut y) = (num_arg(args, 0), num_arg(args, 1));
@@ -1254,14 +1259,18 @@ fn action_compare(lhs: f64, op: i64, rhs: f64) -> bool {
     }
 }
 
-/// GM's comparison codes: 0 =, 1 >, 2 <, 3 >=, 4 <=, 5 !=.
+/// GM's DnD comparison codes: 0 =, 1 <, 2 >, 3 <=, 4 >=, 5 !=.
 fn compare(a: f64, op: i64, b: f64) -> bool {
+    // GM8's DnD check codes, settled against the game's own data: the
+    // monster collision "if hp ? 1" (die when hp < 1) uses op 1, and
+    // draw.bars' anticheat "if lives ? 999/1000" (a hacker's inflated
+    // lives) uses op 2 — so 1 is LESS and 2 is GREATER, not the reverse.
     match op {
         0 => (a - b).abs() < 1e-9,
-        1 => a > b,
-        2 => a < b,
-        3 => a >= b,
-        4 => a <= b,
+        1 => a < b,
+        2 => a > b,
+        3 => a <= b,
+        4 => a >= b,
         5 => (a - b).abs() >= 1e-9,
         _ => false,
     }

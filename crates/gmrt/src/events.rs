@@ -43,6 +43,8 @@ pub fn dispatch(world: &mut World, id: i32, group: u32, kind: u32) -> Result<(),
         Some(i) => i.object,
         None => return Err(Error::Message("dispatch to a dead instance")),
     };
+    let saved_event = world.current_event;
+    world.current_event = (group, kind as i32);
     let saved = world.self_id;
     world.self_id = id;
     let lists = action_lists(world, object, group, kind);
@@ -61,6 +63,7 @@ pub fn dispatch(world: &mut World, id: i32, group: u32, kind: u32) -> Result<(),
         eprintln!("event {group}/{kind} on {def} ({id})");
     }
     world.self_id = saved;
+    world.current_event = saved_event;
     result
 }
 

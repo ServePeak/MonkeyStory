@@ -78,6 +78,7 @@ impl Scene {
             .get(slot)
             .and_then(|r| r.as_ref())
             .ok_or_else(|| format!("room slot {slot} is empty"))?;
+        let first_boot = carried.is_empty();
         let mut world = mkboot::world_with(game, room, carried)?;
         // The runner's music is a device-level player: it keeps going across a
         // room change, so the same backend is handed to each room's world.
@@ -85,8 +86,15 @@ impl Scene {
             world.audio = backend;
         }
         // The loader's order: Create events, the room's own creation code,
-        // then Game Start.
+        // then Game Start — the runner runs Game Start when it creates the
+        // first room's instances (`FUN_0053dcf8`), which is a fresh boot
+        // (no persistent instances carried in), not a room change. The
+        // game's Game Start sets the runner's lives (Prep:
+        // `action_set_life 1`), which the anticheat checks read.
         mkboot::start(&mut world, room)?;
+        if first_boot {
+            mkboot::game_start(&mut world)?;
+        }
         let views = gmrt::view::Views::from_room(room);
         let surface = views.surface(room.width, room.height);
         let mut renderer = FrameRenderer::capture(&world, surface.0, surface.1);
@@ -384,9 +392,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // event) and carries the persistent instances into the new room.
             let _ = mkboot::end_room(&mut scene.world);
             let carried = scene.world.take_persistent();
+            // The runner's globals persist across room changes: lives, score
+            // and health belong to the game, not the room. Losing them reset
+            // lives to 0, which opened the game's own anticheat gates (a
+            // fresh `lives` reads 0, and `if lives < 1` is its hacked-lives
+            // check) and rickrolled the room.
+            let (lives, score, health) = (scene.world.lives, scene.world.score, scene.world.health);
             audio = Some(scene.world.audio_for_handover());
             match Scene::enter(&game, slot, &textures, &backgrounds, carried, &mut audio) {
-                Ok(next) => {
+                Ok(mut next) => {
+                    next.world.lives = lives;
+                    next.world.score = score;
+                    next.world.health = health;
                     scene = next;
                     *shared.size.lock() = scene.surface;
                     shared.buffer.lock().clear();
