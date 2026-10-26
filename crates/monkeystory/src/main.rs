@@ -116,15 +116,13 @@ impl Scene {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let path = exe_path();
     // The game boots into the room order's first entry, not slot 0: the order
     // starts at "Monkey Story" and slot 0 is "Monkey Cage". `FUN_004b0e78`
     // returns `*DAT_006c73f4`, the first entry.
-    // Flags are read wherever they appear, and the first argument that is not a
-    // flag is the room to start in. Positional parsing was a trap: `--headless`
-    // only worked in one of two slots, and the rest of a command line silently
-    // did nothing.
-    let mut room_arg = String::new();
+    // The first non-flag argument is the game data's path, the second is the
+    // room to start in; flags are read wherever they appear. Parsing the flags
+    // from skip(2) made every flag-only command line a silent no-op —
+    // `--sweep=3` with no path fell into the windowed path and hung.
     let mut headless: Option<u32> = None;
     let mut png: Option<(String, u32)> = None;
     let mut click: Option<(f64, f64)> = None;
@@ -135,7 +133,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut scripted_holds: Vec<(u32, u32, u32)> = Vec::new();
     let mut keymap = false;
     let mut sweep: Option<u32> = None;
-    for arg in std::env::args().skip(2) {
+    let mut positional: Vec<String> = Vec::new();
+    for arg in std::env::args().skip(1) {
         if let Some(rest) = arg.strip_prefix("--headless=") {
             headless = rest.parse().ok();
         } else if let Some(rest) = arg.strip_prefix("--png=") {
@@ -180,10 +179,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             sweep = rest.parse().ok();
         } else if arg == "--keymap" {
             keymap = true;
-        } else if !arg.starts_with("--") && room_arg.is_empty() {
-            room_arg = arg;
+        } else if !arg.starts_with("--") {
+            positional.push(arg);
         }
     }
+    let path = match positional.first() {
+        Some(p) => std::path::PathBuf::from(p),
+        None => exe_path(),
+    };
+    let mut room_arg = positional.get(1).cloned().unwrap_or_default();
     // `--keymap`: the keys the game's events bind, against the front end's
     // table. A bound key with no entry is a key that silently does nothing.
     if keymap {
