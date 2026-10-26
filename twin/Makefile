@@ -7,7 +7,7 @@ OBJ := $(SRC:.c=.o)
 all: twin_test
 
 twin_test: $(OBJ)
-	$(CC) $(CFLAGS) -o $@ $(OBJ)
+	$(CC) $(CFLAGS) -o $@ $(OBJ) -lz
 
 src/%.o: src/%.c
 	$(CC) $(CFLAGS) -c $< -o $@
