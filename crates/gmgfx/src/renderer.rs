@@ -2,7 +2,7 @@
 
 use crate::canvas::Canvas;
 use crate::draw::{blit, blit_part, Blend};
-use crate::text::draw_text;
+use crate::text::{draw_text, draw_text_opt};
 use crate::texture::Texture;
 use gmrt::render::Renderer;
 use gmrt::world::World;
@@ -262,16 +262,16 @@ impl FrameRenderer {
                 let Some(f) = self.fonts.get(font) else { return };
                 let (dx, dy) = self.map(*x, *y);
                 let rgba = bgr_to_rgba(*colour, *alpha);
-                let mut pen = draw_text(&mut self.canvas, f, text, dx, dy, rgba);
-                // Alignment shifts the text after it is measured; a centred
-                // string is redrawn from the shifted origin, which is what the
-                // runner's text call does with the same metrics.
                 if *halign != 0 {
-                    let width = pen - dx;
+                    // Measure first, shift the origin, draw once — the runner
+                    // measures the string and shifts; a draw-then-redraw left
+                    // ghost glyphs at the unshifted origin.
+                    let width = draw_text_opt(&mut self.canvas, f, text, dx, dy, rgba, false) - dx;
                     let shift = if *halign == 1 { width / 2.0 } else { width };
-                    pen = draw_text(&mut self.canvas, f, text, dx - shift, dy, rgba);
+                    draw_text(&mut self.canvas, f, text, dx - shift, dy, rgba);
+                } else {
+                    draw_text(&mut self.canvas, f, text, dx, dy, rgba);
                 }
-                let _ = (pen, valign);
             }
         }
     }

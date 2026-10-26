@@ -120,6 +120,11 @@ impl DrawList {
         if sprite < 0 {
             return;
         }
+        // GM8's implicit instance draw blends with `image_blend`, which
+        // defaults to white and which this game never writes — NOT with the
+        // draw-colour state (`draw_set_colour`), which the game leaves black
+        // around text draws. Multiplying by that state blackened every
+        // implicitly drawn sprite (the walking monkey, the save splash).
         self.push(Op::Sprite {
             sprite,
             subimg,
@@ -127,8 +132,8 @@ impl DrawList {
             y,
             xscale,
             yscale,
-            colour: self.state.colour,
-            alpha: self.state.alpha,
+            colour: 0x00FF_FFFF,
+            alpha: 1.0,
         });
     }
 }

@@ -44,6 +44,22 @@ pub fn draw_text(
     y: f64,
     colour: [u8; 4],
 ) -> f64 {
+    draw_text_opt(canvas, font, text, x, y, colour, true)
+}
+
+/// The pen position after `text`, drawing when `ink` is set: a measure pass
+/// (`ink = false`) walks the same advances without touching pixels, which is
+/// what an aligned draw needs — the runner measures, shifts the origin, and
+/// draws ONCE. Drawing twice left ghost glyphs offset by half the width.
+pub fn draw_text_opt(
+    canvas: &mut Canvas,
+    font: &Font,
+    text: &str,
+    x: f64,
+    y: f64,
+    colour: [u8; 4],
+    ink: bool,
+) -> f64 {
     let mut pen = x;
     let atlas = &font.atlas;
     let aw = atlas.width;
@@ -60,17 +76,19 @@ pub fn draw_text(
         // (the font's height), which the builder writes from one local.
         let gh = Table::of(font, Table::Height, b);
         let adv = Table::of(font, Table::Advance, b);
-        // An inked pixel in the atlas is any non-zero coverage byte.
-        for py in 0..gh {
-            for px in 0..gw {
-                let sx = gx + px;
-                let sy = gy + py;
-                if sx >= aw || sy >= ah {
-                    continue;
-                }
-                let i = (sy * aw + sx) as usize;
-                if atlas.pixels.get(i).copied().unwrap_or(0) != 0 {
-                    canvas.set(pen.round() as i64 + px as i64, y.round() as i64 + py as i64, colour);
+        if ink {
+            // An inked pixel in the atlas is any non-zero coverage byte.
+            for py in 0..gh {
+                for px in 0..gw {
+                    let sx = gx + px;
+                    let sy = gy + py;
+                    if sx >= aw || sy >= ah {
+                        continue;
+                    }
+                    let i = (sy * aw + sx) as usize;
+                    if atlas.pixels.get(i).copied().unwrap_or(0) != 0 {
+                        canvas.set(pen.round() as i64 + px as i64, y.round() as i64 + py as i64, colour);
+                    }
                 }
             }
         }

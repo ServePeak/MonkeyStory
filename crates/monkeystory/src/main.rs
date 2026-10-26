@@ -131,6 +131,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut message_shot: Option<String> = None;
     let mut scripted_clicks: Vec<(u32, f64, f64)> = Vec::new();
     let mut scripted_holds: Vec<(u32, u32, u32)> = Vec::new();
+    let mut frames_dir: Option<String> = None;
+    let mut frames_every: u32 = 1;
     let mut keymap = false;
     let mut sweep: Option<u32> = None;
     let mut positional: Vec<String> = Vec::new();
@@ -177,6 +179,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         } else if let Some(rest) = arg.strip_prefix("--sweep=") {
             sweep = rest.parse().ok();
+        } else if let Some(rest) = arg.strip_prefix("--frames-dir=") {
+            frames_dir = Some(rest.to_string());
+        } else if let Some(rest) = arg.strip_prefix("--frames-every=") {
+            frames_every = rest.parse().unwrap_or(1).max(1);
         } else if arg == "--keymap" {
             keymap = true;
         } else if !arg.starts_with("--") {
@@ -188,6 +194,44 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         None => exe_path(),
     };
     let mut room_arg = positional.get(1).cloned().unwrap_or_default();
+    // `--script=FILE`: a JSON trace of scripted input, one object per line or
+    // a single array. Entries: {"frame":N,"click":[x,y]}, {"frame":N,"key":
+    // "RIGHT","until":M}. The same trace drives both sides of a parity run:
+    // this port headlessly, the original under Wine through a replay driver.
+    if let Some(path) = std::env::args().find(|a| a.starts_with("--script=")) {
+        let file = path.trim_start_matches("--script=");
+        let text = std::fs::read_to_string(file)?;
+        let json = text.trim_start_matches(char::is_whitespace);
+        for cap in json.split('{').skip(1) {
+            let obj = &cap[..cap.find('}').unwrap_or(cap.len())];
+            let num = |key: &str| -> Option<u32> {
+                let idx = obj.find(&format!("\"{key}\""))?;
+                let rest = &obj[idx..];
+                let digits: String = rest.chars().skip_while(|c| !c.is_ascii_digit() && *c != '-').take_while(|c| c.is_ascii_digit() || *c == '-').collect();
+                digits.parse().ok()
+            };
+            let frame = num("frame");
+            let Some(frame) = frame else { continue };
+            if let Some(click) = obj.contains("\"click\"").then_some(()) {
+                // "click":[x,y]
+                if let Some(arr) = obj.split("\"click\"").nth(1).and_then(|s| s.split('[').nth(1)).and_then(|s| s.split(']').next()) {
+                    let nums: Vec<f64> = arr.split(',').filter_map(|v| v.trim().parse().ok()).collect();
+                    if nums.len() == 2 {
+                        scripted_clicks.push((frame, nums[0], nums[1]));
+                    }
+                }
+                let _ = click;
+            }
+            if obj.contains("\"key\"") {
+                if let Some(name) = obj.split("\"key\"").nth(1).and_then(|s| s.split('"').nth(1)) {
+                    if let Some((_, vk)) = keys::TABLE.iter().find(|(k, _)| format!("{k:?}").eq_ignore_ascii_case(name)) {
+                        let until = num("until").unwrap_or(frame + 1);
+                        scripted_holds.push((*vk, frame, until));
+                    }
+                }
+            }
+        }
+    }
     // `--keymap`: the keys the game's events bind, against the front end's
     // table. A bound key with no entry is a key that silently does nothing.
     if keymap {
@@ -490,6 +534,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             (scene.room_width, scene.room_height),
         );
         frames_run += 1;
+
+        // A parity run's frame series: every Nth frame lands in frames_dir
+        // as frame_%04d.png, so the differential diff has a per-frame record.
+        if let Some(dir) = frames_dir.as_ref() {
+            if frames_run % frames_every == 0 {
+                let path = format!("{dir}/frame_{:04}.png", frames_run);
+                let _ = scene.renderer.canvas.save_png(&path, 1);
+            }
+        }
 
         // The canvas is BGRA bytes; minifb wants 0RGB u32.
         let px = &scene.renderer.canvas.pixels;

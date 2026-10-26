@@ -630,6 +630,9 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
         })),
         // ---- instances ----
         "instance_create" => {
+            if std::env::var_os("MONKEYSTORY_TRACE_CREATE").is_some() {
+                eprintln!("create: object {} at {},{} (self {})", num_arg(args, 0), num_arg(args, 1), num_arg(args, 2), world.self_id);
+            }
             let object = num_arg(args, 2).max(0.0) as usize;
             let (mut x, mut y) = (num_arg(args, 0), num_arg(args, 1));
             if world.action_relative {
@@ -929,7 +932,11 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
                 (num_arg(args, 2), num_arg(args, 3), num_arg(args, 1))
             };
             let subimg = if subimg < 0.0 { world.self_image_index() } else { subimg };
-            let (colour, alpha) = (world.draw.state.colour, world.draw.state.alpha);
+            // GM8's `draw_sprite` blends with the instance's `image_blend`
+            // (white; this game never writes it), not with `draw_set_colour`
+            // — the game leaves that black around text, and multiplying by it
+            // rendered every explicitly drawn sprite as a silhouette.
+            let (colour, alpha) = (0x00FF_FFFF, 1.0);
             world.draw.push(gmrt_op_sprite(sprite, subimg, x, y, 1.0, 1.0, colour, alpha));
             Ok(Value::Real(0.0))
         }
@@ -938,6 +945,9 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             let subimg = num_arg(args, 1);
             let (colour, alpha) = (world.draw.state.colour, world.draw.state.alpha);
             let op = if name == "draw_sprite_stretched" {
+                if std::env::var_os("MONKEYSTORY_TRACE_RECT").is_some() {
+                    eprintln!("stretched sprite {} at {},{} {}x{}", sprite, num_arg(args, 2), num_arg(args, 3), num_arg(args, 4), num_arg(args, 5));
+                }
                 crate::draw::Op::SpriteStretched {
                     sprite,
                     subimg,
@@ -1021,6 +1031,11 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             Ok(Value::Real(0.0))
         }
         "draw_rectangle" | "action_draw_rectangle" => {
+            let (x1, y1, x2, y2) = (num_arg(args, 0), num_arg(args, 1), num_arg(args, 2), num_arg(args, 3));
+            if std::env::var_os("MONKEYSTORY_TRACE_RECT").is_some() {
+                let oname = world.objects.get(world.get_ref(world.self_id).map(|r| r.object).unwrap_or(usize::MAX)).map(|o| o.name.clone()).unwrap_or_default();
+                eprintln!("rect {} {} {} {} self {} ({})", x1, y1, x2, y2, world.self_id, oname);
+            }
             let (x1, y1, x2, y2) = if name == "action_draw_rectangle" {
                 (num_arg(args, 0), num_arg(args, 1), num_arg(args, 2), num_arg(args, 3))
             } else {
@@ -1325,6 +1340,9 @@ fn num(v: &Value) -> Option<f64> {
 /// A sprite draw with the sprite's origin carried along, so the renderer can
 /// place it the way the runner does: the origin lands on (x, y).
 fn gmrt_op_sprite(sprite: i32, subimg: f64, x: f64, y: f64, xs: f64, ys: f64, colour: u32, alpha: f64) -> crate::draw::Op {
+    if std::env::var_os("MONKEYSTORY_TRACE_RECT").is_some() {
+        eprintln!("sprite {} at {},{} scale {},{}", sprite, x, y, xs, ys);
+    }
     crate::draw::Op::Sprite { sprite, subimg, x, y, xscale: xs, yscale: ys, colour, alpha }
 }
 
