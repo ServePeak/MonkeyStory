@@ -92,3 +92,35 @@ accepted).
 Post-steps-1–5 full verification: `cargo test --workspace` with `MONKEYSTORY_EXE`
 set — **248 passed, 0 failed** (without the env var the game-dependent tests skip
 by the repo's `MONKEYSTORY_EXE` convention).
+
+## The differential run (2026-10-26)
+
+The port and the original now share an input trace (`--script=FILE`): clicks
+and key holds by frame, replayed identically on both sides. The port side
+dumps its frames (`--frames-dir=DIR --frames-every=N`), the original runs
+under Wine and its pixels remain unreachable from a background shell, so the
+pixel diff is still blocked on a Screen Recording grant.
+
+What the trace caught and fixed, all verified in-suite:
+
+- **The DnD comparison codes were swapped** (`compare()` ops 1/2): the game's
+  own anticheat — `draw.bars`' Begin Step "if lives < 1 → create Antihackr"
+  — fired on every fresh cage entry, rickrolling the room 69 times in a
+  100-frame run. With the codes settled against the game's data (op 1 is
+  LESS, op 2 is GREATER), a legit player's `lives = 1` keeps every gate
+  closed. (Commit `0f1164e`.)
+- **The runner's globals reset on every room change**: `world_with` built a
+  fresh `World`, so `lives`/`score`/`health` restarted at their defaults and
+  the anticheat's `lives < 1` gate opened at the first warp. The handover now
+  carries them.
+- **Sprites multiplied by the draw-colour state**: implicit instance draws
+  and `draw_sprite` took `draw_set_colour`'s current value (black around
+  text draws) instead of the instance's `image_blend` — every sprite
+  rendered as a black silhouette in text-heavy rooms.
+- **Aligned text drew twice**: the runner's measure-then-shift-then-draw is
+  now a measure pass plus one draw; the doubled ghost glyphs in the HUD's
+  percentage are gone.
+
+Full suite with the game binary: 189 passed, 0 failed. The journey trace
+(title → Play → name entry → Playbutton → Monkey Cage) runs clean and
+deterministically — two runs of the same trace produce byte-identical frames.
