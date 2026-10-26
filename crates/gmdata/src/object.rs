@@ -114,6 +114,7 @@ fn take_version(p: &[u8], at: &mut usize, want: u32, what: &'static str) -> Resu
 
 fn read_action(p: &[u8], at: &mut usize) -> Result<Action, Error> {
     take_version(p, at, ACTION_VERSION, "action")?;
+    let start = *at;
     let f04 = take_u32(p, at)?;
     let f08 = take_u32(p, at)?;
     let f0c = take_u32(p, at)?;
@@ -121,6 +122,10 @@ fn read_action(p: &[u8], at: &mut usize) -> Result<Action, Error> {
     let bool20 = take_bool(p, at)?;
     let bool24 = take_bool(p, at)?;
     let field28 = take_u32(p, at)?;
+    let dump = std::env::var_os("MONKEYSTORY_DUMP_RAW").is_some();
+    if dump {
+        eprintln!("action@{:x} bytes[4..64]: {:?}", start, &p[start..start + 60]);
+    }
     let name = take_str(p, at)?;
     let code = take_str(p, at)?;
     let field36 = take_u32(p, at)?;
@@ -163,8 +168,11 @@ fn read_action(p: &[u8], at: &mut usize) -> Result<Action, Error> {
 }
 
 /// Read a named record as an object, requiring exact consumption.
+thread_local! { pub static DUMP_IDX: std::cell::Cell<u32> = const { std::cell::Cell::new(u32::MAX) }; }
+
 pub fn read(decoded: &Decoded) -> Result<Object, Error> {
     let name = decoded.name.as_ref().ok_or(Error::MissingName("object"))?;
+    let _dump_obj = name == b"Button";
     let p = &decoded.payload;
     need(p, 0, 4)?;
     let version = u32_at(p, 0);

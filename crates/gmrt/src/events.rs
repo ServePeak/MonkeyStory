@@ -167,7 +167,7 @@ pub fn run_actions(world: &mut World, actions: &[Action]) -> Result<(), Error> {
         if std::env::var_os("MONKEYSTORY_TRACE").is_some() {
             eprintln!("  action {:?} {:?}", a.name, &a.str_params[..a.str_params.len().min(3)]);
         }
-        call_action(world, a)?;
+        run_for_targets(world, a)?;
         i += 1;
     }
     Ok(())
@@ -303,6 +303,36 @@ fn call_action(world: &mut World, a: &Action) -> Result<(), Error> {
     let result = world.call(&a.name, &args);
     world.action_relative = saved;
     result.map(|_| ())
+}
+
+/// GM's "applies to" (`CAction+0x48`, read by `FUN_004b1910`): the action
+/// runs with `self` bound to the target — `-1`/`u32::MAX` the instance whose
+/// event it is, `-2` the collision's `other` (the same instance here, since
+/// the runner has no collision context at that point), or an object id whose
+/// every live instance runs the action. The runner ignored this field, which
+/// is what broke the title menu: the game's buttons retarget the mouse
+/// cursor's sprite through it (`applies_to: 125`), and applied to themselves
+/// they shrank their own hit box to the cursor's 32×32 hand, so clicks at
+/// the visible button missed.
+fn run_for_targets(world: &mut World, a: &Action) -> Result<(), Error> {
+    match a.field72 {
+        u32::MAX | 4294967294 => call_action(world, a),
+        object => {
+            let targets: Vec<i32> = world
+                .live()
+                .filter(|i| i.object == object as usize)
+                .map(|i| i.id)
+                .collect();
+            let saved = world.self_id;
+            for id in targets {
+                world.self_id = id;
+                let r = call_action(world, a);
+                world.self_id = saved;
+                r?;
+            }
+            Ok(())
+        }
+    }
 }
 
 /// A definition's event groups, for diagnostics.

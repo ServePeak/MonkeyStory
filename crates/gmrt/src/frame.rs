@@ -136,6 +136,21 @@ pub fn frame(world: &mut World, renderer: &mut dyn Renderer, input: &Input, room
         }
     }
     for button in &mouse_pressed {
+        let hits_dbg = world.instances_at(world.input.mouse_x, world.input.mouse_y);
+        if std::env::var_os("MONKEYSTORY_TRACE").is_some() {
+            for id in &hits_dbg {
+                if let Some(r) = world.get_ref(*id) {
+                    let nm = world.objects.get(r.object as usize).map(|o| o.name.clone()).unwrap_or_default();
+                    eprintln!("press hit {} ({}) at {},{} bbox {:?}", id, nm, r.x, r.y, world.bbox_of(*id));
+                }
+            }
+            for i in world.live() {
+                let nm = world.objects.get(i.object as usize).map(|o| o.name.clone()).unwrap_or_default();
+                if nm == "Button" {
+                    eprintln!("LIVE Button {} at {},{} visible {} bbox {:?}", i.id, i.x, i.y, i.visible, world.bbox_of(i.id));
+                }
+            }
+        }
         step_family_to(world, 6, 4 + *button, &hits)?;
         step_family(world, 6, 53 + *button)?;
         if warped(world) {

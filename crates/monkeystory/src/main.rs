@@ -310,6 +310,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let window = &shared.window;
     let mut frames_run = 0u32;
     let mut last = Instant::now();
+    let mut prev_mouse_down = [false; 3];
 
     loop {
         {
@@ -392,14 +393,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     input.mouse_x = x as f64;
                     input.mouse_y = y as f64;
                 }
+                let mut down = [false; 3];
                 for (button, id) in [
-                    (MouseButton::Left, 0u32),
+                    (MouseButton::Left, 0usize),
                     (MouseButton::Right, 1),
                     (MouseButton::Middle, 2),
                 ] {
                     if win.get_mouse_down(button) {
-                        input.mouse.push(id);
+                        input.mouse.push(id as u32);
+                        down[id] = true;
                     }
+                }
+                // minifb exposes only the level, not the edges, so the press/
+                // release edges are computed here against the previous frame —
+                // the same set the scripted harness feeds, and what the game's
+                // buttons (Left Pressed, kind 4) listen for.
+                for id in 0..3 {
+                    if down[id] && !prev_mouse_down[id] {
+                        input.mouse_pressed.push(id as u32);
+                    }
+                    if !down[id] && prev_mouse_down[id] {
+                        input.mouse_released.push(id as u32);
+                    }
+                    prev_mouse_down[id] = down[id];
                 }
             }
         }
