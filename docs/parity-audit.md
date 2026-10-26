@@ -48,6 +48,23 @@ loop reports a pending room change to that slot.
 title screen's `background5` is painted and immediately wiped. Fix and gate as
 the plan says.
 
+## The Wine oracle, as run (2026-10-25)
+
+The port side is captured and healthy: `./target/release/monkeystory
+MonkeyStoryv400.exe "Monkey Cage" --headless=1 --png=/tmp/port_frame.png`
+renders the room with the background layers *visible* (sky, trees, grass all
+painted under the instances — the exact symptom step 1 fixed), 615 live
+instances, and the HUD bar (LV/HP/MP/EXP) drawn at the bottom.
+
+The original side runs under Wine 11.0 but its pixels are unreachable from
+every capture path available to a background shell (see the step-6 row).
+The oracle therefore remains **inconclusive, not failed**: the port renders
+a plausible frame, the original renders *something* (3 confirmed D3D
+presents), and no tool in this session can put the two side by side. The
+next attempt needs either a D3D8 hook DLL inside Wine or an interactive GUI
+session (a logged-in desktop where ScreenCaptureKit's TCC prompt can be
+accepted).
+
 ### 3. What this audit could NOT check (the honest remainder)
 
 - **Pixel-level parity of the compositor**: the software `blend()` path's
