@@ -90,15 +90,45 @@ Bit-exact claims need a running original to differ against. The oracle stack:
 - The unexamined engine core: **5,530 functions, ~894 KB**, of which the
   call-graph-reachable unnamed set is 734 functions / 94 KB
   (`docs/queue.md` — already classified into 14 subsystem groups).
-- Transcription throughput measured so far: a nontrivial runner function
-  takes on the order of an hour to read, twin, and pin. Even at the
-  optimistic bound this track is **years**, which the project has accepted.
-  The plan's milestones are therefore sized in *weeks of work*, not dates.
+- Single-threaded throughput measured so far: a nontrivial runner function
+  takes on the order of an hour to read, twin, and pin. **The throughput is
+  not the wall — serialization is.** Most of that hour is reading and
+  re-deriving context that any worker with the decompile bundle in hand
+  reproduces independently. The plan below therefore parallelizes on
+  subagents; the schedule is stated in waves, not years.
 
+## Parallelization model (subagents)
+
+The work decomposes cleanly because the evidence base already is a
+decomposition: one function = one `.c` file under `decompile/out/decompiled/`,
+one ledger row, one or more tests. The rules that make parallel safe:
+
+- **Phase 0 before Phase 1.** No transcription wave launches until the
+  decompile itself is certified complete: every function Ghidra analyzed is
+  decompiled (0 failures maintained), every *unanalyzed* byte range in
+  `.text` has been through the orphan/sweep scripts and either gained a
+  function or is recorded as data with a reason. A transcription of a
+  partial decompile is a port of the wrong program.
+- **The interface contract is the work queue.** A wave is defined by a
+  manifest: the function list, the shared types/files workers may touch
+  (read-only), the one file each worker owns (its twin module + tests), and
+  the target gate. Workers never edit shared headers; they emit proposals.
+  An integrator applies them, builds, and runs the workspace suite.
+- **Batches are leaf-first.** Each wave's functions are chosen so their
+  callees are already transcribed (previous waves) or platform stubs. This
+  removes read-after-write hazards on the twin's shared state.
+- **Per-worker definition of done** is the spec's gate for that function,
+  plus: builds, suite green, ledger row cites the address, and the diff is
+  limited to owned files. A worker that needs a shared change stops and
+  reports the need; integrators do shared changes between waves.
+- **Wave sizes** are bounded (≤ 32 concurrent workers, the platform cap) and
+  measured: the ledger's rows-per-hour is recorded per wave so estimates
+ 
 ## Milestones
 
 | # | Milestone | Exit test |
 | --- | --- | --- |
+| P0 | **Decompile certification**: full orphan sweep, every analyzed function decompiled or recorded-as-data, coverage regenerated and committed | `Coverage.java` shows 0 unaccounted `.text` bytes; ledger count == analyzed count |
 | M0 | Oracle unblocked: D3D8 hook DLL captures the original's frames under Wine | a frame from the original on disk, diffable |
 | M1 | Twin runs the game loop end to end (boot → title → room) with a stubbed platform layer | twin produces a frame buffer from real game data |
 | M2 | The 734 reachable unnamed functions all carry a gate verdict | `docs/queue.md` empty of unclassified rows |

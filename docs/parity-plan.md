@@ -5,7 +5,7 @@ gates; this document is the order of work. Both supersede the previous
 parity-plan scope ("fix the two known divergences"): that scope is closed
 (audit items 1–5 done); the remaining mandate is total function coverage.
 
-## Track A first, because it unblocks everything
+## Phase 1 — Track A: the C twin (dependency order, wave-parallel)
 
 The C twin is the keystone: it is the offline oracle that makes "transcribed,
 not re-implemented" checkable on every platform, and it forces the
@@ -21,8 +21,52 @@ decompilation to be read in full. Build order is dependency order from
 | A5 | Platform layer seams: input, audio mixer, render target — the runner's own call contracts | twin renders the journey headlessly, frames dumpable |
 | A6 | The rest of the reachable set (`docs/queue.md`, 734 functions, 14 groups, smallest groups first) | each group's queue rows move to a ledger verdict |
 
-Each stage lands with the differential harness run against the port: the port
-must match the twin's outputs from the first day the twin exists.
+ 
+## Phase 0 — certify the decompile (before any transcription wave)
+
+"Proper decompile before migration" is a hard gate, and it is *parallel*:
+the certification itself runs as subagent batches, because it is pure
+per-function work with no shared state:
+
+| Step | Work | Worker type |
+| --- | --- | --- |
+| P0.1 | Re-run the orphan/sweep scripts over every unaccounted `.text` range (`OrphanCode`, `SweepUndefined`, `RefillSplits`, `AddMissedEntries`) | serial, one Ghidra project |
+| P0.2 | Verify each of the 12,529 functions has a decompiled `.c` with no failure marker; flag any whose C references undefined data | ≤ 32 subagents, read-only, batched by address range |
+| P0.3 | The 277,368 bytes of `.text` that are neither instructions nor defined data: each range gets a verdict (code → recover, data → name it, padding → record) | subagents propose, integrator applies in Ghidra |
+| P0.4 | Regenerate the inventory (`ExportAll`, `Coverage.java`, `function_ledger.py`) and commit; the ledger row count must equal the analyzed count | serial |
+
+Exit: `docs/decompile-coverage.md` regenerates with zero unaccounted bytes and
+every row carries either an assignment, a note, or a queue classification.
+Until then, no transcription wave launches — a transcription of a partial
+decompile is a port of the wrong program.
+
+## Phase 1+ — transcription waves (the parallel engine)
+
+Every wave after certification follows one shape:
+
+1. **Integrator (this agent):** build the wave manifest — a leaf-first
+   function batch from `docs/queue.md` (callees already transcribed), each
+   function with its decompiled C path, the shared context files (read-only),
+   and the one twin module + test file each worker owns.
+2. **Subagents (≤ 32 in flight):** one manifest each. A worker transcribes
+   its functions into its owned twin module, writes twin-vs-port tests,
+   fills its ledger rows (address + gate), and returns the diff. It does
+   not build the workspace, run formatters, or touch shared files — those
+   are the integrator's, per platform parallel-work rules.
+3. **Integrator:** apply diffs, resolve collisions (rare by construction),
+   build once, run the full suite, record the wave's rows-per-hour in the
+   ledger, commit. Any disagreement is filed as a note in `decompile/notes/`,
+   never silently patched.
+
+Sizing: the 734 reachable unnamed functions at ~32 concurrent workers is a
+few waves, not a few months of serial time; the 5,530-strong unexamined set
+follows as its callees complete. The serial bottleneck is honest to name: it
+is *wave integration* (build + suite + ledger) and Ghidra round-trips, not
+the reading.
+
+Track B items below run inside the same discipline: B1 is a solo task
+(single shared DLL), B2 is an integrator task, B3–B6 are subagent tasks
+against the twin the moment their twin modules exist.
 
 ## Track B in parallel
 
