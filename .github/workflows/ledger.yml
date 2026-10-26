@@ -1,0 +1,10 @@
+name: ledger
+on: [push, pull_request]
+jobs:
+  ledger-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          cargo test --workspace
+          make ledger-check
