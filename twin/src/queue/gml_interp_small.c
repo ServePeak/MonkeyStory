@@ -16,15 +16,10 @@
 #include <stdint.h>
 #include <string.h>
 
-/* The runner's error function (FUN_0053ee54): (ctx, position, msg).
- * Twin-side implementations; FUN_0053ee54's full transcription is the
- * VM-error wave's. These record the message — enough for the name
- * functions to be exercised. */
+/* The error function's real transcription lives in runner_error.c
+ * (FUN_0053ee54). These two are the string helpers this file needs. */
 #include <stdlib.h>
-void twin_runner_error(void *ctx, int32_t position, const char *msg) {
-    (void)ctx; (void)position;
-    fprintf(stderr, "runner error: %s\n", msg);
-}
+void twin_runner_error(void *ctx, int32_t position, const char *msg);
 void twin_str_set(void *out, const char *text) {
     /* The runner's string is a Delphi AnsiString; the twin stores a
      * char* copy for now. */
