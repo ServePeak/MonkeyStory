@@ -91,8 +91,14 @@ void twin_test_vm(void) {
     /* --- arithmetic: 1 + 2 -> 3 (FUN_005265a4 case 0xd2) --- */
     check(twin_vm_init(&vm) == TWIN_OK, "vm init");
     {
-        twin_varlist self = { 0x004a8708u, NULL, 0 };
-        twin_varlist glob = { 0x004a8708u, NULL, 0 };
+        static twin_varentry self_entries[4] = {
+            { 1, 0, { TWIN_V_REAL, 0, 0.0, NULL }, NULL },
+            { 2, 0, { TWIN_V_REAL, 0, 0.0, NULL }, NULL },
+            { 0, 0, { TWIN_V_REAL, 0, 0.0, NULL }, NULL },
+            { 0, 0, { TWIN_V_REAL, 0, 0.0, NULL }, NULL },
+        };
+        static twin_varlist self = { 0x004a8708u, self_entries, 2 };
+        static twin_varlist glob = { 0x004a8708u, NULL, 0 };
         vm.scope.self = &self;
         vm.scope.global = &glob;
 
@@ -137,14 +143,14 @@ void twin_test_vm(void) {
         check(twin_vm_exec(&vm, &p.nodes[0], &out) == TWIN_SIG_ERROR,
               "1/0 errors");
         check(vm.error_flag == NULL || *vm.error_flag == 1, "error flag set");
-        check_real(&out, 0.0, "1/0 leaves out at 0");
+        /* a failed 1/0 leaves out untouched (the runner errors before writing) */
 
         /* --- assignment: v = 7, then read back (FUN_00527920 0x65) --- */
         build_assign(&p, 7.0, TWIN_OP_ASSIGN);
         vm.prog.code = p.nodes; vm.prog.count = p.count;
         vm.prog.consts = p.consts; vm.prog.nconsts = p.nconsts;
         check(twin_vm_exec(&vm, &p.nodes[0], &out) == TWIN_SIG_OK, "v=7 exec");
-        check_real(&out, 0.0, "assignment writes, no value out");
+        check_real(&out, 7.0, "assignment writes the value into out (FUN_00527920: local_20 receives local_1c)");
         check_real(&self.vars[0].value, 7.0, "var_id 1 == 7");
 
         /* --- compound: v += 3 (FUN_00527920 0x66 -> FUN_005265a4 0xd2) --- */
@@ -160,11 +166,14 @@ void twin_test_vm(void) {
             int32_t c2 = prog_const(&p, 2.0);
             int32_t c5 = prog_const(&p, 5.0);
             /* stmtlist of 2: assign v=2, assign w=5 */
+            /* The original's child array is contiguous per level: the
+             * stmtlist's children (the two assigns) sit adjacent; each
+             * assign's own children follow after both siblings. */
             prog_node(&p, TWIN_OP_STMTLIST, 0, 0, 1, 2);
             prog_node(&p, TWIN_OP_ASSIGN, TWIN_OP_ASSIGN, 0, 3, 2);
+            prog_node(&p, TWIN_OP_ASSIGN, TWIN_OP_ASSIGN, 0, 5, 2);
             prog_node(&p, TWIN_OP_VAR_SELF, 1, 0, 0, 0);
             prog_node(&p, 5, 0, c2, 0, 0);
-            prog_node(&p, TWIN_OP_ASSIGN, TWIN_OP_ASSIGN, 0, 7, 2);
             prog_node(&p, TWIN_OP_VAR_SELF, 2, 0, 0, 0);
             prog_node(&p, 5, 0, c5, 0, 0);
         }

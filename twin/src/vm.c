@@ -66,11 +66,8 @@ void twin_vm_free(twin_vm *vm) {
     if (vm == NULL) {
         return;
     }
-    for (i = 0; i < vm->prog.nconsts; i++) {
-        free(vm->prog.consts[i].str);
-    }
-    free(vm->prog.consts);
-    free(vm->prog.code);
+    /* Only the twin's OWN allocations: the stack. The prog pointers
+     * belong to the caller (the tests pass static arrays). */
     free(vm->stack);
     memset(vm, 0, sizeof *vm);
 }
@@ -208,9 +205,14 @@ int twin_vm_binary_op(twin_vm *vm, int op, twin_value *lhs, twin_value *rhs) {
             return TWIN_SIG_ERROR;
         }
         if (lhs->type == TWIN_V_STRING) {
-            diff = (double)strcmp(rhs->str, lhs->str); /* FUN_0040a2b0(param_5[4], param_4[4]) */
+            diff = (double)strcmp(lhs->str, rhs->str); /* FUN_0040a2b0(param_5[4], param_4[4]): lhs's chars first */
         } else {
-            diff = rhs->real - lhs->real;
+            /* FUN_005265a4 line 100: local_14 = param_5 - param_4 where
+             * param_5 carries the left operand (the out buffer the
+             * binary node evaluated into) and param_4 the right. The
+             * difference is lhs - rhs; the twin had it backwards, which
+             * inverted every comparison. */
+            diff = lhs->real - rhs->real;
         }
         lhs->type = TWIN_V_REAL;
         switch (op) {
@@ -363,7 +365,7 @@ int twin_vm_expression(twin_vm *vm, const twin_instr *instr, twin_value *out) {
 }
 
 /* --- assignment (FUN_00527920, 0x00527920-0x005279df) ---------------- */
-static int twin_vm_assign(twin_vm *vm, const twin_instr *instr) {
+static int twin_vm_assign(twin_vm *vm, const twin_instr *instr, twin_value *out) {
     twin_value rhs;
     twin_value cur;
     twin_varlist *list;
@@ -409,11 +411,16 @@ static int twin_vm_assign(twin_vm *vm, const twin_instr *instr) {
         vm_error(vm, "Unknown variable ");
         return TWIN_SIG_ERROR;
     }
+    /* FUN_00527920's case 0x65: the assigned value IS the statement's
+     * value (FUN_0040674c(local_20, local_1c) — the out receives it). */
+    if (out != NULL) {
+        value_copy(out, &rhs);
+    }
     return TWIN_SIG_OK;
 }
 
 /* --- if statement (FUN_00527f28) ------------------------------------- */
-static int twin_vm_if(twin_vm *vm, const twin_instr *instr) {
+static int twin_vm_if(twin_vm *vm, const twin_instr *instr, twin_value *out) {
     twin_value cond;
     /* child[1] = condition, child[2] = else, child[1] = then
      * (FUN_00527f28: evaluates child[1]; < 0.0 -> else). */
@@ -427,15 +434,21 @@ static int twin_vm_if(twin_vm *vm, const twin_instr *instr) {
     if (cond.real < 0.0) {
         /* else branch present only if child_count > 3 (FUN_00527f28). */
         if (TWIN_I_COUNT(instr) > 3) {
-            return twin_vm_statement(vm, &vm->prog.code[TWIN_I_CHILD(instr) + 2]);
+            return twin_vm_statement(vm, &vm->prog.code[TWIN_I_CHILD(instr) + 2], out);
         }
         return TWIN_SIG_OK;
     }
-    return twin_vm_statement(vm, &vm->prog.code[TWIN_I_CHILD(instr) + 1]);
+    return twin_vm_statement(vm, &vm->prog.code[TWIN_I_CHILD(instr) + 1], out);
 }
 
 /* --- statement dispatch (FUN_005288ac, 0x005288ac-0x00528978) -------- */
-int twin_vm_statement(twin_vm *vm, const twin_instr *instr) {
+/* The real signature is (ctx, node, out): every caller in the
+ * decompilation passes the out param (00527e24, 00527f28, 00528108,
+ * 005281f8 all pass three args); Ghidra's recovered header dropped it.
+ * The statement's value lands in `out` — for a bare expression
+ * statement that is its value; the entry's contract is that the LAST
+ * executed statement's value is the program's result. */
+int twin_vm_statement(twin_vm *vm, const twin_instr *instr, twin_value *out) {
     int32_t op = TWIN_I_OP(instr);
     int32_t i;
     int sig;
@@ -443,16 +456,23 @@ int twin_vm_statement(twin_vm *vm, const twin_instr *instr) {
     switch (op) {
     case TWIN_OP_STMTLIST: /* 1000 (FUN_0052882c walks the children) */
         for (i = 0; i < TWIN_I_COUNT(instr); i++) {
-            sig = twin_vm_statement(vm, &vm->prog.code[TWIN_I_CHILD(instr) + i]);
+            sig = twin_vm_statement(vm, &vm->prog.code[TWIN_I_CHILD(instr) + i], out);
             if (sig != TWIN_SIG_OK) {
                 return sig;
             }
         }
         return TWIN_SIG_OK;
     case TWIN_OP_IF:      /* 0x0d -> FUN_00527f28 */
-        return twin_vm_if(vm, instr);
+        return twin_vm_if(vm, instr, out);
+    case TWIN_OP_RETURN:  /* 0x19 -> FUN_0052786c on child[0]; -1 stays,
+                           * anything else becomes -2 (exit) */
+        {
+            int sig = twin_vm_expression(vm,
+                &vm->prog.code[TWIN_I_CHILD(instr)], out);
+            return (sig != TWIN_SIG_ERROR) ? TWIN_SIG_EXIT : TWIN_SIG_ERROR;
+        }
     case TWIN_OP_ASSIGN:  /* 0x65 -> FUN_00527920 */
-        return twin_vm_assign(vm, instr);
+        return twin_vm_assign(vm, instr, out);
     case TWIN_OP_EXIT:     return TWIN_SIG_EXIT;     /* 0x15, inline */
     case TWIN_OP_BREAK:    return TWIN_SIG_BREAK;    /* 0x16, inline */
     case TWIN_OP_CONTINUE: return TWIN_SIG_CONTINUE; /* 0x17, inline */
@@ -461,10 +481,8 @@ int twin_vm_statement(twin_vm *vm, const twin_instr *instr) {
     case TWIN_OP_BINARY:   /* bare binary node as statement (rare) */
     case TWIN_OP_UNARY:
     case TWIN_OP_VAR_SELF:
-    case TWIN_OP_VAR_OTHER: {
-        twin_value scratch;
-        return twin_vm_expression(vm, instr, &scratch);
-    }
+    case TWIN_OP_VAR_OTHER:
+        return twin_vm_expression(vm, instr, out);
     /* Loop forms (FUN_00528018 while, FUN_00528108 do-until,
      * FUN_005281f8 for, FUN_00527e24 repeat, FUN_00528358 with,
      * FUN_005286b4 switch): transcribed handlers are a later slice;
@@ -514,5 +532,5 @@ int twin_vm_exec(twin_vm *vm, const twin_instr *code, twin_value *out) {
         vm_error(vm, "This is not a program.");
         return TWIN_E_VM;
     }
-    return twin_vm_statement(vm, code);
+    return twin_vm_statement(vm, code, out);
 }

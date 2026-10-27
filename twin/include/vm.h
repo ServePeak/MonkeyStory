@@ -170,7 +170,7 @@ void twin_vm_free(twin_vm *vm);
 int twin_vm_exec(twin_vm *vm, const twin_instr *code, twin_value *out);
 
 /* FUN_005288ac / FUN_0052786c: statement / expression dispatch. */
-int twin_vm_statement(twin_vm *vm, const twin_instr *instr);
+int twin_vm_statement(twin_vm *vm, const twin_instr *instr, twin_value *out);
 int twin_vm_expression(twin_vm *vm, const twin_instr *instr, twin_value *out);
 
 /* FUN_005265a4: binary op; FUN_0052649c: unary op. */
