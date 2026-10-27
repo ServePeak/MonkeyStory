@@ -174,22 +174,22 @@ static twin_status skip_plain_records(uint8_t *file, size_t *pos, size_t file_le
 
 twin_status twin_gamedata_open(const char *exe_path, struct twin_gamedata **out) {
     *out = NULL;
-    if (!exe_path || !out) return TWIN_E_BAD_MAGIC;
+    if (!exe_path || !out) { fprintf(stderr, "open fail at line-marker 1\n"); return TWIN_E_BAD_MAGIC; }
 
     struct twin_gamedata *g = calloc(1, sizeof(*g));
-    if (!g) return TWIN_E_ALLOC;
+    if (!g) { fprintf(stderr, "open fail at line-marker 2\n"); return TWIN_E_ALLOC; }
 
     /* Load the file into the twin's space; the appended gamedata is
      * identity-mapped (mem.c), so file offsets work as addresses. */
-    if (twin_mem_load(exe_path) != 0) { free(g); return TWIN_E_BAD_MAGIC; }
+    if (twin_mem_load(exe_path) != 0) { free(g); { fprintf(stderr, "open fail at line-marker 3\n"); return TWIN_E_BAD_MAGIC; } }
     uint8_t *file = twin_mem();
     size_t file_len = twin_mem_size();
 
     /* FUN_004a7414 / FUN_00545620: the header checks. */
     uint32_t magic = twin_r32(TWIN_HEADER_OFFSET);
     uint32_t version = twin_r32(TWIN_HEADER_OFFSET + 4);
-    if (magic != TWIN_GAMEDATA_MAGIC) { twin_gamedata_close(g); return TWIN_E_BAD_MAGIC; }
-    if (version != TWIN_FORMAT_VERSION) { twin_gamedata_close(g); return TWIN_E_BAD_MAGIC; }
+    if (magic != TWIN_GAMEDATA_MAGIC) { twin_gamedata_close(g); { fprintf(stderr, "open fail at line-marker 4\n"); return TWIN_E_BAD_MAGIC; } }
+    if (version != TWIN_FORMAT_VERSION) { twin_gamedata_close(g); { fprintf(stderr, "open fail at line-marker 5\n"); return TWIN_E_BAD_MAGIC; } }
 
     /* The three plain records, then FUN_00481884's preamble. */
     size_t pos = TWIN_HEADER_OFFSET + 16;  /* magic, version, 0, version */
@@ -204,54 +204,61 @@ twin_status twin_gamedata_open(const char *exe_path, struct twin_gamedata **out)
     struct twin_stream *fs = twin_file_stream(file + pos, file_len - pos);
     struct twin_stream *dec = twin_unshuffle(fs);
     free(fs);
-    if (!dec) { twin_gamedata_close(g); return TWIN_E_BAD_MAGIC; }
+    if (!dec) { twin_gamedata_close(g); { fprintf(stderr, "open fail at line-marker 6\n"); return TWIN_E_BAD_MAGIC; } }
 
     /* FUN_00544fa0's preamble:
      *   u32 filler_dwords; skip that many dwords
      *   u32 zero_flag; u32 word; 16-byte serial          */
     g->filler_dwords = rd_dword(dec);
-    if (g->filler_dwords > (file_len / 4)) { twin_gamedata_close(g); return TWIN_E_BAD_MAGIC; }
+    fprintf(stderr, "filler_dwords=%u\n", g->filler_dwords);
+    if (g->filler_dwords > (file_len / 4)) { twin_gamedata_close(g); { fprintf(stderr, "open fail at line-marker 7\n"); return TWIN_E_BAD_MAGIC; } }
     /* FUN_00544fa0 reads filler_dwords dwords; fs_skip's unit is the
      * dword (it multiplies by 4), so pass the count, not bytes. */
-    dec->vt->skip(dec, g->filler_dwords);
+    dec->vt->skip(dec, g->filler_dwords * 4u); /* ms_skip advances BYTES */
     g->zero_dword = rd_dword(dec);
     g->word = rd_dword(dec);
     rd_bytes(dec, g->serial, 16);
 
     /* FUN_0051cf78: extension packages, version in [700, 0x2BD). */
+    { uint32_t peek[6]; size_t save = dec->pos;
+  for (int pi = 0; pi < 6; pi++) peek[pi] = rd_dword(dec);
+  dec->pos = save;
+  fprintf(stderr, "preamble tail dwords: %08x %08x %08x %08x %08x %08x\n",
+          peek[0], peek[1], peek[2], peek[3], peek[4], peek[5]); }
     uint32_t ext_ver = rd_dword(dec);
+    fprintf(stderr, "ext_ver=%u (0x%x)\n", ext_ver, ext_ver);
     if (ext_ver < TWIN_EXT_VERSION_MIN || ext_ver >= TWIN_EXT_VERSION_MAX) {
-        twin_gamedata_close(g); return TWIN_E_BAD_MAGIC;
+        twin_gamedata_close(g); { fprintf(stderr, "open fail at line-marker 8\n"); return TWIN_E_BAD_MAGIC; }
     }
     uint32_t ext_count = rd_dword(dec);
     for (uint32_t i = 0; i < ext_count; i++) {
         /* FUN_00515288's per-extension records; none in this build. */
         uint32_t rlen = 0;
         uint8_t *rec = rd_record(dec, &rlen);
-        if (!rec) { twin_gamedata_close(g); return TWIN_E_BAD_MAGIC; }
+        if (!rec) { twin_gamedata_close(g); { fprintf(stderr, "open fail at line-marker 9\n"); return TWIN_E_BAD_MAGIC; } }
         free(rec);
     }
 
     /* FUN_0051a8d8: triggers, version 800, each FUN_004814fc + parse
      * (FUN_0051c5d0). None in this build. */
     uint32_t trig_ver = rd_dword(dec);
-    if (trig_ver != TWIN_SECTION_VERSION) { twin_gamedata_close(g); return TWIN_E_BAD_MAGIC; }
+    if (trig_ver != TWIN_SECTION_VERSION) { twin_gamedata_close(g); { fprintf(stderr, "open fail at line-marker 10\n"); return TWIN_E_BAD_MAGIC; } }
     uint32_t trig_count = rd_dword(dec);
     for (uint32_t i = 0; i < trig_count; i++) {
         uint32_t rlen = 0;
         uint8_t *rec = rd_record(dec, &rlen);
-        if (!rec) { twin_gamedata_close(g); return TWIN_E_BAD_MAGIC; }
+        if (!rec) { twin_gamedata_close(g); { fprintf(stderr, "open fail at line-marker 11\n"); return TWIN_E_BAD_MAGIC; } }
         free(rec);
     }
 
     /* FUN_0051a72c: constants, version 800, name/value pairs. */
     uint32_t const_ver = rd_dword(dec);
-    if (const_ver != TWIN_SECTION_VERSION) { twin_gamedata_close(g); return TWIN_E_BAD_MAGIC; }
+    if (const_ver != TWIN_SECTION_VERSION) { twin_gamedata_close(g); { fprintf(stderr, "open fail at line-marker 12\n"); return TWIN_E_BAD_MAGIC; } }
     uint32_t const_count = rd_dword(dec);
     for (uint32_t i = 0; i < const_count; i++) {
         char *k = rd_name(dec);
         char *v = rd_name(dec);
-        if (!k || !v) { free(k); free(v); twin_gamedata_close(g); return TWIN_E_BAD_MAGIC; }
+        if (!k || !v) { free(k); free(v); twin_gamedata_close(g); { fprintf(stderr, "open fail at line-marker 13\n"); return TWIN_E_BAD_MAGIC; } }
         free(k); free(v);
     }
 
@@ -259,17 +266,17 @@ twin_status twin_gamedata_open(const char *exe_path, struct twin_gamedata **out)
     for (uint32_t si = 0; si < TWIN_SECTION_COUNT; si++) {
         struct twin_section *sec = &g->sections[si];
         uint32_t ver = rd_dword(dec);
-        if (ver != TWIN_SECTION_VERSION) { twin_gamedata_close(g); return TWIN_E_BAD_MAGIC; }
+        if (ver != TWIN_SECTION_VERSION) { twin_gamedata_close(g); { fprintf(stderr, "open fail at line-marker 14\n"); return TWIN_E_BAD_MAGIC; } }
         sec->version = ver;
         sec->slot_count = rd_dword(dec);
         sec->real_count = 0;
         sec->records = calloc(sec->slot_count ? sec->slot_count : 1,
                               sizeof(*sec->records));
-        if (!sec->records) { twin_gamedata_close(g); return TWIN_E_ALLOC; }
+        if (!sec->records) { twin_gamedata_close(g); { fprintf(stderr, "open fail at line-marker 15\n"); return TWIN_E_ALLOC; } }
         for (uint32_t i = 0; i < sec->slot_count; i++) {
             uint32_t rlen = 0;
             uint8_t *rec = rd_record(dec, &rlen);
-            if (!rec) { twin_gamedata_close(g); return TWIN_E_BAD_MAGIC; }
+            if (!rec) { twin_gamedata_close(g); { fprintf(stderr, "open fail at line-marker 16\n"); return TWIN_E_BAD_MAGIC; } }
             if (!record_is_real(rec, rlen)) { free(rec); continue; }
             st = fill_record(&sec->records[sec->real_count], i, rec, rlen);
             if (st != TWIN_OK) { free(rec); twin_gamedata_close(g); return st; }
