@@ -80,3 +80,41 @@ void *PTR_DAT_0058f984;
 void *PTR_DAT_0058fac4;
 void *PTR_orphan_004ad544_004ad4f8;
 void *PTR_vmt_CStream_0048127c;
+
+
+
+
+
+
+
+void CreateFontIndirectA(void) { }
+void *DAT_004cb9a8;
+void *DAT_0058d64e;
+void *DAT_0058e4c4;
+void *DAT_0058e6f4;
+void FUN_00402d80(void) { }
+void FUN_00405350(void) { }
+void FUN_0041b2dc(void) { }
+void FUN_0042a1b8(void) { }
+void FUN_0042a6c4(void) { }
+void FUN_0042b06c(void) { }
+void FUN_0042b808(void) { }
+void FUN_0042bbb4(void) { }
+void FUN_0042bbf8(void) { }
+void FUN_0042bd70(void) { }
+void FUN_00454990(void) { }
+void FUN_004c7f7c(void) { }
+void FUN_004c9610(void) { }
+void FUN_004cb9ac(void) { }
+void FUN_004cd544(void) { }
+void FUN_004cd7b0(void) { }
+void FUN_004f1cd8(void) { }
+void FUN_004f1df0(void) { }
+void *PTR_DAT_004f1a14;
+void *PTR_DAT_004f1a1c;
+void *PTR_DAT_004f1a54;
+void *PTR_DAT_004f1a5c;
+void *PTR_vmt_TToolButton_004c2778;
+void TToolButton__vmt11(void) { }
+void swept_p_4f30b0(void) { }
+void swept_p_4f317c(void) { }

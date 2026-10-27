@@ -20,3 +20,8 @@ void FUN_0042c044(void) { }                                  /* 0x0042c044 */
 int  FUN_0042c0ec(void *a) { (void)a; return 0; }            /* 0x0042c0ec */
 void *FUN_0042dd70(void *a) { (void)a; return 0; }           /* 0x0042dd70 */
 void FUN_0042fbd4(void *a) { (void)a; }                      /* 0x0042fbd4 */
+
+/* w4_engine_c's remaining seam (each cites its decompile). */
+void FUN_004f2240(void *a, void *b, void *c, void *d, void *e) { (void)a;(void)b;(void)c;(void)d;(void)e; } /* 0x004f2240 */
+void swept_p_4f3318(void *a, void *b, void *c) { (void)a;(void)b;(void)c; } /* 0x004f3318 (the swept function) */
+void *PTR_DAT_004f1a4c; /* 0x004f1a4c */
