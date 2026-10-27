@@ -285,6 +285,43 @@ twin_status twin_gamedata_open(const char *exe_path, struct twin_gamedata **out)
         printf("Loading %s\n", g_section_names[si]);  /* FUN_0054413c */
     }
 
+    /* The room-order section (FUN_004b0e04, magic 700): after the
+     * rooms, the stream has included-files, help and library-init
+     * (all empty here), then this. The Rust reader finds it by
+     * shape — magic 700, a count equal to the room slot count, and
+     * indices in range (crates/gmdata/src/stream.rs) — and so does
+     * the twin: the section's position is not fixed, its framing
+     * is. */
+    {
+        size_t scan = dec->pos;
+        uint32_t room_slots = g->sections[TWIN_SEC_ROOMS].slot_count;
+        while (scan + 8 <= (size_t)(dec->base + dec->len - dec->base)) {
+            uint32_t magic, count;
+            memcpy(&magic, dec->base + scan, 4);
+            memcpy(&count, dec->base + scan + 4, 4);
+            if (magic == 700 && count > 0 && count <= room_slots) {
+                int fits = 1;
+                for (uint32_t k = 0; k < count && fits; k++) {
+                    uint32_t idx;
+                    if (scan + 8 + (size_t)k * 4 + 4 >
+                        (size_t)(dec->len)) { fits = 0; break; }
+                    memcpy(&idx, dec->base + scan + 8 + (size_t)k * 4, 4);
+                    if (idx >= room_slots) fits = 0;
+                }
+                if (fits) {
+                    g->room_order = malloc((size_t)count * 4);
+                    if (g->room_order) {
+                        memcpy(g->room_order, dec->base + scan + 8,
+                               (size_t)count * 4);
+                        g->room_order_count = count;
+                    }
+                    break;
+                }
+            }
+            scan += 4;
+        }
+    }
+
     free(dec->base);
     free(dec);
     *out = g;
@@ -301,6 +338,7 @@ void twin_gamedata_close(struct twin_gamedata *g) {
         }
         free(sec->records);
     }
+    free(g->room_order);
     free(g);
 }
 

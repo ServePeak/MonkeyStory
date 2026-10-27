@@ -161,3 +161,6 @@ void twin_instance_destroy(twin_room *room, twin_instance *inst);
 void twin_room_run_cycle(twin_room *room, twin_event_sink sink, void *user);
 
 #endif /* TWIN_WORLD_H */
+
+/* orphan_00523ac8: object_index accessor (+0xcc). */
+int32_t twin_instance_object_index(const twin_instance *i);

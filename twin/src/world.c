@@ -173,6 +173,13 @@ void twin_instance_set_solid(twin_instance *i, uint8_t v) {
     i->raw[0xc9] = v;
 }
 
+/* +0xcc object_index (orphan_00523ac8: reads *(int*)(inst+0xcc)). */
+int32_t twin_instance_object_index(const twin_instance *i) {
+    int32_t v;
+    memcpy(&v, i->raw + 0xcc, sizeof v);
+    return v;
+}
+
 /* +0xca persistent (byte) */
 uint8_t twin_instance_persistent(const twin_instance *i) {
     return i->raw[0xca];
@@ -263,7 +270,13 @@ twin_instance *twin_instance_create(twin_room *room, int32_t object_id,
     /* FUN_004ab45c's constructor defaults, restricted to the fields
      * this wave owns: +0x50 x, +0x58 y, +0x60 xstart, +0x68 ystart,
      * +0x70 xprevious, +0x78 yprevious all seed from the same spawn
-     * coordinates (004ab45c L22-32); +0x108 = 0 (alive). */
+     * coordinates (004ab45c L22-32); +0x108 = 0 (alive).
+     * +0xcc object_index (orphan_00523ac8's getter reads it as an
+     * int there; the twin stores it at creation). */
+    {
+        int32_t oid = object_id;
+        memcpy(inst->raw + 0xcc, &oid, sizeof oid);
+    }
     twin_instance_set_x(inst, x);
     twin_instance_set_y(inst, y);
     memcpy(inst->raw + 0x60, &x, sizeof x);   /* xstart  (004ab45c L33) */

@@ -41,6 +41,10 @@ struct twin_gamedata {
     uint32_t word;           /* 0x64573 here                         */
     uint8_t  serial[16];     /* FUN_0041df6c's 0x10-byte read        */
     struct twin_section sections[TWIN_SECTION_COUNT];
+    /* The room-order section (magic 700, FUN_004b0e04): the boot
+     * sequence walks THIS, not the room table's own order. */
+    uint32_t *room_order;    /* [room_order_count] room-slot indices */
+    uint32_t  room_order_count;
 };
 
 /* Walk the container: header checks (FUN_004a7414's magic,
