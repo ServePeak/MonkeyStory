@@ -210,7 +210,6 @@ twin_status twin_gamedata_open(const char *exe_path, struct twin_gamedata **out)
      *   u32 filler_dwords; skip that many dwords
      *   u32 zero_flag; u32 word; 16-byte serial          */
     g->filler_dwords = rd_dword(dec);
-    fprintf(stderr, "filler_dwords=%u\n", g->filler_dwords);
     if (g->filler_dwords > (file_len / 4)) { twin_gamedata_close(g); { fprintf(stderr, "open fail at line-marker 7\n"); return TWIN_E_BAD_MAGIC; } }
     /* FUN_00544fa0 reads filler_dwords dwords; fs_skip's unit is the
      * dword (it multiplies by 4), so pass the count, not bytes. */
@@ -220,13 +219,7 @@ twin_status twin_gamedata_open(const char *exe_path, struct twin_gamedata **out)
     rd_bytes(dec, g->serial, 16);
 
     /* FUN_0051cf78: extension packages, version in [700, 0x2BD). */
-    { uint32_t peek[6]; size_t save = dec->pos;
-  for (int pi = 0; pi < 6; pi++) peek[pi] = rd_dword(dec);
-  dec->pos = save;
-  fprintf(stderr, "preamble tail dwords: %08x %08x %08x %08x %08x %08x\n",
-          peek[0], peek[1], peek[2], peek[3], peek[4], peek[5]); }
     uint32_t ext_ver = rd_dword(dec);
-    fprintf(stderr, "ext_ver=%u (0x%x)\n", ext_ver, ext_ver);
     if (ext_ver < TWIN_EXT_VERSION_MIN || ext_ver >= TWIN_EXT_VERSION_MAX) {
         twin_gamedata_close(g); { fprintf(stderr, "open fail at line-marker 8\n"); return TWIN_E_BAD_MAGIC; }
     }

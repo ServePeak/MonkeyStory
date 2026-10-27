@@ -64,12 +64,10 @@ static twin_status parse_room_body(struct twin_boot *b,
     b->speed = rd_dword(&cur, end);
     (void)rd_dword(&cur, end);   /* flag14: a 4-byte bool */
     b->colour = rd_dword(&cur, end);
-    fprintf(stderr, "parse: colour=%08x width=%u height=%u speed=%u at %ld\n", b->colour, b->width, b->height, b->speed, (long)(cur - p));
     (void)rd_dword(&cur, end);   /* flag1c: a 4-byte bool */
     {
         const uint8_t *save = cur;
         uint32_t cc_len = rd_dword(&cur, end);
-        fprintf(stderr, "parse: creation_code len=%u at %ld\n", cc_len, (long)(save - p));
         cur = save + 4 + cc_len;
     }
 
@@ -77,7 +75,6 @@ static twin_status parse_room_body(struct twin_boot *b,
      * 1 bool... the exact per-layer size is 9 u32 + 2 bools). Skip by
      * the documented per-layer shape. */
     uint32_t bg_count = rd_dword(&cur, end);
-    fprintf(stderr, "parse: bg_count=%u at %ld\n", bg_count, (long)(cur - p));
     for (i = 0; i < bg_count; i++) {
         cur += 4;  /* enabled  */
         cur += 4;  /* foreground */
@@ -93,7 +90,6 @@ static twin_status parse_room_body(struct twin_boot *b,
     uint32_t views_enabled = rd_dword(&cur, end);
     (void)views_enabled;
     uint32_t view_count = rd_dword(&cur, end);
-    fprintf(stderr, "parse: views_enabled=%u view_count=%u at %ld\n", views_enabled, view_count, (long)(cur - p));
     for (i = 0; i < view_count; i++) {
         cur += 4 * 14;  /* visible + 13 view fields (room.rs) */
     }
@@ -101,7 +97,6 @@ static twin_status parse_room_body(struct twin_boot *b,
     /* Instances: count, then per instance 4 u32s + a name. The 4
      * fields are x, y, object slot, id (room.rs Instance.fields). */
     uint32_t n = rd_dword(&cur, end);
-    fprintf(stderr, "parse: instance count=%u at offset %ld\n", n, (long)(cur - p));
     for (i = 0; i < n; i++) {
         double x = rd_dword(&cur, end);
         double y = rd_dword(&cur, end);
