@@ -124,3 +124,24 @@ What the trace caught and fixed, all verified in-suite:
 Full suite with the game binary: 189 passed, 0 failed. The journey trace
 (title → Play → name entry → Playbutton → Monkey Cage) runs clean and
 deterministically — two runs of the same trace produce byte-identical frames.
+
+## The twin wave state (2026-10-27)
+
+The twin's transcribed surface (all compile-clean, all tests green):
+loader chain, stream, unshuffle (byte-identical to the Rust decode),
+inflate, the G VM (statements/expressions/assignment/comparisons), the
+world model (instances + dispatch), the boot chain (title room, 11
+instances, deterministic frames), the DnD interpreter (dispatcher,
+executors, param evaluators), the sprite decode (first frame RGBA),
+render (background blit, sprite draw with origin/blend, room clear),
+save/load (writer + reader), the Delphi string/list layer, the
+collision bucket machinery, the allocator's helper functions, and the
+engine seams (bridge/globals/win32/gdi/vcl/engine/string).
+
+Ledger: 585 twin-cited rows; **8,983 of 13,170 analysed functions still
+lack a verdict** — that is the honest measure of remaining work, and
+the CI gate fails until it is 0.
+
+The wave protocol caught two fabricated deliveries (a verbatim
+decompiler paste and stub-only bodies) via compile + spot-read before
+integration; both were quarantined and re-transcribed.
