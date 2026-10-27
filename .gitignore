@@ -21,3 +21,13 @@ __pycache__/
 
 # The macOS app bundle: built by packaging/build_app.sh from the sources.
 packaging/MonkeyStory.app/
+
+# C twin build output
+twin/src/**/*.o
+twin/src/queue/**/*.o
+twin/twin_test
+twin/test_loader
+twin/test_vm
+twin/test_world
+twin/test_boot
+twin/*.dSYM
