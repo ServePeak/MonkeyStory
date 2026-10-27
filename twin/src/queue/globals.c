@@ -118,3 +118,89 @@ void *PTR_vmt_TToolButton_004c2778;
 void TToolButton__vmt11(void) { }
 void swept_p_4f30b0(void) { }
 void swept_p_4f317c(void) { }
+
+void *__DAT_004bdebc;
+void *__DAT_004bdec0;
+void *__DAT_004bdec4;
+void *__DAT_004bdec8;
+void *__DAT_004bdecc;
+void *__DAT_004bded0;
+void *__DAT_004be07c;
+void *__DAT_004be080;
+void *__DAT_004be084;
+void *__DAT_004be38c;
+void *__DAT_004be390;
+void *__DAT_004bea4c;
+void *__DAT_004bea50;
+void *__DAT_004bea54;
+void *_DAT_0058d5a4;
+void *_DAT_0058d5ac;
+void *_FUN_00402dcc;
+void *_FUN_00403488;
+void *_FUN_00406d74;
+void *_FUN_00406d8c;
+void *_FUN_0040704c;
+void *_FUN_004238e8;
+void *_FUN_0049b8b4;
+void *_FUN_0049b984;
+void *_FUN_0049c394;
+void *_FUN_0049c3d8;
+void *_FUN_0049caa8;
+void *_FUN_0049e748;
+void *_FUN_0049e774;
+void *_FUN_004a1a90;
+void *_FUN_004a5aa4;
+void *_FUN_004a636c;
+void *_FUN_004a6458;
+void *_FUN_004a78c8;
+void *_FUN_004a7c3c;
+void *_FUN_004a7d28;
+void *_FUN_004ad5c0;
+void *_FUN_004ad5d4;
+void *_FUN_004ad5e8;
+void *_FUN_004ad610;
+void *_FUN_004bb504;
+void *_FUN_004bb618;
+void *_FUN_004bb964;
+void *_FUN_004beaf4;
+void *_FUN_004beb60;
+void *_FUN_004bebec;
+void *_PTR_DAT_0058f3a0;
+
+/* w5_exec_model's engine-state globals + out-of-batch callees. */
+void *DAT_004bdec8; void *DAT_004bdecc; void *DAT_004bded0;
+void *DAT_004be07c; void *DAT_004be080; void *DAT_004be084;
+void *DAT_004be38c; void *DAT_004be390; void *DAT_004bea4c;
+void *DAT_004bea50; void *DAT_004bea54; void *DAT_0058d5a4;
+void *DAT_0058d5ac; void *PTR_DAT_0058f3a0;
+void FUN_00402dcc(void) {} void FUN_00403488(void) {}
+void FUN_00406d74(void) {} void FUN_00406d8c(void) {}
+void FUN_0040704c(void) {} void FUN_004238e8(void) {}
+void FUN_0049b8b4(void) {} void FUN_0049b984(void) {}
+void FUN_0049c394(void) {} void FUN_0049c3d8(void) {}
+void FUN_0049caa8(void) {} void FUN_0049e748(void) {}
+void FUN_0049e774(void) {} void FUN_004a1a90(void) {}
+void FUN_004a5aa4(void) {} void FUN_004a636c(void) {}
+void FUN_004a6458(void) {} void FUN_004a78c8(void) {}
+void FUN_004a7c3c(void) {} void FUN_004a7d28(void) {}
+void FUN_004ad5c0(void) {} void FUN_004ad5d4(void) {}
+void FUN_004ad5e8(void) {} void FUN_004ad610(void) {}
+void FUN_004bb504(void) {} void FUN_004bb618(void) {}
+void FUN_004bb964(void) {} void FUN_004beaf4(void) {}
+void FUN_004beb60(void) {} void FUN_004bebec(void) {}
+
+/* w5's constants: the _DAT_ prefix is the decompile's own name. */
+double _DAT_004bdebc = 0.0;
+float  _DAT_004bdec0 = 0.0f;
+float  _DAT_004bdec4 = 0.0f;
+float  _DAT_004bdec8 = 0.0f;
+float  _DAT_004bdecc = 0.0f;
+float  _DAT_004bded0 = 0.0f;
+double _DAT_004be07c = 0.0;
+double _DAT_004be080 = 0.0;
+double _DAT_004be084 = 0.0;
+double _DAT_004be38c = 0.0;
+double _DAT_004be390 = 0.0;
+double _DAT_004bea4c = 0.0;
+double _DAT_004bea50 = 0.0;
+double _DAT_004bea54 = 0.0;

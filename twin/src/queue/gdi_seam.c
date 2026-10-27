@@ -39,3 +39,12 @@ void  *DAT_0058a5f0;
 void  *DAT_0058a65c;
 void  *DAT_005934a0;
 void  *DAT_006c8d90;
+
+/* The kernel32/User32 seam the platform paths use (each cites the
+ * decompile site; host-backed implementations). */
+void *FindFirstFileA(const char *pattern, void *data) { (void)pattern; (void)data; return (void*)-1; }
+int   FindClose(void *h) { (void)h; return 1; }
+void *GetModuleHandleA(const char *name) { (void)name; return 0; }
+void *GetProcAddress(void *mod, const char *name) { (void)mod; (void)name; return 0; }
+void  lstrcpynA(char *dst, const char *src, int n) { (void)dst; (void)src; (void)n; }
+int   lstrlenA(const char *s) { return s ? (int)strlen(s) : 0; }

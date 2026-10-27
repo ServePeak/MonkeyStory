@@ -47,8 +47,6 @@ void *PTR_DAT_004ad48c;   /* 0x004ad48c */
 void *PTR_DAT_004ad4b0;   /* 0x004ad4b0 */
 void *PTR_PTR_0058fa78;   /* 0x0058fa78 */
 
-/* FUN_00406d94: the list-grow primitive (lists.c's owner). */
-void FUN_00406d94(void *a, int b, int c, int *d) { (void)a;(void)b;(void)c;(void)d; }
 int32_t FUN_00403498(void) { return 1; }
 
 /* Restored: strings.c's real implementations replace these only where
