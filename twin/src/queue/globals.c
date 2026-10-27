@@ -14,3 +14,44 @@ int32_t *dnd_step_rate;       /* -> 0x0058fb98                        */
 int8_t  *dnd_relative_flag;   /* -> 0x0058f93c                        */
 int32_t *dnd_list_ctx;        /* -> 0x0058f85c                        */
 void    **PTR_DAT_005436f0;   /* the Delphi empty-string anchor       */
+
+/* W2Collision1's engine-state globals (each cites its data.csv row). */
+uint8_t *DAT_00589034;
+void    *DAT_0058d4c0;
+void    *DAT_0058d4c4;
+void    *DAT_0058d4c8;
+void    *DAT_00590708;
+void    *DAT_0059070c;
+void    *DAT_0059071c;
+
+/* W2Collision1's remaining engine-state globals. */
+void *DAT_00590720;
+void *DAT_00590724;
+void *DAT_00590728;
+void *DAT_005907a8;
+void *DAT_005907ac;
+
+
+/* W2Collision2's allocator-state globals (each cites data.csv). */
+uint8_t *DAT_0058904c;
+uint8_t *DAT_0058906c;
+uint8_t *DAT_0058908c;
+uint8_t *DAT_0059004d;
+uint8_t *DAT_005905c0;
+uint8_t  DAT_005927a8;  /* the allocator lock byte */
+
+/* W2Collision2's allocator-state globals (the twin's own engine state). */
+uint8_t *DAT_00590718;
+
+/* The remaining engine-state singletons the wave files reference. */
+uint8_t *DAT_005927b0;
+void    *DAT_005927ac;
+void    *DAT_005927b0_dup;
+
+/* The Delphi string anchor + the Win32 surface (the twin's host
+ * allocator is the system's; these are the seam the allocator wave
+ * completes). */
+#include <stdlib.h>
+#define Sleep(ms) do { } while (0)
+#define VirtualAlloc(a, b, c, d) calloc(1, (b))
+#define VirtualFree(a, b, c) free(a)

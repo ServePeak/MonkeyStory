@@ -235,37 +235,6 @@ void FUN_004afd34(void *param_1)
     return;
 }
 
-/* FUN_00401750 @ 0x00401750 (0x00401750-0x004017c6): carve one block
- * of param_1 bytes off the top of the fresh 0x13fff0-byte arena
- * obtained from VirtualAlloc; wire the block into the free list at
- * DAT_0059070c and return its user pointer. */
-int32_t FUN_00401750(uint32_t param_1)
-{
-    void **puVar1;
-    void **puVar2;
-    void **puVar3;
-    int32_t iVar4;
-
-    FUN_004016e4();
-    puVar3 = VirtualAlloc((void *)0, 0x13fff0, MEM_COMMIT, PAGE_READWRITE);
-    puVar1 = DAT_0059070c;
-    if (puVar3 != (void **)0) {
-        *puVar3 = &DAT_00590708;
-        puVar2 = puVar3;
-        puVar3[1] = (void *)DAT_0059070c;
-        DAT_0059070c = puVar2;
-        *puVar1 = puVar3;
-        puVar3[0x4fffb] = (void *)2;
-        DAT_00590720 = 0x13ffe0 - param_1;
-        DAT_0059071c = (int32_t)puVar3 + (0x13fff0 - param_1);
-        iVar4 = DAT_0059071c;
-        U32(DAT_0059071c + -4) = param_1 | 2;
-        return iVar4;
-    }
-    DAT_00590720 = 0;
-    return 0;
-}
-
 /* FUN_004016e4 @ 0x004016e4 (0x004016e4-0x0040174d): release the block
  * below the allocation top back into the size-class free lists, using
  * the 0xb30 threshold and the &DAT_005907a8/005907ac bucket table. */
@@ -299,7 +268,7 @@ void FUN_004016e4(void)
     if (uVar4 < 0xb30) {
         return;
     }
-    uVar4 = uVar4 - 0xb30 >> 8;
+    uVar4 = (uVar4 - 0xb30) >> 8;
     uVar4 = (uVar4 - 0x3ff & (uint32_t)-(int32_t)(uVar4 < 0x3ff)) + 0x3ff;
     puVar1 = (void **)DAT_005907ac[uVar4 * 2];
     *puVar3 = (void *)&DAT_005907a8[uVar4 * 2];
@@ -313,6 +282,37 @@ void FUN_004016e4(void)
         DAT_00590728[(uVar4 & 0x1fffffff) >> 5 & 0xff] | 1u << (uVar4 & 0x1f);
     DAT_00590724 = DAT_00590724 | 1 << ((uVar4 * 8 >> 8) & 0x1f);
     return;
+}
+
+/* FUN_00401750 @ 0x00401750 (0x00401750-0x004017c6): carve one block
+ * of param_1 bytes off the top of the fresh 0x13fff0-byte arena
+ * obtained from VirtualAlloc; wire the block into the free list at
+ * DAT_0059070c and return its user pointer. */
+int32_t FUN_00401750(uint32_t param_1)
+{
+    void **puVar1;
+    void **puVar2;
+    void **puVar3;
+    int32_t iVar4;
+
+    FUN_004016e4();
+    puVar3 = VirtualAlloc((void *)0, 0x13fff0, MEM_COMMIT, PAGE_READWRITE);
+    puVar1 = DAT_0059070c;
+    if (puVar3 != (void **)0) {
+        *puVar3 = &DAT_00590708;
+        puVar2 = puVar3;
+        puVar3[1] = (void *)DAT_0059070c;
+        DAT_0059070c = puVar2;
+        *puVar1 = puVar3;
+        puVar3[0x4fffb] = (void *)2;
+        DAT_00590720 = 0x13ffe0 - param_1;
+        DAT_0059071c = (int32_t)puVar3 + (0x13fff0 - param_1);
+        iVar4 = DAT_0059071c;
+        U32(DAT_0059071c + -4) = param_1 | 2;
+        return iVar4;
+    }
+    DAT_00590720 = 0;
+    return 0;
 }
 
 /* FUN_004037b8 @ 0x004037b8 (0x004037b8-0x0040381c): init a 0x14c-byte

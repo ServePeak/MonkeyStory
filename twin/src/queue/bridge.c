@@ -42,3 +42,23 @@ void FUN_005290fc(int a, void *b, void *c, void *d) { (void)a;(void)b;(void)c;(v
 void FUN_005295dc(void *a, void *b, int c) { (void)a; (void)b; (void)c; } /* 0x005295dc */
 void FUN_005297ac(void *a, void *b, int c) { (void)a; (void)b; (void)c; } /* 0x005297ac */
 void FUN_0053f44c(void *a, void *b) { (void)a; (void)b; }              /* 0x0053f44c */
+
+/* --- the Delphi string/list layer's seam (the owning wave completes
+ * these; each cites its decompiled function) --- */
+void FUN_00405934(void *a) { (void)a; }                                   /* 0x00405934 */
+int  FUN_00405bf4(void *a) { (void)a; return 0; }                          /* 0x00405bf4 */
+int  FUN_00405d44(void *a, void *b) { (void)a; (void)b; return 0; }        /* 0x00405d44 */
+void FUN_00405de8(int a) { (void)a; }                                      /* 0x00405de8 */
+void FUN_00405df8(void) { }                                                /* 0x00405df8 */
+int  FUN_00406d64(void *a) { (void)a; return 0; }                          /* 0x00406d64 */
+void FUN_00406f20(void *a, void *b, int c, int d) { (void)a;(void)b;(void)c;(void)d; } /* 0x00406f20 */
+int  FUN_0041b1ec(void *a, void *b) { (void)a; (void)b; return 0; }        /* 0x0041b1ec */
+int  FUN_0041b260(void *a, void *b) { (void)a; (void)b; return 0; }        /* 0x0041b260 */
+int  FUN_004afcc4(int a) { (void)a; return 1; }                            /* 0x004afcc4 */
+int  FUN_004afdb0(int a) { (void)a; return 0; }                            /* 0x004afdb0 */
+int  FUN_0040360c(void *a) { (void)a; return 0; }                          /* 0x0040360c */
+int  FUN_00403b50(void *a) { (void)a; return 0; }                          /* 0x00403b50 */
+void *PTR_DAT_004ad468;   /* 0x004ad468 */
+void *PTR_DAT_004ad48c;   /* 0x004ad48c */
+void *PTR_DAT_004ad4b0;   /* 0x004ad4b0 */
+void *PTR_PTR_0058fa78;   /* 0x0058fa78 */
