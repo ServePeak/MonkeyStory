@@ -16,12 +16,29 @@
 #include <stdint.h>
 #include <string.h>
 
-/* The runner's error function (FUN_0053ee54): (ctx, position, msg). */
-extern void twin_runner_error(void *ctx, int32_t position, const char *msg);
-/* The runner's string builder (FUN_00405988): (out, text). */
-extern void twin_str_set(void *out, const char *text);
-/* FUN_00405b98: copy a 0x50-byte name-table entry into a string. */
-extern void twin_str_copy_entry(void *out, const void *entry);
+/* The runner's error function (FUN_0053ee54): (ctx, position, msg).
+ * Twin-side implementations; FUN_0053ee54's full transcription is the
+ * VM-error wave's. These record the message — enough for the name
+ * functions to be exercised. */
+#include <stdlib.h>
+void twin_runner_error(void *ctx, int32_t position, const char *msg) {
+    (void)ctx; (void)position;
+    fprintf(stderr, "runner error: %s\n", msg);
+}
+void twin_str_set(void *out, const char *text) {
+    /* The runner's string is a Delphi AnsiString; the twin stores a
+     * char* copy for now. */
+    *(char **)out = strdup(text);
+}
+void twin_str_copy_entry(void *out, const void *entry) {
+    /* A 0x50-byte name-table entry: length-prefixed name. */
+    const uint8_t *e = entry;
+    uint8_t len = e[0];
+    char *buf = malloc(len + 1);
+    memcpy(buf, e + 1, len);
+    buf[len] = '\0';
+    *(char **)out = buf;
+}
 
 void twin_statement_expected(void *ctx, const int32_t *node) {
     /* FUN_00528a33: the position lives at node+0x30 (index 12 of the
