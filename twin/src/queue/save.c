@@ -27,10 +27,12 @@
  *   0x004e5c9a  dword  *PTR_DAT_0058f948
  *   0x004e5caa  dword  *PTR_DAT_0058f4b8
  *
- * The reader FUN_004e58c5 takes them back in the same order and rejects
- * a version mismatch ("Cannot load game saved with other version.",
- * 0x004e59xx path) or an id mismatch ("This is a save file for a
- * different game!").
+ * The reader FUN_004e58c5's decompile carries no per-call stack anchors;
+ * its step cites below are sequence-order annotations against the
+ * decompile's statement order, and it rejects a version mismatch
+ * ("Cannot load game saved with other version.", line 71 of the
+ * decompile) or an id mismatch ("This is a save file for a different
+ * game!", line 66).
  *
  * Out-of-batch callees are externs with cited signatures; the owning
  * waves complete them. No Ghidra pseudotypes.
@@ -150,8 +152,8 @@ void FUN_004e5b10(void *filename)
     FUN_004813d0(stream, *(uint32_t *)PTR_DAT_0058f948);      /* 0x004e5c9a */
     FUN_004813d0(stream, *(uint32_t *)PTR_DAT_0058f4b8);      /* 0x004e5caa */
 
-    FUN_0041e45c(stream, filename);                           /* 0x004e5cba: flush to file */
-    FUN_004e5d00(stream, filename);                           /* 0x004e5cc4: cleanup */
+    FUN_0041e45c(stream, filename);                           /* 0x004e5cba: flush to file (thunk_FUN_00404f10 block) */
+    FUN_004e5d00(stream, filename);                           /* 0x004e5d22: cleanup (0x4e5d2a) */
 }
 
 /* game_load — FUN_004e58c5 @ 0x004e58c5 (body 0x004e58c5-0x004e5a6f). */

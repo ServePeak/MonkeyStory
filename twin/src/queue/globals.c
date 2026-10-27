@@ -57,3 +57,26 @@ void    *DAT_005927b0_dup;
 #define VirtualFree(a, b, c) free(a)
 
 void *DAT_00589018;  /* the string layer's error-handler slot */
+
+/* Wave5Save's secure-mode prefixes + the stream constructors it cites. */
+void *DAT_004e5d44;
+void *DAT_004e5d50;
+
+/* The pointer slots the save/DnD waves reference (data.csv rows). */
+void *PTR_DAT_004af9d8;
+void *PTR_DAT_0058f408;
+void *PTR_DAT_0058f43c;
+void *PTR_DAT_0058f468;
+void *PTR_DAT_0058f4b8;
+void *PTR_DAT_0058f56c;
+void *PTR_DAT_0058f5f8;
+void *PTR_DAT_0058f5fc;
+void *PTR_DAT_0058f764;
+void *PTR_DAT_0058f800;
+void *PTR_DAT_0058f838;
+void *PTR_DAT_0058f8a4;
+void *PTR_DAT_0058f948;
+void *PTR_DAT_0058f984;
+void *PTR_DAT_0058fac4;
+void *PTR_orphan_004ad544_004ad4f8;
+void *PTR_vmt_CStream_0048127c;

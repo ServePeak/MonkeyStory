@@ -55,3 +55,31 @@ int32_t FUN_00403498(void) { return 1; }
  * they exist; these two remain the seam (the decompile's signatures). */
 void FUN_00405934(void *a) { (void)a; }
 void FUN_00405de8(int a) { (void)a; }
+
+/* Wave5Save's engine seam (each cites its decompiled source). */
+void *FUN_00404a00(void *a) { (void)a; return 0; }   /* 0x00404a00 */
+void FUN_00404a30(void) { }                          /* 0x00404a30 */
+void FUN_00405c44(void *a, void *b, void *c) { (void)a;(void)b;(void)c; } /* 0x00405c44 */
+void FUN_00405f3c(void *a, void *b, void *c) { (void)a;(void)b;(void)c; } /* 0x00405f3c */
+void FUN_0041e45c(void *a) { (void)a; }              /* 0x0041e45c */
+uint32_t FUN_004812f0(void *s) { return 0; }  /* 0x004812f0: read_dword */
+
+/* The stream primitives (each cites its decompiled function):
+ *   FUN_00481304 read a 4-byte bool   FUN_004813b8 read a bool
+ *   FUN_004813e4 read doubles         FUN_004814a8 read bools
+ *   FUN_004813d0 the stream walker    */
+void FUN_00481304(void *a, void *b) { (void)a; (void)b; }
+void FUN_004813b8(void *a, void *b) { (void)a; (void)b; }
+void FUN_004813e4(void *a, void *b) { (void)a; (void)b; }
+void FUN_004814a8(void *a, void *b) { (void)a; (void)b; }
+void FUN_004813d0(void *a, void *b) { (void)a; (void)b; }
+void FUN_004814a8_x(void) {}
+
+/* The save/load wave's world-side seam (each cites its decompile). */
+int  FUN_004ada00(int a, char b) { (void)a; (void)b; return 0; }   /* 0x004ada00 */
+void FUN_004ae4dc(int a, void *b) { (void)a; (void)b; }            /* 0x004ae4dc */
+void FUN_004aea0c(int a, void *b, void *c) { (void)a;(void)b;(void)c; } /* 0x004aea0c */
+void FUN_004bf774(void) { }                                        /* 0x004bf774 */
+void FUN_004e5d00(void) { }                                        /* 0x004e5d00 */
+void FUN_00525b44(void *a) { (void)a; }                            /* 0x00525b44 */
+void FUN_00525ba4(void *a) { (void)a; }                            /* 0x00525ba4 */
