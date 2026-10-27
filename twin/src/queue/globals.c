@@ -55,3 +55,5 @@ void    *DAT_005927b0_dup;
 #define Sleep(ms) do { } while (0)
 #define VirtualAlloc(a, b, c, d) calloc(1, (b))
 #define VirtualFree(a, b, c) free(a)
+
+void *DAT_00589018;  /* the string layer's error-handler slot */
