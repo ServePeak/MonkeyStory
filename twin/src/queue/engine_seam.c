@@ -8,14 +8,14 @@ void FUN_00404c2c(void *a, void *b, void *c) { (void)a;(void)b;(void)c; }  /* 0x
 void FUN_00405958(void *a, int b) { (void)a; (void)b; }      /* 0x00405958 */
 void FUN_00407b0c(void *a, void *b) { (void)a; (void)b; }    /* 0x00407b0c */
 void FUN_00419e08(void *a, void *b, void *c, void *d) { (void)a;(void)b;(void)c;(void)d; } /* 0x00419e08 */
-void FUN_0042bbdc(int a) { (void)a; }                        /* 0x0042bbdc */
+/* FUN_0042bbdc: the real transcription lives in w9_fonts_b.c. */
 void FUN_0042c888(void) { }                                  /* 0x0042c888 */
 void FUN_0042f7dc(int a) { (void)a; }                        /* 0x0042fbd4 */
 void FUN_0042ff7f(void) { }                                  /* 0x0042ff7f */
 
 void FUN_00405b2c(void *a, void *b) { (void)a; (void)b; }    /* 0x00405b2c */
-int  FUN_0042bce8(void *a) { (void)a; return 0; }            /* 0x0042bce8 */
-void FUN_0042bfcc(void) { }                                  /* 0x0042bfcc */
+/* FUN_0042bce8: the real transcription lives in w9_fonts_b.c. */
+/* FUN_0042bfcc: the real transcription lives in w9_fonts_b.c. */
 void FUN_0042c044(void) { }                                  /* 0x0042c044 */
 int  FUN_0042c0ec(void *a) { (void)a; return 0; }            /* 0x0042c0ec */
 void *FUN_0042dd70(void *a) { (void)a; return 0; }           /* 0x0042dd70 */

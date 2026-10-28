@@ -95,13 +95,13 @@ void *DAT_0058e6f4;
 void FUN_00402d80(void) { }
 void FUN_00405350(void) { }
 void FUN_0041b2dc(void) { }
-void FUN_0042a1b8(void) { }
-void FUN_0042a6c4(void) { }
+/* FUN_0042a1b8: the real transcription lives in w9_fonts*.c. */
+/* FUN_0042a6c4: the real transcription lives in w9_fonts*.c. */
 void FUN_0042b06c(void) { }
-void FUN_0042b808(void) { }
-void FUN_0042bbb4(void) { }
+/* FUN_0042b808: the real transcription lives in w9_fonts*.c. */
+/* FUN_0042bbb4: the real transcription lives in w9_fonts*.c. */
 void FUN_0042bbf8(void) { }
-void FUN_0042bd70(void) { }
+/* FUN_0042bd70: the real transcription lives in w9_fonts*.c. */
 void FUN_00454990(void) { }
 void FUN_004c7f7c(void) { }
 void FUN_004c9610(void) { }

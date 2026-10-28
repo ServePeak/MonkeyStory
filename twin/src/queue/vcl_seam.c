@@ -3,7 +3,7 @@
 #include <string.h>
 
 /* The VCL/engine VCL-message surface's seam (from the decompiles). */
-void FUN_00432600(int *param_1,void * param_2) { /* 0x00432600 — owning wave */ }
+/* FUN_00432600: the real transcription lives in w9_data_inventory.c. */
 void FUN_00437394(int *param_1,char param_2) { /* 0x00437394 — owning wave */ }
 void FUN_0043a978(int param_1,uint8_t param_2) { /* 0x0043a978 — owning wave */ }
 void FUN_00443ac0(void * param_1,void * param_2) { /* 0x00443ac0 — owning wave */ }
