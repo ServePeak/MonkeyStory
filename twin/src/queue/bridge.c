@@ -31,7 +31,7 @@ void FUN_0051da48(int a, void *b, void *c, char *d, void *e) { (void)a;(void)b;(
 int  FUN_00528cbc(void) { return 0; }                                  /* 0x00528cbc */
 void FUN_005290fc(int a, void *b, void *c, void *d) { (void)a;(void)b;(void)c;(void)d; } /* 0x005290fc */
 void FUN_005295dc(void *a, void *b, int c) { (void)a; (void)b; (void)c; } /* 0x005295dc */
-void FUN_005297ac(void *a, void *b, int c) { (void)a; (void)b; (void)c; } /* 0x005297ac */
+/* FUN_005297ac: the real transcription lives in w8_gml_a.c. */
 void FUN_0053f44c(void *a, void *b) { (void)a; (void)b; }              /* 0x0053f44c */
 
 /* --- the Delphi string/list layer's seam (the owning wave completes
@@ -78,4 +78,4 @@ void FUN_004aea0c(int a, void *b, void *c) { (void)a;(void)b;(void)c; } /* 0x004
 void FUN_004bf774(void) { }                                        /* 0x004bf774 */
 void FUN_004e5d00(void) { }                                        /* 0x004e5d00 */
 void FUN_00525b44(void *a) { (void)a; }                            /* 0x00525b44 */
-void FUN_00525ba4(void *a) { (void)a; }                            /* 0x00525ba4 */
+/* FUN_00525ba4: the real transcription lives in w8_gml_a.c. */
