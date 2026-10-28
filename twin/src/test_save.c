@@ -24,6 +24,7 @@ void     FUN_004aea0c(void *room, void *stream);
 void     FUN_004ab990(void *instance, void *stream);
 void     FUN_004e5b10(void *filename);
 void     FUN_004e58c5(void *stream);
+void     FUN_00406f20(void **slot, void *filler, int32_t dims, int32_t count);
 void    *twin_stream_from_file(const char *path);
 
 /* The engine-state globals the save path reads (globals.c). */
@@ -40,6 +41,7 @@ extern void *PTR_DAT_0058f8a4;  /* secure mode      */
 extern void *PTR_DAT_0058f5f8;  /* the rooms list   */
 extern void *PTR_DAT_0058f948;  /* trailing dword 1 */
 extern void *PTR_DAT_0058f4b8;  /* trailing dword 2 */
+extern void *PTR_DAT_004af9d8;  /* the list-fill default (RTTI) */
 extern void *PTR_DAT_0058f124;  /* the globals table */
 extern void *PTR_DAT_006d2a6c;  /* the bools array  */
 
@@ -161,6 +163,14 @@ int main(void)
     PTR_DAT_0058f764 = &game_id;
     PTR_DAT_0058f408 = &room_index;
     PTR_DAT_0058f43c = &transition;
+    /* The rooms list's element-type RTTI (Delphi DynArrayTypeInfo):
+     * +0 kind, +1 nameLen, +2 elSize, +6 elType (nil = simple). The
+     * resize walks this block; PTR_DAT_004af9d8 points at it. */
+    /* The rooms list's element-type RTTI (Delphi DynArrayTypeInfo):
+     * +0 kind, +1 nameLen, +2 elSize (4: the pointer), +6 elType
+     * (nil = simple). The resize walks this block. */
+    static uint8_t rooms_type[16] = { 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+    PTR_DAT_004af9d8 = rooms_type;
     PTR_DAT_0058f948 = &trailing1;
     PTR_DAT_0058f4b8 = &trailing2;
     PTR_DAT_0058f800 = &score;
@@ -177,16 +187,16 @@ int main(void)
     PTR_DAT_0058f124 = &globals_table;
     /* The rooms list rides the runner's TList convention: the element
      * pointer is at +0, the count in the dword at -4. */
-    /* The runner's TList: the Items slot holds the element-array
-     * pointer; the count/capacity rides the dword at array[-1]. The
-     * array must be malloc'd — the load path's resize reallocs it. */
-    static uint32_t *rooms_arr;
-    static void *rooms_items_ptr;
-    rooms_arr = malloc(sizeof(uint32_t) * 2);
-    rooms_arr[0] = 1;                        /* the count at [-1] */
-    rooms_arr[1] = (uint32_t)(uintptr_t)room;
-    rooms_items_ptr = &rooms_arr[1];
-    PTR_DAT_0058f5f8 = &rooms_items_ptr;
+    /* The rooms list, built through the twin's own list API — the
+     * resize the runner's boot uses (FUN_00406f20: slot, filler RTTI,
+     * dims, count). The save path's PTR_DAT_0058f5f8 points at the
+     * slot that holds the array; the resize on load grows it for
+     * real. */
+    static void *rooms_slot = 0;
+    int32_t one = 1;
+    FUN_00406f20(&rooms_slot, PTR_DAT_004af9d8, 1, one);
+    ((void **)rooms_slot)[0] = room;
+    PTR_DAT_0058f5f8 = &rooms_slot;
     /* The bools' array and the rooms list ride the runner's list
      * convention: the count is the dword BEFORE the element pointer
      * (FUN_00406d64 reads list[-1]). One block per list so the header
@@ -196,6 +206,8 @@ int main(void)
     static void *rooms_block[2] = { (void *)1, 0 }; /* [0]=count 1 */
     rooms_block[1] = room;
     PTR_DAT_0058f5f8 = &rooms_block[1];
+
+    fprintf(stderr, "rtti=%p room=%p slotslot=%p\n", (void*)PTR_DAT_004af9d8, (void*)room, (void*)PTR_DAT_0058f5f8);
 
     /* --- save ------------------------------------------------------- */
     FUN_004e5b10("twin.msav");
