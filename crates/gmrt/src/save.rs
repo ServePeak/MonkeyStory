@@ -139,6 +139,16 @@ pub fn read(path: &Path) -> std::io::Result<Option<Save>> {
     let _unknown = u32_at(&mut at);
     let frame = u32_at(&mut at).unwrap_or(0) as u64;
     let _draw = u32_at(&mut at) != Some(0);
+    // The globals block (FUN_00525b44's layout): the magic 0x1b8, then
+    // the (id dword, value double) pairs the writer emitted.
+    let globals_count = u32_at(&mut at).unwrap_or(0) as usize;
+    let mut globals = Vec::new();
+    for _ in 0..globals_count.min(1_000_000) {
+        let (Some(id), Some(value)) = (u32_at(&mut at), f64_at(&mut at)) else { break };
+        globals.push((id, value));
+    }
+    // The room count (FUN_004e5c53's dword) rides before the instances.
+    let room_count = u32_at(&mut at).unwrap_or(0);
     let count = u32_at(&mut at).unwrap_or(0) as usize;
     let mut instances = Vec::new();
     for _ in 0..count.min(1_000_000) {
@@ -157,11 +167,11 @@ pub fn read(path: &Path) -> std::io::Result<Option<Save>> {
         lives,
         health,
         frame,
-        instances,
-        globals: Vec::new(),
+        globals,
         trailing: [777, 888],
-        room_count: 0,
+        room_count,
         transition: 0,
+        instances,
     }))
 }
 
