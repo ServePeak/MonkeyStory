@@ -15,6 +15,7 @@ fn m7_port_bytes_match_the_twins_msav() {
     let save = Save {
         game_id: 0x539,
         room: 7,
+        transition: 1,
         score: 12345.0,
         lives: 3.0,
         health: 87.5,

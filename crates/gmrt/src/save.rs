@@ -32,6 +32,9 @@ pub struct Save {
     /// ("This is a save file for a different game!").
     pub game_id: u32,
     pub room: i32,
+    /// The transition kind (FUN_004e5bd7's dword): the room-transition
+    /// state the save carries.
+    pub transition: i32,
     pub score: f64,
     pub lives: f64,
     pub health: f64,
@@ -58,7 +61,7 @@ pub fn write(path: &Path, save: &Save) -> std::io::Result<()> {
     // own header, not a serial string (subsystem-io.md row 2).
     out.extend_from_slice(&save.game_id.to_le_bytes());
     out.extend_from_slice(&(save.room as i32).to_le_bytes());
-    out.extend_from_slice(&0i32.to_le_bytes()); // transition kind
+    out.extend_from_slice(&save.transition.to_le_bytes());
     // Score and lives are dwords in the runner's writer; health is a double.
     out.extend_from_slice(&(save.score as i32).to_le_bytes());
     out.extend_from_slice(&(save.lives as i32).to_le_bytes());
@@ -70,6 +73,7 @@ pub fn write(path: &Path, save: &Save) -> std::io::Result<()> {
     // The globals block (FUN_00525b44's layout): the magic 0x1b8, then
     // the count and per-global (id dword, value double). The runner's
     // reader FUN_00525ba4 takes them back in the same order.
+    out.extend_from_slice(&700u32.to_le_bytes()); // FUN_00525b44's magic
     out.extend_from_slice(&0x1b8u32.to_le_bytes());
     out.extend_from_slice(&(save.globals.len() as u32).to_le_bytes());
     for (id, value) in &save.globals {
@@ -157,6 +161,7 @@ pub fn read(path: &Path) -> std::io::Result<Option<Save>> {
         globals: Vec::new(),
         trailing: [777, 888],
         room_count: 0,
+        transition: 0,
     }))
 }
 

@@ -18,6 +18,7 @@ fn m7_save_round_trip_bit_exact() {
 
     let save = Save {
         game_id: 0x05AC_E510, // a stand-in registration id
+        transition: 0,
         room: 42,
         score: 12345678.0,
         lives: 3.0,

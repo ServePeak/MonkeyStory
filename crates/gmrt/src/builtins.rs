@@ -741,6 +741,7 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             let save = crate::save::Save {
                 game_id: world.game_id,
                 room,
+                transition: world.room_change.unwrap_or(0),
                 score,
                 lives,
                 health,
