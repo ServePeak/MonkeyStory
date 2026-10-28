@@ -55,7 +55,8 @@ struct twin_draw_ctx {
 #define TWIN_TILE_STOP 10000000
 
 /* --- RGBA pixel ------------------------------------------------------ */
-struct twin_rgba { uint8_t r, g, b, a; };
+/* The struct now lives in math_oracle.h (shared with the M3 oracle). */
+#include "math_oracle.h"
 
 /* One blended pixel write into the frame buffer. This is the twin's
  * stand-in for the D3D8 alpha-blend path: the runner sets
@@ -65,7 +66,9 @@ struct twin_rgba { uint8_t r, g, b, a; };
  * and alpha arrive from the CInstance fields image_blend (+0x40) and
  * image_alpha (+0x38) (instance-fields.md). The write is the same
  * linear "source over" the texture-factor path produces. */
-static void twin_px_blend(uint8_t *frame, uint32_t x, uint32_t y,
+/* Non-static for the M3 differential suite (test_math.c): this is the
+ * blend the oracle replays vector-wise against the port's blit path. */
+void twin_px_blend(uint8_t *frame, uint32_t x, uint32_t y,
                           struct twin_rgba src, struct twin_rgba mod)
 {
     if (x >= TWIN_BACKBUFFER_W || y >= TWIN_BACKBUFFER_H) return;

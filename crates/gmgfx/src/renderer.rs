@@ -282,15 +282,21 @@ fn blend(dst: &mut Canvas, x: i64, y: i64, src: [u8; 4]) {
     if !dst.in_bounds(x, y) || src[3] == 0 {
         return;
     }
-    let a = src[3] as f64 / 255.0;
+    // The twin's twin_px_blend (queue/render.c), verbatim: integer math
+    // so the port's pixel blend is bit-exact against the oracle. The
+    // destination alpha composites (the twin does NOT force opaque; a
+    // partial source over a transparent region stays partial).
     let under = dst.get(x, y);
-    let out = [
-        (src[0] as f64 * a + under[0] as f64 * (1.0 - a)) as u8,
-        (src[1] as f64 * a + under[1] as f64 * (1.0 - a)) as u8,
-        (src[2] as f64 * a + under[2] as f64 * (1.0 - a)) as u8,
-        255,
-    ];
-    dst.set(x, y, out);
+    let a = src[3] as u32;
+    let ia = 255u32 - a;
+    let mix = |s: u8, d: u8| ((s as u32 * a + d as u32 * ia) / 255) as u8;
+    let out_a = a + under[3] as u32 * ia / 255;
+    dst.set(x, y, [
+        mix(src[0], under[0]),
+        mix(src[1], under[1]),
+        mix(src[2], under[2]),
+        out_a as u8,
+    ]);
 }
 
 fn crop(tex: &Texture, left: u32, top: u32, w: u32, h: u32) -> Vec<u8> {
@@ -346,6 +352,34 @@ fn blit_tinted(dst: &mut Canvas, tex: &Texture, x: f64, y: f64, xs: f64, ys: f64
             ]);
         }
     }
+}
+
+/// Alpha-blend one pixel into a canvas: exactly `blit_tinted`'s inner
+/// loop for a single pixel (the tint multiply, then the private
+/// `blend`), exposed for the M3 differential suite. The twin's
+/// `twin_px_blend` is the oracle this must match bit-exactly.
+/// `src` is RGBA.
+pub fn tint_blend_pixel(dst: &mut Canvas, x: i64, y: i64, src: [u8; 4],
+                        tint: [u8; 4]) {
+    if src[3] == 0 {
+        return;
+    }
+    // The twin's twin_px_blend (queue/render.c), bit-exact: two integer
+    // stages in the twin's order — the tint multiply floors first, then
+    // the source-over composite floors. Combining them into one
+    // division drifts a LSB on the boundary values; the differential
+    // suite catches exactly that.
+    let a = src[3] as u32 * tint[3] as u32 / 255;
+    let ia = 255u32 - a;
+    let modc = |s: u8, m: u8| s as u32 * m as u32 / 255;
+    let mix = |s: u8, m: u8, d: u8| (modc(s, m) * a + d as u32 * ia) / 255;
+    let out_a = a + dst.get(x, y)[3] as u32 * ia / 255;
+    dst.set(x, y, [
+        mix(src[0], tint[0], dst.get(x, y)[0]) as u8,
+        mix(src[1], tint[1], dst.get(x, y)[1]) as u8,
+        mix(src[2], tint[2], dst.get(x, y)[2]) as u8,
+        out_a as u8,
+    ]);
 }
 
 fn draw_rect(dst: &mut Canvas, x1: f64, y1: f64, x2: f64, y2: f64, filled: bool, colour: u32, alpha: f64, _scale: f64) {
