@@ -57,6 +57,5 @@ int32_t FUN_004069fc(void) { return 0; }                    /* 0x004069fc */
 int32_t *FUN_00407610(int32_t *p) { return p; }             /* 0x00407610 */
 void FUN_00407684(int32_t *p) { (void)p; }                  /* 0x00407684 */
 int32_t FUN_00453080(int32_t *obj) { (void)obj; return 0; } /* 0x00453080 */
-int32_t FUN_00468c8c(int32_t obj) { (void)obj; return 0; }  /* 0x00468c8c */
-int32_t FUN_00468cac(int32_t obj) { (void)obj; return 0; }  /* 0x00468cac */
+/* FUN_00468c8c/FUN_00468cac: the real transcriptions live in w10_tail_b.c. */
 void FUN_00469cb4(int32_t obj, int8_t flag) { (void)obj; (void)flag; } /* 0x00469cb4 */

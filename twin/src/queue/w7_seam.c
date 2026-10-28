@@ -57,7 +57,7 @@ void FUN_004034a4(void) {}
 void FUN_004035ec(void) {}
 void FUN_00406f2c(void) {}
 void FUN_00407c44(void) {}
-void FUN_0041b3fc(void) {}
+/* FUN_0041b3fc: the real transcription lives in w10_tail_b.c. */
 void FUN_0041b628(void) {}
 void FUN_0041b68c(void) {}
 void FUN_0048132c(void) {}

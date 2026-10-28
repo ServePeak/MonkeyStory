@@ -47,6 +47,21 @@ def main():
     citations = fl.load_citations(os.path.join(outdir, '..', 'notes'),
                                   0x00400000, 0x00584000)
 
+    # The unreachable gate's proof: tools/reachability.py's committed
+    # reachability run (docs/ledger/reachability-proof.tsv). A function
+    # the game's call graph cannot reach, and that no dispatch table
+    # lists, leaves the unexamined set as 'unreachable' — the spec's
+    # gate 3 requires exactly this proof, committed with the verdict.
+    proof_path = os.path.join(repo, 'docs', 'ledger',
+                              'reachability-proof.tsv')
+    unreachable_proof = {}
+    if os.path.exists(proof_path):
+        with open(proof_path) as fh:
+            for line in fh:
+                parts = line.rstrip('\n').split('\t')
+                if len(parts) >= 2 and parts[1] == 'unreachable':
+                    unreachable_proof[parts[0]] = True
+
     unexamined = []
     for row in functions:
         addr = '0x' + row['address'].lower().lstrip('0x').zfill(8)
@@ -56,6 +71,8 @@ def main():
             continue  # gate verdict recorded (transcribed/grouped/identified)
         if kind in EXEMPT:
             continue  # imports and boilerplate need no port verdict
+        if addr in unreachable_proof:
+            continue  # unreachable, proof committed (spec gate 3)
         if kind not in EXAMINED_KINDS:
             continue
         unexamined.append((int(row['body_bytes'] or 0), addr, row['name']))
