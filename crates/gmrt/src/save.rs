@@ -53,7 +53,8 @@ pub fn write(path: &Path, save: &Save) -> std::io::Result<()> {
     out.extend_from_slice(&save.health.to_le_bytes());
     out.extend_from_slice(&0u32.to_le_bytes()); // the dword the runner writes, uninterpreted
     out.extend_from_slice(&(save.frame as u32).to_le_bytes());
-    out.push(1); // draw flag
+    // The draw flag as a dword (FUN_004814a8's bool primitive, 4 bytes).
+    out.extend_from_slice(&1u32.to_le_bytes());
     out.extend_from_slice(&(save.instances.len() as u32).to_le_bytes());
     for (object, x, y, vars) in &save.instances {
         out.extend_from_slice(&(*object as u32).to_le_bytes());
@@ -108,8 +109,7 @@ pub fn read(path: &Path) -> std::io::Result<Option<Save>> {
     let health = f64_at(&mut at).unwrap_or(0.0);
     let _unknown = u32_at(&mut at);
     let frame = u32_at(&mut at).unwrap_or(0) as u64;
-    let _draw = bytes.get(at).copied();
-    at += 1;
+    let _draw = u32_at(&mut at) != Some(0);
     let count = u32_at(&mut at).unwrap_or(0) as usize;
     let mut instances = Vec::new();
     for _ in 0..count.min(1_000_000) {
