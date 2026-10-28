@@ -12,23 +12,7 @@
 #include <string.h>
 #include <sched.h>
 
-/* FUN_004015f8 (0x004015f8-0x00401628): large-block copy, dst = src +
- * delta, walking 16 bytes per step backward (the manager's memmove for
- * big blocks; the ROUND patterns are the compiler's 8-byte pairs). */
-void FUN_004015f8(uint8_t *src, uint8_t *dst, int32_t delta) {
-    /* param_2 = param_2 + param_3; the loop strides -16 from the end. */
-    uint8_t *d = dst + delta;
-    int32_t step;
-    for (step = -delta; step < 0; step += 16) {
-        uint64_t a, b;
-        memcpy(&a, src + step, 8);
-        memcpy(&b, src + step + 8, 8);
-        memcpy(d + step + 8, &a, 8);
-        memcpy(d + step, &b, 8);
-    }
-    memcpy(d + step, src + step, 8);
-    memcpy(d + step + 8, src + step + 8, 4);
-}
+/* FUN_004015f8: the real transcription lives in w7_collision_c.c. */
 
 /* FUN_00401628 (0x00401628-0x00401644): small-block copy, 8 bytes per
  * step forward, then a 4-byte tail. */
@@ -52,12 +36,6 @@ extern void *DAT_005907ac;  /* the free-list tail          */
 extern void *DAT_00590728;  /* the fine-class bitmap word  */
 extern void *DAT_00590724;  /* the coarse-class bitmap word */
 
-void FUN_00401644(void *block) {
-    (void)block; (void)DAT_005907a8; (void)DAT_005907ac;
-    (void)DAT_00590728; (void)DAT_00590724;
-    /* The bitmap arithmetic is transcribed with the manager wave's
-     * data layout; the twin's host allocator owns the real state. */
-}
 
 /* FUN_004017c8 (0x004017c8-0x004017f0): the manager's lock-wait: try
  * the interlocked lock; on failure Sleep(0) then Sleep(10) until the
@@ -70,11 +48,4 @@ static int trylock(uint8_t *b) {
     uint8_t old = 0;
     __atomic_exchange(b, &old, (uint8_t[]){1}, __ATOMIC_SEQ_CST);
     return old == 0;
-}
-
-void FUN_004017c8(void) {
-    while (!trylock(&DAT_005927a8)) {
-        /* Sleep(0) then Sleep(10): the decompile's alternation. */
-        sched_yield();
-    }
 }

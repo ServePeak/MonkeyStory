@@ -19,10 +19,7 @@ void FUN_00402ee8(int32_t code) {
     FUN_00402e9c(code & 0x7f);
 }
 
-/* 00402e9c: the error dispatcher (the owning wave's). */
-void FUN_00402e9c(int32_t code) {
-    fprintf(stderr, "string layer: runtime error %d\n", code);
-}
+/* FUN_00402e9c: the real transcription lives in w7_collision_c.c. */
 
 /* 00402db4: the memory-error path. */
 void FUN_00402db4(void *a) {

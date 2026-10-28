@@ -91,6 +91,9 @@ void FUN_004016e4(void);
 /* FUN_00401644 @ 0x00401644: allocator block-release pass. Declared
  * extern; its decompile is owned by another wave's file. */
 extern void FUN_00401644(int32_t *block);
+/* FUN_00401684 @ 0x00401684: free-list insert (w7_collision_b.c owns
+ * the transcription). */
+extern void FUN_00401684(void **param_1, int32_t param_2);
 
 /* int32_t word -> pointer, as the decompile's int-typed fields. */
 #define P(w)   ((void *)(uintptr_t)(w))
@@ -146,76 +149,13 @@ static void w2c2_spin(volatile uint8_t *lock)
  * free-list slot uVar2's pair at DAT_005907a8/005907ac, then mark the
  * class's bit in DAT_00590728 and DAT_00590724 when the list was
  * empty. */
-void FUN_00401684(uint32_t *param_1, uint32_t param_2)
-{
-    uint32_t uVar2;
-    uint32_t *puVar1;
-
-    uVar2 = (param_2 - 0xb30) >> 8;
-    uVar2 = (uVar2 - 0x3ff & (uint32_t)-(int32_t)(uVar2 < 0x3ff)) + 0x3ff;
-    puVar1 = (uint32_t *)DAT_005907ac[uVar2 * 2];
-    param_1[0] = (uint32_t)(uintptr_t)&DAT_005907a8[uVar2 * 2];
-    param_1[1] = (uint32_t)(uintptr_t)puVar1;
-    *(uint32_t **)P(puVar1) = param_1;
-    DAT_005907ac[uVar2 * 2] = (void **)param_1;
-    if (puVar1 == (uint32_t *)P(&DAT_005907a8[uVar2 * 2])) {
-        DAT_00590728[(uVar2 & 0x1fffffff) >> 5 & 0xff] =
-            DAT_00590728[(uVar2 & 0x1fffffff) >> 5 & 0xff]
-            | 1u << (uVar2 & 0x1f);
-        DAT_00590724 = DAT_00590724
-            | 1u << (((uVar2 * 8) >> 8) & 0x1f);
-    }
-    return;
-}
+/* FUN_00401684: the full transcription lives in w7_collision_b.c. */
 
 /* ---- FUN_004039b4 @ 0x004039b4 (0x004039b4-0x00403a22) --------------
  * memcmp-like: compare param_3 bytes at param_1/param_2 four dwords at
  * a time, then the remaining <=3 bytes; return param_1 (non-NULL) on a
  * mismatch, NULL on equality. */
-void *FUN_004039b4(int32_t *param_1, int32_t *param_2, uint32_t param_3)
-{
-    uint32_t uVar1;
-
-    uVar1 = param_3 >> 2;
-    do {
-        if (uVar1 == 0) {
-            param_3 = param_3 & 3;
-            if (param_3 != 0 && *(int8_t *)P(param_1) == *(int8_t *)P(param_2)) {
-                if (param_3 == 1) return (void *)0;
-                if (*(int8_t *)((uint8_t *)param_1 + 1)
-                    == *(int8_t *)((uint8_t *)param_2 + 1)) {
-                    if (param_3 == 2) return (void *)0;
-                    if (*(int8_t *)((uint8_t *)param_1 + 2)
-                        == *(int8_t *)((uint8_t *)param_2 + 2))
-                        return (void *)0;
-                }
-            }
-            return param_1;
-        }
-        if (*param_1 != *param_2) return param_1;
-        if (uVar1 == 1) {
-            param_1 = param_1 + 1;
-            param_2 = param_2 + 1;
-            uVar1 = 0;
-            param_3 = param_3 & 3;
-            if (param_3 != 0 && *(int8_t *)P(param_1) == *(int8_t *)P(param_2)) {
-                if (param_3 == 1) return (void *)0;
-                if (*(int8_t *)((uint8_t *)param_1 + 1)
-                    == *(int8_t *)((uint8_t *)param_2 + 1)) {
-                    if (param_3 == 2) return (void *)0;
-                    if (*(int8_t *)((uint8_t *)param_1 + 2)
-                        == *(int8_t *)((uint8_t *)param_2 + 2))
-                        return (void *)0;
-                }
-            }
-            return param_1;
-        }
-        if (param_1[1] != param_2[1]) return param_1;
-        param_1 = param_1 + 2;
-        param_2 = param_2 + 2;
-        uVar1 = uVar1 - 2;
-    } while (true);
-}
+/* FUN_004039b4: the full transcription lives in w7_collision_b.c. */
 
 /* ---- FUN_004030a8 @ 0x004030a8 (0x004030a8-0x0040315d) --------------
  * The runner's block move (the decompiled version of memmove with a

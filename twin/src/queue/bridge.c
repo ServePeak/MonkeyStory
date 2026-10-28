@@ -25,7 +25,6 @@ void FUN_00406448(void *a, char *b, int c) { (void)a; (void)b; (void)c; } /* 0x0
 int  FUN_004064e8(int a, int b) { (void)a; (void)b; return 0; }        /* 0x004064e8 */
 int  FUN_00406534(int a, char *b, int c) { (void)a; (void)b; (void)c; return 0; } /* 0x00406534 */  /* 0x0040674c */
 int  FUN_004aeeb4(int a, int b) { (void)a; (void)b; return 0; }        /* 0x004aeeb4 */
-int  FUN_004aeee0(int a, int b, int c) { (void)a; (void)b; (void)c; return 0; } /* 0x004aeee0 */
 int  FUN_004b1040(int a, int b) { (void)a; (void)b; return 0; }        /* 0x004b1040 */
 int  FUN_004b16b4(int a) { (void)a; return 0; }                        /* 0x004b16b4 */
 void FUN_0051da48(int a, void *b, void *c, char *d, void *e) { (void)a;(void)b;(void)c;(void)d;(void)e; } /* 0x0051da48 */
@@ -38,9 +37,8 @@ void FUN_0053f44c(void *a, void *b) { (void)a; (void)b; }              /* 0x0053
 /* --- the Delphi string/list layer's seam (the owning wave completes
  * these; each cites its decompiled function) --- */                                   /* 0x00405934 */                          /* 0x00405bf4 */        /* 0x00405d44 */                                      /* 0x00405de8 */
 void FUN_00405df8(void) { }                                                /* 0x00405df8 */                          /* 0x00406d64 */ /* 0x00406f20 */
-int  FUN_0041b1ec(void *a, void *b) { (void)a; (void)b; return 0; }        /* 0x0041b1ec */
 int  FUN_0041b260(void *a, void *b) { (void)a; (void)b; return 0; }        /* 0x0041b260 */                            /* 0x004afcc4 */                            /* 0x004afdb0 */
-int  FUN_0040360c(void *a) { (void)a; return 0; }                          /* 0x0040360c */
+/* FUN_0040360c: the real transcription lives in w7_collision_a.c. */
 int  FUN_00403b50(void *a) { (void)a; return 0; }                          /* 0x00403b50 */
 void *PTR_DAT_004ad468;   /* 0x004ad468 */
 void *PTR_DAT_004ad48c;   /* 0x004ad48c */
@@ -75,7 +73,7 @@ void FUN_004814a8_x(void) {}
 
 /* The save/load wave's world-side seam (each cites its decompile). */
 int  FUN_004ada00(int a, char b) { (void)a; (void)b; return 0; }   /* 0x004ada00 */
-void FUN_004ae4dc(int a, void *b) { (void)a; (void)b; }            /* 0x004ae4dc */
+/* FUN_004ae4dc: the real transcription lives in w7_collision_a.c. */
 void FUN_004aea0c(int a, void *b, void *c) { (void)a;(void)b;(void)c; } /* 0x004aea0c */
 void FUN_004bf774(void) { }                                        /* 0x004bf774 */
 void FUN_004e5d00(void) { }                                        /* 0x004e5d00 */

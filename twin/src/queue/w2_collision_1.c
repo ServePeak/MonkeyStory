@@ -210,157 +210,27 @@ void FUN_004aef24(int32_t param_1)
  * init param_1's frame, then for each non-null slot dispatch
  * FUN_00405d44; the decompile's FS-based try frame is rendered as a
  * straight teardown call with the captured return address. */
-void FUN_004afd34(void *param_1)
-{
-    void *pcVar1;
-    int32_t iVar2;
-    int32_t iVar3;
-    bool bVar4;
-
-    FUN_00405de8(param_1);
-    if (-1 < DAT_0058d4c8 - 1) {
-        iVar2 = 0;
-        iVar3 = DAT_0058d4c8;
-        do {
-            bVar4 = I32((uintptr_t)DAT_0058d4c0 + iVar2 * 4) == 0;
-            if ((!bVar4) && (FUN_00405d44(P(I32((uintptr_t)DAT_0058d4c4 + iVar2 * 4)),
-                                          param_1), bVar4))
-                break;
-            iVar2 = iVar2 + 1;
-            iVar3 = iVar3 - 1;
-        } while (iVar3 != 0);
-    }
-    pcVar1 = (void *)0x004afd46; /* the decompile's captured ret addr */
-    FUN_00405934(&param_1, 0u, pcVar1);
-    return;
-}
+/* FUN_004afd34: the real transcription lives in the w7 batch. */
 
 /* FUN_004016e4 @ 0x004016e4 (0x004016e4-0x0040174d): release the block
  * below the allocation top back into the size-class free lists, using
  * the 0xb30 threshold and the &DAT_005907a8/005907ac bucket table. */
-void FUN_004016e4(void)
-{
-    void **puVar1;
-    int32_t iVar2;
-    void **puVar3;
-    uint32_t uVar4;
-
-    iVar2 = DAT_0059071c;
-    if (DAT_00590720 == 0) {
-        return;
-    }
-    if ((*(uint8_t *)P(DAT_0059071c + -4) & 1) == 0) {
-        U32(DAT_0059071c + -4) = U32(DAT_0059071c + -4) | 8;
-        puVar3 = (void **)(uintptr_t)(iVar2 - DAT_00590720);
-        uVar4 = (uint32_t)DAT_00590720;
-    }
-    else {
-        uVar4 = U32(DAT_0059071c + -4) & 0xfffffff0;
-        if (0xb2f < uVar4) {
-            FUN_00401644();
-            uVar4 = U32(DAT_0059071c + -4) & 0xfffffff0;
-        }
-        puVar3 = (void **)(uintptr_t)(DAT_0059071c - DAT_00590720);
-        uVar4 = uVar4 + (uint32_t)DAT_00590720;
-    }
-    puVar3[-1] = (void *)(uVar4 + 3);
-    U32((uVar4 - 8) + (int32_t)puVar3) = uVar4;
-    if (uVar4 < 0xb30) {
-        return;
-    }
-    uVar4 = (uVar4 - 0xb30) >> 8;
-    uVar4 = (uVar4 - 0x3ff & (uint32_t)-(int32_t)(uVar4 < 0x3ff)) + 0x3ff;
-    puVar1 = (void **)DAT_005907ac[uVar4 * 2];
-    *puVar3 = (void *)&DAT_005907a8[uVar4 * 2];
-    puVar3[1] = (void *)puVar1;
-    *puVar1 = (void *)puVar3;
-    DAT_005907ac[uVar4 * 2] = puVar3;
-    if (puVar1 != (void **)&DAT_005907a8[uVar4 * 2]) {
-        return;
-    }
-    DAT_00590728[(uVar4 & 0x1fffffff) >> 5 & 0xff] =
-        DAT_00590728[(uVar4 & 0x1fffffff) >> 5 & 0xff] | 1u << (uVar4 & 0x1f);
-    DAT_00590724 = DAT_00590724 | 1 << ((uVar4 * 8 >> 8) & 0x1f);
-    return;
-}
+/* FUN_004016e4: the real transcription lives in the w7 batch. */
 
 /* FUN_00401750 @ 0x00401750 (0x00401750-0x004017c6): carve one block
  * of param_1 bytes off the top of the fresh 0x13fff0-byte arena
  * obtained from VirtualAlloc; wire the block into the free list at
  * DAT_0059070c and return its user pointer. */
-int32_t FUN_00401750(uint32_t param_1)
-{
-    void **puVar1;
-    void **puVar2;
-    void **puVar3;
-    int32_t iVar4;
-
-    FUN_004016e4();
-    puVar3 = VirtualAlloc((void *)0, 0x13fff0, MEM_COMMIT, PAGE_READWRITE);
-    puVar1 = DAT_0059070c;
-    if (puVar3 != (void **)0) {
-        *puVar3 = &DAT_00590708;
-        puVar2 = puVar3;
-        puVar3[1] = (void *)DAT_0059070c;
-        DAT_0059070c = puVar2;
-        *puVar1 = puVar3;
-        puVar3[0x4fffb] = (void *)2;
-        DAT_00590720 = 0x13ffe0 - param_1;
-        DAT_0059071c = (int32_t)puVar3 + (0x13fff0 - param_1);
-        iVar4 = DAT_0059071c;
-        U32(DAT_0059071c + -4) = param_1 | 2;
-        return iVar4;
-    }
-    DAT_00590720 = 0;
-    return 0;
-}
+/* FUN_00401750: the real transcription lives in the w7 batch. */
 
 /* FUN_004037b8 @ 0x004037b8 (0x004037b8-0x0040381c): init a 0x14c-byte
  * runtime object: lay out header/method slots, copy the string value
  * param_2 into the +0x48 buffer, and NUL-terminate it. */
-int32_t FUN_004037b8(int32_t param_1, int32_t param_2)
-{
-    int32_t uVar1;
-    void *uVar2;
-    int32_t iVar3;
-
-    FUN_00403b50(param_1, 0x14c, 0);
-    I32(param_1 + 0x14) = param_1 + 0x14c;
-    *(uint16_t *)P(param_1 + 4) = 0xd7b0;
-    *(uint16_t *)P(param_1 + 6) = (uint16_t)DAT_00589034;
-    U32(param_1 + 8) = 0x80;
-    *(void **)P(param_1 + 0x18) = (void *)FUN_0040360c;
-    uVar1 = FUN_00405bf4(param_2);
-    uVar2 = FUN_00405df8(param_2);
-    FUN_004030a8(P(param_1 + 0x48), uVar2, uVar1);
-    iVar3 = FUN_00405bf4(param_2);
-    *(uint8_t *)P(param_1 + 0x48 + iVar3) = 0;
-    return 0;
-}
+/* FUN_004037b8: the real transcription lives in the w7 batch. */
 
 /* FUN_0041b14c @ 0x0041b14c (0x0041b1ac-0x0041b1ec body at param_1):
  * delete index param_2 from the list whose header param_1 points at
  * ([0]=class vtable, [1]=item base, [2]=count); range errors go
  * through FUN_0041b1ec, removed nodes are freed via the vtable's
  * slot 4 with mode 2, and the tail items shift down by one. */
-void FUN_0041b14c(int32_t *param_1, int32_t param_2)
-{
-    int32_t iVar1;
-
-    if ((param_2 < 0) || (param_1[2] <= param_2)) {
-        FUN_0041b1ec((void *)(uintptr_t)param_1[0], PTR_PTR_0058fa78, param_2);
-    }
-    iVar1 = FUN_0041b260(param_1, param_2);
-    param_1[2] = param_1[2] - 1;
-    if (param_2 < param_1[2]) {
-        FUN_004030a8(P(param_1[1] + 4 + param_2 * 4),
-                     P(param_1[1] + param_2 * 4),
-                     (param_1[2] - param_2) * 4);
-    }
-    if (iVar1 != 0) {
-        /* vtable slot at byte offset 4: free(self, node, 2). */
-        ((void (*)(int32_t *, int32_t, int32_t))
-             (*(uintptr_t *)(uintptr_t)param_1[0] + 4))(param_1, iVar1, 2);
-    }
-    return;
-}
+/* FUN_0041b14c: the real transcription lives in the w7 batch. */

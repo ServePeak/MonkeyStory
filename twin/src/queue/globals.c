@@ -157,7 +157,7 @@ void *_FUN_004a7c3c;
 void *_FUN_004a7d28;
 void *_FUN_004ad5c0;
 void *_FUN_004ad5d4;
-void *_FUN_004ad5e8;
+void FUN_004ad5e8(void) {}
 void *_FUN_004ad610;
 void *_FUN_004bb504;
 void *_FUN_004bb618;
@@ -173,7 +173,7 @@ void *DAT_004be07c; void *DAT_004be080; void *DAT_004be084;
 void *DAT_004be38c; void *DAT_004be390; void *DAT_004bea4c;
 void *DAT_004bea50; void *DAT_004bea54; void *DAT_0058d5a4;
 void *DAT_0058d5ac; void *PTR_DAT_0058f3a0;
-void FUN_00402dcc(void) {} void FUN_00403488(void) {}
+void FUN_00403488(void) {}
 void FUN_00406d74(void) {} void FUN_00406d8c(void) {}
 void FUN_0040704c(void) {} void FUN_004238e8(void) {}
 void FUN_0049b8b4(void) {} void FUN_0049b984(void) {}
@@ -184,7 +184,6 @@ void FUN_004a5aa4(void) {} void FUN_004a636c(void) {}
 void FUN_004a6458(void) {} void FUN_004a78c8(void) {}
 void FUN_004a7c3c(void) {} void FUN_004a7d28(void) {}
 void FUN_004ad5c0(void) {} void FUN_004ad5d4(void) {}
-void FUN_004ad5e8(void) {} void FUN_004ad610(void) {}
 void FUN_004bb504(void) {} void FUN_004bb618(void) {}
 void FUN_004bb964(void) {} void FUN_004beaf4(void) {}
 void FUN_004beb60(void) {} void FUN_004bebec(void) {}
