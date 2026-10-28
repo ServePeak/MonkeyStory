@@ -8,14 +8,17 @@
 //! each loaded room's instances (`FUN_004aea0c`). The reader `FUN_004e58c5`
 //! takes them back in the same order.
 //!
-//! The port writes the fields it owns, in the runner's own order and types: the
-//! header, the room, the score/lives/health triple, the frame counter, the draw
-//! flag, and the current room's instances with their user variables. It writes
-//! the serial as a length-prefixed string where the runner writes a dword id,
-//! and it skips the room-by-room instance dump for rooms that are not loaded.
-//! Both differences are stated in `decompile/notes/subsystem-io.md` rather than
-//! hidden: a save made here restores the player's room and stats, not the
-//! off-room state.
+//! The port writes fields 1-10 in the runner's own order and types: the
+//! version dword, the registration id dword, the room index, the
+//! transition kind, score and lives as dwords, health as a double, the
+//! uninterpreted dword, the frame counter as a dword, and the draw
+//! flag as a dword bool. Two differences from the runner's writer
+//! remain, stated rather than hidden: the globals block
+//! (`FUN_00525b44`) is not yet serialized, and only the current
+//! room's instances are written rather than every loaded room's
+//! (`FUN_004aea0c` per room, behind a slot-occupied bool) — a save
+//! made here restores the player's room and stats, not the off-room
+//! state.
 
 use std::path::Path;
 
