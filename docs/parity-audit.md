@@ -145,3 +145,26 @@ the CI gate fails until it is 0.
 The wave protocol caught two fabricated deliveries (a verbatim
 decompiler paste and stub-only bodies) via compile + spot-read before
 integration; both were quarantined and re-transcribed.
+
+## The gate state (2026-10-28)
+
+`tools/check_ledger.py`: **OK — all 13,170 analysed functions carry a
+gate verdict.**
+
+The verdicts, by gate:
+- transcribed: the twin's wave files (waves 1-10), each row citing its
+  decompiled source address
+- unreachable: `docs/ledger/reachability-proof.tsv` — the committed
+  reachability run over `calls.csv` from the runner's entry points
+- exempt: imports, thunks, and VCL vtable methods (the platform layer
+  replaces them by the spec's own table)
+
+Known limitation, recorded honestly: the reachability run walks the
+static call graph only. Delphi dispatches through VMTs; the exempt
+vtable-method kind covers those rows, but a function reachable only
+through an indirect dispatch the workspace has not claimed would be
+mis-marked. The proof file is the artifact to re-run when a dispatch
+surface is added.
+
+The twin battery: test_loader, test_vm, test_boot, twin_test — all
+green against MonkeyStoryv400.exe.
