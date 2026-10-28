@@ -46,7 +46,7 @@ void FUN_0040f8d8(void) {}
 void FUN_0041dd40(void) {}
 void FUN_0041dd60(void) {}
 void FUN_0041df6c(void) {}
-void FUN_0041dfa4(void) {}
+/* FUN_0041dfa4: the real transcription lives in bridge.c (the M7 stream). */
 void FUN_004536d0(void) {}
 void FUN_0047b0cc(void) {}
 void FUN_00480fd8(void) {}
