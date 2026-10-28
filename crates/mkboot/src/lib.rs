@@ -39,8 +39,10 @@ pub struct Game {
     pub fonts: Vec<Option<gmdata::font::Font>>,
     pub objects: Vec<Option<Object>>,
     pub rooms: Vec<Option<Room>>,
-    /// The data file's serial, which a save carries.
-    pub serial: String,
+    /// The game's registration id from the data file's header: the dword
+    /// the runner's loader (FUN_00544fa0) stores at boot and the MSAV
+    /// writer (FUN_004e5b10, field 2) carries into saves.
+    pub game_id: u32,
     /// The room order (magic 700): the sequence `room_first`/`room_goto_next`
     /// walk. The first entry is the game's starting room.
     pub room_order: Vec<u32>,
@@ -105,7 +107,7 @@ pub fn load(path: &std::path::Path) -> Result<(Game, Stream), Box<dyn std::error
     names(&rooms, |r| &r.name, &mut resources);
 
     Ok((
-        Game { sounds, sprites, backgrounds, scripts, fonts, objects, rooms, room_order: stream.room_order.clone(), serial: stream.serial_hex(), resources },
+        Game { sounds, sprites, backgrounds, scripts, fonts, objects, rooms, room_order: stream.room_order.clone(), game_id: stream.word, resources },
         stream,
     ))
 }
@@ -203,7 +205,7 @@ pub fn world_with(
     }
     w.sounds = gmsnd::table::Table::from_sounds(&sounds);
     w.resources = game.resources.clone();
-    w.serial = game.serial.clone();
+    w.game_id = game.game_id;
     for script in game.scripts.iter().flatten() {
         let program = gmvm::parser::parse(&script.source)
             .map_err(|e| format!("script {:?}: {e}", script.name))?;

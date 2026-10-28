@@ -163,8 +163,9 @@ pub struct World {
     pub score: f64,
     pub lives: f64,
     pub health: f64,
-    /// The data file's serial, written into saves.
-    pub serial: String,
+    /// The game's registration id: the dword the runner's loader sets
+    /// at boot and the MSAV writer carries into saves (field 2).
+    pub game_id: u32,
     /// Whoever shows the game's message boxes. The auto host answers them, so a
     /// headless run keeps its place and can still say what the game asked.
     pub messages: Box<dyn crate::message::MessageHost>,
@@ -230,7 +231,7 @@ impl Default for World {
             score: 0.0,
             lives: 0.0,
             health: 0.0,
-            serial: String::new(),
+            game_id: 0u32,
             rng: 0,
             messages: Box::new(crate::message::AutoHost::new()),
             message_style: crate::message::Style::default(),

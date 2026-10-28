@@ -17,7 +17,7 @@ fn m7_save_round_trip_bit_exact() {
     let path = dir.join("roundtrip.sav");
 
     let save = Save {
-        serial: "MONKEYSTORY-TEST-SERIAL".to_string(),
+        game_id: 0x05AC_E510, // a stand-in registration id
         room: 42,
         score: 12345678.0,
         lives: 3.0,
@@ -35,7 +35,7 @@ fn m7_save_round_trip_bit_exact() {
     write(&path, &save).expect("write");
     let got = read(&path).expect("read").expect("a save exists");
 
-    assert_eq!(got.serial, save.serial);
+    assert_eq!(got.game_id, save.game_id);
     assert_eq!(got.room, save.room);
     assert_eq!(got.score, save.score);
     assert_eq!(got.lives, save.lives);

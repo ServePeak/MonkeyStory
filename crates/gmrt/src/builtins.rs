@@ -739,7 +739,7 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
                 })
                 .collect();
             let save = crate::save::Save {
-                serial: world.serial.clone(),
+                game_id: world.game_id,
                 room,
                 score,
                 lives,

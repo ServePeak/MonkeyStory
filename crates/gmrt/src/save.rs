@@ -24,7 +24,10 @@ pub const MAGIC: u32 = 0x21c;
 /// What a save holds.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Save {
-    pub serial: String,
+    /// The game's registration id: the runner writes this dword in the
+    /// MSAV header (field 2) and the reader rejects a mismatch
+    /// ("This is a save file for a different game!").
+    pub game_id: u32,
     pub room: i32,
     pub score: f64,
     pub lives: f64,
@@ -39,7 +42,9 @@ pub struct Save {
 pub fn write(path: &Path, save: &Save) -> std::io::Result<()> {
     let mut out = Vec::new();
     out.extend_from_slice(&MAGIC.to_le_bytes());
-    put_str(&mut out, &save.serial);
+    // Field 2: the game's registration id as a dword — the runner's
+    // own header, not a serial string (subsystem-io.md row 2).
+    out.extend_from_slice(&save.game_id.to_le_bytes());
     out.extend_from_slice(&(save.room as i32).to_le_bytes());
     out.extend_from_slice(&0i32.to_le_bytes()); // transition kind
     // Score and lives are dwords in the runner's writer; health is a double.
@@ -95,7 +100,7 @@ pub fn read(path: &Path) -> std::io::Result<Option<Save>> {
     if u32_at(&mut at) != Some(MAGIC) {
         return Ok(None);
     }
-    let serial = str_at(&mut at).unwrap_or_default();
+    let game_id = u32_at(&mut at).unwrap_or(0);
     let room = u32_at(&mut at).unwrap_or(0) as i32;
     let _transition = u32_at(&mut at);
     let score = u32_at(&mut at).unwrap_or(0) as i32 as f64;
@@ -116,7 +121,7 @@ pub fn read(path: &Path) -> std::io::Result<Option<Save>> {
         }
         instances.push((object as usize, x, y, vars));
     }
-    Ok(Some(Save { serial, room, score, lives, health, frame, instances }))
+    Ok(Some(Save { game_id, room, score, lives, health, frame, instances }))
 }
 
 fn put_str(out: &mut Vec<u8>, s: &str) {
