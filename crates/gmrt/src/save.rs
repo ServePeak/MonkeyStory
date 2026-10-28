@@ -36,6 +36,15 @@ pub struct Save {
     pub lives: f64,
     pub health: f64,
     pub frame: u64,
+    /// The globals block the writer emits between the draw flag and
+    /// the room dump: magic 0x1b8, the globals' (id, value) pairs.
+    pub globals: Vec<(u32, f64)>,
+    /// The trailing dwords (FUN_004e5c9a/0058f4b8): the runner writes
+    /// 777/888 after the room dump.
+    pub trailing: [u32; 2],
+    /// The room list's count (FUN_004e5c53's dword) — the twin harness's
+    /// file carries 0 with no per-room dumps.
+    pub room_count: u32,
     /// The current room's instances: object slot, x, y, and user variables.
     pub instances: Vec<(usize, f64, f64, Vec<(String, f64, String)>)>,
 }
@@ -58,6 +67,16 @@ pub fn write(path: &Path, save: &Save) -> std::io::Result<()> {
     out.extend_from_slice(&(save.frame as u32).to_le_bytes());
     // The draw flag as a dword (FUN_004814a8's bool primitive, 4 bytes).
     out.extend_from_slice(&1u32.to_le_bytes());
+    // The globals block (FUN_00525b44's layout): the magic 0x1b8, then
+    // the count and per-global (id dword, value double). The runner's
+    // reader FUN_00525ba4 takes them back in the same order.
+    out.extend_from_slice(&0x1b8u32.to_le_bytes());
+    out.extend_from_slice(&(save.globals.len() as u32).to_le_bytes());
+    for (id, value) in &save.globals {
+        out.extend_from_slice(&id.to_le_bytes());
+        out.extend_from_slice(&value.to_le_bytes());
+    }
+    out.extend_from_slice(&save.room_count.to_le_bytes());
     out.extend_from_slice(&(save.instances.len() as u32).to_le_bytes());
     for (object, x, y, vars) in &save.instances {
         out.extend_from_slice(&(*object as u32).to_le_bytes());
@@ -70,6 +89,9 @@ pub fn write(path: &Path, save: &Save) -> std::io::Result<()> {
             put_str(&mut out, text);
         }
     }
+    // The trailing dwords (FUN_004e5c9a/0058f4b8).
+    out.extend_from_slice(&save.trailing[0].to_le_bytes());
+    out.extend_from_slice(&save.trailing[1].to_le_bytes());
     std::fs::write(path, out)
 }
 
@@ -124,7 +146,18 @@ pub fn read(path: &Path) -> std::io::Result<Option<Save>> {
         }
         instances.push((object as usize, x, y, vars));
     }
-    Ok(Some(Save { game_id, room, score, lives, health, frame, instances }))
+    Ok(Some(Save {
+        game_id,
+        room,
+        score,
+        lives,
+        health,
+        frame,
+        instances,
+        globals: Vec::new(),
+        trailing: [777, 888],
+        room_count: 0,
+    }))
 }
 
 fn put_str(out: &mut Vec<u8>, s: &str) {

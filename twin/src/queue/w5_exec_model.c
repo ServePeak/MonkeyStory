@@ -76,7 +76,7 @@ extern void FUN_004030a8(int32_t *dst, int32_t *src, int32_t n); /* 0x004030a8 *
 extern void FUN_00403b50(int32_t *dst, int32_t n, int32_t v);    /* 0x00403b50 */
 extern void FUN_00406534(int32_t *a, int32_t *b, int32_t n);     /* 0x00406534 (thunk target) */
 extern void FUN_00406d74(int32_t *a, int32_t *b, int32_t c, int32_t n); /* 0x00406d74 */
-extern void FUN_00406d8c(int32_t *slot, int32_t v);        /* 0x00406d8c */
+extern void FUN_00406d8c(void *slot, void *filler);        /* 0x00406d8c */
 extern int32_t FUN_0040704c(char *s);                      /* 0x0040704c */
 extern void *GetModuleHandleA(const char *name);           /* kernel32 */
 extern void *GetProcAddress(void *mod, const char *name);  /* kernel32 */
@@ -982,7 +982,7 @@ void FUN_004bded4(int32_t param_1)
 /* Dynamic multi-dimension array builder (Delphi dynarray constructor): */
 /* allocates/copies per dimension, recursing over remaining dims.       */
 /* ==================================================================== */
-void FUN_00406d94(int32_t *param_1, int32_t param_2, int32_t param_3, int32_t *param_4)
+void FUN_00406d94(int32_t *param_1, int32_t *param_2, int32_t param_3, int32_t *param_4)
 
 {
   int32_t *piVar1;
@@ -1014,9 +1014,14 @@ void FUN_00406d94(int32_t *param_1, int32_t param_2, int32_t param_3, int32_t *p
       local_14 = piVar2[-1];
       piVar2 = piVar2 + -2;
     }
-    param_2 = param_2 + (uint32_t)*(uint8_t *)(param_2 + 1);
-    local_1c = *(int32_t *)(param_2 + 2);
-    piVar1 = *(int32_t **)(param_2 + 6);
+    /* The RTTI walk, in BYTES (the assembly: esi=filler; nameLen=esi[1];
+     * esi+=nameLen; elSize=*(u32*)(esi+2); elType=*(void**)(esi+6)).
+     * The decompile's int32_t* arithmetic shifted these by 4 — the
+     * harness's RTTI at elSize=0 caught it. */
+    { uint8_t *ti = (uint8_t *)param_2;
+      ti += 1 + ti[1];
+      local_1c = *(int32_t *)(ti + 2);
+      piVar1 = *(int32_t **)(ti + 6); }
     if (piVar1 == (int32_t *)0) {
       iVar3 = 0;
     }
@@ -1063,7 +1068,7 @@ void FUN_00406d94(int32_t *param_1, int32_t param_2, int32_t param_3, int32_t *p
       if (-1 < iVar4 + -1) {
         local_10 = 0;
         do {
-          FUN_00406d94(piVar2 + local_10, iVar3, local_c, param_4 + 1);
+          FUN_00406d94(piVar2 + local_10, (int32_t *)iVar3, local_c, param_4 + 1);
           local_10 = local_10 + 1;
           iVar4 = iVar4 + -1;
         } while (iVar4 != 0);

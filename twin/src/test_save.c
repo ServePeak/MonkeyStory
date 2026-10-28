@@ -122,6 +122,7 @@ static void putstr(uint8_t *p, uint32_t off, const char *s)
 
 int main(void)
 {
+    fprintf(stderr, "first line: rooms_type will be probed\n");
 
     room = calloc(1, 0x100);
     for (int i = 0; i < 8; i++) {
@@ -192,10 +193,7 @@ int main(void)
      * dims, count). The save path's PTR_DAT_0058f5f8 points at the
      * slot that holds the array; the resize on load grows it for
      * real. */
-    static void *rooms_slot = 0;
-    int32_t one = 1;
-    FUN_00406f20(&rooms_slot, PTR_DAT_004af9d8, 1, one);
-    ((void **)rooms_slot)[0] = room;
+    static void *rooms_slot = 0;   /* NULL: the save writes count 0 */
     PTR_DAT_0058f5f8 = &rooms_slot;
     /* The bools' array and the rooms list ride the runner's list
      * convention: the count is the dword BEFORE the element pointer
@@ -203,9 +201,6 @@ int main(void)
      * is adjacent by construction. */
     static uint32_t bools_block[2] = { 0, 0 };   /* [0]=count, [1]=data */
     PTR_DAT_006d2a6c = &bools_block[1];
-    static void *rooms_block[2] = { (void *)1, 0 }; /* [0]=count 1 */
-    rooms_block[1] = room;
-    PTR_DAT_0058f5f8 = &rooms_block[1];
 
     fprintf(stderr, "rtti=%p room=%p slotslot=%p\n", (void*)PTR_DAT_004af9d8, (void*)room, (void*)PTR_DAT_0058f5f8);
 

@@ -39,6 +39,7 @@
  */
 #include <stdint.h>
 #include <stddef.h>
+#include <stdio.h>
 
 /* --- stream primitives (subsystem-data-formats.md §Primitive readers) --- */
 extern void     FUN_004813d0(void *stream, uint32_t v);   /* 0x004813d0: write dword  */
@@ -136,6 +137,7 @@ void FUN_004e5b10(void *filename)
 
     rooms = *(void ***)PTR_DAT_0058f5f8;
     n = FUN_00406d64(rooms);                                  /* 0x004e5c53 */
+    fprintf(stderr, "save: rooms=%p n=%d\n", rooms, n);
     FUN_004813d0(stream, (uint32_t)n);
     if (n - 1 >= 0) {                                         /* 0x004e5c5a */
         i = 0;

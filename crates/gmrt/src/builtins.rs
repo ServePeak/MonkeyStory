@@ -745,6 +745,16 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
                 lives,
                 health,
                 frame: world.clock,
+                // The globals block: the world's global variable table
+                // (the runner's DAT_0058f124 list).
+                globals: world.globals.iter()
+                    .map(|(k, v)| {
+                        let id = world.resources.get(k).copied().unwrap_or(0.0) as u32;
+                        (id, match v { Value::Real(r) => *r, Value::Str(_) => 0.0 })
+                    })
+                    .collect(),
+                trailing: [777, 888],
+                room_count: 1,
                 instances,
             };
             crate::save::write(&path, &save).map_err(|e| Error::Message(crate::builtins::leak(format!("save failed: {e}"))))?;

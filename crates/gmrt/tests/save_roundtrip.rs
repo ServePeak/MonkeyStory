@@ -30,6 +30,9 @@ fn m7_save_round_trip_bit_exact() {
             ]),
             (12, -15.5, 1e9, vec![]),
         ],
+        globals: vec![(1, 100.0), (2, 3.5)],
+        trailing: [777, 888],
+        room_count: 0,
     };
 
     write(&path, &save).expect("write");
