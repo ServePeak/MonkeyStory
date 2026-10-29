@@ -137,13 +137,17 @@ fn m4_boot_room_matches_the_oracle_within_the_named_budget() {
     }
     let budget: usize = std::env::var("MONKEYSTORY_REPLAY_FRAMES").ok()
         .and_then(|v| v.parse().ok())
-        .unwrap_or(100);
+        .unwrap_or(694);
+    let mut fp_at: std::collections::BTreeMap<usize, u64> = Default::default();
     // The original presents at ~2x its room speed (695 captures in
     // ~12 s at 30 fps steps, and captured frames repeat in pairs), so
     // the replay advances the world once per TWO logged frames.
-    for keys in held.iter().take(budget).step_by(2) {
+    for (step, keys) in held.iter().take(budget).step_by(2).enumerate() {
         let input = Input { keys: keys.clone(), ..Input::empty() };
         frame(&mut w, &mut r, &input, (room.width, room.height)).expect("replay frame runs");
+        if step == 49 || step == 199 || step == 346 {
+            fp_at.insert(step, r.canvas.fingerprint());
+        }
         // Follow the game's room changes the way the shell does: end the
         // room, carry the persistent instances and the globals, build the
         // new room's world, and rebind the renderer to the new surface.
@@ -172,7 +176,11 @@ fn m4_boot_room_matches_the_oracle_within_the_named_budget() {
             room = next_room;
         }
     }
-    eprintln!("replayed {} logged frames", held.len());
+    eprintln!(
+        "replayed {} logged frames ({} world steps); canvas fingerprints at steps 50/200/347: {:?}",
+        held.len(), held.len().div_ceil(2),
+        (fp_at.get(&49), fp_at.get(&199), fp_at.get(&346))
+    );
     let canvas = r.canvas;
     let path = std::env::temp_dir().join("replay_final.ppm");
     canvas.save_ppm(path.to_str().unwrap()).expect("ppm");
