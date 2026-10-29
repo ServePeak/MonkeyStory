@@ -138,7 +138,10 @@ fn m4_boot_room_matches_the_oracle_within_the_named_budget() {
     let budget: usize = std::env::var("MONKEYSTORY_REPLAY_FRAMES").ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(100);
-    for keys in held.iter().take(budget) {
+    // The original presents at ~2x its room speed (695 captures in
+    // ~12 s at 30 fps steps, and captured frames repeat in pairs), so
+    // the replay advances the world once per TWO logged frames.
+    for keys in held.iter().take(budget).step_by(2) {
         let input = Input { keys: keys.clone(), ..Input::empty() };
         frame(&mut w, &mut r, &input, (room.width, room.height)).expect("replay frame runs");
         // Follow the game's room changes the way the shell does: end the
