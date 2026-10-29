@@ -442,6 +442,26 @@ static HRESULT STDMETHODCALLTYPE hooked_LockRect(IDirect3DTexture8 *tex,
     return real_LockRect(tex, level, lr, rect, flags);
 }
 
+#define TEX_VTBL_SETTEXTURE 61
+typedef HRESULT (STDMETHODCALLTYPE *SetTexture_t)(IDirect3DDevice8 *, DWORD,
+        IDirect3DBaseTexture8 *);
+static SetTexture_t real_SetTexture;
+static unsigned g_binds;
+
+static HRESULT STDMETHODCALLTYPE hooked_SetTexture(IDirect3DDevice8 *self,
+        DWORD stage, IDirect3DBaseTexture8 *tex)
+{
+    if (tex && g_binds < 24) {
+        D3DSURFACE_DESC desc;
+        if (SUCCEEDED(tex->lpVtbl->GetLevelDesc(tex, 0, &desc))) {
+            fprintf(stderr, "d3d8_hook: SetTexture stage %lu %ux%u fmt %u\n",
+                    (unsigned long)stage, desc.Width, desc.Height, desc.Format);
+            g_binds++;
+        }
+    }
+    return real_SetTexture(self, stage, tex);
+}
+
 static HRESULT STDMETHODCALLTYPE hooked_CreateTexture(
     IDirect3DDevice8 *self, UINT w, UINT h, UINT levels, DWORD usage,
     D3DFORMAT fmt, D3DPOOL pool, IDirect3DTexture8 **out_tex)
@@ -481,6 +501,7 @@ static void hook_device(IDirect3DDevice8 *dev)
     real_SetTSS = (SetTSS_t)vtable[VTBL_SLOT_SETTSS];
     real_CreateTexture = (CreateTexture_t)vtable[VTBL_SLOT_CREATETEX];
     real_UpdateTexture = (UpdateTexture_t)vtable[VTBL_SLOT_UPDATETEX];
+    real_SetTexture = (SetTexture_t)vtable[VTBL_SLOT_SETTEXTURE];
     real_SetRS = (SetRS_t)vtable[VTBL_SLOT_SETRS];
     real_CopyRects = (CopyRects_t)vtable[VTBL_SLOT_COPYRECTS];
 
@@ -494,6 +515,7 @@ static void hook_device(IDirect3DDevice8 *dev)
     vtable[VTBL_SLOT_SETTSS] = (void *)hooked_SetTSS;
     vtable[VTBL_SLOT_CREATETEX] = (void *)hooked_CreateTexture;
     vtable[VTBL_SLOT_UPDATETEX] = (void *)hooked_UpdateTexture;
+    vtable[VTBL_SLOT_SETTEXTURE] = (void *)hooked_SetTexture;
     vtable[VTBL_SLOT_SETRS] = (void *)hooked_SetRS;
     vtable[VTBL_SLOT_COPYRECTS] = (void *)hooked_CopyRects;
     VirtualProtect(&vtable[VTBL_SLOT_PRESENT],

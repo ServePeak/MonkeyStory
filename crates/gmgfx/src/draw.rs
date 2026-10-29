@@ -52,6 +52,10 @@ pub fn blit(dst: &mut Canvas, tex: &Texture, dest_x: f64, dest_y: f64, xscale: f
                 let y0t = (v.floor() as i64).clamp(0, tex.height as i64 - 1) as u32;
                 tex.pixel(x0t, y0t)
             };
+            let mut src = src;
+            if std::env::var_os("GFX_BINARY_ALPHA").is_some() && src[3] != 0 {
+                src[3] = 255;
+            }
             let (x, y) = (dx, dy);
             match blend {
                 Blend::Normal => {
@@ -64,7 +68,17 @@ pub fn blit(dst: &mut Canvas, tex: &Texture, dest_x: f64, dest_y: f64, xscale: f
                         let d = dst.get(x, y);
                         let a = src[3] as u32;
                         let ia = 255 - a;
-                        let mix = |s: u8, d: u8| ((s as u32 * a + d as u32 * ia) / 255) as u8;
+                        let q565 = std::env::var_os("GFX_565").is_some();
+                        let q565r = std::env::var_os("GFX_565R").is_some();
+                        let mix = |s: u8, d: u8| {
+                            let v = ((s as u32 * a + d as u32 * ia) / 255) as u8;
+                            if q565 { v & 0xF8 | (v >> 5) }
+                            else if q565r {
+                                let t = ((v as u16) + 4) & 0xF8;
+                                ((t | (((v >> 5) & 1) as u16)) as u8)
+                            }
+                            else { v }
+                        };
                         dst.set(x, y, [mix(src[0], d[0]), mix(src[1], d[1]), mix(src[2], d[2]), 255]);
                     }
                 }
