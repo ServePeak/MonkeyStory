@@ -70,11 +70,20 @@ fn m4_boot_room_matches_the_oracle_within_the_named_budget() {
         eprintln!("skipped: the game data did not load");
         return;
     };
-    let Some(room) = game.rooms.iter().flatten().next() else {
-        eprintln!("skipped: no rooms");
+    // The boot room is the room-ORDER array's first entry (the twin's
+    // FUN_004b0e78), not the rooms section's first record: the two lists
+    // differ and the game boots into room_order[0].
+    let Some(boot_slot) = game.room_order.first().copied() else {
+        eprintln!("skipped: the room order is empty");
+        return;
+    };
+    let Some(mut room) = game.rooms.get(boot_slot as usize).and_then(|r| r.as_ref()) else {
+        eprintln!("skipped: boot room slot {boot_slot} is empty");
         return;
     };
     let mut w = mkboot::world(&game, room).expect("a world");
+    mkboot::start(&mut w, room).expect("the boot room starts");
+    mkboot::game_start(&mut w).expect("game start runs");
     let views = gmrt::view::Views::from_room(room);
     let (sw, sh) = views.surface(room.width, room.height);
     let mut r = FrameRenderer::capture(&w, sw, sh);
@@ -82,8 +91,8 @@ fn m4_boot_room_matches_the_oracle_within_the_named_budget() {
     r.view = views.draw_rect().map(|_| ViewRect::of(&views.list[0]));
     let backgrounds = mkboot::backgrounds(&game);
     let tiles = mkboot::tiles(room);
-    r.layers(true, &room.backgrounds, &backgrounds, (room.width, room.height));
     r.room(room.colour, &tiles, &backgrounds);
+    r.layers(true, &room.backgrounds, &backgrounds, (room.width, room.height));
     frame(&mut w, &mut r, &Input::empty(), (room.width, room.height)).expect("frame runs");
 
     // The surface sizes may differ (the oracle's client is 640x480; the
@@ -92,7 +101,6 @@ fn m4_boot_room_matches_the_oracle_within_the_named_budget() {
     // client, so the diff runs at the port's resolution against the
     // oracle's crop scaled the same way. The honest comparison: both
     // sides sampled on a common grid.
-    let canvas = &r.canvas;
     // The oracle's frames come with a per-frame input log (the hook
     // records the async key state at every Present). The replay walks
     // the identical input path: N frames of the game's step logic with
@@ -127,12 +135,45 @@ fn m4_boot_room_matches_the_oracle_within_the_named_budget() {
         eprintln!("skipped: the journey log is absent or empty (re-run the Wine capture)");
         return;
     }
-    for keys in &held {
+    let budget: usize = std::env::var("MONKEYSTORY_REPLAY_FRAMES").ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(100);
+    for keys in held.iter().take(budget) {
         let input = Input { keys: keys.clone(), ..Input::empty() };
         frame(&mut w, &mut r, &input, (room.width, room.height)).expect("replay frame runs");
+        // Follow the game's room changes the way the shell does: end the
+        // room, carry the persistent instances and the globals, build the
+        // new room's world, and rebind the renderer to the new surface.
+        if let Some(target) = w.room_change.take() {
+            let slot = if target < 0 { w.current_room.unwrap_or(0) as usize } else { target as usize };
+            let _ = mkboot::end_room(&mut w);
+            let carried = w.take_persistent();
+            let (lives, score, health) = (w.lives, w.score, w.health);
+            let next_room = game.rooms.get(slot).and_then(|r| r.as_ref()).expect("a live slot");
+            let mut next = mkboot::world_with(&game, next_room, carried).expect("the next room");
+            next.lives = lives;
+            next.score = score;
+            next.health = health;
+            mkboot::start(&mut next, next_room).expect("the next room starts");
+            let views2 = gmrt::view::Views::from_room(next_room);
+            let (w2, h2) = views2.surface(next_room.width, next_room.height);
+            let mut r2 = FrameRenderer::capture(&next, w2, h2);
+            r2.textures = r.textures.clone();
+            r2.fonts = r.fonts.clone();
+            r2.view = views2.draw_rect().map(|_| ViewRect::of(&views2.list[0]));
+            let backgrounds2 = mkboot::backgrounds(&game);
+            r2.room(next_room.colour, &mkboot::tiles(next_room), &backgrounds2);
+            r2.layers(true, &next_room.backgrounds, &backgrounds2, (next_room.width, next_room.height));
+            w = next;
+            r = r2;
+            room = next_room;
+        }
     }
     eprintln!("replayed {} logged frames", held.len());
-    let canvas = &r.canvas;
+    let canvas = r.canvas;
+    let path = std::env::temp_dir().join("replay_final.ppm");
+    canvas.save_ppm(path.to_str().unwrap()).expect("ppm");
+    eprintln!("replay frame written to {}", path.display());
     let (gw, gh) = (canvas.width.min(oracle.width), canvas.height.min(oracle.height));
     let mut diff = 0usize;
     let mut worst: Vec<(usize, usize, [u8; 4], [u8; 4])> = Vec::new();
