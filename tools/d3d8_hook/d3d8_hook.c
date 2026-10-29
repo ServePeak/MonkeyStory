@@ -283,6 +283,24 @@ static HRESULT STDMETHODCALLTYPE hooked_CopyRects(
     return real_CopyRects(self, src, src_rects, count, dst, dst_points);
 }
 
+/* SetRenderState: the game's blend/alpha config. Slot 50 (counted
+ * from d3d8.h's device declaration). One line per unique state. */
+#define VTBL_SLOT_SETRS 50
+typedef HRESULT (STDMETHODCALLTYPE *SetRS_t)(IDirect3DDevice8 *, DWORD, DWORD);
+static SetRS_t real_SetRS;
+static FILE *g_rs_log;
+
+static HRESULT STDMETHODCALLTYPE hooked_SetRS(IDirect3DDevice8 *self,
+                                              DWORD state, DWORD value)
+{
+    if (g_rs_log) {
+        fprintf(g_rs_log, "rs %lu = %lu\n", (unsigned long)state,
+                (unsigned long)value);
+        fflush(g_rs_log);
+    }
+    return real_SetRS(self, state, value);
+}
+
 static HRESULT STDMETHODCALLTYPE hooked_CreateTexture(
     IDirect3DDevice8 *self, UINT w, UINT h, UINT levels, DWORD usage,
     D3DFORMAT fmt, D3DPOOL pool, IDirect3DTexture8 **out_tex)
@@ -317,10 +335,11 @@ static void hook_device(IDirect3DDevice8 *dev)
     real_Present = (Present_t)vtable[VTBL_SLOT_PRESENT];
     real_SetTSS = (SetTSS_t)vtable[VTBL_SLOT_SETTSS];
     real_CreateTexture = (CreateTexture_t)vtable[VTBL_SLOT_CREATETEX];
+    real_SetRS = (SetRS_t)vtable[VTBL_SLOT_SETRS];
     real_CopyRects = (CopyRects_t)vtable[VTBL_SLOT_COPYRECTS];
 
     if (!VirtualProtect(&vtable[VTBL_SLOT_PRESENT],
-                        (VTBL_SLOT_COPYRECTS - VTBL_SLOT_PRESENT + 1) * sizeof(void *),
+                        (VTBL_SLOT_SETRS - VTBL_SLOT_PRESENT + 1) * sizeof(void *),
                         PAGE_EXECUTE_READWRITE, &old_protect)) {
         fprintf(stderr, "d3d8_hook: VirtualProtect failed\n");
         return;
@@ -328,14 +347,17 @@ static void hook_device(IDirect3DDevice8 *dev)
     vtable[VTBL_SLOT_PRESENT] = (void *)hooked_Present;
     vtable[VTBL_SLOT_SETTSS] = (void *)hooked_SetTSS;
     vtable[VTBL_SLOT_CREATETEX] = (void *)hooked_CreateTexture;
+    vtable[VTBL_SLOT_SETRS] = (void *)hooked_SetRS;
     vtable[VTBL_SLOT_COPYRECTS] = (void *)hooked_CopyRects;
     VirtualProtect(&vtable[VTBL_SLOT_PRESENT],
-                   (VTBL_SLOT_COPYRECTS - VTBL_SLOT_PRESENT + 1) * sizeof(void *),
+                   (VTBL_SLOT_SETRS - VTBL_SLOT_PRESENT + 1) * sizeof(void *),
                    old_protect, &old_protect);
     {
         char path[MAX_PATH];
         snprintf(path, sizeof(path), "%s/tss.log", g_dir);
         g_tss_log = fopen(path, "w");
+        snprintf(path, sizeof(path), "%s/rs.log", g_dir);
+        g_rs_log = fopen(path, "w");
     }
     fprintf(stderr, "d3d8_hook: Present hooked (slot %d, dir %s, every %u)\n",
             VTBL_SLOT_PRESENT, g_dir, g_every);
@@ -356,6 +378,9 @@ static HRESULT STDMETHODCALLTYPE hooked_CreateDevice(
     IDirect3D8 *self, UINT adapter, D3DDEVTYPE type, HWND focus,
     DWORD flags, D3DPRESENT_PARAMETERS *pp, IDirect3DDevice8 **out_dev)
 {
+    fprintf(stderr, "d3d8_hook: backbuffer %ux%u fmt %u, fullscreen %u\n",
+            pp->BackBufferWidth, pp->BackBufferHeight, pp->BackBufferFormat,
+            (unsigned)pp->Windowed);
     HRESULT hr = real_CreateDevice(self, adapter, type, focus, flags, pp,
                                    out_dev);
     if (SUCCEEDED(hr) && out_dev && *out_dev)
