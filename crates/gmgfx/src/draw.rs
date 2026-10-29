@@ -43,8 +43,9 @@ pub fn blit(dst: &mut Canvas, tex: &Texture, dest_x: f64, dest_y: f64, xscale: f
                 let ty = (dy - y0).clamp(0, tex.height as i64 - 1) as u32;
                 tex.pixel(tx, ty)
             } else {
-                let u = (dx - x0) as f64 / w as f64 * (tex.width - 1) as f64;
-                let v = (dy - y0) as f64 / h as f64 * (tex.height - 1) as f64;
+                // D3D8 samples texel centres: ((dst + 0.5) / scale) - 0.5.
+                let u = ((dx - x0) as f64 + 0.5) / w as f64 * tex.width as f64 - 0.5;
+                let v = ((dy - y0) as f64 + 0.5) / h as f64 * tex.height as f64 - 0.5;
                 let x0t = (u.floor() as i64).clamp(0, tex.width as i64 - 1) as u32;
                 let y0t = (v.floor() as i64).clamp(0, tex.height as i64 - 1) as u32;
                 let x1t = (x0t + 1).min(tex.width - 1);
