@@ -202,6 +202,71 @@ static HRESULT STDMETHODCALLTYPE hooked_SetTSS(IDirect3DDevice8 *self,
     return real_SetTSS(self, stage, type, value);
 }
 
+/* ------------------------------------------------------------------ */
+/* Texture capture: patch each created texture's UnlockRect so the
+ * pixels the game uploads land in a dump file. The 3.7% boot-screen
+ * residue could be an alpha/colour transform applied at upload; this
+ * sees the VRAM-side truth. */
+#define VTBL_SLOT_CREATETEX 20
+typedef HRESULT (STDMETHODCALLTYPE *CreateTexture_t)(IDirect3DDevice8 *,
+        UINT, UINT, UINT, DWORD, D3DFORMAT, D3DPOOL, IDirect3DTexture8 **);
+static CreateTexture_t real_CreateTexture;
+static unsigned g_tex_seq;
+
+#define TEX_VTBL_UNLOCKRECT 13
+typedef HRESULT (STDMETHODCALLTYPE *UnlockRect_t)(IDirect3DTexture8 *, UINT);
+static UnlockRect_t real_UnlockRect;
+
+static HRESULT STDMETHODCALLTYPE hooked_UnlockRect(IDirect3DTexture8 *tex, UINT level)
+{
+    D3DSURFACE_DESC desc;
+    D3DLOCKED_RECT lr;
+    char path[MAX_PATH];
+    if (level == 0 && SUCCEEDED(tex->lpVtbl->GetLevelDesc(tex, 0, &desc)) &&
+        SUCCEEDED(tex->lpVtbl->LockRect(tex, 0, &lr, NULL, D3DLOCK_READONLY))) {
+        snprintf(path, sizeof(path), "%s/tex%03u_%ux%u.fmt%u.raw",
+                 g_dir, g_tex_seq++, desc.Width, desc.Height, desc.Format);
+        FILE *f = fopen(path, "wb");
+        if (f) {
+            UINT bpp = desc.Format == D3DFMT_A8R8G8B8 ? 4 :
+                       desc.Format == D3DFMT_X8R8G8B8 ? 4 :
+                       desc.Format == D3DFMT_R5G6B5 ? 2 :
+                       desc.Format == D3DFMT_A1R5G5B5 ? 2 : 4;
+            for (UINT y = 0; y < desc.Height; y++)
+                fwrite((const char *)lr.pBits + y * lr.Pitch, 1,
+                       (size_t)desc.Width * bpp, f);
+            fclose(f);
+        }
+        tex->lpVtbl->UnlockRect(tex, level);
+        return D3D_OK;
+    }
+    return real_UnlockRect(tex, level);
+}
+
+static HRESULT STDMETHODCALLTYPE hooked_CreateTexture(
+    IDirect3DDevice8 *self, UINT w, UINT h, UINT levels, DWORD usage,
+    D3DFORMAT fmt, D3DPOOL pool, IDirect3DTexture8 **out_tex)
+{
+    HRESULT hr = real_CreateTexture(self, w, h, levels, usage, fmt, pool,
+                                    out_tex);
+    if (SUCCEEDED(hr) && out_tex && *out_tex) {
+        fprintf(stderr, "d3d8_hook: CreateTexture %ux%u fmt %u pool %u -> %p\n",
+                w, h, fmt, pool, (void *)*out_tex);
+        void **vt = *(void ***)*out_tex;
+        DWORD old_protect;
+        if (vt[TEX_VTBL_UNLOCKRECT] != (void *)hooked_UnlockRect &&
+            VirtualProtect(&vt[TEX_VTBL_UNLOCKRECT], sizeof(void *),
+                           PAGE_EXECUTE_READWRITE, &old_protect)) {
+            real_UnlockRect = (UnlockRect_t)vt[TEX_VTBL_UNLOCKRECT];
+            vt[TEX_VTBL_UNLOCKRECT] = (void *)hooked_UnlockRect;
+            VirtualProtect(&vt[TEX_VTBL_UNLOCKRECT], sizeof(void *),
+                           old_protect, &old_protect);
+        }
+    }
+    return hr;
+}
+
+
 static void hook_device(IDirect3DDevice8 *dev)
 {
     void **vtable = *(void ***)dev;
@@ -211,15 +276,19 @@ static void hook_device(IDirect3DDevice8 *dev)
         return;
     real_Present = (Present_t)vtable[VTBL_SLOT_PRESENT];
     real_SetTSS = (SetTSS_t)vtable[VTBL_SLOT_SETTSS];
+    real_CreateTexture = (CreateTexture_t)vtable[VTBL_SLOT_CREATETEX];
 
-    if (!VirtualProtect(&vtable[VTBL_SLOT_PRESENT], 2 * sizeof(void *),
+    if (!VirtualProtect(&vtable[VTBL_SLOT_PRESENT],
+                        (VTBL_SLOT_CREATETEX - VTBL_SLOT_PRESENT + 1) * sizeof(void *),
                         PAGE_EXECUTE_READWRITE, &old_protect)) {
         fprintf(stderr, "d3d8_hook: VirtualProtect failed\n");
         return;
     }
     vtable[VTBL_SLOT_PRESENT] = (void *)hooked_Present;
     vtable[VTBL_SLOT_SETTSS] = (void *)hooked_SetTSS;
-    VirtualProtect(&vtable[VTBL_SLOT_PRESENT], 2 * sizeof(void *),
+    vtable[VTBL_SLOT_CREATETEX] = (void *)hooked_CreateTexture;
+    VirtualProtect(&vtable[VTBL_SLOT_PRESENT],
+                   (VTBL_SLOT_CREATETEX - VTBL_SLOT_PRESENT + 1) * sizeof(void *),
                    old_protect, &old_protect);
     {
         char path[MAX_PATH];
