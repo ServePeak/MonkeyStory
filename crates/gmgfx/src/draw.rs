@@ -43,23 +43,14 @@ pub fn blit(dst: &mut Canvas, tex: &Texture, dest_x: f64, dest_y: f64, xscale: f
                 let ty = (dy - y0).clamp(0, tex.height as i64 - 1) as u32;
                 tex.pixel(tx, ty)
             } else {
-                // D3D8 samples texel centres: ((dst + 0.5) / scale) - 0.5.
+                // D3D8 samples texel centres: ((dst + 0.5) / scale) - 0.5,
+                // then POINT-samples (the game never sets the filters, so
+                // the defaults hold: D3DTEXF_POINT).
                 let u = ((dx - x0) as f64 + 0.5) / w as f64 * tex.width as f64 - 0.5;
                 let v = ((dy - y0) as f64 + 0.5) / h as f64 * tex.height as f64 - 0.5;
                 let x0t = (u.floor() as i64).clamp(0, tex.width as i64 - 1) as u32;
                 let y0t = (v.floor() as i64).clamp(0, tex.height as i64 - 1) as u32;
-                let x1t = (x0t + 1).min(tex.width - 1);
-                let y1t = (y0t + 1).min(tex.height - 1);
-                let fu = u - x0t as f64;
-                let fv = v - y0t as f64;
-                let a = tex.pixel(x0t, y0t);
-                let b = tex.pixel(x1t, y0t);
-                let c = tex.pixel(x0t, y1t);
-                let e = tex.pixel(x1t, y1t);
-                let lerp2 = |t: f64, p: [u8; 4], q: [u8; 4]| {
-                    [0, 1, 2, 3].map(|i| (p[i] as f64 * (1.0 - t) + q[i] as f64 * t).round() as u8)
-                };
-                lerp2(fv, lerp2(fu, a, b), lerp2(fu, c, e))
+                tex.pixel(x0t, y0t)
             };
             let (x, y) = (dx, dy);
             match blend {
