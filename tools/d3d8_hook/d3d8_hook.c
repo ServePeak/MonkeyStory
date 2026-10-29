@@ -198,7 +198,7 @@ static HRESULT STDMETHODCALLTYPE hooked_Present(IDirect3DDevice8 *self,
 #define VTBL_SLOT_PRESENT 15
 /* SetTextureStageState is the device vtable's 65th method (slot 64):
  * counted from mingw-w64's d3d8.h IDirect3DDevice8 declaration order. */
-#define VTBL_SLOT_SETTSS 64
+#define VTBL_SLOT_SETTSS 66
 typedef HRESULT (STDMETHODCALLTYPE *SetTSS_t)(IDirect3DDevice8 *,
                                               DWORD, DWORD, DWORD);
 static SetTSS_t real_SetTSS;
@@ -442,7 +442,7 @@ static HRESULT STDMETHODCALLTYPE hooked_LockRect(IDirect3DTexture8 *tex,
     return real_LockRect(tex, level, lr, rect, flags);
 }
 
-#define TEX_VTBL_SETTEXTURE 61
+#define TEX_VTBL_SETTEXTURE 64
 typedef HRESULT (STDMETHODCALLTYPE *SetTexture_t)(IDirect3DDevice8 *, DWORD,
         IDirect3DBaseTexture8 *);
 static SetTexture_t real_SetTexture;
@@ -453,10 +453,16 @@ static HRESULT STDMETHODCALLTYPE hooked_SetTexture(IDirect3DDevice8 *self,
 {
     if (tex && g_binds < 24) {
         D3DSURFACE_DESC desc;
-        if (SUCCEEDED(tex->lpVtbl->GetLevelDesc(tex, 0, &desc))) {
-            fprintf(stderr, "d3d8_hook: SetTexture stage %lu %ux%u fmt %u\n",
-                    (unsigned long)stage, desc.Width, desc.Height, desc.Format);
-            g_binds++;
+        IDirect3DTexture8 *t8 = NULL;
+        if (SUCCEEDED(tex->lpVtbl->QueryInterface(tex,
+                &my_IID_IDirect3DTexture8, (void **)&t8)) && t8) {
+            if (SUCCEEDED(t8->lpVtbl->GetLevelDesc(t8, 0, &desc))) {
+                fprintf(stderr, "d3d8_hook: SetTexture stage %lu %ux%u fmt %u\n",
+                        (unsigned long)stage, desc.Width, desc.Height,
+                        desc.Format);
+                g_binds++;
+            }
+            t8->lpVtbl->Release(t8);
         }
     }
     return real_SetTexture(self, stage, tex);
@@ -501,7 +507,7 @@ static void hook_device(IDirect3DDevice8 *dev)
     real_SetTSS = (SetTSS_t)vtable[VTBL_SLOT_SETTSS];
     real_CreateTexture = (CreateTexture_t)vtable[VTBL_SLOT_CREATETEX];
     real_UpdateTexture = (UpdateTexture_t)vtable[VTBL_SLOT_UPDATETEX];
-    real_SetTexture = (SetTexture_t)vtable[VTBL_SLOT_SETTEXTURE];
+    real_SetTexture = (SetTexture_t)vtable[TEX_VTBL_SETTEXTURE];
     real_SetRS = (SetRS_t)vtable[VTBL_SLOT_SETRS];
     real_CopyRects = (CopyRects_t)vtable[VTBL_SLOT_COPYRECTS];
 
@@ -515,7 +521,7 @@ static void hook_device(IDirect3DDevice8 *dev)
     vtable[VTBL_SLOT_SETTSS] = (void *)hooked_SetTSS;
     vtable[VTBL_SLOT_CREATETEX] = (void *)hooked_CreateTexture;
     vtable[VTBL_SLOT_UPDATETEX] = (void *)hooked_UpdateTexture;
-    vtable[VTBL_SLOT_SETTEXTURE] = (void *)hooked_SetTexture;
+    vtable[TEX_VTBL_SETTEXTURE] = (void *)hooked_SetTexture;
     vtable[VTBL_SLOT_SETRS] = (void *)hooked_SetRS;
     vtable[VTBL_SLOT_COPYRECTS] = (void *)hooked_CopyRects;
     VirtualProtect(&vtable[VTBL_SLOT_PRESENT],
