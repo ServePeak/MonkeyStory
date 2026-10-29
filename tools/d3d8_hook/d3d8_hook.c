@@ -181,6 +181,27 @@ static HRESULT STDMETHODCALLTYPE hooked_Present(IDirect3DDevice8 *self,
  *   15 Present
  */
 #define VTBL_SLOT_PRESENT 15
+/* SetTextureStageState is the device vtable's 65th method (slot 64):
+ * counted from mingw-w64's d3d8.h IDirect3DDevice8 declaration order. */
+#define VTBL_SLOT_SETTSS 64
+typedef HRESULT (STDMETHODCALLTYPE *SetTSS_t)(IDirect3DDevice8 *,
+                                              DWORD, DWORD, DWORD);
+static SetTSS_t real_SetTSS;
+static FILE *g_tss_log;
+
+static HRESULT STDMETHODCALLTYPE hooked_SetTSS(IDirect3DDevice8 *self,
+                                               DWORD stage, DWORD type,
+                                               DWORD value)
+{
+    if (g_tss_log) {
+        fprintf(g_tss_log, "stage %lu type %lu value %lu\n",
+                (unsigned long)stage, (unsigned long)type,
+                (unsigned long)value);
+        fflush(g_tss_log);
+    }
+    return real_SetTSS(self, stage, type, value);
+}
+
 static void hook_device(IDirect3DDevice8 *dev)
 {
     void **vtable = *(void ***)dev;
@@ -189,15 +210,22 @@ static void hook_device(IDirect3DDevice8 *dev)
     if (vtable[VTBL_SLOT_PRESENT] == (void *)hooked_Present)
         return;
     real_Present = (Present_t)vtable[VTBL_SLOT_PRESENT];
+    real_SetTSS = (SetTSS_t)vtable[VTBL_SLOT_SETTSS];
 
-    if (!VirtualProtect(&vtable[VTBL_SLOT_PRESENT], sizeof(void *),
+    if (!VirtualProtect(&vtable[VTBL_SLOT_PRESENT], 2 * sizeof(void *),
                         PAGE_EXECUTE_READWRITE, &old_protect)) {
         fprintf(stderr, "d3d8_hook: VirtualProtect failed\n");
         return;
     }
     vtable[VTBL_SLOT_PRESENT] = (void *)hooked_Present;
-    VirtualProtect(&vtable[VTBL_SLOT_PRESENT], sizeof(void *),
+    vtable[VTBL_SLOT_SETTSS] = (void *)hooked_SetTSS;
+    VirtualProtect(&vtable[VTBL_SLOT_PRESENT], 2 * sizeof(void *),
                    old_protect, &old_protect);
+    {
+        char path[MAX_PATH];
+        snprintf(path, sizeof(path), "%s/tss.log", g_dir);
+        g_tss_log = fopen(path, "w");
+    }
     fprintf(stderr, "d3d8_hook: Present hooked (slot %d, dir %s, every %u)\n",
             VTBL_SLOT_PRESENT, g_dir, g_every);
 }
