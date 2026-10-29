@@ -243,6 +243,46 @@ static HRESULT STDMETHODCALLTYPE hooked_UnlockRect(IDirect3DTexture8 *tex, UINT 
     return real_UnlockRect(tex, level);
 }
 
+/* CopyRects: the game's sprite-upload path (CreateTexture's dumps
+ * came up empty, so the pixels move surface-to-surface here). Slot 28
+ * of the device vtable (counted from d3d8.h). Dump the source surface
+ * of each call. */
+#define VTBL_SLOT_COPYRECTS 28
+typedef HRESULT (STDMETHODCALLTYPE *CopyRects_t)(IDirect3DDevice8 *,
+        IDirect3DSurface8 *, const RECT *, UINT, IDirect3DSurface8 *,
+        const POINT *);
+static CopyRects_t real_CopyRects;
+static unsigned g_copy_seq;
+
+static HRESULT STDMETHODCALLTYPE hooked_CopyRects(
+    IDirect3DDevice8 *self, IDirect3DSurface8 *src, const RECT *src_rects,
+    UINT count, IDirect3DSurface8 *dst, const POINT *dst_points)
+{
+    if (src && g_copy_seq < 64) {
+        D3DSURFACE_DESC desc;
+        D3DLOCKED_RECT lr;
+        char path[MAX_PATH];
+        if (SUCCEEDED(src->lpVtbl->GetDesc(src, &desc)) &&
+            SUCCEEDED(src->lpVtbl->LockRect(src, &lr, NULL, D3DLOCK_READONLY))) {
+            snprintf(path, sizeof(path), "%s/copy%03u_%ux%u.fmt%u.raw",
+                     g_dir, g_copy_seq++, desc.Width, desc.Height, desc.Format);
+            FILE *f = fopen(path, "wb");
+            if (f) {
+                UINT bpp = desc.Format == D3DFMT_A8R8G8B8 ? 4 :
+                           desc.Format == D3DFMT_X8R8G8B8 ? 4 :
+                           desc.Format == D3DFMT_R5G6B5 ? 2 :
+                           desc.Format == D3DFMT_A1R5G5B5 ? 2 : 4;
+                for (UINT y = 0; y < desc.Height; y++)
+                    fwrite((const char *)lr.pBits + y * lr.Pitch, 1,
+                           (size_t)desc.Width * bpp, f);
+                fclose(f);
+            }
+            src->lpVtbl->UnlockRect(src);
+        }
+    }
+    return real_CopyRects(self, src, src_rects, count, dst, dst_points);
+}
+
 static HRESULT STDMETHODCALLTYPE hooked_CreateTexture(
     IDirect3DDevice8 *self, UINT w, UINT h, UINT levels, DWORD usage,
     D3DFORMAT fmt, D3DPOOL pool, IDirect3DTexture8 **out_tex)
@@ -277,9 +317,10 @@ static void hook_device(IDirect3DDevice8 *dev)
     real_Present = (Present_t)vtable[VTBL_SLOT_PRESENT];
     real_SetTSS = (SetTSS_t)vtable[VTBL_SLOT_SETTSS];
     real_CreateTexture = (CreateTexture_t)vtable[VTBL_SLOT_CREATETEX];
+    real_CopyRects = (CopyRects_t)vtable[VTBL_SLOT_COPYRECTS];
 
     if (!VirtualProtect(&vtable[VTBL_SLOT_PRESENT],
-                        (VTBL_SLOT_CREATETEX - VTBL_SLOT_PRESENT + 1) * sizeof(void *),
+                        (VTBL_SLOT_COPYRECTS - VTBL_SLOT_PRESENT + 1) * sizeof(void *),
                         PAGE_EXECUTE_READWRITE, &old_protect)) {
         fprintf(stderr, "d3d8_hook: VirtualProtect failed\n");
         return;
@@ -287,8 +328,9 @@ static void hook_device(IDirect3DDevice8 *dev)
     vtable[VTBL_SLOT_PRESENT] = (void *)hooked_Present;
     vtable[VTBL_SLOT_SETTSS] = (void *)hooked_SetTSS;
     vtable[VTBL_SLOT_CREATETEX] = (void *)hooked_CreateTexture;
+    vtable[VTBL_SLOT_COPYRECTS] = (void *)hooked_CopyRects;
     VirtualProtect(&vtable[VTBL_SLOT_PRESENT],
-                   (VTBL_SLOT_CREATETEX - VTBL_SLOT_PRESENT + 1) * sizeof(void *),
+                   (VTBL_SLOT_COPYRECTS - VTBL_SLOT_PRESENT + 1) * sizeof(void *),
                    old_protect, &old_protect);
     {
         char path[MAX_PATH];
