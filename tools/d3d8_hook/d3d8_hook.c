@@ -44,6 +44,7 @@ static HRESULT      (WINAPI *real_ValidateVertexShader)(const DWORD *, const DWO
 static unsigned g_every = 1;     /* dump every Nth frame          */
 static unsigned g_max   = 100000;/* stop after this many files    */
 static unsigned g_seq;           /* total Present calls seen      */
+static unsigned g_tex_seq;       /* texture dumps written so far  */
 static unsigned g_written;       /* files written so far          */
 static char     g_dir[MAX_PATH] = ".";
 
@@ -152,6 +153,16 @@ static void log_journey(void)
     fflush(g_journey);
 }
 
+typedef HRESULT (STDMETHODCALLTYPE *UnlockRect_t)(IDirect3DTexture8 *, UINT);
+static UnlockRect_t real_UnlockRect;
+#define TEX_PENDING_MAX 4096
+static IDirect3DTexture8 *g_pending[TEX_PENDING_MAX];
+static unsigned g_pending_n;
+static IDirect3DSurface8 *g_surf_pending[4096];
+static unsigned g_surf_pending_n;
+static void dump_surf(IDirect3DSurface8 *surf, unsigned seq);
+static void dump_pending_textures(void);
+
 static HRESULT STDMETHODCALLTYPE hooked_Present(IDirect3DDevice8 *self,
                                                 const RECT *src,
                                                 const RECT *dst,
@@ -159,6 +170,7 @@ static HRESULT STDMETHODCALLTYPE hooked_Present(IDirect3DDevice8 *self,
                                                 const RGNDATA *dirty)
 {
     g_seq++;
+    dump_pending_textures();
     log_journey();
     if (g_written < g_max && (g_seq - 1) % g_every == 0)
         capture_frame(self);
@@ -203,6 +215,55 @@ static HRESULT STDMETHODCALLTYPE hooked_SetTSS(IDirect3DDevice8 *self,
 }
 
 /* ------------------------------------------------------------------ */
+/* Pending uploads: UnlockRect only records the pointer; the dump runs
+ * in hooked_Present, whose Lock+IO path is proven safe (it captures
+ * every frame without freezing). Nested LockRect inside the game's
+ * own UnlockRect is what froze the earlier attempt. */
+#define TEX_PENDING_MAX 4096
+static IDirect3DTexture8 *g_pending[TEX_PENDING_MAX];
+static unsigned g_pending_n;
+
+static void dump_texture(IDirect3DTexture8 *tex, unsigned seq)
+{
+    D3DSURFACE_DESC desc;
+    D3DLOCKED_RECT lr;
+    char path[MAX_PATH];
+    if (FAILED(tex->lpVtbl->GetLevelDesc(tex, 0, &desc)))
+        return;
+    if (FAILED(tex->lpVtbl->LockRect(tex, 0, &lr, NULL, D3DLOCK_READONLY)))
+        return;
+    snprintf(path, sizeof(path), "%s/tex%03u_%ux%u.fmt%u.raw",
+             g_dir, seq, desc.Width, desc.Height, desc.Format);
+    FILE *f = fopen(path, "wb");
+    if (f) {
+        UINT bpp = desc.Format == D3DFMT_A8R8G8B8 ? 4 :
+                   desc.Format == D3DFMT_X8R8G8B8 ? 4 :
+                   desc.Format == D3DFMT_R5G6B5 ? 2 :
+                   desc.Format == D3DFMT_A1R5G5B5 ? 2 : 4;
+        for (UINT y = 0; y < desc.Height; y++)
+            fwrite((const char *)lr.pBits + y * lr.Pitch, 1,
+                   (size_t)desc.Width * bpp, f);
+        fclose(f);
+    }
+    tex->lpVtbl->UnlockRect(tex, 0);
+}
+
+static HRESULT STDMETHODCALLTYPE hooked_UnlockRect(IDirect3DTexture8 *tex, UINT level)
+{
+    if (level == 0 && g_pending_n < TEX_PENDING_MAX)
+        g_pending[g_pending_n++] = tex;
+    return real_UnlockRect(tex, level);
+}
+
+static void dump_pending_textures(void)
+{
+    for (unsigned i = 0; i < g_pending_n; i++)
+        dump_texture(g_pending[i], g_tex_seq++);
+    g_pending_n = 0;
+    for (unsigned i = 0; i < g_surf_pending_n; i++)
+        dump_surf(g_surf_pending[i], g_tex_seq++);
+    g_surf_pending_n = 0;
+}
 /* Texture capture: patch each created texture's UnlockRect so the
  * pixels the game uploads land in a dump file. The 3.7% boot-screen
  * residue could be an alpha/colour transform applied at upload; this
@@ -211,37 +272,8 @@ static HRESULT STDMETHODCALLTYPE hooked_SetTSS(IDirect3DDevice8 *self,
 typedef HRESULT (STDMETHODCALLTYPE *CreateTexture_t)(IDirect3DDevice8 *,
         UINT, UINT, UINT, DWORD, D3DFORMAT, D3DPOOL, IDirect3DTexture8 **);
 static CreateTexture_t real_CreateTexture;
-static unsigned g_tex_seq;
 
 #define TEX_VTBL_UNLOCKRECT 13
-typedef HRESULT (STDMETHODCALLTYPE *UnlockRect_t)(IDirect3DTexture8 *, UINT);
-static UnlockRect_t real_UnlockRect;
-
-static HRESULT STDMETHODCALLTYPE hooked_UnlockRect(IDirect3DTexture8 *tex, UINT level)
-{
-    D3DSURFACE_DESC desc;
-    D3DLOCKED_RECT lr;
-    char path[MAX_PATH];
-    if (level == 0 && SUCCEEDED(tex->lpVtbl->GetLevelDesc(tex, 0, &desc)) &&
-        SUCCEEDED(tex->lpVtbl->LockRect(tex, 0, &lr, NULL, D3DLOCK_READONLY))) {
-        snprintf(path, sizeof(path), "%s/tex%03u_%ux%u.fmt%u.raw",
-                 g_dir, g_tex_seq++, desc.Width, desc.Height, desc.Format);
-        FILE *f = fopen(path, "wb");
-        if (f) {
-            UINT bpp = desc.Format == D3DFMT_A8R8G8B8 ? 4 :
-                       desc.Format == D3DFMT_X8R8G8B8 ? 4 :
-                       desc.Format == D3DFMT_R5G6B5 ? 2 :
-                       desc.Format == D3DFMT_A1R5G5B5 ? 2 : 4;
-            for (UINT y = 0; y < desc.Height; y++)
-                fwrite((const char *)lr.pBits + y * lr.Pitch, 1,
-                       (size_t)desc.Width * bpp, f);
-            fclose(f);
-        }
-        tex->lpVtbl->UnlockRect(tex, level);
-        return D3D_OK;
-    }
-    return real_UnlockRect(tex, level);
-}
 
 /* CopyRects: the game's sprite-upload path (CreateTexture's dumps
  * came up empty, so the pixels move surface-to-surface here). Slot 28
@@ -301,6 +333,72 @@ static HRESULT STDMETHODCALLTYPE hooked_SetRS(IDirect3DDevice8 *self,
     return real_SetRS(self, state, value);
 }
 
+#define TEX_VTBL_GETSURFACE 11
+typedef HRESULT (STDMETHODCALLTYPE *GetSurfaceLevel_t)(IDirect3DTexture8 *,
+        UINT, IDirect3DSurface8 **);
+static GetSurfaceLevel_t real_GetSurfaceLevel;
+static int g_surface_patched;
+
+#define SURF_PENDING_MAX 4096
+static IDirect3DSurface8 *g_surf_pending[SURF_PENDING_MAX];
+static unsigned g_surf_pending_n;
+
+typedef HRESULT (STDMETHODCALLTYPE *SurfUnlock_t)(IDirect3DSurface8 *, UINT);
+static SurfUnlock_t real_SurfUnlock;
+
+static HRESULT STDMETHODCALLTYPE hooked_SurfUnlock(IDirect3DSurface8 *surf,
+                                                   UINT level)
+{
+    if (level == 0 && g_surf_pending_n < SURF_PENDING_MAX)
+        g_surf_pending[g_surf_pending_n++] = surf;
+    return real_SurfUnlock(surf, level);
+}
+
+static HRESULT STDMETHODCALLTYPE hooked_GetSurfaceLevel(
+    IDirect3DTexture8 *tex, UINT level, IDirect3DSurface8 **out)
+{
+    HRESULT hr = real_GetSurfaceLevel(tex, level, out);
+    if (SUCCEEDED(hr) && out && *out && !g_surface_patched) {
+        void **vt = *(void ***)*out;
+        DWORD old_protect;
+        if (vt[13] != (void *)hooked_SurfUnlock &&
+            VirtualProtect(&vt[13], sizeof(void *),
+                           PAGE_EXECUTE_READWRITE, &old_protect)) {
+            real_SurfUnlock = (SurfUnlock_t)vt[13];
+            vt[13] = (void *)hooked_SurfUnlock;
+            VirtualProtect(&vt[13], sizeof(void *),
+                           old_protect, &old_protect);
+            g_surface_patched = 1;
+            fprintf(stderr, "d3d8_hook: surface UnlockRect hooked\n");
+        }
+    }
+    return hr;
+}
+
+static void dump_surf(IDirect3DSurface8 *surf, unsigned seq)
+{
+    D3DSURFACE_DESC desc;
+    D3DLOCKED_RECT lr;
+    char path[MAX_PATH];
+    if (FAILED(surf->lpVtbl->GetDesc(surf, &desc)))
+        return;
+    if (FAILED(surf->lpVtbl->LockRect(surf, &lr, NULL, D3DLOCK_READONLY)))
+        return;
+    snprintf(path, sizeof(path), "%s/surf%03u_%ux%u.fmt%u.raw",
+             g_dir, seq, desc.Width, desc.Height, desc.Format);
+    FILE *f = fopen(path, "wb");
+    if (f) {
+        UINT bpp = desc.Format == D3DFMT_A8R8G8B8 ? 4 :
+                   desc.Format == D3DFMT_X8R8G8B8 ? 4 :
+                   desc.Format == D3DFMT_R5G6B5 ? 2 :
+                   desc.Format == D3DFMT_A1R5G5B5 ? 2 : 4;
+        for (UINT y = 0; y < desc.Height; y++)
+            fwrite((const char *)lr.pBits + y * lr.Pitch, 1,
+                   (size_t)desc.Width * bpp, f);
+        fclose(f);
+    }
+    surf->lpVtbl->UnlockRect(surf);
+}
 static HRESULT STDMETHODCALLTYPE hooked_CreateTexture(
     IDirect3DDevice8 *self, UINT w, UINT h, UINT levels, DWORD usage,
     D3DFORMAT fmt, D3DPOOL pool, IDirect3DTexture8 **out_tex)
@@ -313,11 +411,13 @@ static HRESULT STDMETHODCALLTYPE hooked_CreateTexture(
         void **vt = *(void ***)*out_tex;
         DWORD old_protect;
         if (vt[TEX_VTBL_UNLOCKRECT] != (void *)hooked_UnlockRect &&
-            VirtualProtect(&vt[TEX_VTBL_UNLOCKRECT], sizeof(void *),
+            VirtualProtect(&vt[TEX_VTBL_UNLOCKRECT], 2 * sizeof(void *),
                            PAGE_EXECUTE_READWRITE, &old_protect)) {
             real_UnlockRect = (UnlockRect_t)vt[TEX_VTBL_UNLOCKRECT];
+            real_GetSurfaceLevel = (GetSurfaceLevel_t)vt[TEX_VTBL_GETSURFACE];
             vt[TEX_VTBL_UNLOCKRECT] = (void *)hooked_UnlockRect;
-            VirtualProtect(&vt[TEX_VTBL_UNLOCKRECT], sizeof(void *),
+            vt[TEX_VTBL_GETSURFACE] = (void *)hooked_GetSurfaceLevel;
+            VirtualProtect(&vt[TEX_VTBL_UNLOCKRECT], 2 * sizeof(void *),
                            old_protect, &old_protect);
         }
     }
