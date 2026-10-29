@@ -34,9 +34,11 @@ pub fn blit(dst: &mut Canvas, tex: &Texture, dest_x: f64, dest_y: f64, xscale: f
     };
     for dy in dy_start..dy_end {
         for dx in dx_start..dx_end {
-            // Nearest-neighbour at scale 1 (a copy); bilinear otherwise,
-            // which is what the runner's D3D path does when it scales.
-            let src = if xscale == 1.0 && yscale == 1.0 {
+            // Nearest-neighbour at scale 1 (a copy); bilinear when scaled,
+            // which is what the runner's D3D path does for a filtered draw.
+            // GFX_NEAREST forces nearest everywhere, for A/B runs.
+            let nearest = (xscale == 1.0 && yscale == 1.0) || std::env::var_os("GFX_NEAREST").is_some();
+            let src = if nearest {
                 let tx = (dx - x0).clamp(0, tex.width as i64 - 1) as u32;
                 let ty = (dy - y0).clamp(0, tex.height as i64 - 1) as u32;
                 tex.pixel(tx, ty)
