@@ -93,6 +93,46 @@ fn m4_boot_room_matches_the_oracle_within_the_named_budget() {
     // oracle's crop scaled the same way. The honest comparison: both
     // sides sampled on a common grid.
     let canvas = &r.canvas;
+    // The oracle's frames come with a per-frame input log (the hook
+    // records the async key state at every Present). The replay walks
+    // the identical input path: N frames of the game's step logic with
+    // the Nth line's keys held, then the diff runs against the Nth
+    // oracle frame.
+    let journey = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tools/d3d8_hook/journey.log"
+    ))
+    .unwrap_or_default();
+    let lines: Vec<&str> = journey.lines().collect();
+    // The replay: run the port's step logic once per logged frame with
+    // that frame's keys held, capture at the final frame, and diff
+    // against the oracle's final frame. The log's keys map to the
+    // port's Input model (arrows, Z/X/C, Enter, Shift).
+    const KEY_CODES: [u32; 9] = [37, 39, 38, 40, 13, 16, 90, 88, 67];
+    let held: Vec<Vec<u32>> = lines
+        .iter()
+        .filter_map(|l| {
+            let v: Vec<u32> = l.split_whitespace().skip(1).filter_map(|k| k.parse().ok()).collect();
+            (v.len() == KEY_CODES.len()).then(|| {
+                KEY_CODES
+                    .iter()
+                    .zip(&v)
+                    .filter(|(_, down)| **down == 1)
+                    .map(|(code, _)| *code)
+                    .collect()
+            })
+        })
+        .collect();
+    if held.is_empty() {
+        eprintln!("skipped: the journey log is absent or empty (re-run the Wine capture)");
+        return;
+    }
+    for keys in &held {
+        let input = Input { keys: keys.clone(), ..Input::empty() };
+        frame(&mut w, &mut r, &input, (room.width, room.height)).expect("replay frame runs");
+    }
+    eprintln!("replayed {} logged frames", held.len());
+    let canvas = &r.canvas;
     let (gw, gh) = (canvas.width.min(oracle.width), canvas.height.min(oracle.height));
     let mut diff = 0usize;
     let mut worst: Vec<(usize, usize, [u8; 4], [u8; 4])> = Vec::new();

@@ -127,6 +127,31 @@ typedef HRESULT (STDMETHODCALLTYPE *Present_t)(IDirect3DDevice8 *,
 
 static Present_t real_Present;
 
+/* Journey log: one line per Present with the async key state of the
+ * keys the port's Input model models (arrows, Z/X/C, Enter, Shift).
+ * Written next to the frames as journey.log; the port's replay reads
+ * the same lines to walk the identical input path. */
+static FILE *g_journey;
+static void log_journey(void)
+{
+    if (!g_journey) {
+        char path[MAX_PATH];
+        snprintf(path, sizeof(path), "%s/journey.log", g_dir);
+        g_journey = fopen(path, "w");
+        if (!g_journey)
+            return;
+    }
+    static const int keys[] = {
+        VK_LEFT, VK_RIGHT, VK_UP, VK_DOWN,
+        VK_RETURN, VK_SHIFT, 'Z', 'X', 'C',
+    };
+    fprintf(g_journey, "%u", g_seq);
+    for (unsigned i = 0; i < sizeof(keys) / sizeof(keys[0]); i++)
+        fprintf(g_journey, " %d", (GetAsyncKeyState(keys[i]) >> 15) & 1);
+    fputc('\n', g_journey);
+    fflush(g_journey);
+}
+
 static HRESULT STDMETHODCALLTYPE hooked_Present(IDirect3DDevice8 *self,
                                                 const RECT *src,
                                                 const RECT *dst,
@@ -134,6 +159,7 @@ static HRESULT STDMETHODCALLTYPE hooked_Present(IDirect3DDevice8 *self,
                                                 const RGNDATA *dirty)
 {
     g_seq++;
+    log_journey();
     if (g_written < g_max && (g_seq - 1) % g_every == 0)
         capture_frame(self);
 
