@@ -198,7 +198,7 @@ static HRESULT STDMETHODCALLTYPE hooked_Present(IDirect3DDevice8 *self,
 #define VTBL_SLOT_PRESENT 15
 /* SetTextureStageState is the device vtable's 65th method (slot 64):
  * counted from mingw-w64's d3d8.h IDirect3DDevice8 declaration order. */
-#define VTBL_SLOT_SETTSS 66
+#define VTBL_SLOT_SETTSS 63
 typedef HRESULT (STDMETHODCALLTYPE *SetTSS_t)(IDirect3DDevice8 *,
                                               DWORD, DWORD, DWORD);
 static SetTSS_t real_SetTSS;
@@ -442,7 +442,7 @@ static HRESULT STDMETHODCALLTYPE hooked_LockRect(IDirect3DTexture8 *tex,
     return real_LockRect(tex, level, lr, rect, flags);
 }
 
-#define TEX_VTBL_SETTEXTURE 64
+#define TEX_VTBL_SETTEXTURE 61
 typedef HRESULT (STDMETHODCALLTYPE *SetTexture_t)(IDirect3DDevice8 *, DWORD,
         IDirect3DBaseTexture8 *);
 static SetTexture_t real_SetTexture;
@@ -466,6 +466,32 @@ static HRESULT STDMETHODCALLTYPE hooked_SetTexture(IDirect3DDevice8 *self,
         }
     }
     return real_SetTexture(self, stage, tex);
+}
+
+#define VTBL_SLOT_DRAWUP 71
+typedef HRESULT (STDMETHODCALLTYPE *DrawUP_t)(IDirect3DDevice8 *,
+        DWORD, UINT, const void *, UINT);
+static DrawUP_t real_DrawPrimitiveUP;
+static unsigned g_drawup;
+
+static HRESULT STDMETHODCALLTYPE hooked_DrawPrimitiveUP(
+    IDirect3DDevice8 *self, DWORD pt, UINT count, const void *data, UINT stride)
+{
+    if (g_drawup < 8) {
+        fprintf(stderr,
+                "d3d8_hook: DrawPrimitiveUP type %lu count %lu stride %lu\n",
+                (unsigned long)pt, (unsigned long)count,
+                (unsigned long)stride);
+        /* The first quad's vertices: x, y, z, rhw, colour, u, v (FVF). */
+        const float *v = data;
+        for (UINT i = 0; i < count && i < 4; i++) {
+            fprintf(stderr, "  v%u: %+.1f %+.1f col %08lx\n", i,
+                    v[i * (stride / 4)], v[i * (stride / 4) + 1],
+                    stride >= 20 ? (unsigned long)((const DWORD *)v)[i * (stride / 4) + 3] : 0ul);
+        }
+        g_drawup++;
+    }
+    return real_DrawPrimitiveUP(self, pt, count, data, stride);
 }
 
 static HRESULT STDMETHODCALLTYPE hooked_CreateTexture(
@@ -508,11 +534,12 @@ static void hook_device(IDirect3DDevice8 *dev)
     real_CreateTexture = (CreateTexture_t)vtable[VTBL_SLOT_CREATETEX];
     real_UpdateTexture = (UpdateTexture_t)vtable[VTBL_SLOT_UPDATETEX];
     real_SetTexture = (SetTexture_t)vtable[TEX_VTBL_SETTEXTURE];
+    real_DrawPrimitiveUP = (DrawUP_t)vtable[VTBL_SLOT_DRAWUP];
     real_SetRS = (SetRS_t)vtable[VTBL_SLOT_SETRS];
     real_CopyRects = (CopyRects_t)vtable[VTBL_SLOT_COPYRECTS];
 
     if (!VirtualProtect(&vtable[VTBL_SLOT_PRESENT],
-                        (VTBL_SLOT_SETRS - VTBL_SLOT_PRESENT + 1) * sizeof(void *),
+                        (VTBL_SLOT_DRAWUP + 1 - VTBL_SLOT_PRESENT) * sizeof(void *),
                         PAGE_EXECUTE_READWRITE, &old_protect)) {
         fprintf(stderr, "d3d8_hook: VirtualProtect failed\n");
         return;
@@ -522,10 +549,11 @@ static void hook_device(IDirect3DDevice8 *dev)
     vtable[VTBL_SLOT_CREATETEX] = (void *)hooked_CreateTexture;
     vtable[VTBL_SLOT_UPDATETEX] = (void *)hooked_UpdateTexture;
     vtable[TEX_VTBL_SETTEXTURE] = (void *)hooked_SetTexture;
+    vtable[VTBL_SLOT_DRAWUP] = (void *)hooked_DrawPrimitiveUP;
     vtable[VTBL_SLOT_SETRS] = (void *)hooked_SetRS;
     vtable[VTBL_SLOT_COPYRECTS] = (void *)hooked_CopyRects;
     VirtualProtect(&vtable[VTBL_SLOT_PRESENT],
-                   (VTBL_SLOT_SETRS - VTBL_SLOT_PRESENT + 1) * sizeof(void *),
+                   (VTBL_SLOT_DRAWUP + 1 - VTBL_SLOT_PRESENT) * sizeof(void *),
                    old_protect, &old_protect);
     {
         char path[MAX_PATH];
