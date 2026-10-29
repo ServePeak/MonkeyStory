@@ -21,6 +21,9 @@
 
 #include <windows.h>
 #include <d3d8.h>
+static const GUID my_IID_IDirect3DTexture8 =
+    { 0xe4cdd575, 0x2866, 0x4f01,
+      { 0xb1, 0x2e, 0x7e, 0xec, 0xe1, 0xec, 0x93, 0x58 } };
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -399,6 +402,46 @@ static void dump_surf(IDirect3DSurface8 *surf, unsigned seq)
     }
     surf->lpVtbl->UnlockRect(surf);
 }
+/* UpdateTexture: GM8.1 may upload its systemmem textures through
+ * UpdateTexture rather than surface LockRect. Dump the source texture
+ * (the true uploaded pixels) at level 0. Slot 29. */
+#define VTBL_SLOT_UPDATETEX 29
+typedef HRESULT (STDMETHODCALLTYPE *UpdateTexture_t)(IDirect3DDevice8 *,
+        IDirect3DBaseTexture8 *, IDirect3DBaseTexture8 *);
+static UpdateTexture_t real_UpdateTexture;
+
+static HRESULT STDMETHODCALLTYPE hooked_UpdateTexture(
+    IDirect3DDevice8 *self, IDirect3DBaseTexture8 *src,
+    IDirect3DBaseTexture8 *dst)
+{
+    if (src && g_tex_seq < 4000) {
+        IDirect3DTexture8 *tex = NULL;
+        if (SUCCEEDED(src->lpVtbl->QueryInterface(src,
+                &my_IID_IDirect3DTexture8, (void **)&tex)) && tex) {
+            dump_texture(tex, g_tex_seq++);
+            tex->lpVtbl->Release(tex);
+        }
+    }
+    return real_UpdateTexture(self, src, dst);
+}
+
+#define TEX_VTBL_LOCKRECT 12
+typedef HRESULT (STDMETHODCALLTYPE *LockRect_t)(IDirect3DTexture8 *, UINT,
+        D3DLOCKED_RECT *, const RECT *, DWORD);
+static LockRect_t real_LockRect;
+static unsigned g_locks;
+
+static HRESULT STDMETHODCALLTYPE hooked_LockRect(IDirect3DTexture8 *tex,
+        UINT level, D3DLOCKED_RECT *lr, const RECT *rect, DWORD flags)
+{
+    if (g_locks < 12) {
+        fprintf(stderr, "d3d8_hook: tex LockRect level %u flags %lx\n",
+                level, (unsigned long)flags);
+    }
+    g_locks++;
+    return real_LockRect(tex, level, lr, rect, flags);
+}
+
 static HRESULT STDMETHODCALLTYPE hooked_CreateTexture(
     IDirect3DDevice8 *self, UINT w, UINT h, UINT levels, DWORD usage,
     D3DFORMAT fmt, D3DPOOL pool, IDirect3DTexture8 **out_tex)
@@ -411,13 +454,15 @@ static HRESULT STDMETHODCALLTYPE hooked_CreateTexture(
         void **vt = *(void ***)*out_tex;
         DWORD old_protect;
         if (vt[TEX_VTBL_UNLOCKRECT] != (void *)hooked_UnlockRect &&
-            VirtualProtect(&vt[TEX_VTBL_UNLOCKRECT], 2 * sizeof(void *),
+            VirtualProtect(&vt[TEX_VTBL_UNLOCKRECT], 3 * sizeof(void *),
                            PAGE_EXECUTE_READWRITE, &old_protect)) {
             real_UnlockRect = (UnlockRect_t)vt[TEX_VTBL_UNLOCKRECT];
             real_GetSurfaceLevel = (GetSurfaceLevel_t)vt[TEX_VTBL_GETSURFACE];
+            real_LockRect = (LockRect_t)vt[TEX_VTBL_LOCKRECT];
             vt[TEX_VTBL_UNLOCKRECT] = (void *)hooked_UnlockRect;
             vt[TEX_VTBL_GETSURFACE] = (void *)hooked_GetSurfaceLevel;
-            VirtualProtect(&vt[TEX_VTBL_UNLOCKRECT], 2 * sizeof(void *),
+            vt[TEX_VTBL_LOCKRECT] = (void *)hooked_LockRect;
+            VirtualProtect(&vt[TEX_VTBL_UNLOCKRECT], 3 * sizeof(void *),
                            old_protect, &old_protect);
         }
     }
@@ -435,6 +480,7 @@ static void hook_device(IDirect3DDevice8 *dev)
     real_Present = (Present_t)vtable[VTBL_SLOT_PRESENT];
     real_SetTSS = (SetTSS_t)vtable[VTBL_SLOT_SETTSS];
     real_CreateTexture = (CreateTexture_t)vtable[VTBL_SLOT_CREATETEX];
+    real_UpdateTexture = (UpdateTexture_t)vtable[VTBL_SLOT_UPDATETEX];
     real_SetRS = (SetRS_t)vtable[VTBL_SLOT_SETRS];
     real_CopyRects = (CopyRects_t)vtable[VTBL_SLOT_COPYRECTS];
 
@@ -447,6 +493,7 @@ static void hook_device(IDirect3DDevice8 *dev)
     vtable[VTBL_SLOT_PRESENT] = (void *)hooked_Present;
     vtable[VTBL_SLOT_SETTSS] = (void *)hooked_SetTSS;
     vtable[VTBL_SLOT_CREATETEX] = (void *)hooked_CreateTexture;
+    vtable[VTBL_SLOT_UPDATETEX] = (void *)hooked_UpdateTexture;
     vtable[VTBL_SLOT_SETRS] = (void *)hooked_SetRS;
     vtable[VTBL_SLOT_COPYRECTS] = (void *)hooked_CopyRects;
     VirtualProtect(&vtable[VTBL_SLOT_PRESENT],
