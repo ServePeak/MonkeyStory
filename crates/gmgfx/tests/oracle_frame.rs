@@ -147,6 +147,14 @@ fn m4_boot_room_matches_the_oracle_within_the_named_budget() {
         frame(&mut w, &mut r, &input, (room.width, room.height)).expect("replay frame runs");
         if step == 49 || step == 199 || step == 346 {
             fp_at.insert(step, r.canvas.fingerprint());
+            let pth = std::env::temp_dir().join(format!("replay_step{}.ppm", step + 1));
+            r.canvas.save_ppm(pth.to_str().unwrap()).expect("ppm");
+            for inst in w.live() {
+                if inst.image_speed != 0.0 {
+                    eprintln!("  step {}: inst {} obj {} img_index {:.2} img_speed {:.2}",
+                        step + 1, inst.id, inst.object, inst.image_index, inst.image_speed);
+                }
+            }
         }
         // Follow the game's room changes the way the shell does: end the
         // room, carry the persistent instances and the globals, build the
