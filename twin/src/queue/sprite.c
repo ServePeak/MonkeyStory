@@ -52,6 +52,23 @@ twin_status twin_sprite_decode(const uint8_t *body, uint32_t len,
     if (w == 0 || h == 0 || w > 8192 || h > 8192) return TWIN_E_BAD_MAGIC;
     uint64_t need = (uint64_t)w * h * 4;
     if ((uint64_t)(end - c) < need) return TWIN_E_SHORT_READ;
+    /* After the blob: the transparent flag dword, then the mask
+     * header + the mask's w*h*4 dword pixels (FUN_004813b8's boolean
+     * per dword, kept as one visibility byte each). */
+    uint32_t tflag = rd32(&c, end);
+    if (tflag == 0) {
+        uint32_t mw = rd32(&c, end), mh = rd32(&c, end);
+        if (mw == w && mh == h && (uint64_t)(end - c) >= (uint64_t)mw * mh * 4) {
+            out->mask = malloc((size_t)mw * mh);
+            if (!out->mask) return TWIN_E_ALLOC;
+            for (uint32_t p = 0; p < mw * mh; p++) {
+                const uint8_t *d = c + (size_t)p * 4;
+                out->mask[p] = (d[0] | (d[1] << 8) | (d[2] << 16) |
+                                ((uint32_t)d[3] << 24)) != 0;
+            }
+            c += (size_t)mw * mh * 4;
+        }
+    }
 
     out->width = w;
     out->height = h;

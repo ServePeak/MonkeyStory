@@ -10,6 +10,9 @@ struct twin_sprite {
     uint32_t origin_x;
     uint32_t origin_y;
     uint8_t *rgba;   /* width*height*4, decoded first frame */
+    uint8_t *mask;   /* width*height, per-pixel visibility (the
+                      * record's first mask; NULL when the record has
+                      * none — the draw then tests the raw alpha) */
 };
 
 twin_status twin_sprite_decode(const uint8_t *body, uint32_t len,

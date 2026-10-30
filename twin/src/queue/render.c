@@ -177,12 +177,13 @@ void twin_render_sprite(uint8_t *frame,
     int32_t y0 = (int32_t)y - oy;
 
     struct twin_rgba src;
+    const uint8_t *m = spr->mask; /* the record's draw gate, if any */
     for (uint32_t py = 0; py < spr->height; py++) {
         int32_t dy = y0 + (int32_t)py;
         if (dy < 0 || dy >= (int32_t)TWIN_BACKBUFFER_H) continue;
         for (uint32_t pxx = 0; pxx < spr->width; pxx++) {
             const uint8_t *s = spr->rgba + ((size_t)py * spr->width + pxx) * 4;
-            if (s[3] == 0) continue;   /* transparent (FUN_0048a38c's mask) */
+            if (m && m[(size_t)py * spr->width + pxx]) continue;
             src.r = s[0]; src.g = s[1]; src.b = s[2]; src.a = s[3];
             src.a = (uint8_t)((uint32_t)src.a * alpha / 255u);
             twin_px_blend(frame, (uint32_t)(x0 + (int32_t)pxx), (uint32_t)dy,
