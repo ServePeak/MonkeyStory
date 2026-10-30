@@ -350,11 +350,54 @@ static unsigned g_surf_pending_n;
 typedef HRESULT (STDMETHODCALLTYPE *SurfUnlock_t)(IDirect3DSurface8 *, UINT);
 static SurfUnlock_t real_SurfUnlock;
 
+/* The locked data is valid only between LockRect and UnlockRect, so
+ * record the lock's pBits/pitch at LockRect and copy out at UnlockRect
+ * (before forwarding) — no nested locks, no re-Lock at Present. */
+typedef HRESULT (STDMETHODCALLTYPE *SurfLock_t)(IDirect3DSurface8 *,
+        D3DLOCKED_RECT *, const RECT *, DWORD);
+static SurfLock_t real_SurfLock;
+static struct { const void *bits; int pitch; UINT w; UINT h; UINT fmt; }
+    g_last_lock;
+static unsigned g_surf_seq;
+
+static HRESULT STDMETHODCALLTYPE hooked_SurfLock(IDirect3DSurface8 *surf,
+        D3DLOCKED_RECT *lr, const RECT *rect, DWORD flags)
+{
+    HRESULT hr = real_SurfLock(surf, lr, rect, flags);
+    if (SUCCEEDED(hr) && lr && lr->pBits) {
+        D3DSURFACE_DESC desc;
+        if (SUCCEEDED(surf->lpVtbl->GetDesc(surf, &desc))) {
+            g_last_lock.bits = lr->pBits;
+            g_last_lock.pitch = (int)lr->Pitch;
+            g_last_lock.w = desc.Width;
+            g_last_lock.h = desc.Height;
+            g_last_lock.fmt = desc.Format;
+        }
+    }
+    return hr;
+}
+
 static HRESULT STDMETHODCALLTYPE hooked_SurfUnlock(IDirect3DSurface8 *surf,
                                                    UINT level)
 {
-    if (level == 0 && g_surf_pending_n < SURF_PENDING_MAX)
-        g_surf_pending[g_surf_pending_n++] = surf;
+    if (level == 0 && g_last_lock.bits && g_surf_seq < 400) {
+        char path[MAX_PATH];
+        snprintf(path, sizeof(path), "%s/surf%03u_%ux%u.fmt%u.raw",
+                 g_dir, g_surf_seq++, g_last_lock.w, g_last_lock.h,
+                 g_last_lock.fmt);
+        FILE *f = fopen(path, "wb");
+        if (f) {
+            UINT bpp = g_last_lock.fmt == D3DFMT_A8R8G8B8 ? 4 :
+                       g_last_lock.fmt == D3DFMT_X8R8G8B8 ? 4 :
+                       g_last_lock.fmt == D3DFMT_R5G6B5 ? 2 :
+                       g_last_lock.fmt == D3DFMT_A1R5G5B5 ? 2 : 4;
+            for (UINT y = 0; y < g_last_lock.h; y++)
+                fwrite((const char *)g_last_lock.bits + (size_t)y * g_last_lock.pitch,
+                       1, (size_t)g_last_lock.w * bpp, f);
+            fclose(f);
+        }
+        g_last_lock.bits = NULL;
+    }
     return real_SurfUnlock(surf, level);
 }
 
@@ -366,10 +409,12 @@ static HRESULT STDMETHODCALLTYPE hooked_GetSurfaceLevel(
         void **vt = *(void ***)*out;
         DWORD old_protect;
         if (vt[13] != (void *)hooked_SurfUnlock &&
-            VirtualProtect(&vt[13], sizeof(void *),
+            VirtualProtect(&vt[12], 2 * sizeof(void *),
                            PAGE_EXECUTE_READWRITE, &old_protect)) {
             real_SurfUnlock = (SurfUnlock_t)vt[13];
+            real_SurfLock = (SurfLock_t)vt[12];
             vt[13] = (void *)hooked_SurfUnlock;
+            vt[12] = (void *)hooked_SurfLock;
             VirtualProtect(&vt[13], sizeof(void *),
                            old_protect, &old_protect);
             g_surface_patched = 1;
