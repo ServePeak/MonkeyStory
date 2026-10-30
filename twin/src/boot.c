@@ -127,6 +127,8 @@ static twin_status parse_room_body(struct twin_boot *b,
  * array, take its first entry as the boot room (FUN_004b0e78
  * returns *DAT_006c73f4), parse that room's record, and create
  * its instances in record order. */
+static void build_reductions(struct twin_boot *b);
+
 twin_status twin_boot(const char *exe_path, struct twin_boot **out) {
     *out = NULL;
     if (!exe_path || !out) return TWIN_E_BAD_MAGIC;
@@ -169,8 +171,80 @@ twin_status twin_boot(const char *exe_path, struct twin_boot **out) {
     b->frame = calloc(1, b->frame_size);
     if (!b->frame) { twin_boot_close(b); return TWIN_E_ALLOC; }
 
+    build_reductions(b);
     *out = b;
     return TWIN_OK;
+}
+
+/* build_reductions — fill b->objects[slot] for every real OBJECTS
+ * record: the sprite (f04), the visible flag (f09), the depth (f0c,
+ * stored raw — the boot draw sorts on it) and has_draw (the object
+ * carries a (8,0) Draw event: gmdata/object.rs's event walk — for
+ * each of groups+1 group slots, the event kinds until a negative
+ * terminator; a kind 0 in the group whose INDEX is 8 = the plain
+ * Draw). The action bodies are skipped, not parsed. */
+static void build_reductions(struct twin_boot *b) {
+    const struct twin_section *objs =
+        &b->gamedata->sections[TWIN_SEC_OBJECTS];
+    if (objs->slot_count == 0) return;
+    b->objects = calloc(objs->slot_count, sizeof *b->objects);
+    if (!b->objects) return;
+
+    for (uint32_t r = 0; r < objs->real_count; r++) {
+        const struct twin_record *rec = &objs->records[r];
+        if (rec->slot >= objs->slot_count) continue;
+        uint32_t len = 0;
+        const uint8_t *p = twin_record_body(rec, &len);
+        const uint8_t *end = p + len;
+        struct twin_boot_object *ob = &b->objects[rec->slot];
+        ob->have = 1;
+        /* version, then f04 sprite, f08 solid, f09 visible, f0c depth
+         * (a double), f10, f14, f18, then the event groups. */
+        p += 4;                                  /* version 0x1ae */
+        ob->sprite = (int32_t)(p[0] | (p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24));
+        uint32_t f09 = p[12] | (p[13] << 8) | ((uint32_t)p[14] << 16) | ((uint32_t)p[15] << 24);
+        ob->visible = (uint8_t)(f09 != 0);
+        double depth;
+        memcpy(&depth, p + 16, sizeof depth);    /* f0c, a double */
+        ob->depth = depth;
+        /* the event walk (object.rs read()'s groups loop) */
+        const uint8_t *c = p + 40;               /* 8 fields × 4 + version */
+        uint32_t groups = c[0] | (c[1] << 8) | ((uint32_t)c[2] << 16) | ((uint32_t)c[3] << 24);
+        c += 4;
+        int has_draw = 0;
+        for (uint32_t g = 0; g <= groups && c + 4 <= end; g++) {
+            for (;;) {
+                if (c + 4 > end) break;
+                int32_t kind = (int32_t)(c[0] | (c[1] << 8) | ((uint32_t)c[2] << 16) | ((uint32_t)c[3] << 24));
+                c += 4;
+                if (kind < 0) break;
+                /* the event: version 0x190, action count, actions */
+                if (c + 8 > end) break;
+                uint32_t acount = c[4] | (c[5] << 8) | ((uint32_t)c[6] << 16) | ((uint32_t)c[7] << 24);
+                if (g == 8 && kind == 0 && acount > 0) has_draw = 1;
+                /* skip the actions: each = the documented action shape
+                 * with two length-prefixed strings and the int/string
+                 * blocks; walk by the same fields the reader uses. */
+                for (uint32_t a = 0; a < acount && c + 28 <= end; a++) {
+                    c += 28;                     /* ver, f04..f18, field28 */
+                    uint32_t n;
+                    n = c[0] | (c[1] << 8) | ((uint32_t)c[2] << 16) | ((uint32_t)c[3] << 24); c += 4 + n; /* name */
+                    n = c[0] | (c[1] << 8) | ((uint32_t)c[2] << 16) | ((uint32_t)c[3] << 24); c += 4 + n; /* code */
+                    c += 4;                      /* field36 */
+                    uint32_t ints = c[0] | (c[1] << 8) | ((uint32_t)c[2] << 16) | ((uint32_t)c[3] << 24); c += 4 + 4 * ints;
+                    c += 4;                      /* field72 */
+                    c += 4;                      /* bool */
+                    uint32_t strs = c[0] | (c[1] << 8) | ((uint32_t)c[2] << 16) | ((uint32_t)c[3] << 24); c += 4;
+                    for (uint32_t s = 0; s < strs && c + 4 <= end; s++) {
+                        n = c[0] | (c[1] << 8) | ((uint32_t)c[2] << 16) | ((uint32_t)c[3] << 24); c += 4 + n;
+                    }
+                    c += 4;                      /* trailing bool */
+                    if (c > end) { c = end; break; }
+                }
+            }
+        }
+        ob->has_draw = (uint8_t)has_draw;
+    }
 }
 
 /* The object slot's reduction (NULL when the slot is empty). */
