@@ -322,21 +322,55 @@ static void draw_room(struct twin_boot *b) {
         draw_bg_layer(b, &b->bgs[i]);
     }
 
-    /* The instances' sprites, in record order. */
-    for (size_t k = 0; k < b->room.instances.count; k++) {
-        twin_instance *inst = b->room.instances.items[k];
-        if (!inst) continue;
-        int32_t oid = twin_instance_object_index(inst);
-        const struct twin_boot_object *ob =
-            object_at(b, (uint32_t)oid);
-        if (!ob || !ob->visible) continue;
-        struct twin_sprite *spr = sprite_at(b, (uint32_t)ob->sprite);
-        if (!spr) continue;
-        twin_render_sprite(b->frame, spr, inst,
-                           twin_instance_x(inst), twin_instance_y(inst),
-                           NULL);
-        twin_sprite_free(spr);
-        free(spr);
+    /* The instances' sprites, in the port's draw order: depth (f0c)
+     * descending, then the record order. An object with its own Draw
+     * event (has_draw) does not auto-draw its sprite — the event's
+     * code owns the rendering (gmrt/frame.rs's dispatch/implicit
+     * rule). */
+    {
+        /* Build the ordered index once. */
+        size_t n = b->room.instances.count;
+        size_t *order = malloc(n * sizeof *order);
+        if (!order) return;
+        for (size_t k = 0; k < n; k++) order[k] = k;
+        /* Insertion sort: the depths descending (the higher depth
+         * drawn first, behind), then the record order (a stable
+         * order for the equal depths). */
+        for (size_t a = 1; a < n; a++) {
+            size_t v = order[a];
+            const struct twin_boot_object *vob =
+                object_at(b, (uint32_t)twin_instance_object_index(
+                               b->room.instances.items[v]));
+            double vd = vob ? vob->depth : 0.0;
+            size_t c = a;
+            while (c > 0) {
+                size_t u = order[c - 1];
+                const struct twin_boot_object *uob =
+                    object_at(b, (uint32_t)twin_instance_object_index(
+                                   b->room.instances.items[u]));
+                double ud = uob ? uob->depth : 0.0;
+                if (ud >= vd) break;
+                order[c] = u;
+                c--;
+            }
+            order[c] = v;
+        }
+        for (size_t k = 0; k < n; k++) {
+            twin_instance *inst = b->room.instances.items[order[k]];
+            if (!inst) continue;
+            int32_t oid = twin_instance_object_index(inst);
+            const struct twin_boot_object *ob = object_at(b, (uint32_t)oid);
+            if (!ob || !ob->visible) continue;
+            if (ob->has_draw) continue; /* the Draw event owns it */
+            struct twin_sprite *spr = sprite_at(b, (uint32_t)ob->sprite);
+            if (!spr) continue;
+            twin_render_sprite(b->frame, spr, inst,
+                               twin_instance_x(inst), twin_instance_y(inst),
+                               NULL);
+            twin_sprite_free(spr);
+            free(spr);
+        }
+        free(order);
     }
 
     /* Foreground layers above the instances. */
