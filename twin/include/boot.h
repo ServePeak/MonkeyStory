@@ -81,6 +81,19 @@ struct twin_boot {
     uint32_t  speed;         /* +0x08 */
     uint32_t  colour;        /* +0x18, the background/clear colour */
 
+    /* The room's enabled background layers, in record order: the
+     * fields parse_room_body skips. The draw phase draws these first
+     * (non-foreground layers under the instances, foreground layers
+     * above), tiling horizontally when tile_h is set. */
+    struct twin_room_bg {
+        uint8_t  enabled;
+        uint8_t  foreground;
+        uint32_t background; /* the background resource's slot */
+        int32_t  x, y;
+        uint8_t  tile_h, tile_v;
+    } bgs[8];
+    uint32_t bg_count;
+
     /* Slot-indexed resource reductions (every reference names a SLOT,
      * data-inventory.md "Index semantics"; the sections are sparse). */
     struct twin_boot_sprite *sprites;  /* [slot_count] */

@@ -9,6 +9,8 @@
  * MonkeyStoryv400.exe.
  */
 #include "boot.h"
+#include "render.h"
+#include "sprite.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -71,21 +73,33 @@ static twin_status parse_room_body(struct twin_boot *b,
         cur = save + 4 + cc_len;
     }
 
-    /* Backgrounds: count, then per layer 11 fields (2 bools + 8 u32 +
-     * 1 bool... the exact per-layer size is 9 u32 + 2 bools). Skip by
-     * the documented per-layer shape. */
+    /* Backgrounds: count, then per layer 10 dwords (the booleans are
+     * dwords on disk: enabled, foreground, background, x, y, tile_h,
+     * tile_v, hspeed, vspeed, stretch). Store the enabled layers for
+     * the draw phase. */
     uint32_t bg_count = rd_dword(&cur, end);
+    b->bg_count = 0;
     for (i = 0; i < bg_count; i++) {
-        cur += 4;  /* enabled  */
-        cur += 4;  /* foreground */
-        cur += 4;  /* background */
-        cur += 4;  /* x */
-        cur += 4;  /* y */
-        cur += 4;  /* tile_h */
-        cur += 4;  /* tile_v */
-        cur += 4;  /* hspeed */
-        cur += 4;  /* vspeed */
-        cur += 4;  /* stretch */
+        uint32_t enabled = rd_dword(&cur, end);
+        uint32_t foreground = rd_dword(&cur, end);
+        uint32_t background = rd_dword(&cur, end);
+        int32_t bx = (int32_t)rd_dword(&cur, end);
+        int32_t by = (int32_t)rd_dword(&cur, end);
+        uint32_t tile_h = rd_dword(&cur, end);
+        uint32_t tile_v = rd_dword(&cur, end);
+        (void)rd_dword(&cur, end);  /* hspeed */
+        (void)rd_dword(&cur, end);  /* vspeed */
+        (void)rd_dword(&cur, end);  /* stretch */
+        if (enabled && b->bg_count < 8) {
+            struct twin_room_bg *bg = &b->bgs[b->bg_count++];
+            bg->enabled = 1;
+            bg->foreground = (uint8_t)(foreground != 0);
+            bg->background = background;
+            bg->x = bx;
+            bg->y = by;
+            bg->tile_h = (uint8_t)(tile_h != 0);
+            bg->tile_v = (uint8_t)(tile_v != 0);
+        }
     }
     uint32_t views_enabled = rd_dword(&cur, end);
     (void)views_enabled;
@@ -159,44 +173,111 @@ twin_status twin_boot(const char *exe_path, struct twin_boot **out) {
     return TWIN_OK;
 }
 
+/* The object slot's reduction (NULL when the slot is empty). */
+static const struct twin_boot_object *object_at(struct twin_boot *b,
+                                                uint32_t slot) {
+    if (!b->objects || slot >= b->gamedata->sections[TWIN_SEC_OBJECTS].slot_count)
+        return NULL;
+    const struct twin_boot_object *ob = &b->objects[slot];
+    return ob->have ? ob : NULL;
+}
+
+/* The sprite slot's decode (NULL when the slot is empty). */
+static struct twin_sprite *sprite_at(struct twin_boot *b, uint32_t slot) {
+    const struct twin_section *sp = &b->gamedata->sections[TWIN_SEC_SPRITES];
+    if (slot >= sp->slot_count) return NULL;
+    for (uint32_t r = 0; r < sp->real_count; r++) {
+        if (sp->records[r].slot != slot) continue;
+        uint32_t len = 0;
+        const uint8_t *body = twin_record_body(&sp->records[r], &len);
+        struct twin_sprite *s = calloc(1, sizeof *s);
+        if (twin_sprite_decode(body, len, s) != TWIN_OK) {
+            free(s);
+            return NULL;
+        }
+        return s;
+    }
+    return NULL;
+}
+
+/* One background layer: the tile flags from the record, the layer's
+ * own position (FUN_004b1f34's blit per tile). */
+static void draw_bg_layer(struct twin_boot *b, const struct twin_room_bg *bg) {
+    const struct twin_section *bgs =
+        &b->gamedata->sections[TWIN_SEC_BACKGROUNDS];
+    for (uint32_t r = 0; r < bgs->real_count; r++) {
+        if (bgs->records[r].slot != bg->background) continue;
+        uint32_t len = 0;
+        const uint8_t *body = twin_record_body(&bgs->records[r], &len);
+        struct twin_sprite *s = calloc(1, sizeof *s);
+        if (twin_background_decode(body, len, s) != TWIN_OK) {
+            free(s);
+            return;
+        }
+        if (bg->tile_v) {
+            for (int32_t y = bg->y; y < (int32_t)TWIN_BACKBUFFER_H;
+                 y += (int32_t)s->height)
+                for (int32_t x = bg->x; x < (int32_t)TWIN_BACKBUFFER_W;
+                     x += (int32_t)s->width)
+                    twin_render_background_blit(b->frame, s, 0,
+                                                (double)x, (double)y, NULL);
+        } else {
+            for (int32_t x = bg->x; x < (int32_t)TWIN_BACKBUFFER_W;
+                 x += (int32_t)s->width)
+                twin_render_background_blit(b->frame, s, 0,
+                                            (double)x, (double)bg->y, NULL);
+        }
+        twin_sprite_free(s);
+        free(s);
+        return;
+    }
+}
+
+/* draw_room — the draw phase's room render: the room clear, the
+ * non-foreground background layers (tiled per the record's flags),
+ * then the instances' sprites through the object's sprite slot
+ * (FUN_005299c0's funnel; the draw test is the texture's alpha).
+ * Foreground layers draw above the instances (GM's layer order). */
+static void draw_room(struct twin_boot *b) {
+    /* The clear (the colour fill; FUN_00539e1c's device clear). */
+    twin_render_room_clear(b->frame, b->colour);
+
+    /* Non-foreground layers, in record order. */
+    for (uint32_t i = 0; i < b->bg_count; i++) {
+        if (b->bgs[i].foreground) continue;
+        draw_bg_layer(b, &b->bgs[i]);
+    }
+
+    /* The instances' sprites, in record order. */
+    for (size_t k = 0; k < b->room.instances.count; k++) {
+        twin_instance *inst = b->room.instances.items[k];
+        if (!inst) continue;
+        int32_t oid = twin_instance_object_index(inst);
+        const struct twin_boot_object *ob =
+            object_at(b, (uint32_t)oid);
+        if (!ob || !ob->visible) continue;
+        struct twin_sprite *spr = sprite_at(b, (uint32_t)ob->sprite);
+        if (!spr) continue;
+        twin_render_sprite(b->frame, spr, inst,
+                           twin_instance_x(inst), twin_instance_y(inst),
+                           NULL);
+        twin_sprite_free(spr);
+        free(spr);
+    }
+
+    /* Foreground layers above the instances. */
+    for (uint32_t i = 0; i < b->bg_count; i++) {
+        if (!b->bgs[i].foreground) continue;
+        draw_bg_layer(b, &b->bgs[i]);
+    }
+}
+
 void twin_boot_run(struct twin_boot *b, twin_event_sink sink, void *user) {
     if (!b || !b->frame) return;
     for (; b->frames_run < TWIN_BOOT_FRAMES; b->frames_run++) {
         /* FUN_0053e53c's phase order per frame. */
         twin_room_run_cycle(&b->room, sink, user);
-        /* The draw phase (this milestone's placeholder scope): the
-         * room's background colour, then each instance's bbox in a
-         * per-object colour. */
-        uint32_t rgba = bgr_to_rgba(b->colour);
-        for (size_t i = 0; i + 4 <= b->frame_size; i += 4) {
-            memcpy(b->frame + i, &rgba, 4);
-        }
-        /* Each instance draws as a distinct 8x8 marker: the colour is
-         * derived from the object slot so the buffer is non-constant
-         * and per-object. */
-        for (size_t k = 0; k < b->room.instances.count; k++) {
-            twin_instance *inst = b->room.instances.items[k];
-            if (!inst) continue;
-            int32_t oid = twin_instance_object_index(inst);
-            uint8_t r = (uint8_t)(oid * 37 + 40);
-            uint8_t g = (uint8_t)(oid * 53 + 80);
-            uint8_t bl = (uint8_t)(oid * 97 + 120);
-            int32_t x0 = (int32_t)twin_instance_x(inst);
-            int32_t y0 = (int32_t)twin_instance_y(inst);
-            for (int32_t yy = 0; yy < 8; yy++) {
-                for (int32_t xx = 0; xx < 8; xx++) {
-                    int32_t px = x0 + xx, py = y0 + yy;
-                    if (px < 0 || py < 0 ||
-                        px >= (int32_t)TWIN_BACKBUFFER_W ||
-                        py >= (int32_t)TWIN_BACKBUFFER_H) continue;
-                    size_t off = ((size_t)py * TWIN_BACKBUFFER_W + (size_t)px) * 4;
-                    b->frame[off + 0] = r;
-                    b->frame[off + 1] = g;
-                    b->frame[off + 2] = bl;
-                    b->frame[off + 3] = 255;
-                }
-            }
-        }
+        draw_room(b);
     }
 }
 
