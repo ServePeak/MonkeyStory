@@ -57,16 +57,11 @@ twin_status twin_sprite_decode(const uint8_t *body, uint32_t len,
     out->height = h;
     out->rgba = malloc((size_t)need);
     if (!out->rgba) return TWIN_E_ALLOC;
-    /* The file's pixel order is raw; the draw phase treats it as BGRA
-     * (recorded in the header comment). Swap to RGBA here. */
-    for (uint32_t p = 0; p < w * h; p++) {
-        uint8_t b0 = c[p * 4 + 0], b1 = c[p * 4 + 1];
-        uint8_t b2 = c[p * 4 + 2], b3 = c[p * 4 + 3];
-        out->rgba[p * 4 + 0] = b2;
-        out->rgba[p * 4 + 1] = b1;
-        out->rgba[p * 4 + 2] = b0;
-        out->rgba[p * 4 + 3] = b3;
-    }
+    /* Raw copy: the render wave settled the byte order against the
+     * oracle capture (oracle-title-crop.bmp vs the boot render) — the
+     * file's bytes are already the draw order (R,G,B,A); the earlier
+     * BGRA swap inverted the sprites' red/blue. */
+    memcpy(out->rgba, c, (size_t)need);
     return TWIN_OK;
 }
 
