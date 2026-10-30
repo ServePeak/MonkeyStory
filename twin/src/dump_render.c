@@ -52,7 +52,7 @@ static struct twin_sprite *load_sprite(const struct twin_gamedata *g,
 /* The room record's bg layers, re-parsed from the same record body the
  * boot path consumed (parse_room_body skips them; the harness needs
  * the slots and positions to draw). Field order: parse_room_body's. */
-struct room_bg { int enabled; uint32_t bg_slot; int32_t x, y; };
+struct room_bg { int enabled; uint32_t bg_slot; int32_t x, y; int tile_h, tile_v; };
 static int parse_room_bgs(struct twin_boot *b, struct room_bg *out, int max) {
     const struct twin_section *rooms =
         &b->gamedata->sections[TWIN_SEC_ROOMS];
@@ -81,11 +81,14 @@ static int parse_room_bgs(struct twin_boot *b, struct room_bg *out, int max) {
         uint32_t slot = RD();
         int32_t x = (int32_t)RD();
         int32_t y = (int32_t)RD();
-        SKIP(4 * 5);        /* tile_h..stretch */
+        int tile_h = (int)RD();
+        int tile_v = (int)RD();
+        SKIP(4 * 3);        /* hspeed, vspeed, stretch */
         if (enabled && kept < max) {
             out[kept].enabled = 1;
             out[kept].bg_slot = slot;
             out[kept].x = x; out[kept].y = y;
+            out[kept].tile_h = tile_h; out[kept].tile_v = tile_v;
             kept++;
         }
     }
@@ -109,21 +112,42 @@ int main(int argc, char **argv) {
     twin_render_room_clear(b->frame, b->colour);
     for (int i = 0; i < nbg; i++) {
         struct twin_sprite *s = load_bg(b->gamedata, bgs[i].bg_slot);
-        if (!s) { fprintf(stderr, "bg slot %u missing\n", bgs[i].bg_slot); continue; }
-        fprintf(stderr, "  bg[%d] decoded %ux%u\n", i, s->width, s->height);
-        twin_render_background_blit(b->frame, s, 0, (double)bgs[i].x, (double)bgs[i].y, NULL);
+        if (!s) continue;
+        /* The record's flags: tile_h tiles across x; tile_v=0
+         * draws the layer once at its y (no vertical repeat). */
+        int32_t y0 = bgs[i].y;
+        if (bgs[i].tile_v) {
+            for (int32_t y = y0; y < (int32_t)TWIN_BACKBUFFER_H; y += (int32_t)s->height)
+                for (int32_t x = bgs[i].x; x < (int32_t)TWIN_BACKBUFFER_W; x += (int32_t)s->width)
+                    twin_render_background_blit(b->frame, s, 0, (double)x, (double)y, NULL);
+        } else {
+            for (int32_t x = bgs[i].x; x < (int32_t)TWIN_BACKBUFFER_W; x += (int32_t)s->width)
+                twin_render_background_blit(b->frame, s, 0, (double)x, (double)y0, NULL);
+        }
         twin_sprite_free(s); free(s);
     }
     for (size_t k = 0; k < b->room.instances.count; k++) {
         twin_instance *inst = b->room.instances.items[k];
         if (!inst) continue;
+        /* The instance's sprite comes from its OBJECT's record: the
+         * object body is [version 0x1ae][f04 = sprite_index][...]
+         * (GM8 order: sprite, solid, visible, depth, ...). */
+        int32_t oid = twin_instance_object_index(inst);
+        const struct twin_section *objs = &b->gamedata->sections[TWIN_SEC_OBJECTS];
         int32_t sidx = twin_instance_sprite_index(inst);
+        for (uint32_t r = 0; r < objs->real_count; r++) {
+            if ((int32_t)objs->records[r].slot != oid) continue;
+            uint32_t olen = 0;
+            const uint8_t *obody = twin_record_body(&objs->records[r], &olen);
+            if (olen >= 8) sidx = (int32_t)(obody[4] | (obody[5] << 8) | ((uint32_t)obody[6] << 16) | ((uint32_t)obody[7] << 24));
+            break;
+        }
         double x = twin_instance_x(inst);
         double y = twin_instance_y(inst);
         struct twin_sprite *s = load_sprite(b->gamedata, sidx);
-        if (!s) { fprintf(stderr, "  inst %zu: sprite %d missing\n", k, sidx); continue; }
-        fprintf(stderr, "  inst %zu: sprite %d at (%.0f,%.0f) %ux%u\n",
-                k, sidx, x, y, s->width, s->height);
+        if (!s) { fprintf(stderr, "  inst %zu: obj %d sprite %d missing\n", k, oid, sidx); continue; }
+        fprintf(stderr, "  inst %zu: obj %d sprite %d at (%.0f,%.0f) %ux%u\n",
+                k, oid, sidx, x, y, s->width, s->height);
         twin_render_sprite(b->frame, s, inst, x, y, NULL);
         twin_sprite_free(s); free(s);
     }

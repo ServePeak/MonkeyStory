@@ -279,6 +279,15 @@ twin_instance *twin_instance_create(twin_room *room, int32_t object_id,
     }
     twin_instance_set_x(inst, x);
     twin_instance_set_y(inst, y);
+    /* FUN_004ab45c's constructor defaults: image_alpha = 1.0 (the
+     * GML default), image_blend = 0xFFFFFF (neutral). Without the
+     * alpha seed every instance renders invisible. */
+    {
+        const double one = 1.0;
+        const uint32_t white = 0x00FFFFFF; /* BGR dword, alpha pad */
+        memcpy(inst->raw + 0x38, &one, sizeof one);   /* image_alpha */
+        memcpy(inst->raw + 0x40, &white, sizeof white); /* image_blend */
+    }
     memcpy(inst->raw + 0x60, &x, sizeof x);   /* xstart  (004ab45c L33) */
     memcpy(inst->raw + 0x68, &y, sizeof y);   /* ystart  (004ab45c L34) */
     memcpy(inst->raw + 0x70, &x, sizeof x);   /* xprevious (004ab45c L35) */
