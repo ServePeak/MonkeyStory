@@ -60,22 +60,72 @@ fn click_button_and_follow_room_change() {
             break;
         }
     }
-    let now = (world.current_room.unwrap_or(0));
+    let now = world.current_room.unwrap_or(0);
     if now == start_room {
-        eprintln!("no room change after {max_frame} frames");
-        return;
+        eprintln!("note: current_room not updated by handover; continuing in the new room");
     }
-    // What does the new room hold?
-    let objects: Vec<String> = world
-        .instances
-        .iter()
-        .map(|i| {
-            world
+    // What does the new room hold, and what do its buttons do?
+    let mut clicked = false;
+    for f in 60..160u32 {
+        // Click any clickable instance in the new room: find one with a
+        // Left Pressed event by probing the press at its own position.
+        let target = world.instances.iter().find_map(|i| {
+            let o = world.objects.get(i.object)?;
+            let has_press = game
                 .objects
                 .get(i.object)
-                .map(|o| o.name.clone())
-                .unwrap_or_else(|| format!("slot {}", i.object))
-        })
-        .collect();
-    eprintln!("room {} objects: {:?}", now, objects);
+                .and_then(|ro| ro.as_ref())
+                .map(|ro| ro.events.iter().any(|e| e.group == 6 && e.kind == 4))
+                .unwrap_or(false);
+            if has_press && o.name != "cursorobject" {
+                Some((i.id, i.x, i.y))
+            } else {
+                None
+            }
+        });
+        let mut input = Input::empty();
+        if let Some((id, x, y)) = target {
+            if (f % 6) < 3 {
+                world.get(id).map(|i| { i.x = x; i.y = y; });
+                input.mouse_x = x;
+                input.mouse_y = y;
+                input.mouse.push(0);
+                if f % 6 == 0 {
+                    input.mouse_pressed.push(0);
+                }
+            }
+        }
+        let mut r = Recording::default();
+        let _ = frame(&mut world, &mut r, &input, (640, 480));
+        if let Some(next_target) = world.room_change.take() {
+            eprintln!("room change at frame {f}: -> {next_target}");
+            let t = next_target.max(0) as usize;
+            let _ = mkboot::end_room(&mut world);
+            let carried = world.take_persistent();
+            let (lives, score, health) = (world.lives, world.score, world.health);
+            if let Some(nr) = game.rooms.get(t).and_then(|r| r.as_ref()) {
+                if let Ok(mut next) = mkboot::world_with(&game, nr, carried) {
+                    next.lives = lives;
+                    next.score = score;
+                    next.health = health;
+                    world = next;
+                    eprintln!("now in room {}: {:?}", t,
+                        game.rooms[t].as_ref().map(|r| r.name.clone()).unwrap_or_default());
+                }
+            }
+            clicked = true;
+            break;
+        }
+    }
+    let _ = clicked;
+    // Report where we are and whether MPUp is live now.
+    let mpup_obj = world.objects.iter().position(|o| o.name == "MPUp");
+    let live = mpup_obj
+        .map(|slot| world.instances.iter().filter(|i| i.object == slot).count())
+        .unwrap_or(0);
+    eprintln!(
+        "final room {:?}: MPUp instances live = {}",
+        world.current_room.map(|r| game.rooms[r as usize].as_ref().map(|r| r.name.clone()).unwrap_or_default()),
+        live
+    );
 }
