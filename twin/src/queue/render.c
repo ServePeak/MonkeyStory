@@ -183,7 +183,10 @@ void twin_render_sprite(uint8_t *frame,
         if (dy < 0 || dy >= (int32_t)TWIN_BACKBUFFER_H) continue;
         for (uint32_t pxx = 0; pxx < spr->width; pxx++) {
             const uint8_t *s = spr->rgba + ((size_t)py * spr->width + pxx) * 4;
-            if (m && m[(size_t)py * spr->width + pxx]) continue;
+            /* The draw test is the texture's alpha alone: the record's
+             * mask is the collision mask (the port keeps it for
+             * collision), not a draw gate. */
+            if (s[3] == 0) continue;
             src.r = s[0]; src.g = s[1]; src.b = s[2]; src.a = s[3];
             src.a = (uint8_t)((uint32_t)src.a * alpha / 255u);
             twin_px_blend(frame, (uint32_t)(x0 + (int32_t)pxx), (uint32_t)dy,

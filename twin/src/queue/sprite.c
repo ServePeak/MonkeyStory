@@ -52,6 +52,8 @@ twin_status twin_sprite_decode(const uint8_t *body, uint32_t len,
     if (w == 0 || h == 0 || w > 8192 || h > 8192) return TWIN_E_BAD_MAGIC;
     uint64_t need = (uint64_t)w * h * 4;
     if ((uint64_t)(end - c) < need) return TWIN_E_SHORT_READ;
+    const uint8_t *blob = c;  /* the pixel copy below reads here */
+    c += need;  /* advance past the blob to the transparent flag */
     /* After the blob: the transparent flag dword, then the mask
      * header + the mask's w*h*4 dword pixels (FUN_004813b8's boolean
      * per dword, kept as one visibility byte each). */
@@ -78,7 +80,7 @@ twin_status twin_sprite_decode(const uint8_t *body, uint32_t len,
      * oracle capture (oracle-title-crop.bmp vs the boot render) — the
      * file's bytes are already the draw order (R,G,B,A); the earlier
      * BGRA swap inverted the sprites' red/blue. */
-    memcpy(out->rgba, c, (size_t)need);
+    memcpy(out->rgba, blob, (size_t)need);
     return TWIN_OK;
 }
 
