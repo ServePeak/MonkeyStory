@@ -442,7 +442,7 @@ static HRESULT STDMETHODCALLTYPE hooked_LockRect(IDirect3DTexture8 *tex,
     return real_LockRect(tex, level, lr, rect, flags);
 }
 
-#define TEX_VTBL_SETTEXTURE 61
+#define TEX_VTBL_SETTEXTURE 62
 typedef HRESULT (STDMETHODCALLTYPE *SetTexture_t)(IDirect3DDevice8 *, DWORD,
         IDirect3DBaseTexture8 *);
 static SetTexture_t real_SetTexture;
@@ -468,7 +468,7 @@ static HRESULT STDMETHODCALLTYPE hooked_SetTexture(IDirect3DDevice8 *self,
     return real_SetTexture(self, stage, tex);
 }
 
-#define VTBL_SLOT_DRAWUP 71
+#define VTBL_SLOT_DRAWUP 72
 typedef HRESULT (STDMETHODCALLTYPE *DrawUP_t)(IDirect3DDevice8 *,
         DWORD, UINT, const void *, UINT);
 static DrawUP_t real_DrawPrimitiveUP;
