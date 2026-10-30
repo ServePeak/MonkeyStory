@@ -19,8 +19,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* FUN_004812f0's cursor reads over the twin's record body. */
-static uint32_t rd(const uint8_t **c, const uint8_t *end) {
+/* FUN_004812f0's cursor reads over the twin's record body. Exported:
+ * background.c's decode shares it. */
+uint32_t rd32(const uint8_t **c, const uint8_t *end) {
     uint32_t v = 0;
     if (*c + 4 > end) return 0;
     memcpy(&v, *c, 4);
@@ -34,19 +35,19 @@ twin_status twin_sprite_decode(const uint8_t *body, uint32_t len,
     const uint8_t *end = body + len;
     memset(out, 0, sizeof *out);
 
-    uint32_t version = rd(&c, end);
+    uint32_t version = rd32(&c, end);
     if (version != 800) return TWIN_E_BAD_MAGIC;
-    out->origin_x = rd(&c, end);
-    out->origin_y = rd(&c, end);
-    uint32_t nframes = rd(&c, end);
+    out->origin_x = rd32(&c, end);
+    out->origin_y = rd32(&c, end);
+    uint32_t nframes = rd32(&c, end);
     if (nframes == 0 || nframes > 4096) return TWIN_E_BAD_MAGIC;
 
     /* The first frame's bitmap: version 800, width, height, blob. */
-    uint32_t bver = rd(&c, end);
+    uint32_t bver = rd32(&c, end);
     if (bver != 800) return TWIN_E_BAD_MAGIC;
-    uint32_t w = rd(&c, end);
-    uint32_t h = rd(&c, end);
-    uint32_t blob_len = rd(&c, end);
+    uint32_t w = rd32(&c, end);
+    uint32_t h = rd32(&c, end);
+    uint32_t blob_len = rd32(&c, end);
     (void)blob_len;
     if (w == 0 || h == 0 || w > 8192 || h > 8192) return TWIN_E_BAD_MAGIC;
     uint64_t need = (uint64_t)w * h * 4;

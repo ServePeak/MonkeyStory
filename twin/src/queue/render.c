@@ -245,8 +245,17 @@ void twin_render_background_blit(uint8_t *frame,
                                  double x, double y,
                                  struct twin_draw_ctx *ctx)
 {
+    struct twin_draw_ctx null_ctx;
+    if (ctx == NULL) {
+        /* The harness passes NULL: the blit still needs a context for
+         * its save/restore of the def gate. */
+        memset(&null_ctx, 0, sizeof null_ctx);
+        null_ctx.def = TWIN_DRAW_DEF_NONE;
+        ctx = &null_ctx;
+    }
+
     /* 004b1f34 L7: *PTR_DAT_0058f604 == -1 gate. */
-    if (ctx == NULL || ctx->def != TWIN_DRAW_DEF_NONE) {
+    if (ctx->def != TWIN_DRAW_DEF_NONE) {
         /* The original checks the room state word; the twin's callers
          * pass a context whose def slot doubles as the gate word
          * (100000 = not drawing). A live context is not restored —

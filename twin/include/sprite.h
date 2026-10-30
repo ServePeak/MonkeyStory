@@ -14,6 +14,9 @@ struct twin_sprite {
 
 twin_status twin_sprite_decode(const uint8_t *body, uint32_t len,
                                struct twin_sprite *out);
+uint32_t rd32(const uint8_t **c, const uint8_t *end);
+twin_status twin_background_decode(const uint8_t *body, uint32_t len,
+                                   struct twin_sprite *out);
 void twin_sprite_free(struct twin_sprite *s);
 
 #endif
