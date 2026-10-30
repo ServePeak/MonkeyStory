@@ -451,8 +451,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
                 if let Some((x, y)) = win.get_mouse_pos(MouseMode::Discard) {
-                    input.mouse_x = x as f64;
-                    input.mouse_y = y as f64;
+                    // Window pixels -> world coordinates through the view's
+                    // inverse, so the game's mouse events see room coords the
+                    // way GM's own mouse_x/mouse_y do.
+                    let (wx, wy) = match scene.renderer.view.as_ref() {
+                        Some(v) => (
+                            (x as f64 - v.px) / v.sx + v.x as f64,
+                            (y as f64 - v.py) / v.sy + v.y as f64,
+                        ),
+                        None => (x as f64, y as f64),
+                    };
+                    input.mouse_x = wx;
+                    input.mouse_y = wy;
                 }
                 let mut down = [false; 3];
                 for (button, id) in [
@@ -495,10 +505,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         if let Some((x, y)) = click {
             // Frames 2..6 hold the button: a press edge on frame 2, a release
-            // after, which is what the game's buttons watch for.
+            // after, which is what the game's buttons watch for. The click's
+            // coordinates are canvas-space; the view's inverse maps them to
+            // the room coords the game's mouse events read.
             if (2..6).contains(&frames_run) {
-                input.mouse_x = x;
-                input.mouse_y = y;
+                let (wx, wy) = match scene.renderer.view.as_ref() {
+                    Some(v) => ((x - v.px) / v.sx + v.x as f64, (y - v.py) / v.sy + v.y as f64),
+                    None => (x, y),
+                };
+                input.mouse_x = wx;
+                input.mouse_y = wy;
                 input.mouse.push(0);
             }
         }
@@ -506,8 +522,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // of frames, which is how the game's own movement and menus are driven.
         for (frame, x, y) in &scripted_clicks {
             if (*frame..frame + 4).contains(&frames_run) {
-                input.mouse_x = *x;
-                input.mouse_y = *y;
+                let (wx, wy) = match scene.renderer.view.as_ref() {
+                    Some(v) => ((*x - v.px) / v.sx + v.x as f64, (*y - v.py) / v.sy + v.y as f64),
+                    None => (*x, *y),
+                };
+                input.mouse_x = wx;
+                input.mouse_y = wy;
                 input.mouse.push(0);
                 if frames_run == *frame {
                     input.mouse_pressed.push(0);
