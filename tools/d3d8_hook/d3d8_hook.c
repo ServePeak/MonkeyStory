@@ -363,6 +363,10 @@ static unsigned g_surf_seq;
 static HRESULT STDMETHODCALLTYPE hooked_SurfLock(IDirect3DSurface8 *surf,
         D3DLOCKED_RECT *lr, const RECT *rect, DWORD flags)
 {
+    static int n_locks;
+    if (n_locks < 3)
+        fprintf(stderr, "d3d8_hook: SurfLock fired (call %u)\n", n_locks + 1);
+    n_locks++;
     HRESULT hr = real_SurfLock(surf, lr, rect, flags);
     if (SUCCEEDED(hr) && lr && lr->pBits) {
         D3DSURFACE_DESC desc;
