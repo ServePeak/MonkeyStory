@@ -80,16 +80,16 @@ static twin_status parse_room_body(struct twin_boot *b,
     uint32_t bg_count = rd_dword(&cur, end);
     b->bg_count = 0;
     for (i = 0; i < bg_count; i++) {
-        uint32_t enabled = rd_dword(&cur, end);
-        uint32_t foreground = rd_dword(&cur, end);
-        uint32_t background = rd_dword(&cur, end);
-        int32_t bx = (int32_t)rd_dword(&cur, end);
-        int32_t by = (int32_t)rd_dword(&cur, end);
-        uint32_t tile_h = rd_dword(&cur, end);
-        uint32_t tile_v = rd_dword(&cur, end);
-        (void)rd_dword(&cur, end);  /* hspeed */
-        (void)rd_dword(&cur, end);  /* vspeed */
-        (void)rd_dword(&cur, end);  /* stretch */
+        const uint8_t *f = cur;
+        cur += 4 * 10;
+        if (cur > end) return TWIN_E_SHORT_READ;
+        uint32_t enabled = f[0] | (f[1] << 8) | ((uint32_t)f[2] << 16) | ((uint32_t)f[3] << 24);
+        uint32_t foreground = f[4] | (f[5] << 8) | ((uint32_t)f[6] << 16) | ((uint32_t)f[7] << 24);
+        uint32_t background = f[8] | (f[9] << 8) | ((uint32_t)f[10] << 16) | ((uint32_t)f[11] << 24);
+        int32_t bx = (int32_t)(f[12] | (f[13] << 8) | ((uint32_t)f[14] << 16) | ((uint32_t)f[15] << 24));
+        int32_t by = (int32_t)(f[16] | (f[17] << 8) | ((uint32_t)f[18] << 16) | ((uint32_t)f[19] << 24));
+        uint32_t tile_h = f[20] | (f[21] << 8) | ((uint32_t)f[22] << 16) | ((uint32_t)f[23] << 24);
+        uint32_t tile_v = f[24] | (f[25] << 8) | ((uint32_t)f[26] << 16) | ((uint32_t)f[27] << 24);
         if (enabled && b->bg_count < 8) {
             struct twin_room_bg *bg = &b->bgs[b->bg_count++];
             bg->enabled = 1;
