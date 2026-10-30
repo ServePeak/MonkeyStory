@@ -161,9 +161,10 @@ static UnlockRect_t real_UnlockRect;
 #define TEX_PENDING_MAX 4096
 static IDirect3DTexture8 *g_pending[TEX_PENDING_MAX];
 static unsigned g_pending_n;
+static void dump_surf(IDirect3DSurface8 *surf, unsigned seq);
 static IDirect3DSurface8 *g_surf_pending[4096];
 static unsigned g_surf_pending_n;
-static void dump_surf(IDirect3DSurface8 *surf, unsigned seq);
+static void dump_pending_textures(void);
 static void dump_pending_textures(void);
 
 static HRESULT STDMETHODCALLTYPE hooked_Present(IDirect3DDevice8 *self,
@@ -276,7 +277,7 @@ typedef HRESULT (STDMETHODCALLTYPE *CreateTexture_t)(IDirect3DDevice8 *,
         UINT, UINT, UINT, DWORD, D3DFORMAT, D3DPOOL, IDirect3DTexture8 **);
 static CreateTexture_t real_CreateTexture;
 
-#define TEX_VTBL_UNLOCKRECT 13
+#define TEX_VTBL_UNLOCKRECT 17
 
 /* CopyRects: the game's sprite-upload path (CreateTexture's dumps
  * came up empty, so the pixels move surface-to-surface here). Slot 28
@@ -336,7 +337,7 @@ static HRESULT STDMETHODCALLTYPE hooked_SetRS(IDirect3DDevice8 *self,
     return real_SetRS(self, state, value);
 }
 
-#define TEX_VTBL_GETSURFACE 11
+#define TEX_VTBL_GETSURFACE 15
 typedef HRESULT (STDMETHODCALLTYPE *GetSurfaceLevel_t)(IDirect3DTexture8 *,
         UINT, IDirect3DSurface8 **);
 static GetSurfaceLevel_t real_GetSurfaceLevel;
@@ -425,7 +426,7 @@ static HRESULT STDMETHODCALLTYPE hooked_UpdateTexture(
     return real_UpdateTexture(self, src, dst);
 }
 
-#define TEX_VTBL_LOCKRECT 12
+#define TEX_VTBL_LOCKRECT 16
 typedef HRESULT (STDMETHODCALLTYPE *LockRect_t)(IDirect3DTexture8 *, UINT,
         D3DLOCKED_RECT *, const RECT *, DWORD);
 static LockRect_t real_LockRect;
