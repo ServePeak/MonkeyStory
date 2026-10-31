@@ -34,6 +34,9 @@ pub struct Action {
     pub bool16: bool,
     pub bool20: bool,
     pub bool24: bool,
+    /// The question's invert flag: the +0x10 dword's third byte, which
+    /// the runner's conditional dispatcher reads at +0x12.
+    pub invert: bool,
     /// `unused_0x1c`.
     pub field28: u32,
     /// The action's name, e.g. `action_create_object`.
@@ -118,7 +121,14 @@ fn read_action(p: &[u8], at: &mut usize) -> Result<Action, Error> {
     let f04 = take_u32(p, at)?;
     let f08 = take_u32(p, at)?;
     let f0c = take_u32(p, at)?;
-    let bool16 = take_bool(p, at)?;
+    // The +0x10 dword carries two flags the runner reads at the byte
+    // level: +0x10 is the dword's own bool, and +0x12 (the third byte)
+    // inverts a DnD question ("if the number of instances is NOT ...").
+    // The runner's FUN_004b1910 tests *(char*)(action + 0x12) before it
+    // applies a conditional action.
+    let flags16 = take_u32(p, at)?;
+    let bool16 = flags16 != 0;
+    let invert = (flags16 >> 16) & 1 != 0;
     let bool20 = take_bool(p, at)?;
     let bool24 = take_bool(p, at)?;
     let field28 = take_u32(p, at)?;
@@ -155,6 +165,7 @@ fn read_action(p: &[u8], at: &mut usize) -> Result<Action, Error> {
         bool16,
         bool20,
         bool24,
+        invert,
         field28,
         name,
         code,

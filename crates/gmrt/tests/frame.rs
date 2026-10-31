@@ -8,7 +8,7 @@ use gmrt::world::{ObjectDef, SpriteInfo, World};
 
 fn action(name: &str, ints: Vec<u32>) -> Action {
     Action {
-        f04: 0, f08: 0, f0c: 0, bool16: false, bool20: false, bool24: false,
+        f04: 0, f08: 0, f0c: 0, bool16: false, bool20: false, bool24: false, invert: false,
         field28: 0, name: name.into(), code: String::new(), field36: 0,
         int_params: ints, field72: 0, relative: false, tail: false, str_params: vec![],
     }

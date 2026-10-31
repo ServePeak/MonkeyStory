@@ -6,6 +6,7 @@
 
 use gmrt::frame::{frame, Input};
 use gmrt::render::Recording;
+use gmvm::value::Value;
 
 #[test]
 fn click_button_load_save_and_reach_stat_screen() {
@@ -66,11 +67,11 @@ fn click_button_load_save_and_reach_stat_screen() {
             }
             input.mouse.push(0);
         }
-        // In the game world: press S (vk 83) - the Monkey's Key Press
-        // 9/83 sets alarm 6 for 2 steps, whose handler creates the
-        // Stats object at the mouse; the Stats' Step spawns the 8
-        // stat buttons.
-        if f > 32 && (f % 20) == 0 {
+        // In the game world: press S (vk 83) once - the Monkey's Key
+        // Press 9/83 sets alarm 6 for 2 steps, whose handler creates
+        // the Stats object at the mouse; the Stats' Step spawns the 8
+        // stat buttons (the MPUp among them).
+        if f == 40 {
             input.keys.push(83);
             input.pressed.push(83);
         }
@@ -96,6 +97,39 @@ fn click_button_load_save_and_reach_stat_screen() {
             .map(|i| i.id);
         if mpup_id.is_some() {
             eprintln!("MPUp live at frame {f}");
+            // Click the MPUp at its own position and record the Monkey's
+            // stat vars before and after - the button's own formula runs.
+            let monkey_vars_before: Vec<(String, Value)> = world
+                .instances.iter().find(|i| i.object == 0)
+                .map(|m| m.vars.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+                .unwrap_or_default();
+            let (mx, my) = world.instances.iter()
+                .find(|i| world.objects.get(i.object).map(|o| o.name.as_str()) == Some("MPUp"))
+                .map(|i| (i.x, i.y))
+                .unwrap_or((0.0, 0.0));
+            for cf in 0..8u32 {
+                let mut cinput = Input::empty();
+                cinput.mouse_x = mx + 5.0;
+                cinput.mouse_y = my + 5.0;
+                cinput.mouse.push(0);
+                if cf == 1 { cinput.mouse_pressed.push(0); }
+                let mut r = Recording::default();
+                let _ = frame(&mut world, &mut r, &cinput, (640, 480));
+                if let Some(target) = world.room_change.take() {
+                    eprintln!("MPUp click requested room change -> {target}");
+                }
+            }
+            let monkey_vars_after: Vec<(String, Value)> = world
+                .instances.iter().find(|i| i.object == 0)
+                .map(|m| m.vars.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+                .unwrap_or_default();
+            for (k, v) in &monkey_vars_after {
+                if let Some((_, before)) = monkey_vars_before.iter().find(|(bk, _)| bk == k) {
+                    if before != v {
+                        eprintln!("MPUp click changed Monkey.{}: {:?} -> {:?}", k, before, v);
+                    }
+                }
+            }
             break;
         }
         if f > 32 && (f % 20) == 0 {

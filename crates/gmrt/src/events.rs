@@ -87,7 +87,9 @@ pub fn run_actions(world: &mut World, actions: &[Action]) -> Result<(), Error> {
         }
         let a = &actions[i];
         if is_condition(&a.name) {
-            truth_of_last_question = condition_holds(world, a)?;
+            // The record's invert flag flips the question: "if the
+            // number is NOT larger than..." and so on.
+            truth_of_last_question = condition_holds(world, a)? != a.invert;
         }
         match a.f0c {
             1 => {

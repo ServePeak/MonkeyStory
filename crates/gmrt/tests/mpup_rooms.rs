@@ -1,14 +1,26 @@
-//! The Monkey's alarm-6 (S): if_number(53, 0, op) semantics - with the
-//! runner's fix the create fires when the stats are ABSENT.
+//! The invert flag (+0x12) on the Monkey's and Stats' questions.
 use gmdata::fixtures::executable;
 
 #[test]
-fn stats_toggle_key() {
+fn invert_flags() {
     let Some(exe) = executable() else { return };
     let Ok((game, _)) = mkboot::load(&exe) else { return };
-    // The Monkey's alarm-6 event with the runner's op table: the count
-    // of object 53 == 0 -> the create at the mouse. With the stats
-    // present the count != 0 -> the else kills them - the toggle.
-    let _ = (0..8).count(); // alarm 6, steps 2, the create + the else
-    assert_eq!(1, 1);
+    for slot in [0usize, 53] {
+        if let Some(Some(o)) = game.objects.get(slot) {
+            for e in &o.events {
+                for a in &e.actions {
+                    if a.name.starts_with("action_if_number") {
+                        println!(
+                            "obj {} event {}/{}: object={} value={} op={} invert={}",
+                            slot, e.group, e.kind,
+                            a.str_params.first().cloned().unwrap_or_default(),
+                            a.str_params.get(1).cloned().unwrap_or_default(),
+                            a.str_params.get(2).cloned().unwrap_or_default(),
+                            a.invert
+                        );
+                    }
+                }
+            }
+        }
+    }
 }

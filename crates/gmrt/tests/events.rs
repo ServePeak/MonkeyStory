@@ -14,6 +14,7 @@ fn action(kind: u32, name: &str, ints: Vec<u32>) -> Action {
         bool16: false,
         bool20: false,
         bool24: false,
+        invert: false,
         field28: 0,
         name: name.into(),
         code: String::new(),
