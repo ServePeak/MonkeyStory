@@ -28,7 +28,6 @@ struct Scene {
     room_width: u32,
     room_height: u32,
     surface: (u32, u32),
-    tiles: Vec<(i64, i64, u32, u32, u32, u32, u32)>,
     backgrounds: std::collections::BTreeMap<u32, gmgfx::texture::Texture>,
 }
 
@@ -73,7 +72,7 @@ impl Scene {
         if views.draw_rect().is_some() {
             renderer.view = Some(gmgfx::renderer::ViewRect::of(&views.list[0]));
         }
-        renderer.room(room.colour, &mkboot::tiles(room), &assets.backgrounds);
+        renderer.room(room.colour, &assets.backgrounds);
         renderer.layers(true, &room.backgrounds, &assets.backgrounds, (room.width, room.height));
         Ok(Scene {
             slot,
@@ -83,14 +82,13 @@ impl Scene {
             room_width: room.width,
             room_height: room.height,
             surface,
-            tiles: mkboot::tiles(room),
             backgrounds: assets.backgrounds.clone(),
         })
     }
 
     /// Run one frame; return a requested room-change target, if any.
     fn step(&mut self, input: &Input) -> Option<usize> {
-        self.renderer.room(0, &self.tiles, &self.backgrounds);
+        self.renderer.room(0, &self.backgrounds);
         frame(
             &mut self.world,
             &mut self.renderer,

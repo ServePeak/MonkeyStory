@@ -76,3 +76,35 @@ places from one root cause.
   verdict **proven** is re-checked here, so a future type drift fails the suite;
 - the game-flow repro: booting a level room stands the player on its own
   geometry, and the draw order puts negative-depth objects in front.
+
+## The audit's result (2026-10-31, all sections, from the loaders' decompiles)
+
+| section | loader | verdict |
+| --- | --- | --- |
+| objects | `FUN_004b012c` (0x1ae) | depth (4th dword, CObject+0x0c) is the Delphi `Integer` the sort consumes — **divergent, fixed** to i32. solid/visible/persistent are the `FUN_004813b8` bools — proven. f04 (sprite slot), f14 (parent), f18 (mask) stay u32. event_type is read signed by the loader itself (`-1 < iVar3`) — already i32 in the port. |
+| rooms | `FUN_004adf44` (0x21d) | instance x/y widen through the x86 `fild` sign-extended int→double into CInstance+0x50/+0x58 — **divergent, fixed** to i32 (15,687 records negative). object index and the unsettled 4th dword stay u32. room width/height/speed: the loader's only uses are `(double)(int)` divides — never negative in the data, port's u32 read bit-safe. |
+| tiles | same loader, stride 0x60 | dword 0→CTile+0x00 and dword 1→+0x08 are `fild`-widened doubles (x, y — the port already read x signed); **dword 7→+0x28 is the per-tile depth — divergent (dropped), fixed**: carried signed into the draw pass and sorted with the instances. dwords 2-6 (bg, sx, sy, w, h) and 8 stay raw. |
+| sprites | `FUN_004a6000` (800) | origins and the mask's four bbox edges are Integers — **divergent, fixed** to i32 (one record carries a negative origin; no mask edges are negative in this game's data, pinned by the gate). width/height raw stores. |
+| backgrounds | `FUN_004a79c8`/`FUN_004a7ad0` (0x2c6) | bitmap only — proven. |
+| sounds | `FUN_00486d5c` (800) | +0x4 is initialised to −1 by the ctor at 0x00486cf4 — **divergent, fixed** to i32. The doubles (+0x20/+0x28) were already f64. |
+| fonts | `FUN_004a8da0` (800) | size/bold/italic/char ranges — unsigned-equivalent, port matches. |
+| scripts | `FUN_004a8230` (800) | one GML string — proven. |
+
+**The third defect was not a decode one:** the runner's collision phase
+(`FUN_00539bb4`, per `subsystem-collision.md`) **reverts both instances of a
+solid pair to their pre-collision positions before the events, and re-reverts
+after if they still overlap** — the reset that turns the Monkey's own
+`move_contact(direction, 12)` collision action into a landing. The port
+dispatched the events but never reverted, so the player fell through every
+solid. Implemented as `World::revert_to_previous` + the phase's reset/re-test.
+
+## Verification
+
+- `mkboot::tests::decode_parity` — the gate: fails loudly without
+  `MONKEYSTORY_EXE`; asserts the 522 negative depths, the 15,687
+  negative-coordinate instances, SCOREKEEP −10, and negative tile depths.
+- Headless fall repro: the player lands (y stabilises at 408 after falling
+  from 384 through the room's floor walls) and stays put.
+- Headless z-order: the draw pass merges 123 tiles with the instances in one
+  depth-sorted list; the title screen renders the mascot in front of the
+  scenery, which the depth bug had hidden behind the book art.

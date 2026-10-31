@@ -72,11 +72,16 @@ pub struct Event {
 pub struct Object {
     pub name: String,
     /// Class fields in stream order: +0x04 u32, +0x08 bool, +0x09 bool,
-    /// +0x0c u32, +0x10 bool, +0x14 u32, +0x18 u32.
+    /// +0x0c i32 (depth), +0x10 bool, +0x14 u32, +0x18 u32.
+    ///
+    /// Provenance: the loader `FUN_004b012c` stores the 4th dword at
+    /// CObject+0x0c as a raw dword; the runner's class field is the Delphi
+    /// `Integer` depth (522 of 878 records are negative — SCOREKEEP is −10),
+    /// so the port reads it signed (docs/decode-parity.md).
     pub f04: u32,
     pub f08: bool,
     pub f09: bool,
-    pub f0c: u32,
+    pub f0c: i32,
     pub f10: bool,
     pub f14: u32,
     pub f18: u32,
@@ -194,7 +199,10 @@ pub fn read(decoded: &Decoded) -> Result<Object, Error> {
     let f04 = take_u32(p, &mut at)?;
     let f08 = take_bool(p, &mut at)?;
     let f09 = take_bool(p, &mut at)?;
-    let f0c = take_u32(p, &mut at)?;
+    // Depth (CObject+0x0c): a Delphi Integer — 522 of 878 records are
+    // negative (docs/decode-parity.md). The loader FUN_004b012c stores the
+    // raw dword; the class field's type is what the runner sorts by.
+    let f0c = take_u32(p, &mut at)? as i32;
     let f10 = take_bool(p, &mut at)?;
     let f14 = take_u32(p, &mut at)?;
     let f18 = take_u32(p, &mut at)?;

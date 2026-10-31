@@ -28,11 +28,10 @@ fn monkey_cage_draws_pixels() {
     let mut r = FrameRenderer::capture(&w, sw, sh);
     r.textures = mkboot::textures(&game);
     r.view = views.draw_rect().map(|_| ViewRect::of(&views.list[0]));
-    // Background layers, then the room's tiles.
+    // Clear colour and behind layers; the tiles ride in the frame's draw pass.
     let backgrounds = mkboot::backgrounds(&game);
-    let tiles = mkboot::tiles(room);
+    r.room(room.colour, &backgrounds);
     r.layers(true, &room.backgrounds, &backgrounds, (room.width, room.height));
-    r.room(room.colour, &tiles, &backgrounds);
     let background = r.canvas.get(0, 0);
     frame(&mut w, &mut r, &Input::empty(), (room.width, room.height)).expect("frame runs");
 

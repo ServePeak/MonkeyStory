@@ -56,6 +56,8 @@ pub struct FrameRenderer {
     pub origins: BTreeMap<i32, (f64, f64)>,
     /// Fonts by slot, with their atlases.
     pub fonts: BTreeMap<i32, gmdata::font::Font>,
+    /// Background textures by slot, for tiles and background layers.
+    pub backgrounds: BTreeMap<u32, Texture>,
 }
 
 impl FrameRenderer {
@@ -67,6 +69,7 @@ impl FrameRenderer {
             view: None,
             origins: BTreeMap::new(),
             fonts: BTreeMap::new(),
+            backgrounds: BTreeMap::new(),
         }
     }
 
@@ -108,22 +111,12 @@ impl FrameRenderer {
 }
 
 impl FrameRenderer {
-    /// Paint the room behind the instances: its clear colour, then every tile
-    /// that names a background this renderer has. Tiles carry `[x, y, bg, sx,
-    /// sy, w, h, ...]` with a signed x (a tile at x = -2 is legal), and are drawn
-    /// as a source rectangle at a destination of the same size.
-    pub fn room(
-        &mut self,
-        colour: u32,
-        tiles: &[(i64, i64, u32, u32, u32, u32, u32)],
-        backgrounds: &BTreeMap<u32, Texture>,
-    ) {
+    /// Fill the room's clear colour and take the background textures. The
+    /// tiles themselves are drawn by the draw pass (`Op::Tile`), depth-sorted
+    /// with the instances the way the runner's own draw list is.
+    pub fn room(&mut self, colour: u32, backgrounds: &BTreeMap<u32, Texture>) {
         self.canvas.fill_gm_colour(colour);
-        for (x, y, bg, sx, sy, w, h) in tiles {
-            let Some(tex) = backgrounds.get(bg) else { continue };
-            let (dx, dy) = self.map(*x as f64, *y as f64);
-            blit_part(&mut self.canvas, tex, *sx, *sy, *w, *h, dx, dy, Blend::Normal);
-        }
+        self.backgrounds = backgrounds.clone();
     }
 
     /// World coordinates to canvas coordinates: through the view when there is
@@ -257,6 +250,11 @@ impl FrameRenderer {
                 let (dx1, dy1) = self.map(*x1, *y1);
                 let (dx2, dy2) = self.map(*x2, *y2);
                 draw_ellipse(&mut self.canvas, dx1, dy1, dx2, dy2, *filled, *colour, *alpha);
+            }
+            Op::Tile { bg, sx, sy, w, h, x, y } => {
+                let Some(tex) = self.backgrounds.get(bg) else { return };
+                let (dx, dy) = self.map(*x, *y);
+                blit_part(&mut self.canvas, tex, *sx, *sy, *w, *h, dx, dy, Blend::Normal);
             }
             Op::Text { font, text, x, y, colour, alpha, halign, valign } => {
                 let Some(f) = self.fonts.get(font) else { return };

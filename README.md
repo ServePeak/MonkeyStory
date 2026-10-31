@@ -20,6 +20,10 @@ every analysed runner function, and a reachability pass that ranks the engine
 functions the game can reach but the port has not examined. `tools/gml_names.py` audits the other direction — the variables the game's
 GML mentions that nothing in the port defines, which is how a missing
 `bbox_bottom` or `keyboard_key` is found before a player does (`docs/gml-names.md`).
+`docs/decode-parity.md` pins the data layer: every decoded field carries its
+loader provenance, the audited divergences are fixed, and a decode gate fails
+loudly without the game's executable.
+
 `docs/queue.md` classifies what is left — by subsystem, and by address block — and
 `decompile/notes/remaining-queue.md` says how to read it.
 

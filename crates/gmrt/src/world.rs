@@ -112,6 +112,9 @@ pub struct World {
     pub room_height: u32,
     /// The room's eight views, and whether the room draws through them.
     pub views: crate::view::Views,
+    /// The current room's tiles with their depths (CTile+0x28), for the
+    /// depth-sorted draw pass. Empty in worlds booted without a room's tiles.
+    pub tiles: Vec<(i64, i64, u32, u32, u32, u32, u32, f64)>,
     /// Resource name to slot, as the runner's compiler resolves a bare
     /// identifier (`HenesysBGM`, `objMonkey`) to an index.
     pub resources: HashMap<String, f64>,
@@ -210,6 +213,7 @@ impl Default for World {
             room_width: 0,
             room_height: 0,
             views: crate::view::Views::default(),
+            tiles: Vec::new(),
             resources: HashMap::new(),
             globals: HashMap::new(),
             keyboard_string: String::new(),
@@ -611,6 +615,21 @@ impl World {
     }
 
     /// The bounding box of a live instance, when it has a sprite.
+    /// The runner's `FUN_004abf7c`: put the instance back where it was before
+    /// this frame's motion (the collision phase's solid reset), then refresh
+    /// the box cache the way the runner refreshes its bbox at +0xb8.
+    pub fn revert_to_previous(&mut self, id: i32) {
+        let (x, y) = match self.get_ref(id) {
+            Some(inst) => (inst.xprevious, inst.yprevious),
+            None => return,
+        };
+        if let Ok(inst) = self.get(id) {
+            inst.x = x;
+            inst.y = y;
+        }
+        self.boxes_cache.borrow_mut().take();
+    }
+
     pub fn bbox_of(&self, id: i32) -> Option<crate::collision::Box2> {
         let inst = self.get_ref(id)?;
         let sprite = self.sprite_of(inst);
@@ -721,6 +740,12 @@ impl World {
         let y1 = (ay + ka.height as f64).min(by + kb.height as f64);
         if x1 <= x0 || y1 <= y0 {
             return true;
+        }
+        let dbg = std::env::var_os("MONKEYSTORY_DEBUG_COLLIDE").is_some();
+        if dbg && (inst_a.object == 0 || inst_b.object == 0) {
+            eprintln!("walk pair a={a} b={b} sa={sa} sb={sb} region x[{x0:.0}..{x1:.0}] y[{y0:.0}..{y1:.0}] ka={}x{}@ax{ax:.0},ay{ay:.0} kb={}x{}@bx{bx:.0},by{by:.0} ka_solid={} kb_solid={}",
+                ka.width, ka.height, kb.width, kb.height,
+                ka.pixels.iter().filter(|p| **p != 0).count(), kb.pixels.iter().filter(|p| **p != 0).count());
         }
         let mut y = y0;
         while y < y1 {

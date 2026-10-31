@@ -23,6 +23,39 @@ use crate::render::Renderer;
 use crate::world::World;
 use gmvm::error::Error;
 
+/// One entry of the depth-sorted draw pass: an instance whose Draw event runs,
+/// or a room tile blitted in place.
+enum DrawItem {
+    Instance(i32),
+    Tile(usize),
+}
+
+/// Draw one instance: its Draw event when the object has one, otherwise its
+/// current sprite — the runner's own rule for objects without a Draw event.
+fn draw_instance(world: &mut World, id: i32) -> Result<(), Error> {
+    let Some(inst) = world.get_ref(id) else { return Ok(()) };
+    let object = inst.object;
+    let has_draw = world
+        .objects
+        .get(object)
+        .map(|d| !d.actions_for(8, 0).is_empty())
+        .unwrap_or(false);
+    if has_draw {
+        dispatch(world, id, 8, 0)
+    } else {
+        let (sprite, subimg, x, y, xs, ys) = (
+            world.sprite_of(inst),
+            inst.image_index,
+            inst.x,
+            inst.y,
+            inst.image_xscale,
+            inst.image_yscale,
+        );
+        world.draw.implicit_sprite(sprite, subimg, x, y, xs, ys);
+        Ok(())
+    }
+}
+
 /// What the player did this frame.
 #[derive(Debug, Default, Clone)]
 pub struct Input {
@@ -121,11 +154,19 @@ pub fn frame(world: &mut World, renderer: &mut dyn Renderer, input: &Input, room
     let hits = world.instances_at(world.input.mouse_x, world.input.mouse_y);
     let previous = world.mouse_over.clone();
     let now: std::collections::BTreeSet<i32> = hits.iter().copied().collect();
+    // The runner delivers nothing to a dead instance: a NUB the Antihackr
+    // spawns under the cursor and kills in its own Create event still shows
+    // up in the enter set, and a monster killed this frame is still in last
+    // frame's set — both must be skipped, not dispatched.
     for id in now.difference(&previous) {
-        dispatch(world, *id, 6, 10)?;
+        if world.get_ref(*id).is_some() {
+            dispatch(world, *id, 6, 10)?;
+        }
     }
     for id in previous.difference(&now) {
-        dispatch(world, *id, 6, 11)?;
+        if world.get_ref(*id).is_some() {
+            dispatch(world, *id, 6, 11)?;
+        }
     }
     world.mouse_over = now;
     for button in &mouse {
@@ -190,38 +231,29 @@ pub fn frame(world: &mut World, renderer: &mut dyn Renderer, input: &Input, room
     // view_xview to place the minimap and the HUD.
     world.update_views();
     // Draw order is depth, then creation order (the runner sorts the draw list).
+    // Tiles take part in that sort: each carries its own depth (CTile+0x28),
+    // and at equal depth a tile draws before the instances (room load order).
     // Each visible instance runs its Draw event; an object with a sprite and no
     // Draw event has that sprite drawn in its place, which is GM's own rule.
     world.draw.begin();
-    let mut ordered: Vec<(f64, i32)> = world
+    let mut ordered: Vec<(f64, i32, DrawItem)> = world
         .live()
         .filter(|i| i.visible)
-        .map(|i| (i.depth, i.id))
+        .map(|i| (i.depth, i.id, DrawItem::Instance(i.id)))
         .collect();
-    ordered.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal).then(a.1.cmp(&b.1)));
-    for (_, id) in ordered {
-        let Some(inst) = world.get_ref(id) else { continue };
-        let object = inst.object;
-        let has_draw = world
-            .objects
-            .get(object)
-            .map(|d| !d.actions_for(8, 0).is_empty())
-            .unwrap_or(false);
-        if has_draw {
-            dispatch(world, id, 8, 0)?;
-        } else {
-            let (sprite, subimg, x, y, xs, ys) = (
-                world.sprite_of(inst),
-                inst.image_index,
-                inst.x,
-                inst.y,
-                inst.image_xscale,
-                inst.image_yscale,
-            );
-            world.draw.implicit_sprite(sprite, subimg, x, y, xs, ys);
-        }
-        if warped(world) {
-            return Ok(());
+    for (i, t) in world.tiles.iter().enumerate() {
+        ordered.push((t.7, -(i as i32) - 1, DrawItem::Tile(i)));
+    }
+    ordered.sort_by(|a, b| {
+        b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal).then(a.1.cmp(&b.1))
+    });
+    for item in &ordered {
+        match &item.2 {
+            DrawItem::Tile(i) => {
+                let (x, y, bg, sx, sy, w, h, _) = world.tiles[*i];
+                world.draw.tile(x as f64, y as f64, bg, sx, sy, w, h);
+            }
+            DrawItem::Instance(id) => draw_instance(world, *id)?,
         }
     }
     renderer.begin(room_size.0, room_size.1);

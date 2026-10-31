@@ -63,7 +63,7 @@ fn behind_layers_survive_room_fill() {
     // The GM8 order: room() first, then the behind layers. The layer pixels
     // must still be on the canvas afterwards — the fill must not come last.
     let mut r = FrameRenderer::new(32, 32);
-    r.room(ROOM_BLUE, &[], &textures());
+    r.room(ROOM_BLUE, &textures());
     r.layers(true, &[behind_layer(0)], &textures(), (32, 32));
     assert_eq!(r.canvas.get(0, 0), [0, 255, 0, 255], "behind layer pixel");
     assert_eq!(r.canvas.get(31, 31), [255, 0, 0, 255], "fill shows past the layer's 8x8 extent");
@@ -76,7 +76,7 @@ fn room_fill_wipes_everything_before_it() {
     // regression to that order fails here.
     let mut r = FrameRenderer::new(32, 32);
     r.layers(true, &[behind_layer(0)], &textures(), (32, 32));
-    r.room(ROOM_BLUE, &[], &textures());
+    r.room(ROOM_BLUE, &textures());
     assert_eq!(r.canvas.get(0, 0), [255, 0, 0, 255], "fill erased the layer — the bug");
 }
 
@@ -85,7 +85,7 @@ fn sprite_draws_on_top_of_behind_layers() {
     // Instances draw after the behind layers: a sprite op must overwrite the
     // layer pixel beneath it.
     let mut r = FrameRenderer::new(32, 32);
-    r.room(ROOM_BLUE, &[], &textures());
+    r.room(ROOM_BLUE, &textures());
     r.layers(true, &[behind_layer(0)], &textures(), (32, 32));
     r.textures = BTreeMap::from([(7, vec![tex(4, 4, [0, 0, 255, 255])])]);
     r.origins = BTreeMap::from([(7, (0.0, 0.0))]);
@@ -108,7 +108,7 @@ fn foreground_layers_draw_after_sprites() {
     // A foreground layer at the sprite's pixel wins: the runner draws it in
     // the end-of-frame pass, after every instance.
     let mut r = FrameRenderer::new(32, 32);
-    r.room(ROOM_BLUE, &[], &textures());
+    r.room(ROOM_BLUE, &textures());
     r.layers(true, &[behind_layer(0)], &textures(), (32, 32));
     r.textures = BTreeMap::from([(7, vec![tex(4, 4, [0, 0, 255, 255])])]);
     r.origins = BTreeMap::from([(7, (0.0, 0.0))]);

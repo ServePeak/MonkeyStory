@@ -34,10 +34,14 @@ pub struct Mask {
     /// The class fields +0x10, +0x18, +0x1c and +0x14: left, right, bottom,
     /// top. The collision note has the bounding box as left/top/right/bottom
     /// at those four offsets.
-    pub left: u32,
-    pub right: u32,
-    pub bottom: u32,
-    pub top: u32,
+    /// The four edges are the runner's Integers (a mask bbox may extend
+    /// past the sprite, so negative is legal); the 907 records carry none
+    /// negative today, but the port reads them signed for parity
+    /// (docs/decode-parity.md).
+    pub left: i32,
+    pub right: i32,
+    pub bottom: i32,
+    pub top: i32,
     /// `width * height` bytes, one per pixel: the loader reads each pixel as a
     /// four-byte dword through `FUN_004813b8` (which returns `0 < value`) and
     /// keeps only that boolean, so the file stores four bytes per pixel.
@@ -47,7 +51,9 @@ pub struct Mask {
 #[derive(Debug, Clone)]
 pub struct Sprite {
     pub name: String,
-    pub origin: (u32, u32),
+    /// The runner's Integers: one of the 907 sprites (Monkeyattack's
+    /// family) carries a negative origin.
+    pub origin: (i32, i32),
     pub frames: Vec<Bitmap>,
     /// `false` means one mask for all frames; `true` means one per frame.
     pub transparent: bool,
@@ -92,10 +98,11 @@ pub(crate) fn read_mask(p: &[u8], at: &mut usize) -> Result<Mask, Error> {
     need(p, *at, 24)?;
     let width = u32_at(p, *at);
     let height = u32_at(p, *at + 4);
-    let left = u32_at(p, *at + 8);
-    let right = u32_at(p, *at + 12);
-    let bottom = u32_at(p, *at + 16);
-    let top = u32_at(p, *at + 20);
+    // The four bbox edges are the runner's Integers (docs/decode-parity.md).
+    let left = u32_at(p, *at + 8) as i32;
+    let right = u32_at(p, *at + 12) as i32;
+    let bottom = u32_at(p, *at + 16) as i32;
+    let top = u32_at(p, *at + 20) as i32;
     *at += 24;
     let n = width as u64 * height as u64;
     let bytes = n.saturating_mul(4);
@@ -128,7 +135,9 @@ pub fn read(decoded: &Decoded) -> Result<Sprite, Error> {
     if version != SPRITE_VERSION {
         return Err(Error::BadVersion("sprite", version));
     }
-    let origin = (u32_at(p, 4), u32_at(p, 8));
+    // The origins are the runner's Integers (one of the 907 records is
+    // negative); sign-extend rather than reinterpreting.
+    let origin = (u32_at(p, 4) as i32, u32_at(p, 8) as i32);
     let count = u32_at(p, 12) as usize;
     let mut at = 16;
     if count > 1_000_000 {

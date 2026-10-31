@@ -10,8 +10,10 @@ use crate::stream::{latin1, need, u32_at, Decoded};
 #[derive(Debug, Clone)]
 pub struct Sound {
     pub name: String,
-    /// Class field +0x4: zero in every record examined.
-    pub field4: u32,
+    /// Class field +0x4: zero in every record examined. The ctor at
+    /// 0x00486cf4 initialises it to −1, so the runner treats it as a signed
+    /// Integer (docs/decode-parity.md).
+    pub field4: i32,
     /// `.wav`, `.mp3`: the sample's container, not necessarily the filename's.
     pub extension: String,
     /// The name the asset had in the author's project.
@@ -47,7 +49,7 @@ pub fn read(decoded: &Decoded) -> Result<Sound, Error> {
     let name = decoded.name.as_ref().ok_or(Error::MissingName("sound"))?;
     let p = &decoded.payload;
     need(p, 0, 8)?;
-    let field4 = u32_at(p, 4);
+    let field4 = u32_at(p, 4) as i32;
     let mut at = 8;
     let extension = take_string(p, &mut at)?;
     let original_file = take_string(p, &mut at)?;

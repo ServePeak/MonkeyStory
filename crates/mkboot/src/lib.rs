@@ -133,6 +133,9 @@ pub fn world_with(
     let mut w = World::default();
     w.room_width = room.width;
     w.room_height = room.height;
+    // The room's own tiles, depths included: the draw pass sorts them with
+    // the instances (CTile+0x28 is the runner's per-tile depth).
+    w.tiles = tiles(room);
     // The room order is a permutation of the room table, so the port cannot
     // infer "next room" from an index.
     w.room_order = game.room_order.iter().map(|r| *r as i32).collect();
@@ -187,6 +190,7 @@ pub fn world_with(
         }
         let id = w.create(obj);
         if let Ok(entry) = w.get(id) {
+            // fields[0]/[1] are already the runner's signed x/y (room.rs).
             entry.x = inst.fields[0] as f64;
             entry.y = inst.fields[1] as f64;
             // The room position is where `action_move_start` returns to.
@@ -310,10 +314,22 @@ pub fn fonts(game: &Game) -> BTreeMap<i32, gmdata::font::Font> {
     out
 }
 
-/// Room tiles as the renderer wants them: x, y, background, sx, sy, w, h.
-pub fn tiles(room: &Room) -> Vec<(i64, i64, u32, u32, u32, u32, u32)> {
+/// Room tiles as the renderer wants them: x, y, background, sx, sy, w, h,
+/// depth. The runner keeps a per-tile depth (CTile+0x28, a double the loader
+/// fills with a signed int→double widening), and the port's draw must sort
+/// by it like the runner's own draw list does.
+pub fn tiles(room: &Room) -> Vec<(i64, i64, u32, u32, u32, u32, u32, f64)> {
     room.tiles
         .iter()
-        .map(|t| (t.0[0] as i32 as i64, t.0[1] as i32 as i64, t.0[2], t.0[3], t.0[4], t.0[5], t.0[6]))
+        .map(|t| (
+            t.0[0] as i32 as i64,
+            t.0[1] as i32 as i64,
+            t.0[2],
+            t.0[3],
+            t.0[4],
+            t.0[5],
+            t.0[6],
+            t.0[7] as i32 as f64,
+        ))
         .collect()
 }

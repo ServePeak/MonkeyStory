@@ -60,7 +60,6 @@ struct Scene {
     room_height: u32,
     /// The window's size: the view's port, or the room when there is no view.
     surface: (u32, u32),
-    tiles: Vec<(i64, i64, u32, u32, u32, u32, u32)>,
     backgrounds: std::collections::BTreeMap<u32, gmgfx::texture::Texture>,
 }
 
@@ -101,8 +100,9 @@ impl Scene {
         renderer.textures = textures.clone();
         renderer.fonts = mkboot::fonts(game);
         renderer.view = views.draw_rect().map(|_| ViewRect::of(&views.list[0]));
-        // GM8 draw order: clear colour, room tiles, behind layers, instances.
-        renderer.room(room.colour, &mkboot::tiles(room), backgrounds);
+        // GM8 draw order: clear colour, behind layers, then the draw pass —
+        // tiles and instances depth-sorted together by the frame loop.
+        renderer.room(room.colour, backgrounds);
         renderer.layers(
             true,
             &room.backgrounds,
@@ -117,7 +117,6 @@ impl Scene {
             room_width: room.width,
             room_height: room.height,
             surface,
-            tiles: mkboot::tiles(room),
             backgrounds: backgrounds.clone(),
         })
     }
@@ -545,11 +544,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
 
-        // GM8 draw order: clear colour + room tiles, behind layers, then the
-        // frame's draw ops (the runner clears the room before its layers).
+        // GM8 draw order: clear colour, behind layers, then the frame's draw
+        // ops (tiles ride inside the frame's draw pass, depth-sorted).
         scene.renderer.room(
             room_colour(&game, scene.slot),
-            &scene.tiles,
             &scene.backgrounds,
         );
         scene.renderer.layers(

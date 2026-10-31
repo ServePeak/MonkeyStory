@@ -90,8 +90,7 @@ fn m4_boot_room_matches_the_oracle_within_the_named_budget() {
     r.textures = mkboot::textures(&game);
     r.view = views.draw_rect().map(|_| ViewRect::of(&views.list[0]));
     let backgrounds = mkboot::backgrounds(&game);
-    let tiles = mkboot::tiles(room);
-    r.room(room.colour, &tiles, &backgrounds);
+    r.room(room.colour, &backgrounds);
     r.layers(true, &room.backgrounds, &backgrounds, (room.width, room.height));
     frame(&mut w, &mut r, &Input::empty(), (room.width, room.height)).expect("frame runs");
 
@@ -177,7 +176,7 @@ fn m4_boot_room_matches_the_oracle_within_the_named_budget() {
             r2.fonts = r.fonts.clone();
             r2.view = views2.draw_rect().map(|_| ViewRect::of(&views2.list[0]));
             let backgrounds2 = mkboot::backgrounds(&game);
-            r2.room(next_room.colour, &mkboot::tiles(next_room), &backgrounds2);
+            r2.room(next_room.colour, &backgrounds2);
             r2.layers(true, &next_room.backgrounds, &backgrounds2, (next_room.width, next_room.height));
             w = next;
             r = r2;

@@ -58,6 +58,17 @@ pub fn phase(world: &mut World) -> Result<Vec<(i32, i32)>, Error> {
         if world.get_ref(*a).is_none() || world.get_ref(*b).is_none() {
             continue;
         }
+        // The runner's `9bb4` reverts both instances to their pre-collision
+        // positions before the events when the pair is solid (the note's
+        // "reset motion before"), which is what turns the event's own
+        // `move_contact` into a landing: the revert lifts the mover to where
+        // it was, and `move_contact(direction, n)` snaps it onto the surface.
+        let solid = world.get_ref(*a).map(|i| i.solid).unwrap_or(false)
+            || world.get_ref(*b).map(|i| i.solid).unwrap_or(false);
+        if solid {
+            world.revert_to_previous(*a);
+            world.revert_to_previous(*b);
+        }
         world.other_id = *b;
         dispatch(world, *a, 4, 0)?;
         world.other_id = 0;
@@ -67,6 +78,13 @@ pub fn phase(world: &mut World) -> Result<Vec<(i32, i32)>, Error> {
         world.other_id = *a;
         dispatch(world, *b, 4, 0)?;
         world.other_id = 0;
+        // Still solid-overlapping after the events: the runner re-reverts.
+        if solid && world.get_ref(*a).is_some() && world.get_ref(*b).is_some()
+            && world.collides(*a, *b)
+        {
+            world.revert_to_previous(*a);
+            world.revert_to_previous(*b);
+        }
     }
     Ok(pairs)
 }

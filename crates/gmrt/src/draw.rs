@@ -68,6 +68,18 @@ pub enum Op {
         colour: u32,
         alpha: f64,
     },
+    /// One room tile: a source rectangle of a background texture blitted at
+    /// the tile's position. Emitted by the draw pass, depth-sorted with the
+    /// instances the way the runner's own draw list is.
+    Tile {
+        bg: u32,
+        sx: u32,
+        sy: u32,
+        w: u32,
+        h: u32,
+        x: f64,
+        y: f64,
+    },
     Text {
         font: i32,
         text: String,
@@ -112,6 +124,11 @@ impl DrawList {
 
     pub fn push(&mut self, op: Op) {
         self.ops.push(op);
+    }
+
+    /// One room tile: a source rectangle of a background blitted at its place.
+    pub fn tile(&mut self, x: f64, y: f64, bg: u32, sx: u32, sy: u32, w: u32, h: u32) {
+        self.push(Op::Tile { bg, sx, sy, w, h, x, y });
     }
 
     /// The instance's implicit draw: an object with a sprite and no Draw event

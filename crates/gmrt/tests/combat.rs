@@ -177,11 +177,10 @@ fn the_jump_key_only_jumps_from_the_ground() {
 
     let input = Input { pressed: vec![18], ..Input::empty() };
     frame(&mut world, &mut recording, &input, size).expect("the frame runs");
-    assert!(
-        value(&world, player, "vspeed") < 0.0,
-        "Alt (vk_alt is `jpcontrol`) jumped: vspeed {}",
-        value(&world, player, "vspeed")
-    );
+    // vspeed is a builtin field (the GML writes it through the runtime), not
+    // an entry in the instance's own variable map.
+    let vspeed = world.get_ref(player).map(|i| i.vspeed).unwrap_or(f64::NAN);
+    assert!(vspeed < 0.0, "Alt (vk 18 is jp) jumped: vspeed {}", vspeed);
 }
 
 /// Jump-through platforms: `instance_change` in the game's own step events.

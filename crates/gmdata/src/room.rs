@@ -59,8 +59,11 @@ pub struct View {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Instance {
-    /// x, y, object index, and one field whose meaning is not settled.
-    pub fields: [u32; 4],
+    /// x, y (both signed: the runner's FUN_004ab45c widens them with the
+    /// x86 `fild` sign-extended int→double conversion into the CInstance
+    /// +0x50/+0x58 doubles — 15,687 of 42,947 records are negative),
+    /// the object index, and one field whose meaning is not settled.
+    pub fields: [i32; 4],
     /// The instance's creation name, usually empty.
     pub name: String,
 }
@@ -187,10 +190,16 @@ pub fn read(decoded: &Decoded) -> Result<Room, Error> {
     let instance_count = take_count(p, &mut at)?;
     let mut instances = Vec::with_capacity(instance_count.min(4096));
     for _ in 0..instance_count {
-        let mut fields = [0u32; 4];
-        for f in fields.iter_mut() {
+        let mut raw = [0u32; 4];
+        for f in raw.iter_mut() {
             *f = take_u32(p, &mut at)?;
         }
+        // x and y are the runner's signed Integers (FUN_004ab45c widens them
+        // with the x86 fild sign-extended int->double conversion into the
+        // CInstance +0x50/+0x58 doubles). The object index and the unsettled
+        // fourth dword stay bit-identical under `as i32` for every value the
+        // data carries (all indices < 2^31).
+        let fields = [raw[0] as i32, raw[1] as i32, raw[2] as i32, raw[3] as i32];
         let name = take_str(p, &mut at)?;
         instances.push(Instance { fields, name });
     }
