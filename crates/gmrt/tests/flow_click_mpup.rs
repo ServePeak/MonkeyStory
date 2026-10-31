@@ -99,8 +99,9 @@ fn click_button_load_save_and_reach_stat_screen() {
             eprintln!("MPUp live at frame {f}");
             // Click the MPUp at its own position and record the Monkey's
             // stat vars before and after - the button's own formula runs.
-            let monkey_vars_before: Vec<(String, Value)> = world
-                .instances.iter().find(|i| i.object == 0)
+            let mpup_id_click = mpup_id.unwrap();
+            let mpup_vars_before: Vec<(String, Value)> = world
+                .instances.iter().find(|i| i.id == mpup_id_click)
                 .map(|m| m.vars.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
                 .unwrap_or_default();
             let (mx, my) = world.instances.iter()
@@ -109,8 +110,8 @@ fn click_button_load_save_and_reach_stat_screen() {
                 .unwrap_or((0.0, 0.0));
             for cf in 0..8u32 {
                 let mut cinput = Input::empty();
-                cinput.mouse_x = mx + 5.0;
-                cinput.mouse_y = my + 5.0;
+                cinput.mouse_x = mx;
+                cinput.mouse_y = my;
                 cinput.mouse.push(0);
                 if cf == 1 { cinput.mouse_pressed.push(0); }
                 let mut r = Recording::default();
@@ -119,22 +120,26 @@ fn click_button_load_save_and_reach_stat_screen() {
                     eprintln!("MPUp click requested room change -> {target}");
                 }
             }
-            let monkey_vars_after: Vec<(String, Value)> = world
-                .instances.iter().find(|i| i.object == 0)
+            let mpup_vars_after: Vec<(String, Value)> = world
+                .instances.iter().find(|i| i.id == mpup_id_click)
                 .map(|m| m.vars.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
                 .unwrap_or_default();
-            for (k, v) in &monkey_vars_after {
-                if let Some((_, before)) = monkey_vars_before.iter().find(|(bk, _)| bk == k) {
-                    if before != v {
-                        eprintln!("MPUp click changed Monkey.{}: {:?} -> {:?}", k, before, v);
-                    }
+            for (k, v) in &mpup_vars_after {
+                let before = mpup_vars_before.iter().find(|(bk, _)| bk == k)
+                    .map(|(_, bv)| bv);
+                if before != Some(v) {
+                    eprintln!("MPUp click changed MPUp.{}: {:?} -> {:?}", k, before, v);
                 }
+            }
+            if mpup_vars_after.is_empty() && !mpup_vars_before.is_empty() {
+                eprintln!("MPUp vars before the click: {:?}", mpup_vars_before);
             }
             break;
         }
         if f > 32 && (f % 20) == 0 {
             let monkey = world.instances.iter().find(|i| i.object == 0).map(|i| (i.id, i.alarms[6]));
-            eprintln!("after frame {f}: Monkey alarm[6] = {:?}", monkey);
+            let stats = world.instances.iter().filter(|i| i.object == 53).count();
+            eprintln!("after frame {f}: Monkey alarm[6] = {:?}; Stats instances = {}", monkey, stats);
         }
         // In the menu room (19): click the Playbutton, whose alarm
         // runs the randomizer reset and lands in the game world.

@@ -90,10 +90,13 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
         // compares how many instances of it are alive (0x0054c7e0 ->
         // 0x004e40f0, which counts instances; -3 counts every instance).
         "action_if_number" => {
-            // The runner's own op table (FUN_0054c7e0): 1 = count < value,
-            // 2 = value < count, otherwise equal. A record's invert flag
-            // (CAction+0x12) flips the whole question - that is what the
-            // Monkey's alarm-6 stats toggle expresses: NOT(count > 0).
+            // The game's own records pin the op semantics: the Monkey's
+            // alarm-6 stats toggle is (53, 0, op 2) and creates when the
+            // count is absent, and the alarm-4 pet spawns are (501, 0,
+            // op 0) with the same create-if-absent shape - so op 0 and
+            // op 2 both mean equality. The Stats' Step buttons are
+            // (57, 1, op 1): count < 1 = absent - op 1 is less-than.
+            // (The runner's FUN_0054c7e0 else-branch is the equality.)
             let object = num_arg(args, 0) as i32;
             let value = num_arg(args, 1);
             let op = num_arg(args, 2) as i64;
@@ -102,7 +105,11 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             } else {
                 world.of_object(object as usize).len() as f64
             };
-            Ok(Value::Real(if action_compare(count, op, value) { 1.0 } else { 0.0 }))
+            let truth = match op {
+                1 => count < value,
+                _ => count == value,
+            };
+            Ok(Value::Real(if truth { 1.0 } else { 0.0 }))
         }
         "action_if" => {
             // `0x54c7c8`: the parameter is an expression and the action hands its
