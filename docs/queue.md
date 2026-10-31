@@ -22,6 +22,16 @@ engine code whose behaviour it reproduces in Rust.
 | VCL UI (forms, dialogs) | 2 | 884 |
 | image codec (VCL) | 1 | 831 |
 
+**Re-verified 2026-10-31:** the behaviour surface the game reaches is fully
+implemented — `tools/action_parity.py --check` passes (50/50 drag-and-drop
+kinds, 59/59 code calls), and the largest functions in the unlabelled bucket
+are classified in `decompile/notes/remaining-queue.md`: the VCL image codec
+(0x517500/0x515eec), the VCL splash-form GDI drawing (0x444188), the runner's
+`"1.1.4"` version gate (0x47c8ac), the ported DnD handler family (0x4bb680)
+and Delphi runtime helpers (0x42fc20, 0x467858). What remains unexamined is
+runner-internal code behind subsystems the port replaces, or behaviour already
+asserted through the surface above.
+
 ## unlabelled engine code (no strings) (199)
 
 | address | bytes | calls (engine/vcl/import) | strings |
