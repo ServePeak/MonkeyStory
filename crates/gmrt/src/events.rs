@@ -87,9 +87,28 @@ pub fn run_actions(world: &mut World, actions: &[Action]) -> Result<(), Error> {
         }
         let a = &actions[i];
         if is_condition(&a.name) {
-            // The record's invert flag flips the question: "if the
-            // number is NOT larger than..." and so on.
-            truth_of_last_question = condition_holds(world, a)? != a.invert;
+            // A question runs in the applies-to's scope, like any action
+            // (the runner's FUN_004b1910 targets it the same way): the
+            // MPUp's allocate-check reads the MONKEY's AP, not its own.
+            // The record's invert flag then flips the question ("if the
+            // number is NOT larger than..." and so on).
+            let saved_self = world.self_id;
+            let targets: Vec<i32> = match a.field72 {
+                u32::MAX | 4294967294 => vec![world.self_id],
+                object => world
+                    .live()
+                    .filter(|i| i.object == object as usize)
+                    .map(|i| i.id)
+                    .collect(),
+            };
+            let mut truth = false;
+            for target in targets {
+                world.self_id = target;
+                truth = condition_holds(world, a)?;
+                world.self_id = saved_self;
+            }
+            world.self_id = saved_self;
+            truth_of_last_question = truth != a.invert;
         }
         match a.f0c {
             1 => {

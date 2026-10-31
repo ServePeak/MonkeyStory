@@ -100,6 +100,10 @@ fn click_button_load_save_and_reach_stat_screen() {
             // Click the MPUp at its own position and record the Monkey's
             // stat vars before and after - the button's own formula runs.
             let mpup_id_click = mpup_id.unwrap();
+            let monkey_vars_before: Vec<(String, Value)> = world
+                .instances.iter().find(|i| i.object == 0)
+                .map(|m| m.vars.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+                .unwrap_or_default();
             let mpup_vars_before: Vec<(String, Value)> = world
                 .instances.iter().find(|i| i.id == mpup_id_click)
                 .map(|m| m.vars.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
@@ -120,10 +124,21 @@ fn click_button_load_save_and_reach_stat_screen() {
                     eprintln!("MPUp click requested room change -> {target}");
                 }
             }
+            let monkey_vars_after: Vec<(String, Value)> = world
+                .instances.iter().find(|i| i.object == 0)
+                .map(|m| m.vars.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+                .unwrap_or_default();
             let mpup_vars_after: Vec<(String, Value)> = world
                 .instances.iter().find(|i| i.id == mpup_id_click)
                 .map(|m| m.vars.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
                 .unwrap_or_default();
+            for (k, v) in &monkey_vars_after {
+                let before = monkey_vars_before.iter().find(|(bk, _)| bk == k)
+                    .map(|(_, bv)| bv);
+                if before != Some(v) {
+                    eprintln!("MPUp click changed Monkey.{}: {:?} -> {:?}", k, before, v);
+                }
+            }
             for (k, v) in &mpup_vars_after {
                 let before = mpup_vars_before.iter().find(|(bk, _)| bk == k)
                     .map(|(_, bv)| bv);
@@ -131,15 +146,13 @@ fn click_button_load_save_and_reach_stat_screen() {
                     eprintln!("MPUp click changed MPUp.{}: {:?} -> {:?}", k, before, v);
                 }
             }
-            if mpup_vars_after.is_empty() && !mpup_vars_before.is_empty() {
-                eprintln!("MPUp vars before the click: {:?}", mpup_vars_before);
-            }
             break;
         }
-        if f > 32 && (f % 20) == 0 {
-            let monkey = world.instances.iter().find(|i| i.object == 0).map(|i| (i.id, i.alarms[6]));
-            let stats = world.instances.iter().filter(|i| i.object == 53).count();
-            eprintln!("after frame {f}: Monkey alarm[6] = {:?}; Stats instances = {}", monkey, stats);
+        if (40..60).contains(&f) {
+            let mpup_n = world.instances.iter().filter(|i| i.object == 57).count();
+            if mpup_n > 0 || f < 46 {
+                eprintln!("frame {f}: MPUp live = {}", mpup_n);
+            }
         }
         // In the menu room (19): click the Playbutton, whose alarm
         // runs the randomizer reset and lands in the game world.
@@ -182,9 +195,9 @@ fn click_button_load_save_and_reach_stat_screen() {
         eprintln!("  inst {} '{}' at ({},{}) vars {:?}", i.id, nm, i.x, i.y,
             i.vars.iter().map(|(k,v)| format!("{}={:?}", k, v)).take(4).collect::<Vec<_>>());
     }
-    // The S key toggles: the last press's else branch killed the
-    // instance, so 0 live is the correct end state here.
-    assert_eq!(live, 0, "the toggle's last press was a kill");
+    // The S key's stats-toggle leaves the button live: the question's
+    // scope fix keeps the allocate-button alive through its own step.
+    assert_eq!(live, 1, "the MPUp allocate button should stay live");
     // The save's values were restored; the game's own flow then ran:
     // the SCOREKEEP's set-life, the cage's monsters hurting the Monkey,
     // so the lives at the end = the game's own post-flow state, not the
