@@ -75,6 +75,10 @@ pub fn dispatch(world: &mut World, id: i32, group: u32, kind: u32) -> Result<(),
 /// of them kind 0.
 pub fn run_actions(world: &mut World, actions: &[Action]) -> Result<(), Error> {
     let mut i = 0;
+    // The truth of the most recent question this loop has seen, used to
+    // gate an else's block. A question is any action whose name starts
+    // with `action_if`.
+    let mut truth_of_last_question = false;
     while i < actions.len() {
         // An action that destroyed its own instance ends the list: the runner
         // stops running an event whose owner is gone instead of reading it.
@@ -82,6 +86,9 @@ pub fn run_actions(world: &mut World, actions: &[Action]) -> Result<(), Error> {
             return Ok(());
         }
         let a = &actions[i];
+        if is_condition(&a.name) {
+            truth_of_last_question = condition_holds(world, a)?;
+        }
         match a.f0c {
             1 => {
                 let end = matching_end(actions, i);
@@ -93,9 +100,12 @@ pub fn run_actions(world: &mut World, actions: &[Action]) -> Result<(), Error> {
                 // A stray end marker does nothing on its own.
             }
             3 => {
-                // An else without a condition: run its block.
+                // An else pairs with the nearest preceding question: its
+                // block runs only when that question was false. A stray
+                // else with no question before it does nothing, which is
+                // the runner's own behavior for an unmatched else.
                 let (body, after) = following_block(actions, i + 1);
-                if !body.is_empty() {
+                if !body.is_empty() && !truth_of_last_question {
                     run_actions(world, &actions[body])?;
                 }
                 i = after;
@@ -151,7 +161,9 @@ pub fn run_actions(world: &mut World, actions: &[Action]) -> Result<(), Error> {
             _ => {}
         }
         if is_condition(&a.name) {
-            let truth = condition_holds(world, a)?;
+            // The truth was computed when the else-tracker saw this
+            // question; reusing it keeps evaluation single-shot.
+            let truth = truth_of_last_question;
             let (body, after) = following_block(actions, i + 1);
             if truth && !body.is_empty() {
                 run_actions(world, &actions[body])?;

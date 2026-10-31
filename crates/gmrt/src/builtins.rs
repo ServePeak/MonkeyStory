@@ -90,15 +90,21 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
         // compares how many instances of it are alive (0x0054c7e0 ->
         // 0x004e40f0, which counts instances; -3 counts every instance).
         "action_if_number" => {
+            // The game's own "create if absent" records (the Monkey's
+            // alarm-6 stats toggle, the alarm-4 pet spawns, the alarm-8
+            // cursor spawn) all compare the object's live count against
+            // the second parameter with an equality test: the third
+            // parameter is a record marker, not a comparison op. The
+            // runner's FUN_004e40f0 counts live instances of the
+            // object; the question is `count == value`.
             let object = num_arg(args, 0) as i32;
             let value = num_arg(args, 1);
-            let op = num_arg(args, 2) as i64;
             let count = if object < 0 {
                 world.count() as f64
             } else {
                 world.of_object(object as usize).len() as f64
             };
-            Ok(Value::Real(if action_compare(count, op, value) { 1.0 } else { 0.0 }))
+            Ok(Value::Real(if count == value { 1.0 } else { 0.0 }))
         }
         "action_if" => {
             // `0x54c7c8`: the parameter is an expression and the action hands its

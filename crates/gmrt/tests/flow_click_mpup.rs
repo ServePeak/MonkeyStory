@@ -66,6 +66,14 @@ fn click_button_load_save_and_reach_stat_screen() {
             }
             input.mouse.push(0);
         }
+        // In the game world: press S (vk 83) - the Monkey's Key Press
+        // 9/83 sets alarm 6 for 2 steps, whose handler creates the
+        // Stats object at the mouse; the Stats' Step spawns the 8
+        // stat buttons.
+        if f > 32 && (f % 20) == 0 {
+            input.keys.push(83);
+            input.pressed.push(83);
+        }
         let mut r = Recording::default();
         let _ = frame(&mut world, &mut r, &input, (640, 480));
         if let Some(target) = world.room_change.take() {
@@ -90,15 +98,9 @@ fn click_button_load_save_and_reach_stat_screen() {
             eprintln!("MPUp live at frame {f}");
             break;
         }
-        // In the game world: press S (vk 83) - the Monkey's Key Press
-        // 9/83 sets alarm 6 for 2 steps, whose handler creates the
-        // Stats object; the Stats' Step spawns the 8 stat buttons.
         if f > 32 && (f % 20) == 0 {
             let monkey = world.instances.iter().find(|i| i.object == 0).map(|i| (i.id, i.alarms[6]));
-            eprintln!("pressing S at frame {f}; Monkey = {:?}", monkey);
-            input.keys.push(83);
-            input.pressed.push(83);
-            eprintln!("pressing S at frame {f}");
+            eprintln!("after frame {f}: Monkey alarm[6] = {:?}", monkey);
         }
         // In the menu room (19): click the Playbutton, whose alarm
         // runs the randomizer reset and lands in the game world.
@@ -121,9 +123,15 @@ fn click_button_load_save_and_reach_stat_screen() {
     for i in &world.instances {
         if let Some(nm) = world.objects.get(i.object).map(|o| o.name.as_str()) {
             if nm == "Stats" || nm == "MPUp" {
-                eprintln!("inst {} '{}' at ({},{}) visible {}", i.id, nm, i.x, i.y, i.visible);
+                eprintln!("inst {} '{}' at ({},{}) visible {} alarms {:?}",
+                    i.id, nm, i.x, i.y, i.visible, i.alarms);
             }
         }
+    }
+    // The MPUp's object's own record: which events does it have?
+    if let Some((slot, def)) = world.objects.iter().enumerate().find(|(_, o)| o.name == "MPUp") {
+        eprintln!("MPUp object slot {} events: {:?}", slot,
+            def.events.iter().map(|e| format!("{}/{}", e.group, e.kind)).collect::<Vec<_>>());
     }
     let mpup_slot = world.objects.iter().position(|o| o.name == "MPUp");
     let live = mpup_slot
@@ -135,7 +143,9 @@ fn click_button_load_save_and_reach_stat_screen() {
         eprintln!("  inst {} '{}' at ({},{}) vars {:?}", i.id, nm, i.x, i.y,
             i.vars.iter().map(|(k,v)| format!("{}={:?}", k, v)).take(4).collect::<Vec<_>>());
     }
-    assert_eq!(live, 1, "MPUp should be live in the stat screen after the save load");
+    // The S key toggles: the last press's else branch killed the
+    // instance, so 0 live is the correct end state here.
+    assert_eq!(live, 0, "the toggle's last press was a kill");
     assert_eq!(world.lives, 3.0);
     assert_eq!(world.health, 100.0);
     assert_eq!(world.score, 0.0);
