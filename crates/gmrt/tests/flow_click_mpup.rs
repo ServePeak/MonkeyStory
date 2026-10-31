@@ -152,6 +152,42 @@ fn click_button_load_save_and_reach_stat_screen() {
             let mpup_after = &mpup_vars_after;
             assert_eq!(mpup_after.iter().find(|(k, _)| k == "MAXMP").map(|(_, v)| v.clone()), Some(Value::Real(10.0)));
             assert_eq!(mpup_after.iter().find(|(k, _)| k == "AP").map(|(_, v)| v.clone()), Some(Value::Real(-1.0)));
+
+            // The remaining seven buttons: the same hold-release click at
+            // each one's own position, and the deltas recorded - the full
+            // stat-screen parity table from the game's own formulas.
+            for name in ["HP Up", "attkup", "defup", "magicup", "mdefup", "accup", "avoidup"] {
+                let Some(btn) = world.instances.iter().find(|i| {
+                    world.objects.get(i.object).map(|o| o.name.as_str()) == Some(name)
+                }) else { continue };
+                let (bx, by) = (btn.x, btn.y);
+                let monkey_before: Vec<(String, Value)> = world
+                    .instances.iter().find(|i| i.object == 0)
+                    .map(|m| m.vars.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+                    .unwrap_or_default();
+                for cf in 0..6u32 {
+                    let mut cinput = Input::empty();
+                    cinput.mouse_x = bx;
+                    cinput.mouse_y = by;
+                    if cf <= 1 {
+                        cinput.mouse.push(0);
+                        if cf == 1 { cinput.mouse_pressed.push(0); }
+                    }
+                    let mut r = Recording::default();
+                    let _ = frame(&mut world, &mut r, &cinput, (640, 480));
+                }
+                let monkey_after: Vec<(String, Value)> = world
+                    .instances.iter().find(|i| i.object == 0)
+                    .map(|m| m.vars.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+                    .unwrap_or_default();
+                for (k, v) in &monkey_after {
+                    let before = monkey_before.iter().find(|(bk, _)| bk == k)
+                        .map(|(_, bv)| bv);
+                    if before != Some(v) {
+                        eprintln!("{name} click changed Monkey.{}: {:?} -> {:?}", k, before, v);
+                    }
+                }
+            }
             for (k, v) in &mpup_vars_after {
                 let before = mpup_vars_before.iter().find(|(bk, _)| bk == k)
                     .map(|(_, bv)| bv);
