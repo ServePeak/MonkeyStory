@@ -40,6 +40,28 @@ packaging/build_app.sh [path-to-MonkeyStoryv400.exe]
 open packaging/MonkeyStory.app
 ```
 
+### Android
+
+`android/build-apk.sh` packages the mobile shell (`monkeystory-mobile`: winit
+NativeActivity + softbuffer, the same game core) into a signed APK with no
+Gradle — aapt2, zip, zipalign, apksigner. Requires the Android SDK
+(build-tools 34, platforms;android-34) and the NDK for the aarch64 linker:
+
+```
+cargo build --release --target aarch64-linux-android -p monkeystory-mobile
+MONKEYSTORY_EXE=/path/to/MonkeyStoryv400.exe android/build-apk.sh
+adb install -r android/monkey.apk
+```
+
+The game's executable ships inside the APK as an asset; the shell reads it
+from its own install directory. Verified installed and running on a device.
+
+### iOS
+
+`cargo check --target aarch64-apple-ios -p monkeystory-mobile` type-checks the
+shell. The final link needs Xcode's iPhoneOS SDK (`xcode-select` with a full
+Xcode), which the packaging script will use once present.
+
 The headless harness the tests use is the same binary:
 `--headless=N` runs N frames and stops, `--png=path` writes the last frame, and
 `--click-at=frame:x,y`, `--type=text`, `--type-at=frame`, `--hold=key:from:to`
