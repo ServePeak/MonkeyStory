@@ -8,6 +8,94 @@ use gmrt::frame::{frame, Input};
 use gmrt::render::Recording;
 
 #[test]
+fn click_button_load_save_and_reach_stat_screen() {
+    // A save file the Load object finds: the game's own registration
+    // dword, room 24 (the stat screen), one MPUp instance carrying the
+    // deltas the assert checks. The Load object's Create event asks
+    // `get_string('Username:', Monkey)`; the ScriptedHost answers with
+    // that default, file_exists passes, game_load lands in the stat
+    // screen.
+    let dir = std::env::temp_dir().join("monkeystory-test");
+    let _ = std::fs::create_dir_all(&dir);
+    let save = gmrt::save::Save {
+        game_id: 19,
+        room: 24,
+        transition: 0,
+        score: 0.0,
+        lives: 3.0,
+        health: 100.0,
+        frame: 0,
+        globals: Vec::new(),
+        trailing: [777, 888],
+        room_count: 1,
+        instances: vec![(57, 320.0, 240.0, Vec::new())],
+    };
+    gmrt::save::write(&dir.join("Monkey"), &save).expect("write save");
+
+    let Some(exe) = gmdata::fixtures::executable() else { return };
+    let Ok((game, _stream)) = mkboot::load(&exe) else { return };
+    let slot = *game.room_order.first().expect("room order") as usize;
+    let Some(boot_room) = game.rooms.get(slot).and_then(|r| r.as_ref()) else { return };
+    let mut world = mkboot::world(&game, boot_room).expect("world");
+    let host = gmrt::message::ScriptedHost::new(vec![1]);
+    world.messages = Box::new(host);
+    world.audio_dir = dir;
+
+    let mut mpup_id: Option<i32> = None;
+    for f in 0..200u32 {
+        let mut input = Input::empty();
+        // Click LOAD (94) at (384,272) - its Left Pressed sets alarm 0
+        // for 15 steps, and the alarm runs the username prompt
+        // (get_string) that game_loads the save.
+        if f == 10 {
+            if let Some(load) = world.instances.iter().find(|i| world.objects.get(i.object).map(|o| o.name.as_str()) == Some("Load")) {
+                eprintln!("Load at ({},{}) bbox {:?}", load.x, load.y, world.bbox_of(load.id));
+                input.mouse_x = load.x + 2.0;
+                input.mouse_y = load.y + 2.0;
+            } else {
+                eprintln!("no Load instance at frame {f}");
+                input.mouse_x = 400.0;
+                input.mouse_y = 300.0;
+            }
+            input.mouse.push(0);
+        }
+        let mut r = Recording::default();
+        let _ = frame(&mut world, &mut r, &input, (640, 480));
+        if let Some(target) = world.room_change.take() {
+            eprintln!("room change at frame {f}: -> {target}");
+            let target = target.max(0) as usize;
+            let _ = mkboot::end_room(&mut world);
+            let carried = world.take_persistent();
+            if let Some(next_room) = game.rooms.get(target).and_then(|r| r.as_ref()) {
+                if let Ok(next) = mkboot::world_with(&game, next_room, carried) {
+                    world = next;
+                    eprintln!(
+                        "now in room {target}: {}",
+                        game.rooms[target].as_ref().map(|r| r.name.clone()).unwrap_or_default()
+                    );
+                }
+            }
+        }
+        mpup_id = world.instances.iter()
+            .find(|i| world.objects.get(i.object).map(|o| o.name.as_str()) == Some("MPUp"))
+            .map(|i| i.id);
+        if mpup_id.is_some() {
+            eprintln!("MPUp live at frame {f}");
+            break;
+        }
+    }
+    let _ = mpup_id;
+    let mpup_slot = world.objects.iter().position(|o| o.name == "MPUp");
+    let live = mpup_slot
+        .map(|slot| world.instances.iter().filter(|i| i.object == slot).count())
+        .unwrap_or(0);
+    assert_eq!(live, 1, "MPUp should be live in the stat screen after the save load");
+    assert_eq!(world.lives, 3.0);
+    assert_eq!(world.health, 100.0);
+    assert_eq!(world.score, 0.0);
+}
+
+#[test]
 fn click_button_and_follow_room_change() {
     let Some(exe) = gmdata::fixtures::executable() else { return };
     let Ok((game, _stream)) = mkboot::load(&exe) else { return };
@@ -143,6 +231,20 @@ fn click_button_and_follow_room_change() {
                 .iter()
                 .map(|e| format!("{}/{}", e.group, e.kind))
                 .collect();
+            // The name-entry objects' own actions: what the Step reads.
+            if ro.name == "namewrite" {
+                for e in &ro.events {
+                    for a in &e.actions {
+                        eprintln!(
+                            "  namewrite {}/{} action {} f08={} rel={} code {}b",
+                            e.group, e.kind, a.f04, a.f08, a.bool16, a.code.len()
+                        );
+                        for line in a.code.lines().take(12) {
+                            eprintln!("    {}", line);
+                        }
+                    }
+                }
+            }
             eprintln!(
                 "inst {} '{}' at ({},{}): events {:?}",
                 i.id,
