@@ -65,28 +65,43 @@ fn click_button_and_follow_room_change() {
         eprintln!("note: current_room not updated by handover; continuing in the new room");
     }
     // What does the new room hold, and what do its buttons do?
+    // Room 19 = InputName: the game's own flow types a name, then
+    // confirms. Feed the name's characters and the enter key, and keep
+    // clicking any clickable instance between frames.
     let mut clicked = false;
-    for f in 60..160u32 {
-        // Click any clickable instance in the new room: find one with a
-        // Left Pressed event by probing the press at its own position.
-        let target = world.instances.iter().find_map(|i| {
-            let o = world.objects.get(i.object)?;
-            let has_press = game
-                .objects
-                .get(i.object)
-                .and_then(|ro| ro.as_ref())
-                .map(|ro| ro.events.iter().any(|e| e.group == 6 && e.kind == 4))
-                .unwrap_or(false);
-            if has_press && o.name != "cursorobject" {
-                Some((i.id, i.x, i.y))
-            } else {
-                None
-            }
-        });
+    let name: Vec<u32> = "MONKEY".chars().map(|c| c as u32).collect();
+    for f in 60..200u32 {
         let mut input = Input::empty();
-        if let Some((id, x, y)) = target {
-            if (f % 6) < 3 {
-                world.get(id).map(|i| { i.x = x; i.y = y; });
+        // Type one character every few frames, then enter.
+        let fi = f - 60;
+        if fi < (name.len() as u32) * 4 {
+            let idx = (fi / 4) as usize;
+            if fi % 4 == 0 {
+                let ch = name[idx];
+                input.chars.push(ch);
+                input.keys.push(ch);
+                input.pressed.push(ch);
+            }
+        } else if fi < (name.len() as u32) * 4 + 8 {
+            input.keys.push(13);
+            input.pressed.push(13);
+        }
+        // Probe clicks at the clickable instances between the typing.
+        if fi > (name.len() as u32) * 4 + 8 && (f % 6) < 3 {
+            let target = world.instances.iter().find_map(|i| {
+                let has_press = game
+                    .objects
+                    .get(i.object)
+                    .and_then(|ro| ro.as_ref())
+                    .map(|ro| ro.events.iter().any(|e| e.group == 6 && e.kind == 4))
+                    .unwrap_or(false);
+                if has_press {
+                    Some((i.id, i.x, i.y))
+                } else {
+                    None
+                }
+            });
+            if let Some((id, x, y)) = target {
                 input.mouse_x = x;
                 input.mouse_y = y;
                 input.mouse.push(0);
@@ -119,6 +134,23 @@ fn click_button_and_follow_room_change() {
     }
     let _ = clicked;
     // Report where we are and whether MPUp is live now.
+    // Diagnostic: what does room 19 hold, and which events do its
+    // objects' records declare?
+    for i in &world.instances {
+        if let Some(Some(ro)) = game.objects.get(i.object) {
+            let evs: Vec<String> = ro
+                .events
+                .iter()
+                .map(|e| format!("{}/{}", e.group, e.kind))
+                .collect();
+            eprintln!(
+                "inst {} '{}' at ({},{}): events {:?}",
+                i.id,
+                world.objects.get(i.object).map(|o| o.name.clone()).unwrap_or_default(),
+                i.x, i.y, evs
+            );
+        }
+    }
     let mpup_obj = world.objects.iter().position(|o| o.name == "MPUp");
     let live = mpup_obj
         .map(|slot| world.instances.iter().filter(|i| i.object == slot).count())
