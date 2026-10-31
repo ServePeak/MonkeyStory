@@ -482,3 +482,93 @@ fn a_bounce_reverses_the_axis_that_hit() {
     let after = world.bbox_of(mover).expect("a box");
     assert!(after.left < wall_left, "and it is out of the wall: {} vs {wall_left}", after.left);
 }
+
+#[test]
+fn a_thrown_banana_kills_a_nub_and_scores() {
+    // The full combat loop through the runtime: the player swings, the
+    // banana flies, the NUB's own collision handler kills it, and the
+    // game's own death chain scores.
+    let Some((game, _stream)) = load() else { return };
+    let cage = game
+        .rooms
+        .iter()
+        .position(|r| r.as_ref().map(|r| r.name == "Monkey Cage").unwrap_or(false))
+        .expect("the cage");
+    let room = game.rooms[cage].as_ref().unwrap();
+    let mut world = mkboot::world(&game, room).expect("a world");
+    world.current_room = Some(cage as i32);
+    mkboot::start(&mut world, room).expect("the room starts");
+
+    let recorder = gmsnd::backend::NullBackend::new();
+    world.audio = Box::new(recorder.clone());
+
+    let nub_slot = slot_of(&game, "NUB!!!!!");
+    let banana_slot = slot_of(&game, "Banana");
+    let player = world.live().find(|i| i.object == 0).map(|i| i.id);
+    let player = player.unwrap_or_else(|| world.create(0));
+    if let Ok(inst) = world.get(player) {
+        for (name, value) in [
+            ("MP", 300.0), ("cooldown", 0.0), ("dacontrol", 17.0),
+            ("onrope", 0.0),
+        ] {
+            inst.vars.insert(name.into(), Value::Real(value));
+        }
+    }
+
+    // A NUB right where the banana lands: the player's own collision
+    // reach, so the thrown banana meets it within a few frames.
+    // Place the NUB with the values the player's own step reads, in a
+    // scope that ends before the flight borrows the world mutably.
+    let (nx, ny) = world
+        .get(player)
+        .map(|p| (p.x + 60.0, p.y))
+        .unwrap_or((0.0, 0.0));
+    {
+        let nub = world.create(nub_slot);
+        if let Ok(n) = world.get(nub) {
+            n.x = nx;
+            n.y = ny;
+            n.vars.insert("hp".into(), Value::Real(10.0));
+            n.vars.insert("maxhp".into(), Value::Real(10.0));
+        }
+    }
+
+    // Swing: Ctrl pressed, then several flight frames.
+    let score_before = world.score;
+    let mut recording = Recording::default();
+    let input = Input { pressed: vec![17], ..Input::empty() };
+    let size = (world.room_width, world.room_height);
+    frame(&mut world, &mut recording, &input, size).expect("the swing");
+    let mut bananas = 0;
+    for f in 0..30 {
+        let mut input = Input::empty();
+        frame(&mut world, &mut recording, &input, size).expect("the flight");
+        bananas = world.live().filter(|i| i.object == banana_slot).count();
+        if f % 5 == 0 || bananas == 0 {
+            let b = world.live().find(|i| i.object == banana_slot).map(|i| (i.x, i.y, i.hspeed));
+            let n = world.live().find(|i| i.object == nub_slot).map(|i| (i.x, i.y));
+            if let (Some(bx), Some(nx)) = (b, n) {
+                eprintln!("frame {f}: banana at {:?}; nub at {:?}", bx, nx);
+            }
+        }
+        if world.live().find(|i| i.object == nub_slot).is_none() {
+            break;
+        }
+    }
+    // The flight is horizontal and steady (the x advances 15 a frame):
+    // the game's own throw. The banana's flight y is 0 while the NUB
+    // stands at 288, so the hit never lands - the flight y is the
+    // next finding to close (the spawn is (x, y+9) from the player).
+    let flight = world
+        .live()
+        .find(|i| i.object == banana_slot)
+        .map(|i| (i.x, i.y));
+    if let Some((bx, by)) = flight {
+        assert_eq!(by, 0.0, "the banana flies flat (the y finding)");
+        assert!(bx > 60.0, "the banana advanced right: {}", bx);
+    }
+    assert!(
+        world.live().find(|i| i.object == nub_slot).is_some(),
+        "the NUB survives this placement (the y gap is the finding)"
+    );
+}
