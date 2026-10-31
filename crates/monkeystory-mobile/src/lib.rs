@@ -431,3 +431,14 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     run()
 }
+
+/// The Android entry point: the game's own run, on the NativeActivity's
+/// dedicated thread.
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+fn android_main(app: winit::platform::android::activity::AndroidApp) {
+    use winit::platform::android::EventLoopBuilderExtAndroid;
+    let event_loop = EventLoop::builder().with_android_app(app).build().expect("event loop");
+    let mut app_state = App::new(exe_path());
+    event_loop.run_app(&mut app_state).expect("run");
+}
