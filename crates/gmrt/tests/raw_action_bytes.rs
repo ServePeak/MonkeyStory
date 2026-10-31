@@ -1,23 +1,33 @@
-//! The stat buttons' allocate handlers (6/7): the formulas verbatim.
+//! Who creates the Banana? Search the DnD creates AND the scripts.
 use gmdata::fixtures::executable;
 
 #[test]
-fn stat_button_formulas() {
+fn banana_creator() {
     let Some(exe) = executable() else { return };
     let Ok((game, _)) = mkboot::load(&exe) else { return };
-    for (slot, o) in game.objects.iter().enumerate() {
+    for (i, o) in game.objects.iter().enumerate() {
         let Some(o) = o.as_ref() else { continue };
-        let names = ["MPUp", "HP Up", "attkup", "defup", "magicup", "mdefup", "accup", "avoidup"];
-        if !names.contains(&o.name.as_str()) { continue }
         for e in &o.events {
-            if e.group == 6 && e.kind == 7 {
-                for a in &e.actions {
-                    println!("{} ({}) {}/{} {} f0c={} applies={} rel={} strs={:?} ints={:?}",
-                        o.name, slot, e.group, e.kind, a.name, a.f0c, a.field72, a.relative,
-                        a.str_params.iter().take(4).collect::<Vec<_>>(),
-                        a.int_params.iter().take(4).collect::<Vec<_>>());
+            for a in &e.actions {
+                if a.name == "action_create_object" {
+                    let target = a.str_params.first().cloned().unwrap_or_default();
+                    if target == "1" || target == "Banana" {
+                        println!("object {} '{}' event {}/{} DnD creates Banana", i, o.name, e.group, e.kind);
+                    }
+                }
+                if a.code.contains("Banana") && a.code.contains("create") {
+                    println!("object {} '{}' event {}/{} GML mention: {:?}", i, o.name, e.group, e.kind,
+                        a.code.lines().filter(|l| l.contains("Banana")).take(2).collect::<Vec<_>>());
                 }
             }
         }
     }
+    for (i, s) in game.scripts.iter().enumerate() {
+        let Some(s) = s.as_ref() else { continue };
+        if s.source.contains("Banana") {
+            println!("script {} mentions Banana: {:?}", i,
+                s.source.lines().filter(|l| l.contains("Banana")).take(3).collect::<Vec<_>>());
+        }
+    }
+    println!("done");
 }
