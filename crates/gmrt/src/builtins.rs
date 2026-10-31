@@ -65,6 +65,10 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             // for the Play button is ["15", "0"].
             let value = args.first().and_then(num).unwrap_or(0.0) as i32;
             let slot = args.get(1).and_then(num).unwrap_or(-1.0) as i64;
+            if std::env::var_os("MONKEYSTORY_TRACE_CREATE").is_some() {
+                let oname = world.objects.get(world.get_ref(world.self_id).map(|r| r.object).unwrap_or(usize::MAX)).map(|o| o.name.clone()).unwrap_or_default();
+                eprintln!("set-alarm: self {} ({}) slot {} steps {} from event {}/{}", world.self_id, oname, slot, value, world.current_event.0, world.current_event.1);
+            }
             let id = world.self_id;
             if let Ok(inst) = world.get(id) {
                 if (0..12).contains(&slot) {

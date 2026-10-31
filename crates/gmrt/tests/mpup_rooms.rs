@@ -1,21 +1,24 @@
-//! Which room's creation code (or instances) references object 57 (MPUp)?
+//! The Monkey's Key Press 9/83 (S): its full action chain - the
+//! conditions guarding the stats toggle.
 use gmdata::fixtures::executable;
 
 #[test]
-fn mpup_rooms() {
+fn stats_toggle_key() {
     let Some(exe) = executable() else { return };
     let Ok((game, _)) = mkboot::load(&exe) else { return };
-    for (idx, r) in game.rooms.iter().enumerate() {
-        if let Some(r) = r {
-            let static_n = r.instances.iter().filter(|i| i.fields[2] == 57).count();
-            let in_code = r.creation_code.contains("57");
-            if static_n > 0 || in_code {
+    let Some(Some(monkey)) = game.objects.get(0) else { return };
+    for e in &monkey.events {
+        if e.group == 9 && e.kind == 83 {
+            for a in &e.actions {
                 println!(
-                    "room {} '{}' static={} code57={} code[:120]={:?}",
-                    idx, r.name, static_n, in_code,
-                    r.creation_code.chars().take(120).collect::<String>()
+                    "9/83 {} f04={} rel={} code {}b strs={:?} ints={:?}",
+                    a.name, a.f04, a.relative, a.code.len(), a.str_params, a.int_params
                 );
+                for line in a.code.lines().take(10) {
+                    println!("  {}", line);
+                }
             }
         }
     }
+    println!("done");
 }

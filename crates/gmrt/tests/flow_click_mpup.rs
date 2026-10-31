@@ -18,8 +18,8 @@ fn click_button_load_save_and_reach_stat_screen() {
     let dir = std::env::temp_dir().join("monkeystory-test");
     let _ = std::fs::create_dir_all(&dir);
     let save = gmrt::save::Save {
-        game_id: 19,
-        room: 24,
+        game_id: 410995,
+        room: 0,
         transition: 0,
         score: 0.0,
         lives: 3.0,
@@ -30,16 +30,23 @@ fn click_button_load_save_and_reach_stat_screen() {
         room_count: 1,
         instances: vec![(57, 320.0, 240.0, Vec::new())],
     };
-    gmrt::save::write(&dir.join("Monkey"), &save).expect("write save");
+    gmrt::save::write(&dir.join("0"), &save).expect("write save");
+    // The round-trip check: what does the reader see?
+    if let Ok(Some(back)) = gmrt::save::read(&dir.join("0")) {
+        eprintln!("save round-trip: game_id={} room={}", back.game_id, back.room);
+    } else {
+        eprintln!("save round-trip: read FAILED");
+    }
 
     let Some(exe) = gmdata::fixtures::executable() else { return };
     let Ok((game, _stream)) = mkboot::load(&exe) else { return };
     let slot = *game.room_order.first().expect("room order") as usize;
     let Some(boot_room) = game.rooms.get(slot).and_then(|r| r.as_ref()) else { return };
     let mut world = mkboot::world(&game, boot_room).expect("world");
-    let host = gmrt::message::ScriptedHost::new(vec![1]);
-    world.messages = Box::new(host);
-    world.audio_dir = dir;
+    let host = gmrt::message::ScriptedHost::new(vec![1, 1, 1, 1]);
+    world.messages = Box::new(host.clone());
+    world.audio_dir = dir.clone();
+    eprintln!("world game_id={}", world.game_id);
 
     let mut mpup_id: Option<i32> = None;
     for f in 0..200u32 {
@@ -83,12 +90,51 @@ fn click_button_load_save_and_reach_stat_screen() {
             eprintln!("MPUp live at frame {f}");
             break;
         }
+        // In the game world: press S (vk 83) - the Monkey's Key Press
+        // 9/83 sets alarm 6 for 2 steps, whose handler creates the
+        // Stats object; the Stats' Step spawns the 8 stat buttons.
+        if f > 32 && (f % 20) == 0 {
+            let monkey = world.instances.iter().find(|i| i.object == 0).map(|i| (i.id, i.alarms[6]));
+            eprintln!("pressing S at frame {f}; Monkey = {:?}", monkey);
+            input.keys.push(83);
+            input.pressed.push(83);
+            eprintln!("pressing S at frame {f}");
+        }
+        // In the menu room (19): click the Playbutton, whose alarm
+        // runs the randomizer reset and lands in the game world.
+        if f > 32 && (f % 8) == 0 {
+            if let Some(pb) = world.instances.iter()
+                .find(|i| world.objects.get(i.object).map(|o| o.name.as_str()) == Some("Playbutton"))
+            {
+                input.mouse_x = pb.x + 10.0;
+                input.mouse_y = pb.y + 10.0;
+                input.mouse.push(0);
+                input.mouse_pressed.push(0);
+                eprintln!("clicking Playbutton at ({},{}) frame {f}", pb.x, pb.y);
+            }
+        }
     }
     let _ = mpup_id;
+    for m in host.seen() {
+        eprintln!("host saw: {:?}", m);
+    }
+    for i in &world.instances {
+        if let Some(nm) = world.objects.get(i.object).map(|o| o.name.as_str()) {
+            if nm == "Stats" || nm == "MPUp" {
+                eprintln!("inst {} '{}' at ({},{}) visible {}", i.id, nm, i.x, i.y, i.visible);
+            }
+        }
+    }
     let mpup_slot = world.objects.iter().position(|o| o.name == "MPUp");
     let live = mpup_slot
         .map(|slot| world.instances.iter().filter(|i| i.object == slot).count())
         .unwrap_or(0);
+    eprintln!("MPUp in room {}: {} live; instances in room:", world.current_room.unwrap_or(0), live);
+    for i in &world.instances {
+        let nm = world.objects.get(i.object).map(|o| o.name.as_str()).unwrap_or("?");
+        eprintln!("  inst {} '{}' at ({},{}) vars {:?}", i.id, nm, i.x, i.y,
+            i.vars.iter().map(|(k,v)| format!("{}={:?}", k, v)).take(4).collect::<Vec<_>>());
+    }
     assert_eq!(live, 1, "MPUp should be live in the stat screen after the save load");
     assert_eq!(world.lives, 3.0);
     assert_eq!(world.health, 100.0);
@@ -231,6 +277,19 @@ fn click_button_and_follow_room_change() {
                 .iter()
                 .map(|e| format!("{}/{}", e.group, e.kind))
                 .collect();
+            // The menu buttons' own actions: the next hop's chain.
+            if ro.name == "Playbutton" || ro.name == "Dicerr" {
+                for e in &ro.events {
+                    for a in &e.actions {
+                        eprintln!(
+                            "  {} {}/{} action {:?} f04={} f08={} rel={} int_params={:?} code {}b strs0={:?}",
+                            ro.name, e.group, e.kind, a.f04, a.f08,
+                            a.name, a.relative, a.int_params, a.code.len(),
+                            a.str_params.first().map(|x| x.chars().take(40).collect::<String>())
+                        );
+                    }
+                }
+            }
             // The name-entry objects' own actions: what the Step reads.
             if ro.name == "namewrite" {
                 for e in &ro.events {
