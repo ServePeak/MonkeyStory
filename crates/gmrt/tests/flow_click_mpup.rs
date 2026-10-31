@@ -116,8 +116,12 @@ fn click_button_load_save_and_reach_stat_screen() {
                 let mut cinput = Input::empty();
                 cinput.mouse_x = mx;
                 cinput.mouse_y = my;
-                cinput.mouse.push(0);
-                if cf == 1 { cinput.mouse_pressed.push(0); }
+                // Hold through cf 1, release after: the button's
+                // allocate handler runs on Left Released (6/7).
+                if cf <= 1 {
+                    cinput.mouse.push(0);
+                    if cf == 1 { cinput.mouse_pressed.push(0); }
+                }
                 let mut r = Recording::default();
                 let _ = frame(&mut world, &mut r, &cinput, (640, 480));
                 if let Some(target) = world.room_change.take() {
@@ -139,6 +143,15 @@ fn click_button_load_save_and_reach_stat_screen() {
                     eprintln!("MPUp click changed Monkey.{}: {:?} -> {:?}", k, before, v);
                 }
             }
+            // The allocation's own deltas, asserted: the Monkey's MP
+            // percentage halves (the button's cost), the button spends
+            // its point (AP = -1) and reports the new MP formula.
+            let apct_after = monkey_vars_after.iter().find(|(k, _)| k == "apct")
+                .map(|(_, v)| v.clone());
+            assert_eq!(apct_after, Some(Value::Real(6.0)), "the Monkey's apct = 12/2 after the MPUp allocate");
+            let mpup_after = &mpup_vars_after;
+            assert_eq!(mpup_after.iter().find(|(k, _)| k == "MAXMP").map(|(_, v)| v.clone()), Some(Value::Real(10.0)));
+            assert_eq!(mpup_after.iter().find(|(k, _)| k == "AP").map(|(_, v)| v.clone()), Some(Value::Real(-1.0)));
             for (k, v) in &mpup_vars_after {
                 let before = mpup_vars_before.iter().find(|(bk, _)| bk == k)
                     .map(|(_, bv)| bv);
