@@ -105,3 +105,69 @@ ledger row → source address → test vs twin. Known open items first:
   (M0/B1).
 
 The previous plan's four steps are all complete; this plan replaces it.
+
+## The miss-class gates (2026-11-01)
+
+Every parity failure the user has reported — signed decode fields, the missing
+landing, HP/MP/XP bars, enemy teleporting — was **present in the decompile**
+and lost between decomp and behavior, in exactly three flavors: transcription
+error (`move_contact` +sin vs the runner's negation), unverified porting
+(ledger said "implemented", nothing checked semantics), and untested paths
+(tests reached the world via load-save and teleports, so the fresh-game
+chains — creation → buff objects → fake-stat chase → bars — never ran).
+Four gates close each flavor for good:
+
+**G1 — no vacuous green.** A test that can pass without executing the code
+under test is itself a defect. Rules: (a) exe-dependent tests panic, never
+skip, when `MONKEYSTORY_EXE` is unset (`decode_parity.rs` precedent);
+(b) every flow test asserts a positive observable state change, never merely
+"ran without error"; (c) flow tests reach the world through the real user
+path — fresh boot → title → play → creation → stats → world — except tests
+whose subject is the save system itself.
+
+**G2 — "implemented" is not "verified".** A ledger row may claim *verified*
+only with a test whose parameters distinguish correct semantics from a
+plausible wrong one: directional handlers at direction ≠ 0 (where the y-down
+convention is observable — `move_contact` at 0 hides the sign bug entirely),
+signed fields at negative values, comparison ops at all three codes
+(`FUN_004b1910`'s switch is the table to pin). The action-surface table gains
+a verified column; a handler with only a smoke test stays unverified.
+
+**G3 — the differential oracle is the finish line.** Wine 11.0 is installed
+(`/opt/local/bin/wine`) and the original renders under it via MoltenVK
+(verified: process at 33% CPU, 684 MB, Vulkan extensions enumerated). This
+unlocks, in order of cost: (M0) *state* — `winedbg` attach reading the
+runner's known-offset globals and instance fields per frame (the decompile
+gives the layout) into a JSON trace; (M1) *pixels* — `screencapture
+-l<windowid>` of the Wine desktop window per frame vs the port's `--png=`
+dumps; (M2) *input* — a Wine-resident helper sending `SendInput` (no macOS
+accessibility grants needed). GM8.1 is deterministic under fixed input and
+RNG seed, so scripted segments diff exactly. M0 alone would have caught all
+four failures: score/health/fake-stat/position reads per frame at the same
+game time.
+
+**G4 — user symptoms become real-flow regressions.** Each reported class
+(fresh-boot stat fill, first landing, enemy spawns, room transitions) gets a
+permanent test through the actual flow, so a regression reappears as a red
+test, not a user report.
+
+## Operational definition of "finished parity port"
+
+The next goal is done when all hold, no exceptions:
+
+1. Every action-surface row and every builtin is **verified** per G2 (distinguishing
+   parameters), not merely implemented.
+2. The fresh-flow harness (G1) drives Play → creation → stats → world
+   headlessly and asserts the whole stat chain: base stats → buff-object caps
+   → `fakehp`/`fakemp` init → bar geometry; plus score ≥ 314 clamp and the
+   XP formula's zero point.
+3. The Wine differential oracle runs the scripted segments (fresh boot, first
+   landing, combat) with per-frame state diffs at tolerance 0 and pixel diffs
+   within capture noise; every diff is either fixed or cited to a decompiled
+   runner address with a written verdict.
+4. No test in the suite can pass without executing its subject code; the
+   decode gate and flow gates all panic (not skip) without the exe.
+5. The full suite is green on the build configs of all five target platforms.
+
+Until 1–5 hold, "1:1 parity" is unproven by construction — the port matches
+whatever its tests happen to look at.
