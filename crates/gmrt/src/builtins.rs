@@ -555,7 +555,10 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             let steps = if maximum > 0.0 { gm_round(maximum) as i64 } else { 1000 };
             let id = world.self_id;
             let radius = direction.to_radians();
-            let (dx, dy) = (radius.cos(), radius.sin());
+            // GM's direction convention is y-down: 90 points UP, so the y
+            // component is -sin, matching the runner's decompiled step
+            // (FUN_004e4cb8: y += -in_ST0) and the port's own `lengthdir_y`.
+            let (dx, dy) = (radius.cos(), -radius.sin());
             for _ in 0..steps.max(0) {
                 let Some(inst) = world.get_ref(id) else { break };
                 let (nx, ny) = (inst.x + dx, inst.y + dy);

@@ -214,6 +214,76 @@ fn move_contact_stops_at_a_solid() {
     assert!(box_me.right > box_wall.left - 4.0, "and reached it rather than stopping early");
 }
 
+/// G2 (docs/parity-plan.md): the y sign of `action_move_contact` is only
+/// observable at direction != 0. GM reads directions counterclockwise on
+/// screen (90 = up), and the runner's step helper negates the sine for the
+/// y axis, so direction 90 must move the instance TOWARD a solid placed
+/// above it. With the naive `(cos, sin)` pair this test fails: 90 would
+/// move DOWN.
+#[test]
+fn move_contact_direction_ninety_moves_up_toward_a_solid() {
+    let path = executable().expect("the real exe is present (G1: no vacuous skips)");
+    let (game, _stream) = mkboot::load(std::path::Path::new(&path)).expect("the game loads");
+    let mut world = enter(&game, game.room_order[0] as usize);
+    let me = world.live().next().expect("the room has instances").id;
+    world.self_id = me;
+
+    // A clear vertical runway: 80 clear pixels upward, so the only collision
+    // on the way is the solid this test places 40 pixels above.
+    let (w, h) = (world.room_width as i32, world.room_height as i32);
+    let mut runway = None;
+    'search: for y in (80..h).step_by(4) {
+        for x in (0..w).step_by(4) {
+            let clear = (0..80).all(|d| !world.collides_at(me, x as f64, y as f64 - d as f64, false));
+            if clear {
+                runway = Some((x as f64, y as f64));
+                break 'search;
+            }
+        }
+    }
+    let Some((x, y)) = runway else {
+        panic!("the room has no clear vertical runway");
+    };
+    if let Ok(inst) = world.get(me) {
+        inst.x = x;
+        inst.y = y;
+    }
+    let wall = world.create(3);
+    if let Ok(inst) = world.get(wall) {
+        inst.x = x;
+        inst.y = y - 40.0;
+        inst.solid = true;
+    }
+    // Nudge the wall up until it sits strictly above the mover's box: the
+    // sprites here are taller than 40px, and an overlapping start would make
+    // the very first step collide.
+    for _ in 0..64 {
+        let (box_me, box_wall) = (world.bbox_of(me).unwrap(), world.bbox_of(wall).unwrap());
+        if box_wall.bottom < box_me.top {
+            break;
+        }
+        world.get(wall).unwrap().y -= 8.0;
+    }
+
+    let before = world.get_ref(me).unwrap().y;
+    call(&mut world, "action_move_contact", &[real(90.0), real(200.0), real(0.0)])
+        .expect("the action runs");
+    let after = world.get_ref(me).unwrap().y;
+    assert!(
+        after < before - 20.0,
+        "direction 90 must move UP: {before} -> {after}"
+    );
+    // Contact: the mover's top edge stops within a pixel of the wall's bottom.
+    let box_me = world.bbox_of(me).expect("a box");
+    let box_wall = world.bbox_of(wall).expect("a box");
+    assert!(
+        box_me.top >= box_wall.bottom - 1.0,
+        "it stopped in contact: top {} vs wall bottom {}",
+        box_me.top,
+        box_wall.bottom
+    );
+}
+
 #[test]
 fn if_sound_follows_the_backend() {
     let Some((game, _stream)) = load() else { return };

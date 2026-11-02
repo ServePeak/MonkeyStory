@@ -140,6 +140,11 @@ pub fn run_actions(world: &mut World, actions: &[Action]) -> Result<(), Error> {
                 // `Monkey.redpot += -1` in the potion keys are relative records,
                 // while `Monkey.basemaxhp = 100` is not. 553 of the records are
                 // relative and 2,641 absolute, so the flag is load-bearing.
+                // The record's applies-to qualifier binds self the same way it
+                // does for any action (FUN_004b1910 reads CAction+0x48 before
+                // dispatching): REPRESSION1ST's create writes `MP = 30` with
+                // applies-to Monkey, and run in its own scope it would initialize
+                // the wrong instance — the stat chain the bars read.
                 if let (Some(target), Some(value)) = (a.str_params.first(), a.str_params.get(1)) {
                     let target = target.trim();
                     if !target.is_empty() {
@@ -148,7 +153,7 @@ pub fn run_actions(world: &mut World, actions: &[Action]) -> Result<(), Error> {
                         } else {
                             format!("{target} = {value}")
                         };
-                        world.run_instance_code(&source)?;
+                        run_gml_for_targets(world, a, &source)?;
                     }
                 }
                 i += 1;
@@ -157,10 +162,10 @@ pub fn run_actions(world: &mut World, actions: &[Action]) -> Result<(), Error> {
             7 => {
                 // A code action: the record's first text parameter is GML that
                 // the runner compiled at load and runs here, with `self` bound
-                // to the instance whose event it is.
+                // to the applies-to target like any action.
                 if let Some(code) = a.str_params.first() {
                     if !code.trim().is_empty() {
-                        world.run_instance_code(code)?;
+                        run_gml_for_targets(world, a, code)?;
                     }
                 }
                 i += 1;
@@ -363,6 +368,30 @@ fn run_for_targets(world: &mut World, a: &Action) -> Result<(), Error> {
             for id in targets {
                 world.self_id = id;
                 let r = call_action(world, a);
+                world.self_id = saved;
+                r?;
+            }
+            Ok(())
+        }
+    }
+}
+
+/// Run a piece of GML in the action's applies-to scope: the same target rule
+/// as `run_for_targets` (FUN_004b1910 binds self from CAction+0x48), for the
+/// "Set Variable" and code actions whose body is GML rather than a builtin.
+fn run_gml_for_targets(world: &mut World, a: &Action, source: &str) -> Result<(), Error> {
+    match a.field72 {
+        u32::MAX | 4294967294 => world.run_instance_code(source).map(|_| ()),
+        object => {
+            let targets: Vec<i32> = world
+                .live()
+                .filter(|i| i.object == object as usize)
+                .map(|i| i.id)
+                .collect();
+            let saved = world.self_id;
+            for id in targets {
+                world.self_id = id;
+                let r = world.run_instance_code(source);
                 world.self_id = saved;
                 r?;
             }

@@ -228,12 +228,23 @@ impl<'h> Interp<'h> {
                     Expr::Var { name, scope, index } => (name, scope, index),
                     Expr::ObjectVar { object, field, index } => {
                         // Object.field = value writes that object's instance.
+                        // Compound operators read the current value through the
+                        // same qualified path first — `Monkey.fakehp += 1` is
+                        // `Monkey.fakehp = Monkey.fakehp + 1`; writing the bare
+                        // RHS loses the accumulation (the stuck fakehp bug).
                         let mut vals = Vec::with_capacity(index.len());
                         for e in index {
                             vals.push(self.eval(e)?);
                         }
                         let idx = Vars::encode_index(&vals)?;
-                        self.host.object_set(object, field, idx, v)?;
+                        let final_value = match op {
+                            None => v,
+                            Some(bin) => {
+                                let cur = self.host.object_get(object, field, idx)?;
+                                apply(*bin, &cur, &v)?
+                            }
+                        };
+                        self.host.object_set(object, field, idx, final_value)?;
                         return Ok(Signal::Normal);
                     }
                     other => return Err(Error::Message(leak(format!("cannot assign to {other:?}")))),
