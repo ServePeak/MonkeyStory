@@ -35,11 +35,11 @@ gate of `docs/parity-plan.md`. The verification evidence:
   `FUN_0054c7e0`/`FUN_0054cf60`.
 - Gaps the sweep found and closed: `action_if_next_room`'s true side (the
   old test only covered the false side, so an always-false stub passed);
-  `action_if_number` op 2 (was equality — inverted every "more than N"
-  check); `action_move_contact`'s y sign (was +sin — direction 90 moved
-  down); compound assignment on qualified targets (wrote the bare RHS —
-  every `Monkey.x += v` in the game's GML lost its accumulation);
-  Set-Variable and code actions bypassing the applies-to qualifier.
+  `action_move_contact`'s y sign (was +sin — direction 90 moved down);
+  compound assignment on qualified targets (wrote the bare RHS — every
+  `Monkey.x += v` in the game's GML lost its accumulation); Set-Variable and
+  code actions bypassing the applies-to qualifier. One unresolved: `if_number`'s
+  op 2 — see the handler's comment and `dnd_ops.rs`.
 
 ## Actions the objects use
 

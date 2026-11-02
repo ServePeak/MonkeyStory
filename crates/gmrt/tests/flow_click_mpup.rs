@@ -149,9 +149,17 @@ fn click_button_load_save_and_reach_stat_screen() {
             let apct_after = monkey_vars_after.iter().find(|(k, _)| k == "apct")
                 .map(|(_, v)| v.clone());
             assert_eq!(apct_after, Some(Value::Real(6.0)), "the Monkey's apct = 12/2 after the MPUp allocate");
-            let mpup_after = &mpup_vars_after;
-            assert_eq!(mpup_after.iter().find(|(k, _)| k == "MAXMP").map(|(_, v)| v.clone()), Some(Value::Real(10.0)));
-            assert_eq!(mpup_after.iter().find(|(k, _)| k == "AP").map(|(_, v)| v.clone()), Some(Value::Real(-1.0)));
+            // The allocation lands on the MONKEY, not on the button: the
+            // button's records carry the applies-to qualifier (field72=0 =
+            // Monkey), which the runner honors (FUN_004b1910 reads
+            // CAction+0x48). Before the qualifier was honored, these writes
+            // landed on the button itself and this test pinned that bug.
+            let monkey_maxmp = monkey_vars_after.iter().find(|(k, _)| k == "MAXMP")
+                .map(|(_, v)| v.clone());
+            assert_eq!(monkey_maxmp, Some(Value::Real(10.0)), "the Monkey's MAXMP = 10 after the MPUp allocate");
+            let monkey_ap = monkey_vars_after.iter().find(|(k, _)| k == "AP")
+                .map(|(_, v)| v.clone());
+            assert_eq!(monkey_ap, Some(Value::Real(1.0)), "the Monkey spent the point: AP 2 -> 1");
 
             // The remaining seven buttons: the same hold-release click at
             // each one's own position, and the deltas recorded - the full

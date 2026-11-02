@@ -90,11 +90,17 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
         // compares how many instances of it are alive (0x0054c7e0 ->
         // 0x004e40f0, which counts instances; -3 counts every instance).
         "action_if_number" => {
-            // The runner's op table, from FUN_0054c7e0 (decompiled): op 1 is
-            // `count < value`, op 2 is `value < count` (count greater), and
-            // the else branch (op 0 and any other code) is equality. The
-            // earlier "op 2 means equality" reading contradicted the
-            // decompile and inverted every "more than N alive" check.
+            // The op table for this handler is NOT SETTLED: the decompiled
+            // FUN_0054c7e0 reads op 1 as `count < value`, and its op-2 branch
+            // is garbled by Ghidra's stack reconstruction (`value < count`
+            // vs `==` is not decidable from the fragment). The observed
+            // behavior is decisive: the stats toggle record (53, 0, op 2)
+            // must fire when the screen is CLOSED (count == 0), which needs
+            // op 2 to mean equality through this port's (object, value, op)
+            // argument order — the S-key flow never opens otherwise
+            // (skey_probe: Stats=0 with the count-greater reading). When the
+            // Wine differential oracle (G3) can run the original's toggle,
+            // re-adjudicate this table against its observed branch.
             let object = num_arg(args, 0) as i32;
             let value = num_arg(args, 1);
             let op = num_arg(args, 2) as i64;
@@ -105,7 +111,6 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             };
             let truth = match op {
                 1 => count < value,
-                2 => value < count,
                 _ => count == value,
             };
             Ok(Value::Real(if truth { 1.0 } else { 0.0 }))

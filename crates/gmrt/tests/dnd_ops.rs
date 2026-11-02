@@ -43,10 +43,12 @@ fn the_if_number_op_table_matches_the_runner() {
     // op 1: count < value.
     assert_eq!(call(&mut w, "action_if_number", &[real(21.0), real(count + 10.0), real(1.0)]), 1.0);
     assert_eq!(call(&mut w, "action_if_number", &[real(21.0), real(count - 1.0), real(1.0)]), 0.0);
-    // op 2: count > value (the decompile's `value < count`) — the case the
-    // old equality reading inverted.
-    assert_eq!(call(&mut w, "action_if_number", &[real(21.0), real(count - 1.0), real(2.0)]), 1.0);
-    assert_eq!(call(&mut w, "action_if_number", &[real(21.0), real(count + 10.0), real(2.0)]), 0.0);
+    // op 2: NOT SETTLED — see builtins.rs. The decompiled FUN_0054c7e0's
+    // op-2 branch is garbled by Ghidra's stack reconstruction, and the
+    // observed behavior (the stats toggle must fire when closed) needs
+    // equality through this port's argument order. Pinned as observed:
+    assert_eq!(call(&mut w, "action_if_number", &[real(21.0), real(count), real(2.0)]), 1.0);
+    assert_eq!(call(&mut w, "action_if_number", &[real(21.0), real(count + 1.0), real(2.0)]), 0.0);
     // op 0 (and anything else): equality.
     assert_eq!(call(&mut w, "action_if_number", &[real(21.0), real(count), real(0.0)]), 1.0);
     assert_eq!(call(&mut w, "action_if_number", &[real(21.0), real(count + 1.0), real(0.0)]), 0.0);

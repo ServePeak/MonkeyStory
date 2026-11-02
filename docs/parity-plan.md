@@ -99,11 +99,14 @@ ledger row → source address → test vs twin. Known open items first:
   the exe-dependent gates now panic without `MONKEYSTORY_EXE`.
 - G2 sweep: all 50 DnD actions + 59 code calls verified with distinguishing
   parameters (`actions_verify_{a,b,c}.rs`, `builtins_verify_d.rs`,
-  `dnd_ops.rs`). Divergences found and fixed by the sweep: `action_if_number`
-  op 2 (was equality, inverting every "more than N" check),
+  `dnd_ops.rs`). Divergences found and fixed by the sweep:
   `action_move_contact`'s y sign, compound assignment on qualified targets
   (wrote the bare RHS — every `Monkey.x += v` lost its accumulation), and
-  Set-Variable/code actions bypassing the applies-to qualifier.
+  Set-Variable/code actions bypassing the applies-to qualifier. One table
+  stays deliberately unsettled: `action_if_number`'s op 2 — the decompiled
+  fragment is garbled and the working stats toggle requires equality through
+  the port's argument order; the Wine oracle re-adjudicates it (noted at the
+  handler and in `dnd_ops.rs`).
 - Fresh-flow gate green: title → Inputname → cage through the player's own
   clicks asserts lives=1/health=100, maxhp=100, the fake-stat chase, and the
   score=314 XP zero point (`tests/fresh_flow.rs`).
