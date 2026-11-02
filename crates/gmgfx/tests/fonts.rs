@@ -29,7 +29,7 @@ fn atlas_pgm(font: &Font) -> Vec<u8> {
 
 #[test]
 fn the_atlas_is_a_glyph_sheet_and_its_bytes_are_a_plausible_alpha_map() {
-    let Some(list) = fonts() else { return };
+    let list = fonts().expect("fixture present (G1: no vacuous skips)");
     let f0 = list.iter().find(|f| f.name == "font0").expect("font0");
     assert_eq!((f0.atlas.width, f0.atlas.height), (256, 76));
     assert_eq!(f0.atlas.pixels.len(), 256 * 76);
@@ -87,7 +87,7 @@ fn ink_bounds(f: &Font, ch: u8) -> Option<(u32, u32, u32, u32)> {
 
 #[test]
 fn report_glyph_geometry_against_the_tables() {
-    let Some(list) = fonts() else { return };
+    let list = fonts().expect("fixture present (G1: no vacuous skips)");
     for f in &list {
         eprintln!("== {} {}x{}", f.name, f.atlas.width, f.atlas.height);
         for ch in ['A', 'g', '0', 'W', ' '] {

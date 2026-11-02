@@ -6,7 +6,7 @@ fn draw_with_the_real_font() {
     use gmdata::stream::parse as parse_stream;
     use gmgfx::canvas::Canvas;
     use gmgfx::text::draw_text;
-    let Some(path) = executable() else { return };
+    let path = executable().expect("fixture present (G1: no vacuous skips)");
     let bytes = std::fs::read(&path).unwrap();
     let header = find_header(&bytes).unwrap();
     let pre = find_preamble(&bytes, header).unwrap();

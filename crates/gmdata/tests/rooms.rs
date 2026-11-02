@@ -40,13 +40,13 @@ fn background_slots_present() -> Option<Vec<bool>> {
 
 #[test]
 fn there_are_78_rooms_each_consumed_exactly() {
-    let Some(list) = rooms() else { return };
+    let list = rooms().expect("fixture present (G1: no vacuous skips)");
     assert_eq!(list.len(), 78);
 }
 
 #[test]
 fn monkey_cage_is_the_recorded_room() {
-    let Some(list) = rooms() else { return };
+    let list = rooms().expect("fixture present (G1: no vacuous skips)");
     let r = list.iter().find(|r| r.name == "Monkey Cage").expect("Monkey Cage");
     assert_eq!((r.width, r.height, r.speed), (1300, 550, 30));
     assert_eq!(r.caption, "Monkey Cage: Nub Hunting Ground");
@@ -60,7 +60,7 @@ fn monkey_cage_is_the_recorded_room() {
 
 #[test]
 fn the_clear_colour_and_flags_are_the_recorded_values() {
-    let Some(list) = rooms() else { return };
+    let list = rooms().expect("fixture present (G1: no vacuous skips)");
     let r = list.iter().find(|r| r.name == "Monkey Cage").unwrap();
     // The note wrote 0xC0C0C0 as 12632256, which is 0xC0C300; the value the
     // bytes and the loader agree on is 12631488.
@@ -69,7 +69,7 @@ fn the_clear_colour_and_flags_are_the_recorded_values() {
 
 #[test]
 fn every_room_has_a_caption_and_sane_dimensions() {
-    let Some(list) = rooms() else { return };
+    let list = rooms().expect("fixture present (G1: no vacuous skips)");
     for r in &list {
         assert!(!r.caption.is_empty(), "{} has no caption", r.name);
         assert!(r.width > 0 && r.height > 0, "{} is {}x{}", r.name, r.width, r.height);
@@ -85,7 +85,7 @@ fn every_room_has_a_caption_and_sane_dimensions() {
 /// object 0.
 #[test]
 fn the_views_are_the_scrolling_camera_the_room_declares() {
-    let Some(list) = rooms() else { return };
+    let list = rooms().expect("fixture present (G1: no vacuous skips)");
     let r = list.iter().find(|r| r.name == "Monkey Cage").unwrap();
     let v = r.views[0];
     assert!(v.visible);
@@ -101,8 +101,8 @@ fn the_views_are_the_scrolling_camera_the_room_declares() {
 /// first one tiles from the top-left corner, the second is the sky band at y=504.
 #[test]
 fn every_layer_names_a_background_that_exists() {
-    let Some(list) = rooms() else { return };
-    let Some(present) = background_slots_present() else { return };
+    let list = rooms().expect("fixture present (G1: no vacuous skips)");
+    let present = background_slots_present().expect("fixture present (G1: no vacuous skips)");
     let mut used = std::collections::BTreeSet::new();
     for r in &list {
         for l in &r.backgrounds {
@@ -120,7 +120,7 @@ fn every_layer_names_a_background_that_exists() {
 
 #[test]
 fn the_first_layers_are_the_tiled_scenery_the_room_declares() {
-    let Some(list) = rooms() else { return };
+    let list = rooms().expect("fixture present (G1: no vacuous skips)");
     let r = list.iter().find(|r| r.name == "Monkey Cage").unwrap();
     // Four layers are on, in draw order, and they are the sky, two bands and a
     // scenery strip; the last four hold no background at all.

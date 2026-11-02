@@ -17,7 +17,7 @@ fn world_from(game: &mkboot::Game, room: &gmdata::room::Room) -> World {
 
 #[test]
 fn monkey_cage_builds_a_world_and_runs_ten_frames_deterministically() {
-    let Some((game, _stream)) = load() else { return };
+    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
     let room = game.rooms.iter().flatten().find(|r| r.name == "Monkey Cage").expect("Monkey Cage");
     assert!(!room.instances.is_empty(), "the room carries instances");
     let real = game.objects.iter().flatten().count();
@@ -65,7 +65,7 @@ fn monkey_cage_builds_a_world_and_runs_ten_frames_deterministically() {
 /// Play button enters the cage. Then holding right walks the player.
 #[test]
 fn the_title_flow_reaches_the_cage_and_the_player_walks() {
-    let Some((game, _stream)) = load() else { return };
+    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
     let first = game.room_order[0] as usize;
     let mut world = enter(&game, first).expect("the title room starts");
     assert_eq!(room_name(&game, first), "Monkey Story");
@@ -125,7 +125,7 @@ fn room_name(game: &mkboot::Game, slot: usize) -> &str {
 /// as its `name`.
 #[test]
 fn typing_a_name_reaches_the_creation_room() {
-    let Some((game, _stream)) = load() else { return };
+    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
     let slot = mkboot::room_slot(&game, "Inputname").expect("the creation room");
     let mut world = enter(&game, slot).expect("creation starts");
     let mut r = Recording::default();
@@ -146,7 +146,7 @@ fn typing_a_name_reaches_the_creation_room() {
 /// is the game's own persistent keeper (depth -10, no sprite).
 #[test]
 fn persistent_instances_cross_rooms() {
-    let Some((game, _stream)) = load() else { return };
+    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
     let cage = game.rooms.iter().flatten().find(|r| r.name == "Monkey Cage").expect("cage");
     let mut world = mkboot::world(&game, cage).expect("a world");
     mkboot::start(&mut world, cage).expect("starts");
@@ -172,7 +172,7 @@ fn persistent_instances_cross_rooms() {
 /// name rather than a silent zero.
 #[test]
 fn a_play_session_runs_clean() {
-    let Some((game, _stream)) = load() else { return };
+    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
     let first = game.room_order[0] as usize;
     let mut world = enter(&game, first).expect("the title room starts");
     let mut r = Recording::default();

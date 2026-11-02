@@ -46,7 +46,7 @@ fn frames_per_room() -> usize {
 
 #[test]
 fn every_room_runs_the_scripted_input() {
-    let Some((game, _stream)) = load() else { return };
+    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
     let frames = frames_per_room();
     let mut failures: Vec<(String, String)> = Vec::new();
     let mut rooms = 0;
@@ -85,7 +85,7 @@ fn every_room_runs_the_scripted_input() {
 /// code and instance construction runs, independent of input.
 #[test]
 fn every_room_starts() {
-    let Some((game, _stream)) = load() else { return };
+    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
     let mut failures: Vec<String> = Vec::new();
     let mut rooms = 0;
     for (slot, room) in game.rooms.iter().enumerate() {
@@ -119,7 +119,7 @@ fn every_room_starts() {
 /// would reach, in a few seconds.
 #[test]
 fn every_room_runs_every_bound_key() {
-    let Some((game, _stream)) = load() else { return };
+    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
     // The bound (family, key) pairs, from the objects' own event lists.
     let mut bound: std::collections::BTreeSet<(u32, i32)> = Default::default();
     for o in game.objects.iter().flatten() {
@@ -168,7 +168,7 @@ fn every_room_runs_every_bound_key() {
 /// assumed: the data has to keep it true.
 #[test]
 fn no_room_draws_through_more_than_one_view() {
-    let Some((game, _stream)) = load() else { return };
+    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
     let mut multi: Vec<String> = Vec::new();
     let mut enabled = 0;
     for (slot, room) in game.rooms.iter().enumerate() {
@@ -196,7 +196,7 @@ fn no_room_draws_through_more_than_one_view() {
 /// name has a space — which the runtime resolves by name.
 #[test]
 fn every_code_body_the_game_carries_parses() {
-    let Some((game, _stream)) = load() else { return };
+    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
     let room = game.rooms.iter().flatten().next().expect("a room");
     let mut world = mkboot::world(&game, room).expect("a world");
     let mut bodies = 0;

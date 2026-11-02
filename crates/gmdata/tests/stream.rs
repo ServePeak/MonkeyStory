@@ -15,7 +15,7 @@ fn stream() -> Option<Stream> {
 
 #[test]
 fn the_stream_begins_with_the_recorded_filler_and_serial() {
-    let Some(s) = stream() else { return };
+    let s = stream().expect("fixture present (G1: no vacuous skips)");
     assert_eq!(s.filler, 2_820);
     assert_eq!(s.zero, 0);
     assert_eq!(s.word, 0x0006_4573);
@@ -24,7 +24,7 @@ fn the_stream_begins_with_the_recorded_filler_and_serial() {
 
 #[test]
 fn the_constants_are_exactly_the_six_the_loader_holds() {
-    let Some(s) = stream() else { return };
+    let s = stream().expect("fixture present (G1: no vacuous skips)");
     let expected: Vec<(String, String)> = [
         ("vertical_indent", "48"),
         ("horizontal_indent", "10"),
@@ -41,7 +41,7 @@ fn the_constants_are_exactly_the_six_the_loader_holds() {
 
 #[test]
 fn there_are_nine_sections_with_the_recorded_slot_counts() {
-    let Some(s) = stream() else { return };
+    let s = stream().expect("fixture present (G1: no vacuous skips)");
     let slots: Vec<usize> = s.sections.iter().map(|x| x.records.len()).collect();
     assert_eq!(slots, vec![50, 984, 173, 1, 16, 4, 2, 957, 86]);
     let total: usize = slots.iter().sum();

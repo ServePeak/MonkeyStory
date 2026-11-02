@@ -35,7 +35,7 @@ fn cage_world(game: &mkboot::Game) -> World {
 
 #[test]
 fn a_save_restores_the_stats_and_the_room() {
-    let Some((game, _stream)) = load_game_data() else { return };
+    let (game, _stream) = load_game_data().expect("fixture present (G1: no vacuous skips)");
     let dir = std::env::temp_dir().join("monkeystory-save-test");
     let _ = std::fs::create_dir_all(&dir);
     let mut world = cage_world(&game);
@@ -82,7 +82,7 @@ fn a_save_restores_the_stats_and_the_room() {
 
 #[test]
 fn loading_a_file_that_is_not_there_answers_zero() {
-    let Some((game, _stream)) = load_game_data() else { return };
+    let (game, _stream) = load_game_data().expect("fixture present (G1: no vacuous skips)");
     let dir = std::env::temp_dir().join("monkeystory-save-test-missing");
     let _ = std::fs::create_dir_all(&dir);
     let mut world = cage_world(&game);
@@ -95,7 +95,7 @@ fn loading_a_file_that_is_not_there_answers_zero() {
 
 #[test]
 fn the_load_object_checks_the_file_before_loading_it() {
-    let Some((game, _stream)) = load_game_data() else { return };
+    let (game, _stream) = load_game_data().expect("fixture present (G1: no vacuous skips)");
     // Object 94 ("Load") runs `if file_exists(<name>) { game_load(<name>) }`.
     let loader = game
         .objects

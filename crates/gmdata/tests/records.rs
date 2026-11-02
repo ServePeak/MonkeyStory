@@ -15,7 +15,7 @@ fn stream() -> Option<Stream> {
 
 #[test]
 fn there_are_2273_records_of_which_2080_are_named() {
-    let Some(s) = stream() else { return };
+    let s = stream().expect("fixture present (G1: no vacuous skips)");
     let all: usize = s.sections.iter().map(|x| x.records.len()).sum();
     let named: usize = s
         .sections
@@ -32,7 +32,7 @@ fn there_are_2273_records_of_which_2080_are_named() {
 
 #[test]
 fn every_empty_slot_decodes_to_four_zero_bytes() {
-    let Some(s) = stream() else { return };
+    let s = stream().expect("fixture present (G1: no vacuous skips)");
     for record in s.sections.iter().flat_map(|x| x.records.iter()) {
         let d = record.decode().expect("decodes");
         if d.name.is_none() {
@@ -43,7 +43,7 @@ fn every_empty_slot_decodes_to_four_zero_bytes() {
 
 #[test]
 fn the_rooms_section_opens_with_the_cage() {
-    let Some(s) = stream() else { return };
+    let s = stream().expect("fixture present (G1: no vacuous skips)");
     let rooms = &s.sections[8];
     let names: Vec<String> = rooms
         .records
@@ -57,7 +57,7 @@ fn the_rooms_section_opens_with_the_cage() {
 
 #[test]
 fn every_record_decodes() {
-    let Some(s) = stream() else { return };
+    let s = stream().expect("fixture present (G1: no vacuous skips)");
     let mut decoded_from_zlib = 0;
     for record in s.sections.iter().flat_map(|x| x.records.iter()) {
         let payload = record.payload().expect("payload decodes");

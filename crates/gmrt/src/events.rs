@@ -379,7 +379,14 @@ fn run_for_targets(world: &mut World, a: &Action) -> Result<(), Error> {
 /// Run a piece of GML in the action's applies-to scope: the same target rule
 /// as `run_for_targets` (FUN_004b1910 binds self from CAction+0x48), for the
 /// "Set Variable" and code actions whose body is GML rather than a builtin.
-fn run_gml_for_targets(world: &mut World, a: &Action, source: &str) -> Result<(), Error> {
+fn run_gml_for_targets(world
+
+: &mut World
+, a: &Action, source: &str
+) -> Result<(), Error> {
+    if std::env::var_os("MONKEY_MP_WATCH").is_some() && source.contains("MP") {
+        eprintln!("[GML] action {:?} source: {}", a.name, source);
+    }
     match a.field72 {
         u32::MAX | 4294967294 => world.run_instance_code(source).map(|_| ()),
         object => {

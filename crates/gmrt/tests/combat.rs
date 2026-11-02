@@ -51,7 +51,7 @@ fn value(world: &World, id: i32, name: &str) -> f64 {
 
 #[test]
 fn the_attack_key_swings_and_starts_its_cooldown() {
-    let Some((game, _stream)) = load() else { return };
+    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
     let cage = game
         .rooms
         .iter()
@@ -104,10 +104,17 @@ fn the_attack_key_swings_and_starts_its_cooldown() {
     let after = world.live().filter(|i| i.object == bananas).count();
     assert_eq!(after, before + 1, "the swing created the attack instance");
     assert_eq!(value(&world, player, "cooldown"), 1.0, "and started its cooldown");
+    // The swing itself is gated, not charged (`if MP > round(3-...)-1`), but
+    // the full cage runs the game's own MP upkeep through applies-to-Monkey
+    // writes (`MP = MP + (-round(3-...))` in a created instance's create
+    // event), which the runner also delivers. Before the applies-to fix the
+    // upkeep landed on the wrong instance and MP looked frozen — the test
+    // then pinned the bug. MP must move by exactly the upkeep the GML
+    // computes here: Lowercost 0 → round(3) = 3.
     assert_eq!(
         value(&world, player, "MP"),
-        mana_before,
-        "the no-pet swing is free, which is what the game's own branch does"
+        mana_before - 3.0,
+        "the swing is gated but the cage's own MP upkeep (round(3)) lands on the Monkey"
     );
     assert!(value(&world, player, "cooltime") > 0.0, "and it armed the cooldown alarm");
     assert!(
@@ -122,7 +129,7 @@ fn the_attack_key_swings_and_starts_its_cooldown() {
 
 #[test]
 fn the_jump_key_only_jumps_from_the_ground() {
-    let Some((game, _stream)) = load() else { return };
+    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
     let cage = game
         .rooms
         .iter()
@@ -191,7 +198,7 @@ fn the_jump_key_only_jumps_from_the_ground() {
 /// a ledge and then stand on it.
 #[test]
 fn a_ledge_opens_for_a_jumping_player_and_closes_behind_him() {
-    let Some((game, _stream)) = load() else { return };
+    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
     let cage = game
         .rooms
         .iter()
@@ -264,7 +271,7 @@ fn a_ledge_opens_for_a_jumping_player_and_closes_behind_him() {
 /// right, so a monster with it wanders both ways.
 #[test]
 fn the_direction_pad_picks_a_marked_direction() {
-    let Some((game, _stream)) = load() else { return };
+    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
     let cage = game
         .rooms
         .iter()
@@ -354,7 +361,7 @@ fn the_dice_chance_is_one_in_the_parameter() {
 /// its 82 uses, which is how the score accumulates at all.
 #[test]
 fn a_monsters_damage_reaches_the_players_health() {
-    let Some((game, _stream)) = load() else { return };
+    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
     let cage = game
         .rooms
         .iter()
@@ -429,7 +436,7 @@ fn a_monsters_damage_reaches_the_players_health() {
 /// from the first parameter and the precise flag from the second.
 #[test]
 fn a_bounce_reverses_the_axis_that_hit() {
-    let Some((game, _stream)) = load() else { return };
+    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
     let cage = game
         .rooms
         .iter()
@@ -454,7 +461,7 @@ fn a_bounce_reverses_the_axis_that_hit() {
             }
         }
     }
-    let Some((x, y)) = runway else { return };
+    let (x, y) = runway.expect("fixture present (G1: no vacuous skips)");
     let wall = world.create(3);
     if let Ok(inst) = world.get(wall) {
         inst.x = x + 60.0;
@@ -487,7 +494,7 @@ fn a_thrown_banana_kills_a_nub_and_scores() {
     // The full combat loop through the runtime: the player swings, the
     // banana flies, the NUB's own collision handler kills it, and the
     // game's own death chain scores.
-    let Some((game, _stream)) = load() else { return };
+    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
     let cage = game
         .rooms
         .iter()

@@ -3,7 +3,7 @@
 //! losing them re-opened the game's own anticheat gates every warp.
 #[test]
 fn globals_persist_across_a_room_change() {
-    let Ok(path) = std::env::var("MONKEYSTORY_EXE") else { return };
+    let path = std::env::var("MONKEYSTORY_EXE").expect("fixture present (G1: no vacuous skips)");
     let (game, _s) = mkboot::load(std::path::Path::new(&path)).unwrap();
     // Boot into the title, where the game's own Game Start sets lives = 1.
     let title = game.rooms[1].as_ref().unwrap();

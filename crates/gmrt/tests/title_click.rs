@@ -6,7 +6,7 @@ use gmrt::frame::{frame, Input};
 
 #[test]
 fn scripted_click_fires_button_events() {
-    let Some(exe) = gmdata::fixtures::executable() else { return };
+    let exe = gmdata::fixtures::executable().expect("fixture present (G1: no vacuous skips)");
     let (game, _stream) = match mkboot::load(&exe) {
         Ok(v) => v,
         Err(_) => return, // no exe: the test proves nothing

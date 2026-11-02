@@ -8,7 +8,7 @@ use gmdata::stream::parse;
 
 #[test]
 fn sprite_record_96_port_view() {
-    let Some(path) = executable() else { return };
+    let path = executable().expect("fixture present (G1: no vacuous skips)");
     let bytes = std::fs::read(&path).unwrap();
     let header = find_header(&bytes).unwrap();
     let preamble = find_preamble(&bytes, header).unwrap();

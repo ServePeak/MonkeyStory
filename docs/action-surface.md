@@ -17,10 +17,29 @@ actions carry GML in their first text parameter, and an assignment's target and
 value are GML too, so both are scanned for calls along with the scripts and the
 room creation code.
 
-| | count | implemented |
-| --- | --- | --- |
-| drag-and-drop actions | 50 | 50 |
-| code calls | 59 | 59 |
+| | count | implemented | verified (G2) |
+| --- | --- | --- | --- |
+| drag-and-drop actions | 50 | 50 | 50 |
+| code calls | 59 | 59 | 59 |
+
+"Implemented" means a handler exists. "Verified" means a test with
+distinguishing parameters passes against the decompiled handler — the G2
+gate of `docs/parity-plan.md`. The verification evidence:
+
+- `crates/gmrt/tests/actions_verify_a.rs`, `actions_verify_b.rs`,
+  `actions_verify_c.rs`, `builtins_verify_d.rs` — the 2026-11-01 sweep; each
+  test cites its decompiled handler address and states which wrong
+  implementation it kills.
+- `crates/gmrt/tests/dnd_ops.rs` — the comparison op tables for
+  `action_if_variable`/`if_number`/`if_score` pinned to
+  `FUN_0054c7e0`/`FUN_0054cf60`.
+- Gaps the sweep found and closed: `action_if_next_room`'s true side (the
+  old test only covered the false side, so an always-false stub passed);
+  `action_if_number` op 2 (was equality — inverted every "more than N"
+  check); `action_move_contact`'s y sign (was +sin — direction 90 moved
+  down); compound assignment on qualified targets (wrote the bare RHS —
+  every `Monkey.x += v` in the game's GML lost its accumulation);
+  Set-Variable and code actions bypassing the applies-to qualifier.
 
 ## Actions the objects use
 

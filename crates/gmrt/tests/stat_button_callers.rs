@@ -7,8 +7,8 @@ use gmdata::fixtures::executable;
 
 #[test]
 fn who_spawns_the_stat_buttons() {
-    let Some(exe) = executable() else { return };
-    let Ok((game, _stream)) = mkboot::load(&exe) else { return };
+    let exe = executable().expect("fixture present (G1: no vacuous skips)");
+    let (game, _stream) = mkboot::load(&exe).expect("fixture present (G1: no vacuous skips)");
     // The stat buttons' object slots, by name.
     let names = ["MPUp", "HP Up", "attkup", "defup", "magicup", "accup", "mdefup", "avoidup"];
     let slots: Vec<usize> = game

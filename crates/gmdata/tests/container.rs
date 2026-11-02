@@ -10,14 +10,14 @@ fn image() -> Option<Vec<u8>> {
 
 #[test]
 fn the_header_is_where_the_notes_say() {
-    let Some(bytes) = image() else { return };
+    let bytes = image().expect("fixture present (G1: no vacuous skips)");
     let header = find_header(&bytes).expect("a header");
     assert_eq!(header.offset, HEADER_OFFSET as u64);
 }
 
 #[test]
 fn the_header_fields_are_the_ones_the_notes_record() {
-    let Some(bytes) = image() else { return };
+    let bytes = image().expect("fixture present (G1: no vacuous skips)");
     let header = find_header(&bytes).expect("a header");
     assert_eq!(header.magic, HEADER_MAGIC);
     assert_eq!(header.version, VERSION);

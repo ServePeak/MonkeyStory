@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 #[test]
 fn damage_scripts_run() {
-    let Some(path) = executable() else { return };
+    let path = executable().expect("fixture present (G1: no vacuous skips)");
     let bytes = std::fs::read(&path).unwrap();
     let header = gmdata::container::find_header(&bytes).unwrap();
     let preamble = gmdata::container::find_preamble(&bytes, header).unwrap();

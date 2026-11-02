@@ -17,7 +17,7 @@ fn sections() -> Option<gmdata::stream::Stream> {
 
 #[test]
 fn there_are_154_backgrounds_each_consumed_exactly() {
-    let Some(s) = sections() else { return };
+    let s = sections().expect("fixture present (G1: no vacuous skips)");
     let list: Vec<_> = s.sections[2]
         .records
         .iter()
@@ -33,7 +33,7 @@ fn there_are_154_backgrounds_each_consumed_exactly() {
 
 #[test]
 fn there_are_three_fonts_with_the_recorded_atlas_shapes() {
-    let Some(s) = sections() else { return };
+    let s = sections().expect("fixture present (G1: no vacuous skips)");
     let list: Vec<_> = s.sections[5]
         .records
         .iter()
@@ -53,7 +53,7 @@ fn there_are_three_fonts_with_the_recorded_atlas_shapes() {
 
 #[test]
 fn every_font_has_six_full_tables() {
-    let Some(s) = sections() else { return };
+    let s = sections().expect("fixture present (G1: no vacuous skips)");
     let list: Vec<_> = s.sections[5]
         .records
         .iter()
@@ -79,7 +79,7 @@ fn every_font_has_six_full_tables() {
 
 #[test]
 fn gaps_probe() {
-    let Ok(path) = std::env::var("MONKEYSTORY_EXE") else { return };
+    let path = std::env::var("MONKEYSTORY_EXE").expect("fixture present (G1: no vacuous skips)");
     let bytes = std::fs::read(path).unwrap();
     let header = gmdata::container::find_header(&bytes).unwrap();
     let pre = gmdata::container::find_preamble(&bytes, header).unwrap();

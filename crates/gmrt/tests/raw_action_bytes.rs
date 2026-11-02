@@ -5,9 +5,9 @@ use gmdata::fixtures::executable;
 
 #[test]
 fn banana_step_follows_blast_y() {
-    let Some(exe) = executable() else { return };
-    let Ok((game, _)) = mkboot::load(&exe) else { return };
-    let Some(Some(banana)) = game.objects.get(1) else { return };
+    let exe = executable().expect("fixture present (G1: no vacuous skips)");
+    let (game, _) = mkboot::load(&exe).expect("fixture present (G1: no vacuous skips)");
+    let banana = game.objects.get(1).and_then(|o| o.as_ref()).expect("object 1 present (G1)");
     for e in &banana.events {
         if e.group == 3 && e.kind == 0 {
             for a in &e.actions {

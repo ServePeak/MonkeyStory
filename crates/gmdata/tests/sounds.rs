@@ -23,13 +23,13 @@ fn sounds() -> Option<Vec<Sound>> {
 
 #[test]
 fn there_are_forty_six_sounds_and_every_one_is_consumed_exactly() {
-    let Some(list) = sounds() else { return };
+    let list = sounds().expect("fixture present (G1: no vacuous skips)");
     assert_eq!(list.len(), 46, "46 real sounds; read() rejects any tail");
 }
 
 #[test]
 fn henesysbgm_is_the_recorded_mp3() {
-    let Some(list) = sounds() else { return };
+    let list = sounds().expect("fixture present (G1: no vacuous skips)");
     let bgm = list.iter().find(|s| s.name == "HenesysBGM").expect("HenesysBGM");
     assert_eq!(bgm.extension, ".mp3");
     assert_eq!(bgm.original_file, "Bgm01-CavaBien.mp3");
@@ -42,7 +42,7 @@ fn henesysbgm_is_the_recorded_mp3() {
 
 #[test]
 fn jump_is_a_riff_wave_with_the_recorded_gain() {
-    let Some(list) = sounds() else { return };
+    let list = sounds().expect("fixture present (G1: no vacuous skips)");
     let jump = list.iter().find(|s| s.name == "Jump").expect("Jump");
     assert_eq!(jump.extension, ".wav");
     assert_eq!(jump.original_file, "Game-Jump.wav");
@@ -63,7 +63,7 @@ fn embedded_samples_are_their_declared_container_except_the_eleven_ambiguous_bgm
     // bytes the loader hands to MCI, so the reader keeps them; what those tracks
     // actually are is an open question recorded in the data-formats note, not
     // something this reader may silently reinterpret.
-    let Some(list) = sounds() else { return };
+    let list = sounds().expect("fixture present (G1: no vacuous skips)");
     let mut exceptions = Vec::new();
     for s in list.iter().filter(|s| s.embedded) {
         let audio = s.audio.as_ref().unwrap();

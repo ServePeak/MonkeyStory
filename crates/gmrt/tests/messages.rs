@@ -100,7 +100,7 @@ fn the_message_style_is_the_games_own() {
 /// 0 and asked nothing.
 #[test]
 fn the_load_objects_prompt_reaches_the_host() {
-    let Some(path) = gmdata::fixtures::executable() else { return };
+    let path = gmdata::fixtures::executable().expect("fixture present (G1: no vacuous skips)");
     let (game, _stream) = mkboot::load(std::path::Path::new(&path)).expect("the game");
     let room = game
         .rooms

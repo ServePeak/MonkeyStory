@@ -1,6 +1,6 @@
 #[test]
 fn probe_click_transition() {
-    let Ok(path) = std::env::var("MONKEYSTORY_EXE") else { return };
+    let path = std::env::var("MONKEYSTORY_EXE").expect("fixture present (G1: no vacuous skips)");
     let (game, _s) = mkboot::load(std::path::Path::new(&path)).unwrap();
     let slot = *game.room_order.first().unwrap_or(&0) as usize;
     let room = game.rooms[slot].as_ref().unwrap();

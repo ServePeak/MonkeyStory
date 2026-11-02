@@ -39,10 +39,10 @@ fn click_button_load_save_and_reach_stat_screen() {
         eprintln!("save round-trip: read FAILED");
     }
 
-    let Some(exe) = gmdata::fixtures::executable() else { return };
-    let Ok((game, _stream)) = mkboot::load(&exe) else { return };
+    let exe = gmdata::fixtures::executable().expect("fixture present (G1: no vacuous skips)");
+    let (game, _stream) = mkboot::load(&exe).expect("fixture present (G1: no vacuous skips)");
     let slot = *game.room_order.first().expect("room order") as usize;
-    let Some(boot_room) = game.rooms.get(slot).and_then(|r| r.as_ref()) else { return };
+    let boot_room = game.rooms.get(slot).and_then(|r| r.as_ref()).expect("fixture present (G1: no vacuous skips)");
     let mut world = mkboot::world(&game, boot_room).expect("world");
     let host = gmrt::message::ScriptedHost::new(vec![1, 1, 1, 1]);
     world.messages = Box::new(host.clone());
@@ -256,11 +256,11 @@ fn click_button_load_save_and_reach_stat_screen() {
 
 #[test]
 fn click_button_and_follow_room_change() {
-    let Some(exe) = gmdata::fixtures::executable() else { return };
-    let Ok((game, _stream)) = mkboot::load(&exe) else { return };
+    let exe = gmdata::fixtures::executable().expect("fixture present (G1: no vacuous skips)");
+    let (game, _stream) = mkboot::load(&exe).expect("fixture present (G1: no vacuous skips)");
     let slot = *game.room_order.first().expect("room order") as usize;
-    let Some(room) = game.rooms.get(slot).and_then(|r| r.as_ref()) else { return };
-    let Ok(mut world) = mkboot::world(&game, room) else { return };
+    let room = game.rooms.get(slot).and_then(|r| r.as_ref()).expect("fixture present (G1: no vacuous skips)");
+    let mut world = mkboot::world(&game, room).expect("fixture present (G1: no vacuous skips)");
     mkboot::game_start(&mut world).expect("game start");
 
     let start_room = (world.current_room.unwrap_or(0));

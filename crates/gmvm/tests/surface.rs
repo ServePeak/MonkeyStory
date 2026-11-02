@@ -25,7 +25,7 @@ fn scripts() -> Option<Vec<Script>> {
 
 #[test]
 fn every_shipped_script_parses() {
-    let Some(list) = scripts() else { return };
+    let list = scripts().expect("fixture present (G1: no vacuous skips)");
     assert_eq!(list.len(), 14);
     for s in &list {
         if let Err(e) = parse(&s.source) {
@@ -36,7 +36,7 @@ fn every_shipped_script_parses() {
 
 #[test]
 fn the_trees_are_stable() {
-    let Some(list) = scripts() else { return };
+    let list = scripts().expect("fixture present (G1: no vacuous skips)");
     let once: Vec<usize> = list.iter().map(|s| parse(&s.source).unwrap().len()).collect();
     let twice: Vec<usize> = list.iter().map(|s| parse(&s.source).unwrap().len()).collect();
     assert_eq!(once, twice);

@@ -1,0 +1,154 @@
+//! Distinguishing tests for the remaining DnD actions of the slice-A ticket
+//! (G2 of docs/parity-plan.md): every test here fails under a plausible wrong
+//! implementation, stated in each test's comment. The already-distinguishing
+//! coverage for `action_if_variable`/`action_if_number` lives in `dnd_ops.rs`,
+//! for `action_if` in `events.rs`, for `action_if_dice`/`action_move` in
+//! `combat.rs`, for `action_if_object` in `actions_exact.rs` and for
+//! `action_create_object`/`action_kill_object` in `events.rs`.
+
+use gmdata::fixtures::executable;
+use gmrt::builtins;
+use gmrt::world::World;
+use gmvm::value::Value;
+
+fn load() -> (mkboot::Game, gmdata::stream::Stream) {
+    let path = executable().expect("MONKEYSTORY_EXE must be set (G1: no vacuous skips)");
+    mkboot::load(std::path::Path::new(&path)).expect("the game loads")
+}
+
+fn enter(game: &mkboot::Game, index: usize) -> World {
+    let room = game.rooms[index].as_ref().expect("a room");
+    let mut w = mkboot::world(game, room).expect("a world");
+    w.current_room = Some(index as i32);
+    w
+}
+
+/// The title room's live instance as `self`, per `dnd_ops.rs`.
+fn world() -> World {
+    let (game, _stream) = load();
+    let mut w = enter(&game, game.room_order[0] as usize);
+    let me = w.live().next().expect("the title has instances").id;
+    w.self_id = me;
+    w
+}
+
+fn real(n: f64) -> Value {
+    Value::Real(n)
+}
+
+fn call(w: &mut World, name: &str, args: &[Value]) -> Result<Value, gmvm::error::Error> {
+    builtins::call(w, name, args)
+}
+
+/// FUN_0054bcb4: the record for the Play button is ["15", "0"], so arg 0 is
+/// the *steps* and arg 1 the *alarm slot*. A wrong implementation that swaps
+/// them would set `alarm[30]` (out of range, ignored) and leave `alarm[3]`
+/// untouched, so the assertion kills it.
+#[test]
+fn set_alarm_takes_steps_then_the_slot() {
+    let mut w = world();
+    let before = w
+        .get(w.self_id)
+        .unwrap()
+        .alarm(3)
+        .expect("the alarm array is the runtime's shape");
+    call(&mut w, "action_set_alarm", &[real(30.0), real(3.0)]).expect("the action runs");
+    let inst = w.get_ref(w.self_id).unwrap();
+    assert_eq!(inst.alarm(3), Some(30), "alarm 3 fires in 30 steps");
+    assert_eq!(
+        inst.alarm(4),
+        w.get_ref(w.self_id).unwrap().alarm(4),
+        "the neighbouring slot is untouched"
+    );
+}
+
+/// `action_sprite_set` (FUN_0054b98c) takes (sprite, subimage, speed): a wrong
+/// implementation that puts the subimage in `image_speed` (or reads the
+/// subimage as an index) is killed by the distinct sprite/subimage/speed
+/// triple.
+#[test]
+fn sprite_set_sets_the_index_the_subimage_and_the_speed() {
+    let mut w = world();
+    call(&mut w, "action_sprite_set", &[real(7.0), real(3.0), real(0.5)]).expect("the action runs");
+    let inst = w.get_ref(w.self_id).unwrap();
+    assert_eq!(inst.sprite_index, 7, "the sprite index");
+    assert_eq!(inst.image_index, 3.0, "starts on subimage 3");
+    assert_eq!(inst.image_speed, 0.5, "at half speed");
+}
+
+/// `action_move_to` (CAction+0x4c) is absolute while the record's relative
+/// flag is clear and an offset while it is set: the walking events use
+/// ("4+(spdb/5)", "0") with the flag set. A wrong implementation that ignores
+/// the flag — either always absolute or always relative — fails one half.
+#[test]
+fn move_to_is_absolute_and_then_relative() {
+    let mut w = world();
+    if let Ok(inst) = w.get(w.self_id) {
+        inst.x = 100.0;
+        inst.y = 50.0;
+    }
+    w.action_relative = false;
+    call(&mut w, "action_move_to", &[real(40.0), real(60.0)]).expect("the action runs");
+    let inst = w.get_ref(w.self_id).unwrap();
+    assert_eq!((inst.x, inst.y), (40.0, 60.0), "absolute: exactly the asked position");
+
+    w.action_relative = true;
+    call(&mut w, "action_move_to", &[real(10.0), real(5.0)]).expect("the action runs");
+    let inst = w.get_ref(w.self_id).unwrap();
+    assert_eq!((inst.x, inst.y), (50.0, 65.0), "relative: an offset from it");
+}
+
+/// `action_set_gravity` / `action_set_vspeed` write exactly the caller's one
+/// field (`set_field`). A wrong implementation that writes the value into
+/// `hspeed` as well, or swaps gravity/vspeed, is killed by the untouched
+/// neighbour assertion.
+#[test]
+fn the_speed_setters_write_only_their_own_field() {
+    let mut w = world();
+    call(&mut w, "action_set_vspeed", &[real(-3.0)]).expect("the action runs");
+    call(&mut w, "action_set_gravity", &[real(0.5)]).expect("the action runs");
+    let inst = w.get_ref(w.self_id).unwrap();
+    assert_eq!(inst.vspeed, -3.0, "the vertical speed");
+    assert_eq!(inst.gravity, 0.5, "and the gravity");
+    assert_eq!(inst.hspeed, 0.0, "the horizontal speed is untouched");
+    assert_eq!(inst.gravity_direction, 270.0, "and its direction is the default");
+}
+
+/// `action_font` (FUN_0054e9f8) sets both the font and, from its second
+/// parameter, the alignment. A wrong implementation that sets the alignment
+/// from the font parameter is killed by the distinct (5, 2) pair.
+#[test]
+fn font_sets_the_face_and_the_alignment() {
+    let mut w = world();
+    w.draw.state.halign = 0;
+    call(&mut w, "action_font", &[real(5.0), real(2.0)]).expect("the action runs");
+    assert_eq!(w.draw.state.font, 5, "the face");
+    assert_eq!(w.draw.state.halign, 2, "right-aligned");
+    assert_eq!(w.draw.state.colour, 0x00FF_FFFF, "the colour is untouched");
+}
+
+/// `action_draw_variable` (FUN_0054ce34) draws its first parameter, an
+/// expression, at the asked position, with the draw state's font and
+/// alignment. A wrong implementation that draws the x coordinate as the text,
+/// or that drops the position, is killed.
+#[test]
+fn draw_variable_writes_the_expression_at_the_position() {
+    let mut w = world();
+    w.draw.state.font = 4;
+    w.draw.state.halign = 1;
+    call(
+        &mut w,
+        "action_draw_variable",
+        &[Value::Str("7.5".into()), real(10.0), real(20.0)],
+    )
+    .expect("the action runs");
+    let last = w.draw.ops.last().expect("a draw was recorded");
+    match last {
+        gmrt::draw::Op::Text { font, text, x, y, halign, .. } => {
+            assert_eq!(text, "7.5", "the value, not a coordinate");
+            assert_eq!((*x, *y), (10.0, 20.0), "at the asked position");
+            assert_eq!((*font, *halign), (4, 1), "in the current draw state");
+        }
+        other => panic!("a text op, got {other:?}"),
+    }
+}

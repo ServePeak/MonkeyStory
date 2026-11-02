@@ -29,7 +29,7 @@ fn a_missing_signature_is_reported_by_name() {
 
 #[test]
 fn a_key_that_is_not_a_permutation_is_rejected() {
-    let Some(bytes) = image() else { return };
+    let bytes = image().expect("fixture present (G1: no vacuous skips)");
     let header = find_header(&bytes).unwrap();
     let mut preamble = find_preamble(&bytes, header).unwrap();
     preamble.key[0] = preamble.key[1];
@@ -90,7 +90,7 @@ fn a_corrupt_zlib_record_is_an_inflate_error() {
 fn every_truncation_of_the_real_file_that_parses_does_not_panic() {
     // Cut the real file at a spread of points and require a Result, never a
     // panic, from each stage.
-    let Some(bytes) = image() else { return };
+    let bytes = image().expect("fixture present (G1: no vacuous skips)");
     for cut in [0, 64, 0x1E_8480, 0x1E_8480 + 8, 0x22_C32B, 0x22_CE6F, bytes.len() / 2] {
         let piece = &bytes[..cut.min(bytes.len())];
         let _ = find_header(piece);

@@ -36,7 +36,7 @@ fn real(n: f64) -> Value {
 
 #[test]
 fn the_room_order_is_a_permutation_and_next_room_follows_it() {
-    let Some((game, _stream)) = load() else { return };
+    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
     // The order is not the room table: position 0 is the title (room 1) and
     // position 1 is the cage (room 0), so `room + 1` would be wrong.
     assert_eq!(game.room_order[0], 1, "the title is the first room");
@@ -55,7 +55,7 @@ fn the_room_order_is_a_permutation_and_next_room_follows_it() {
 
 #[test]
 fn a_room_warp_past_the_last_room_is_an_error() {
-    let Some((game, _stream)) = load() else { return };
+    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
     let last = *game.room_order.last().unwrap() as usize;
     let mut world = enter(&game, last);
     // `action_if_next_room` (0x0054bc80) is false in the last room.
@@ -72,9 +72,9 @@ fn a_room_warp_past_the_last_room_is_an_error() {
 
 #[test]
 fn move_start_returns_to_the_rooms_position() {
-    let Some((game, _stream)) = load() else { return };
+    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
     let cage = game.rooms.iter().position(|r| r.as_ref().map(|r| r.name == "Monkey Cage").unwrap_or(false));
-    let Some(cage) = cage else { return };
+    let cage = cage.expect("fixture present (G1: no vacuous skips)");
     let mut world = enter(&game, cage);
     let id = world.live().next().expect("an instance").id;
     let (x0, y0) = {
@@ -98,7 +98,7 @@ fn move_start_returns_to_the_rooms_position() {
 
 #[test]
 fn change_object_carries_the_state_and_runs_both_events() {
-    let Some((game, _stream)) = load() else { return };
+    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
     // Object 509 (Monkeypartnerstat) changes into 508 in its Create event.
     let Some(room) = game.rooms.iter().position(|r| {
         r.as_ref()
@@ -131,7 +131,7 @@ fn change_object_carries_the_state_and_runs_both_events() {
 
 #[test]
 fn change_object_into_a_missing_object_is_an_error() {
-    let Some((game, _stream)) = load() else { return };
+    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
     let mut world = enter(&game, game.room_order[0] as usize);
     let id = world.live().next().unwrap().id;
     world.self_id = id;
@@ -141,7 +141,7 @@ fn change_object_into_a_missing_object_is_an_error() {
 
 #[test]
 fn create_object_motion_sets_position_speed_and_direction() {
-    let Some((game, _stream)) = load() else { return };
+    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
     let mut world = enter(&game, game.room_order[0] as usize);
     let id = world.live().next().unwrap().id;
     world.self_id = id;
@@ -161,7 +161,7 @@ fn create_object_motion_sets_position_speed_and_direction() {
 
 #[test]
 fn move_contact_stops_at_a_solid() {
-    let Some((game, _stream)) = load() else { return };
+    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
     let cage = game
         .rooms
         .iter()
@@ -286,7 +286,7 @@ fn move_contact_direction_ninety_moves_up_toward_a_solid() {
 
 #[test]
 fn if_sound_follows_the_backend() {
-    let Some((game, _stream)) = load() else { return };
+    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
     let mut world = enter(&game, game.room_order[0] as usize);
     // Sound 6 is what object 65 asks about.
     let name = world.sound_name(6).expect("sound 6 exists");
@@ -301,7 +301,7 @@ fn if_sound_follows_the_backend() {
 
 #[test]
 fn question_and_caption_write_what_the_runner_writes() {
-    let Some((game, _stream)) = load() else { return };
+    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
     let mut world = enter(&game, game.room_order[0] as usize);
     let answer = call(&mut world, "action_if_question", &[Value::Str("Are you sure?".into())]).unwrap();
     assert_eq!(answer, Value::Real(1.0), "a headless yes");
@@ -338,7 +338,7 @@ fn question_and_caption_write_what_the_runner_writes() {
 /// builtin, and this drives the runtime's own dispatcher for the last of those.
 #[test]
 fn the_whole_behaviour_surface_is_implemented() {
-    let Some((game, _stream)) = load() else { return };
+    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
     let scripts: std::collections::BTreeSet<String> =
         game.scripts.iter().flatten().map(|s| s.name.clone()).collect();
     let mut called: std::collections::BTreeMap<String, String> = Default::default();
@@ -456,7 +456,7 @@ fn calls_in(source: &str) -> Vec<String> {
 /// input tests.
 #[test]
 fn a_teleporter_goes_to_the_next_room_in_the_order() {
-    let Some((game, _stream)) = load() else { return };
+    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
     let room = game
         .rooms
         .iter()
@@ -501,7 +501,7 @@ fn a_teleporter_goes_to_the_next_room_in_the_order() {
 /// sound by index. This asserts the *outcome*, which "no errors" cannot.
 #[test]
 fn the_potion_key_heals_and_spends_the_potion() {
-    let Some((game, _stream)) = load() else { return };
+    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
     let cage = game
         .rooms
         .iter()

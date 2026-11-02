@@ -14,7 +14,7 @@ fn payload() -> Option<(Vec<u8>, gmdata::container::Preamble)> {
 
 #[test]
 fn the_preamble_is_where_the_notes_say() {
-    let Some((_, p)) = payload() else { return };
+    let (_, p) = payload().expect("fixture present (G1: no vacuous skips)");
     assert_eq!(p.payload_offset, 0x22CE6F);
     assert_eq!(p.payload_len, 49_650_613);
     assert_eq!(p.skip_a, 511);
@@ -23,7 +23,7 @@ fn the_preamble_is_where_the_notes_say() {
 
 #[test]
 fn the_key_is_a_permutation() {
-    let Some((_, p)) = payload() else { return };
+    let (_, p) = payload().expect("fixture present (G1: no vacuous skips)");
     let mut sorted = p.key;
     sorted.sort_unstable();
     let identity: [u8; 256] = std::array::from_fn(|i| i as u8);
@@ -32,14 +32,14 @@ fn the_key_is_a_permutation() {
 
 #[test]
 fn the_payload_runs_to_the_end_of_the_file() {
-    let Some((data, p)) = payload() else { return };
+    let (data, p) = payload().expect("fixture present (G1: no vacuous skips)");
     assert_eq!(p.payload_offset + p.payload_len, std::fs::metadata(executable().unwrap()).unwrap().len() as usize);
     assert_eq!(data.len(), 49_650_613);
 }
 
 #[test]
 fn the_shuffle_is_undone_to_the_stream_the_loader_reads() {
-    let Some((data, p)) = payload() else { return };
+    let (data, p) = payload().expect("fixture present (G1: no vacuous skips)");
     let stream = unshuffle(&p, data).expect("a permutation key");
     // The stream's first dword is the filler count: 2,820.
     assert_eq!(u32_at(&stream, 0), 2_820);

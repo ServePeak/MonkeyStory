@@ -6,10 +6,8 @@ use gmdata::fixtures::executable;
 
 #[test]
 fn find_stat_button_spawner() {
-    let Some(exe) = executable() else { return };
-    let Ok((game, _stream)) 
-
-= mkboot::load(&exe) else { return };
+    let exe = executable().expect("fixture present (G1: no vacuous skips)");
+    let (game, _stream) = mkboot::load(&exe).expect("fixture present (G1: no vacuous skips)");
     let slots: Vec<usize> = (56..=63).collect();
     for (i, s) in game.scripts.iter().enumerate() {
         if 

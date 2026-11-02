@@ -11,8 +11,8 @@ use gmdata::fixtures::executable;
 
 #[test]
 fn stat_button_formulas_from_records() {
-    let Some(exe) = executable() else { return };
-    let Ok((game, _stream)) = mkboot::load(&exe) else { return };
+    let exe = executable().expect("fixture present (G1: no vacuous skips)");
+    let (game, _stream) = mkboot::load(&exe).expect("fixture present (G1: no vacuous skips)");
     // The MPUp object's record: the game's own formula, as DnD actions.
     let mpup_slot = game
         .objects

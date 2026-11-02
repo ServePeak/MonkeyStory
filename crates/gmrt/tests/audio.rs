@@ -75,7 +75,7 @@ fn sound_loop_reports_zero_when_the_backend_refuses() {
 /// or every one of the game's 46 sounds stays silent.
 #[test]
 fn a_sound_index_resolves_to_its_resource() {
-    let Ok(path) = std::env::var("MONKEYSTORY_EXE") else { return };
+    let path = std::env::var("MONKEYSTORY_EXE").expect("fixture present (G1: no vacuous skips)");
     let (game, _stream) = mkboot::load(std::path::Path::new(&path)).expect("the game");
     let room = game
         .rooms
@@ -122,7 +122,7 @@ fn a_sound_index_resolves_to_its_resource() {
 /// stand-in.
 #[test]
 fn the_cages_creation_code_starts_its_music() {
-    let Ok(path) = std::env::var("MONKEYSTORY_EXE") else { return };
+    let path = std::env::var("MONKEYSTORY_EXE").expect("fixture present (G1: no vacuous skips)");
     let (game, _stream) = mkboot::load(std::path::Path::new(&path)).expect("the game");
     let room = game
         .rooms

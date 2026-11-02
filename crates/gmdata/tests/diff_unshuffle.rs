@@ -1,7 +1,7 @@
 // Differential: Rust unshuffle vs the twin's, same input.
 #[test]
 fn dump_rust_payload() {
-    let Ok(path) = std::env::var("MONKEYSTORY_EXE") else { return };
+    let path = std::env::var("MONKEYSTORY_EXE").expect("fixture present (G1: no vacuous skips)");
     let bytes = std::fs::read(&path).unwrap();
     let header = gmdata::container::find_header(&bytes).unwrap();
     let preamble = gmdata::container::find_preamble(&bytes, header).unwrap();

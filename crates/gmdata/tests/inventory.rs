@@ -16,7 +16,7 @@ fn inventory() -> Option<Inventory> {
 
 #[test]
 fn the_counts_are_the_ones_the_independent_reader_reports() {
-    let Some(inv) = inventory() else { return };
+    let inv = inventory().expect("fixture present (G1: no vacuous skips)");
     let c = &inv.counts;
     assert_eq!(
         (
@@ -34,7 +34,7 @@ fn the_counts_are_the_ones_the_independent_reader_reports() {
 
 #[test]
 fn the_rendering_is_stable() {
-    let Some(inv) = inventory() else { return };
+    let inv = inventory().expect("fixture present (G1: no vacuous skips)");
     assert_eq!(render(&inv), render(&inv));
     assert!(render(&inv).starts_with("sounds 46 sprites 907 "));
     let again = inventory().unwrap();
@@ -43,7 +43,7 @@ fn the_rendering_is_stable() {
 
 #[test]
 fn every_section_declares_the_stream_version_800() {
-    let Some(inv) = inventory() else { return };
+    let inv = inventory().expect("fixture present (G1: no vacuous skips)");
     // Section headers all carry 800; the *record* versions differ per type and
     // are checked by each type's own reader (0x2c6 backgrounds, 0x21d rooms...).
     assert_eq!(inv.section_versions, vec![800; 9]);
@@ -51,7 +51,7 @@ fn every_section_declares_the_stream_version_800() {
 
 #[test]
 fn names_are_never_empty_and_one_duplicate_is_expected() {
-    let Some(inv) = inventory() else { return };
+    let inv = inventory().expect("fixture present (G1: no vacuous skips)");
     for (label, list) in [
         ("sounds", &inv.sounds),
         ("sprites", &inv.sprites),

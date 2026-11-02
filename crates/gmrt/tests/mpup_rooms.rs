@@ -3,8 +3,8 @@ use gmdata::fixtures::executable;
 
 #[test]
 fn invert_flags() {
-    let Some(exe) = executable() else { return };
-    let Ok((game, _)) = mkboot::load(&exe) else { return };
+    let exe = executable().expect("fixture present (G1: no vacuous skips)");
+    let (game, _) = mkboot::load(&exe).expect("fixture present (G1: no vacuous skips)");
     for slot in [0usize, 53] {
         if let Some(Some(o)) = game.objects.get(slot) {
             for e in &o.events {

@@ -1,6 +1,6 @@
 #[test]
 fn probe_lives_cage() {
-    let Ok(path) = std::env::var("MONKEYSTORY_EXE") else { return };
+    let path = std::env::var("MONKEYSTORY_EXE").expect("fixture present (G1: no vacuous skips)");
     let (game, _s) = mkboot::load(std::path::Path::new(&path)).unwrap();
     // Straight to the cage, fresh boot (game_start runs):
     let room = game.rooms[0].as_ref().unwrap();

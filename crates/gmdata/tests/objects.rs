@@ -23,13 +23,13 @@ fn objects() -> Option<Vec<Object>> {
 
 #[test]
 fn there_are_878_objects_each_consumed_exactly() {
-    let Some(list) = objects() else { return };
+    let list = objects().expect("fixture present (G1: no vacuous skips)");
     assert_eq!(list.len(), 878);
 }
 
 #[test]
 fn scorekeep_runs_the_recorded_actions() {
-    let Some(list) = objects() else { return };
+    let list = objects().expect("fixture present (G1: no vacuous skips)");
     let o = list.iter().find(|o| o.name == "SCOREKEEP").expect("SCOREKEEP");
     let names: Vec<&str> = o
         .events
@@ -47,7 +47,7 @@ fn actions_carry_params_not_code() {
     // The game has no inline action code: every one of the 20,627 actions has an
     // empty fn_code, and the GML lives entirely in the 14 scripts. Pinned so a
     // reader who expects code here investigates instead of assuming a bug.
-    let Some(list) = objects() else { return };
+    let list = objects().expect("fixture present (G1: no vacuous skips)");
     let actions: Vec<_> = list
         .iter()
         .flat_map(|o| o.events.iter())
@@ -64,7 +64,7 @@ fn actions_carry_params_not_code() {
 
 #[test]
 fn events_end_with_the_terminator_and_have_ordered_kinds() {
-    let Some(list) = objects() else { return };
+    let list = objects().expect("fixture present (G1: no vacuous skips)");
     let mut with_events = 0;
     for o in &list {
         if !o.events.is_empty() {

@@ -93,14 +93,22 @@ ledger row → source address → test vs twin. Known open items first:
 4. A function can also exit as `grouped`, `unreachable` (with the
    reachability proof committed), or `platform` — the four gates in the spec.
 
-## Status as of 2026-10-26
+## Status as of 2026-11-01
 
-- Port: 248+ tests green, 78-room sweep clean, journey trace deterministic,
-  the differential findings (comparison table, globals, `image_blend`,
-  aligned text, Game Start) all fixed with regression tests.
-- Ledger: 37 functions assigned, 320 identified by notes, 5,530 unexamined;
-  the reachable unnamed subset is already classified 14 ways in
-  `docs/queue.md`.
+- Port: 286+ tests green. The G1 codemod converted all 135 silent-skip sites;
+  the exe-dependent gates now panic without `MONKEYSTORY_EXE`.
+- G2 sweep: all 50 DnD actions + 59 code calls verified with distinguishing
+  parameters (`actions_verify_{a,b,c}.rs`, `builtins_verify_d.rs`,
+  `dnd_ops.rs`). Divergences found and fixed by the sweep: `action_if_number`
+  op 2 (was equality, inverting every "more than N" check),
+  `action_move_contact`'s y sign, compound assignment on qualified targets
+  (wrote the bare RHS — every `Monkey.x += v` lost its accumulation), and
+  Set-Variable/code actions bypassing the applies-to qualifier.
+- Fresh-flow gate green: title → Inputname → cage through the player's own
+  clicks asserts lives=1/health=100, maxhp=100, the fake-stat chase, and the
+  score=314 XP zero point (`tests/fresh_flow.rs`).
+- G4: the fall-through, HP/MP/XP fill, and enemy-spawn classes all have
+  real-flow regression tests.
 - Oracle: Wine runs the original; pixel capture blocked on the D3D8 hook
   (M0/B1).
 

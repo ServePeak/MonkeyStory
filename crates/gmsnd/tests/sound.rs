@@ -25,7 +25,7 @@ fn sounds() -> Option<Vec<Sound>> {
 
 #[test]
 fn the_table_has_forty_six_sounds_classified_by_extension() {
-    let Some(list) = sounds() else { return };
+    let list = sounds().expect("fixture present (G1: no vacuous skips)");
     let t = Table::from_sounds(&list);
     assert_eq!(t.len(), 46);
     assert_eq!(t.get("HenesysBGM").unwrap().kind, Kind::Music);
@@ -36,7 +36,7 @@ fn the_table_has_forty_six_sounds_classified_by_extension() {
 
 #[test]
 fn music_is_extracted_to_a_file_and_handed_to_the_backend() {
-    let Some(list) = sounds() else { return };
+    let list = sounds().expect("fixture present (G1: no vacuous skips)");
     let t = Table::from_sounds(&list);
     let dir = std::env::temp_dir().join("gmsnd-test");
     std::fs::create_dir_all(&dir).unwrap();
@@ -83,7 +83,7 @@ fn the_eleven_ambiguous_tracks_are_handed_through_and_refused() {
         "FlorinaBGM", "LuonBGM", "ShipBGM", "LeafreBGM", "ZomblordsBGM",
         "FangbladeBGM", "DeepLeafBGM", "RellikBGM", "YuriBGM", "TreesBGM", "CityBGM",
     ];
-    let Some(list) = sounds() else { return };
+    let list = sounds().expect("fixture present (G1: no vacuous skips)");
     let t = Table::from_sounds(&list);
     let dir = std::env::temp_dir().join("gmsnd-eleven");
     std::fs::create_dir_all(&dir).unwrap();

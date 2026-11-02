@@ -84,9 +84,9 @@ fn run_script(name: &str, args: &[Value], monkey: &[(&str, f64)]) -> Option<(Rec
 #[test]
 fn get_nth_returns_the_digit_the_body_says() {
     // get_nth: return argument0 div argument1 mod 10
-    let Some((_, v)) = run_script("get_nth", &[r(37.0), r(2.0)], &[]) else { return };
+    let (_, v) = run_script("get_nth", &[r(37.0), r(2.0)], &[]).expect("fixture present (G1: no vacuous skips)");
     assert_eq!(v, r(8.0));
-    let Some((_, v)) = run_script("get_nth", &[r(1234.0), r(100.0)], &[]) else { return };
+    let (_, v) = run_script("get_nth", &[r(1234.0), r(100.0)], &[]).expect("fixture present (G1: no vacuous skips)");
     // 1234 div 100 = 12; 12 mod 10 = 2.
     assert_eq!(v, r(2.0));
 }
@@ -109,7 +109,7 @@ fn mpbar_draws_with_the_ratio_of_monkey_mp() {
 fn every_shipped_script_runs_without_error() {
     // Not every script makes sense with zero arguments, so the assertion is that
     // the interpreter reaches the end (or a typed error), never a panic.
-    let Some(list) = scripts() else { return }; // the fixture is absent
+    let list = scripts().expect("fixture present (G1: no vacuous skips)"); // the fixture is absent
     for s in &list {
         let body = match parse(&s.source) {
             Ok(b) => b,

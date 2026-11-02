@@ -25,13 +25,13 @@ fn sprites() -> Option<Vec<Sprite>> {
 fn there_are_907_sprites_and_each_is_consumed_exactly() {
     // Every sprite decodes; read() returns Length when bytes remain, so the
     // count doubles as a proof that no layout field is missing.
-    let Some(list) = sprites() else { return };
+    let list = sprites().expect("fixture present (G1: no vacuous skips)");
     assert_eq!(list.len(), 907);
 }
 
 #[test]
 fn monkeyattack_has_fifteen_frames_and_fifteen_masks() {
-    let Some(list) = sprites() else { return };
+    let list = sprites().expect("fixture present (G1: no vacuous skips)");
     let s = list.iter().find(|s| s.name == "Monkeyattack").expect("Monkeyattack");
     assert_eq!(s.frames.len(), 15);
     assert!(s.transparent, "transparent means one mask per frame");
@@ -41,7 +41,7 @@ fn monkeyattack_has_fifteen_frames_and_fifteen_masks() {
 
 #[test]
 fn the_mask_count_follows_the_transparent_flag() {
-    let Some(list) = sprites() else { return };
+    let list = sprites().expect("fixture present (G1: no vacuous skips)");
     let mut opaque = 0;
     for s in &list {
         if s.frames.is_empty() {
@@ -59,7 +59,7 @@ fn the_mask_count_follows_the_transparent_flag() {
 
 #[test]
 fn bitmap_area_matches_its_pixel_bytes_or_is_zero() {
-    let Some(list) = sprites() else { return };
+    let list = sprites().expect("fixture present (G1: no vacuous skips)");
     let mut nonempty = 0;
     for s in &list {
         for f in &s.frames {

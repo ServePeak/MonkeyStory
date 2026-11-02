@@ -27,7 +27,7 @@ fn scripts() -> Option<Vec<Script>> {
 
 #[test]
 fn there_are_fourteen_scripts() {
-    let Some(list) = scripts() else { return };
+    let list = scripts().expect("fixture present (G1: no vacuous skips)");
     let names: Vec<&str> = list.iter().map(|s| s.name.as_str()).collect();
     assert_eq!(names.len(), 14, "{names:?}");
     for expected in ["healthbar", "mpbar", "expbar", "Debug", "get_nth", "slotre", "FangBladedraw"] {
@@ -37,7 +37,7 @@ fn there_are_fourteen_scripts() {
 
 #[test]
 fn the_debug_script_is_the_recorded_source() {
-    let Some(list) = scripts() else { return };
+    let list = scripts().expect("fixture present (G1: no vacuous skips)");
     let debug = list.iter().find(|s| s.name == "Debug").expect("Debug");
     assert_eq!(debug.source.len(), 6_422);
     assert!(debug.source.starts_with("//MonkeyStory Stat debugger\r\n"));
@@ -47,7 +47,7 @@ fn the_debug_script_is_the_recorded_source() {
 
 #[test]
 fn line_endings_are_crlf_and_not_normalised() {
-    let Some(list) = scripts() else { return };
+    let list = scripts().expect("fixture present (G1: no vacuous skips)");
     let debug = list.iter().find(|s| s.name == "Debug").expect("Debug");
     assert_eq!(debug.source.matches("\r\n").count(), 204);
     assert_eq!(debug.source.matches('\n').count(), 204, "no lone LF may appear");

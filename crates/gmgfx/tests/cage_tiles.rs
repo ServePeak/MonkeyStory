@@ -1,7 +1,7 @@
 use gmgfx::renderer::{FrameRenderer, ViewRect};
 #[test]
 fn render_cage_tiles_with_view() {
-    let Ok(path) = std::env::var("MONKEYSTORY_EXE") else { return };
+    let path = std::env::var("MONKEYSTORY_EXE").expect("fixture present (G1: no vacuous skips)");
     let (game, _s) = mkboot::load(std::path::Path::new(&path)).unwrap();
     let room = game.rooms[0].as_ref().unwrap();
     let backgrounds = mkboot::backgrounds(&game);

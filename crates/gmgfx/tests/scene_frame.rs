@@ -18,7 +18,7 @@ fn world_from(game: &mkboot::Game, room: &gmdata::room::Room) -> World {
 
 #[test]
 fn monkey_cage_draws_pixels() {
-    let Some(game) = load() else { return };
+    let game = load().expect("fixture present (G1: no vacuous skips)");
     let room = game.rooms.iter().flatten().find(|r| r.name == "Monkey Cage").expect("room");
     let mut w = world_from(&game, room);
 
@@ -66,7 +66,7 @@ fn monkey_cage_draws_pixels() {
 /// runs, and Game Start follows.
 #[test]
 fn starting_a_room_runs_its_creation_events() {
-    let Some(game) = load() else { return };
+    let game = load().expect("fixture present (G1: no vacuous skips)");
     let room = game.rooms.iter().flatten().find(|r| r.name == "Monkey Cage").expect("room");
     let mut w = world_from(&game, room);
     let with_vars_before = w.live().filter(|i| !i.vars.is_empty()).count();
@@ -82,7 +82,7 @@ fn starting_a_room_runs_its_creation_events() {
 
 #[test]
 fn room_slots_probe() {
-    let Ok(path) = std::env::var("MONKEYSTORY_EXE") else { return };
+    let path = std::env::var("MONKEYSTORY_EXE").expect("fixture present (G1: no vacuous skips)");
     let game = mkboot::load(std::path::Path::new(&path)).unwrap().0;
     for (i, r) in game.rooms.iter().enumerate().take(8) {
         eprintln!("slot {i}: {:?}", r.as_ref().map(|r| r.name.clone()));
@@ -99,7 +99,7 @@ fn room_slots_probe() {
 /// `FUN_004b0e78` returns the first entry, and that is the title screen.
 #[test]
 fn the_room_order_starts_at_the_title_screen() {
-    let Some(game) = load() else { return };
+    let game = load().expect("fixture present (G1: no vacuous skips)");
     assert_eq!(game.room_order.len(), 78, "one entry per real room");
     let first = game.room_order[0] as usize;
     let room = game.rooms[first].as_ref().expect("a room");
