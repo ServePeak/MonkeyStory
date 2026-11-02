@@ -1,0 +1,77 @@
+//! The drag-and-drop comparison op table, pinned to the runner's decompiled
+//! switch (G2 of docs/parity-plan.md): a condition's op code selects the
+//! comparison, and each code is exercised with operands that distinguish it
+//! from every neighbor.
+//!
+//! Provenance:
+//! - `action_if_number` — FUN_0054c7e0: op 1 `count < value`, op 2
+//!   `value < count`, else equality.
+//! - `action_if_variable` — the compare used by its 3-arg record, op table
+//!   0 =, 1 <, 2 > (the same shape as if_number's).
+
+use gmrt::world::World;
+use gmvm::value::Value;
+
+fn real(n: f64) -> Value {
+    Value::Real(n)
+}
+
+fn world() -> World {
+    let path = gmdata::fixtures::executable().expect("MONKEYSTORY_EXE must be set (G1)");
+    let (game, _s) = mkboot::load(std::path::Path::new(&path)).expect("the game loads");
+    let index = game.room_order[0] as usize;
+    let room = game.rooms[index].as_ref().expect("the title").clone();
+    let mut w = mkboot::world(&game, &room).expect("the world builds");
+    w.current_room = Some(game.room_order[0] as i32);
+    w
+}
+
+fn call(w: &mut World, name: &str, args: &[Value]) -> f64 {
+    match gmrt::builtins::call(w, name, args) {
+        Ok(Value::Real(n)) => n,
+        other => panic!("{name} returned {other:?}"),
+    }
+}
+
+#[test]
+fn the_if_number_op_table_matches_the_runner() {
+    let mut w = world();
+    // One live instance of object 21 (Button) exists in the title room.
+    let count = w.of_object(21).len() as f64;
+    assert!(count > 0.0, "the title has Button instances");
+
+    // op 1: count < value.
+    assert_eq!(call(&mut w, "action_if_number", &[real(21.0), real(count + 10.0), real(1.0)]), 1.0);
+    assert_eq!(call(&mut w, "action_if_number", &[real(21.0), real(count - 1.0), real(1.0)]), 0.0);
+    // op 2: count > value (the decompile's `value < count`) — the case the
+    // old equality reading inverted.
+    assert_eq!(call(&mut w, "action_if_number", &[real(21.0), real(count - 1.0), real(2.0)]), 1.0);
+    assert_eq!(call(&mut w, "action_if_number", &[real(21.0), real(count + 10.0), real(2.0)]), 0.0);
+    // op 0 (and anything else): equality.
+    assert_eq!(call(&mut w, "action_if_number", &[real(21.0), real(count), real(0.0)]), 1.0);
+    assert_eq!(call(&mut w, "action_if_number", &[real(21.0), real(count + 1.0), real(0.0)]), 0.0);
+}
+
+#[test]
+fn the_if_variable_op_table_matches_the_runner() {
+    let mut w = world();
+    // op 1: lhs < rhs. op 2: lhs > rhs. op 0: equal.
+    assert_eq!(call(&mut w, "action_if_variable", &[real(1.0), real(2.0), real(1.0)]), 1.0);
+    assert_eq!(call(&mut w, "action_if_variable", &[real(2.0), real(1.0), real(1.0)]), 0.0);
+    assert_eq!(call(&mut w, "action_if_variable", &[real(2.0), real(1.0), real(2.0)]), 1.0);
+    assert_eq!(call(&mut w, "action_if_variable", &[real(1.0), real(2.0), real(2.0)]), 0.0);
+    assert_eq!(call(&mut w, "action_if_variable", &[real(3.0), real(3.0), real(0.0)]), 1.0);
+    assert_eq!(call(&mut w, "action_if_variable", &[real(3.0), real(4.0), real(0.0)]), 0.0);
+}
+
+#[test]
+fn the_if_score_op_table_matches_the_runner() {
+    let mut w = world();
+    w.score = 314.0;
+    // FUN_0054cf60: op 1 score < value, op 2 score > value, else equal.
+    assert_eq!(call(&mut w, "action_if_score", &[real(400.0), real(1.0)]), 1.0);
+    assert_eq!(call(&mut w, "action_if_score", &[real(300.0), real(1.0)]), 0.0);
+    assert_eq!(call(&mut w, "action_if_score", &[real(300.0), real(2.0)]), 1.0);
+    assert_eq!(call(&mut w, "action_if_score", &[real(400.0), real(2.0)]), 0.0);
+    assert_eq!(call(&mut w, "action_if_score", &[real(314.0), real(0.0)]), 1.0);
+}

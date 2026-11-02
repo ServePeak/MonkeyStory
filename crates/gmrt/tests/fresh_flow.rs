@@ -164,3 +164,67 @@ fn the_fresh_game_initializes_lives_health_and_the_stat_chain() {
     );
     assert!(mp > 0.0, "MP was initialized (the bar has something to show)");
 }
+
+/// G4: the reported fall-through, verified through the player's own path —
+/// walk the fresh flow into the cage, then let the Monkey fall from wherever
+/// the game spawns it. The runner's landing is the solid-collision revert
+/// (collision.rs): the position reverts and the Monkey ends up standing on
+/// the floor's surface, stable, health intact — never falling through, never
+/// NaN.
+#[test]
+fn the_monkey_lands_on_the_cage_floor_through_the_real_flow() {
+    let game = load_game();
+    let mut world = enter_room_opt(
+        &game,
+        &gmrt::world::World::default(),
+        game.room_order[0] as i32,
+        true,
+    );
+    assert!(click_button(&mut world, "Button"), "the title has a play button");
+    let next = drain(&mut world, 60).expect("PLAY leads to a room change");
+    let mut world = enter_room(&game, &world, next);
+    assert!(click_button(&mut world, "Playbutton"), "Inputname has the play button");
+    let next = drain(&mut world, 120).expect("the play button leads to the cage");
+    let mut world = enter_room(&game, &world, next);
+
+    let m = monkey_id(&world).expect("the cage has the Monkey");
+    let mut last_y = f64::NAN;
+    let mut stable = 0;
+    for f in 0..400u32 {
+        let input = Input::empty();
+        let mut r = Recording::default();
+        frame(&mut world, &mut r, &input, (1300, 550)).expect("the frame runs");
+        let Some(inst) = world.get_ref(m) else {
+            panic!("the Monkey died or vanished at frame {f}");
+        };
+        let y = inst.y;
+        assert!(y.is_finite(), "y went NaN at frame {f}");
+        let bottom = world.room_height as f64;
+        assert!(
+            y >= 0.0 && y <= bottom + 1.0,
+            "the Monkey fell out of the room at frame {f}: y={y}"
+        );
+        if world.health <= 0.0 {
+            panic!("the Monkey died falling at frame {f} (health 0)");
+        }
+        if (y - last_y).abs() < 0.5 {
+            stable += 1;
+            if stable >= 30 {
+                // Landed: standing still on the floor for 30 frames, with the
+                // room's floor under the feet.
+                let box_me = world.bbox_of(m).expect("a box");
+                assert!(
+                    box_me.bottom <= bottom as f64,
+                    "landed inside the room: bottom {} vs room {}",
+                    box_me.bottom,
+                    bottom
+                );
+                return;
+            }
+        } else {
+            stable = 0;
+        }
+        last_y = y;
+    }
+    panic!("the Monkey never landed in 400 frames (last y {last_y})");
+}
