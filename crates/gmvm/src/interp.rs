@@ -26,7 +26,7 @@ pub struct Interp<'h> {
     pub depth: usize,
     /// Scripts by name. The runner resolves a name against the script table
     /// before the builtin table, so a script wins over a builtin of that name.
-    pub scripts: std::collections::HashMap<String, std::rc::Rc<Vec<Stmt>>>,
+    pub scripts: std::rc::Rc<std::collections::HashMap<String, std::rc::Rc<Vec<Stmt>>>>,
 }
 
 /// The runner's argument registers.
@@ -40,7 +40,7 @@ impl<'h> Interp<'h> {
             vars: Vars::new(),
             host,
             depth: 0,
-            scripts: std::collections::HashMap::new(),
+            scripts: std::rc::Rc::new(std::collections::HashMap::new()),
         }
     }
 
@@ -353,7 +353,7 @@ impl<'h> Interp<'h> {
 
 impl<'h> Interp<'h> {
     pub fn add_script(&mut self, name: impl Into<String>, body: Vec<Stmt>) {
-        self.scripts.insert(name.into(), std::rc::Rc::new(body));
+        std::rc::Rc::make_mut(&mut self.scripts).insert(name.into(), std::rc::Rc::new(body));
     }
 
     /// Call a script: bind `argument0..15` (missing ones read 0, as the runner

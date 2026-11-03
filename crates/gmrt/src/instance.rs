@@ -59,6 +59,9 @@ impl Instance {
             y: 0.0,
             xstart: 0.0,
             ystart: 0.0,
+            // The runner initializes the previous-position fields to the
+            // creation position, so a same-frame solid collision reverts to
+            // where the instance actually is (never to an uninitialized 0,0).
             xprevious: 0.0,
             yprevious: 0.0,
             hspeed: 0.0,

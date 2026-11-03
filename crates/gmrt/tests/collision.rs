@@ -99,13 +99,28 @@ fn a_destroyed_instance_is_never_collided_with() {
 #[test]
 fn the_collision_phase_dispatches_both_directions() {
     let mut w = World::default();
-    w.objects.push(obj("a", 0, -1));
+    // The runner's collision phase only tests pairs whose objects register
+    // the event (4, other-object): the pair must register on BOTH sides.
+    let mut a_def = obj("a", 0, -1);
+    a_def.events = vec![gmdata::object::Event { group: 4, kind: 1, actions: vec![] }];
+    w.objects.push(a_def);
+    w.objects.push(obj("b", 0, -1));
     w.sprites.insert(0, sprite(8.0, 8.0, 0.0, 0.0));
+    w.sprites.insert(1, sprite(8.0, 8.0, 0.0, 0.0));
     let a = w.create(0);
-    let b = w.create(0);
+    let b = w.create(1);
     let pairs = phase(&mut w).unwrap();
-    // Every instance collides with every other, so the pair runs twice in the
-    // two directions; with no events there is nothing to dispatch.
-    assert_eq!(pairs.len(), 1);
+    assert_eq!(pairs.len(), 1, "the eventful pair is tested");
     assert!(w.get_ref(a).is_some() && w.get_ref(b).is_some());
+
+    // And the eventless pair is never tested at all.
+    let mut w2 = World::default();
+    w2.objects.push(obj("a", 0, -1));
+    w2.objects.push(obj("b", 0, -1));
+    w2.sprites.insert(0, sprite(8.0, 8.0, 0.0, 0.0));
+    w2.sprites.insert(1, sprite(8.0, 8.0, 0.0, 0.0));
+    let a2 = w2.create(0);
+    let b2 = w2.create(1);
+    assert!(w2.bbox_of(a2).unwrap().overlaps(&w2.bbox_of(b2).unwrap()));
+    assert_eq!(phase(&mut w2).unwrap().len(), 0, "eventless pairs are never tested");
 }

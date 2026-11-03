@@ -4,9 +4,24 @@
 //! carrying the name, never a silent zero.
 
 use crate::events::dispatch;
+use crate::instance::Instance;
 use crate::world::World;
 use gmvm::error::Error;
 use gmvm::value::Value;
+
+/// Set an instance's position and sync the previous-position fields, as the
+/// runner does when it creates an instance: `xprevious`/`yprevious` follow
+/// the assigned position (the runner initializes them at creation), so a
+/// same-frame solid collision reverts to where the instance actually is and
+/// never to an uninitialized (0,0).
+fn place(inst: &mut Instance, x: f64, y: f64) {
+    inst.x = x;
+    inst.y = y;
+    inst.xprevious = x;
+    inst.yprevious = y;
+    inst.xstart = x;
+    inst.ystart = y;
+}
 
 /// Whether the runtime implements a name at all. The dispatcher is asked with a
 /// throwaway world and no arguments: only its own "not implemented" answer means
@@ -34,7 +49,7 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
         "action_create_object" => {
             if std::env::var_os("MONKEYSTORY_TRACE_CREATE").is_some() {
                 let oname = world.objects.get(world.get_ref(world.self_id).map(|r| r.object).unwrap_or(usize::MAX)).map(|o| o.name.clone()).unwrap_or_default();
-                eprintln!("dnd-create: object {} (self {} = {}) event {}/{}", args.first().and_then(num).unwrap_or(-1.0), world.self_id, oname, world.current_event.0, world.current_event.1);
+                eprintln!("dnd-create: object {} (self {} = {} at {:?}) event {}/{} rel={} args={:?}", args.first().and_then(num).unwrap_or(-1.0), world.self_id, oname, world.get_ref(world.self_id).map(|p| (p.x, p.y)).unwrap_or((f64::NAN, f64::NAN)), world.current_event.0, world.current_event.1, world.action_relative, args);
             }
             let object = args.first().and_then(num).unwrap_or(0.0) as usize;
             let (x, y) = (args.get(1).and_then(num), args.get(2).and_then(num));
@@ -51,13 +66,26 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
                 Some(v) => v,
                 None => px,
             };
-            inst.y = match y {
+            let nx = match x {
+                Some(v) if relative => px + v,
+                Some(v) => v,
+                None => px,
+            };
+            let ny = match y {
                 Some(v) if relative => py + v,
                 Some(v) => v,
                 None => py,
             };
+            place(inst, nx, ny);
             // GM runs the Create event before the action returns.
+            if std::env::var_os("MONKEYSTORY_TRACE_CREATE").is_some() {
+                eprintln!("  create pos: rel={relative} px=({px},{py}) x={x:?} y={y:?} -> inst=({},{})", inst.x, inst.y);
+            }
             world.dispatch_event(id, 0, 0)?;
+            if std::env::var_os("MONKEYSTORY_TRACE_CREATE").is_some() {
+                let after = world.get_ref(id).map(|p| (p.x, p.y)).unwrap_or((f64::NAN, f64::NAN));
+                eprintln!("  create AFTER event: ({}, {})", after.0, after.1);
+            }
             Ok(Value::Real(id as f64))
         }
         "action_set_alarm" => {
@@ -729,6 +757,10 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             Ok(Value::Real(0.0))
         }
         "game_save" => {
+            if std::env::var_os("MONKEYSTORY_TRACE_SAVE").is_some() {
+                let oname = world.objects.get(world.get_ref(world.self_id).map(|r| r.object).unwrap_or(usize::MAX)).map(|o| o.name.clone()).unwrap_or_default();
+                eprintln!("game_save: self {} ({}) event {:?}", world.self_id, oname, world.current_event);
+            }
             // FUN_004e5b10: the runner's MSAV writer. Ours keeps the fields the
             // port owns; see gmrt::save for what is written and what is not.
             let name = str_arg(args, 0);
@@ -1079,7 +1111,15 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             } else {
                 (num_arg(args, 0), num_arg(args, 1), num_arg(args, 2), num_arg(args, 3))
             };
-            let filled = if args.len() > 4 && name == "draw_rectangle" { num_arg(args, 4) >= 0.5 } else { false };
+            // GML's fifth argument is `outline` (false = fill: the healthbar
+            // draws its fill with `draw_rectangle(..., false)`); the DnD
+            // action's Filled checkbox is the record's bool16, plumbed as
+            // world.action_checkbox.
+            let filled = if name == "draw_rectangle" {
+                !(args.len() > 4 && num_arg(args, 4) >= 0.5)
+            } else {
+                world.action_checkbox
+            };
             let (colour, alpha) = (world.draw.state.colour, world.draw.state.alpha);
             world.draw.push(crate::draw::Op::Rectangle { x1, y1, x2, y2, filled, colour, alpha });
             Ok(Value::Real(0.0))

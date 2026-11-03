@@ -94,7 +94,7 @@ pub struct World {
     pub other_id: i32,
     /// Scripts, installed once at boot. `Rc` so a call can clone the table
     /// cheaply while the interpreter borrows the world.
-    pub scripts: HashMap<String, std::rc::Rc<Vec<gmvm::ast::Stmt>>>,
+    pub scripts: std::rc::Rc<HashMap<String, std::rc::Rc<Vec<gmvm::ast::Stmt>>>>,
     /// Sprites by index, as `gmdata` read them.
     pub sprites: BTreeMap<i32, SpriteInfo>,
     /// Instances carried into the next room (`inst+0x10`: the object def is
@@ -162,6 +162,10 @@ pub struct World {
     /// runner's global at 0x0058f93c). Position-taking actions add the caller's
     /// position when it is set.
     pub action_relative: bool,
+    /// The DnD action's checkbox column (`bool16`), whose meaning is the action
+    /// type's own: "relative" for motion, "Filled" for draw-rectangle. Set per
+    /// action by the dispatcher, like `action_relative`.
+    pub action_checkbox: bool,
     /// The runner's score/lives/health globals.
     pub score: f64,
     pub lives: f64,
@@ -205,7 +209,7 @@ impl Default for World {
             room_change: None,
             self_id: 0,
             other_id: 0,
-            scripts: HashMap::new(),
+            scripts: std::rc::Rc::new(HashMap::new()),
             sprites: BTreeMap::new(),
             current_room: None,
             room_order: Vec::new(),
@@ -232,6 +236,7 @@ impl Default for World {
             restart: false,
             quit: false,
             action_relative: false,
+            action_checkbox: false,
             score: 0.0,
             lives: 0.0,
             health: 0.0,

@@ -317,9 +317,12 @@ fn action_args(world: &mut World, a: &Action) -> Vec<Value> {
 fn condition_holds(world: &mut World, a: &Action) -> Result<bool, Error> {
     let args = action_args(world, a);
     let saved = world.action_relative;
+    let saved_box = world.action_checkbox;
     world.action_relative = a.relative;
+    world.action_checkbox = a.bool16;
     let v = world.call(&a.name, &args);
     world.action_relative = saved;
+    world.action_checkbox = saved_box;
     let v = v?;
     if std::env::var_os("MONKEYSTORY_TRACE").is_some() {
         eprintln!("  cond {:?} {:?} -> {:?}", a.name, args, v);
@@ -340,9 +343,12 @@ fn call_action(world: &mut World, a: &Action) -> Result<(), Error> {
     }
     let args = action_args(world, a);
     let saved = world.action_relative;
+    let saved_box = world.action_checkbox;
     world.action_relative = a.relative;
+    world.action_checkbox = a.bool16;
     let result = world.call(&a.name, &args);
     world.action_relative = saved;
+    world.action_checkbox = saved_box;
     result.map(|_| ())
 }
 

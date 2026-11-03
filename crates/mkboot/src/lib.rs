@@ -213,7 +213,7 @@ pub fn world_with(
     for script in game.scripts.iter().flatten() {
         let program = gmvm::parser::parse(&script.source)
             .map_err(|e| format!("script {:?}: {e}", script.name))?;
-        w.scripts.insert(script.name.clone(), std::rc::Rc::new(program));
+        std::rc::Rc::make_mut(&mut w.scripts).insert(script.name.clone(), std::rc::Rc::new(program));
     }
     Ok(w)
 }

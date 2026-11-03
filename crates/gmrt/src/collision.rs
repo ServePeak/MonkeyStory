@@ -34,10 +34,29 @@ pub fn bbox(x: f64, y: f64, w: f64, h: f64, xorigin: f64, yorigin: f64) -> Box2 
     }
 }
 
+/// Whether `owner`'s object registers the collision event (4, `other`): the
+/// runner's collision phase only ever tests pairs the events ask for, so a
+/// room's tiled walls — no collision events between them — cost nothing beyond
+/// the bbox overlap check.
+fn has_collision_event(world: &World, owner: usize, other: usize) -> bool {
+    world
+        .objects
+        .get(owner)
+        .map(|o| o.events.iter().any(|e| e.group == 4 && e.kind == other as i32))
+        .unwrap_or(false)
+}
+
 /// Run the collision phase: every instance against every other, dispatching the
-/// collision event (def 4) once per overlapping pair in slot order.
+/// collision event (def 4) once per overlapping pair in slot order. The
+/// sub-event is the *other object's index* (the Monkey's collision with the
+/// Wall is 4/3), which is also what makes the pair filter cheap: a pair whose
+/// objects register no matching event never reaches the mask test.
 pub fn phase(world: &mut World) -> Result<Vec<(i32, i32)>, Error> {
     let boxes = world.boxes();
+    let objects: Vec<usize> = boxes
+        .iter()
+        .filter_map(|(id, _)| world.get_ref(*id).map(|i| i.object))
+        .collect();
     let mut pairs = Vec::new();
     for a in 0..boxes.len() {
         for b in (a + 1)..boxes.len() {
@@ -49,6 +68,10 @@ pub fn phase(world: &mut World) -> Result<Vec<(i32, i32)>, Error> {
                 continue;
             }
             let (ida, idb) = (boxes[a].0, boxes[b].0);
+            let (oa, ob) = (objects[a], objects[b]);
+            if !has_collision_event(world, oa, ob) && !has_collision_event(world, ob, oa) {
+                continue;
+            }
             if world.collides(ida, idb) {
                 pairs.push((ida, idb));
             }
@@ -69,14 +92,16 @@ pub fn phase(world: &mut World) -> Result<Vec<(i32, i32)>, Error> {
             world.revert_to_previous(*a);
             world.revert_to_previous(*b);
         }
+        let ob = world.get_ref(*b).map(|i| i.object as u32).unwrap_or(u32::MAX);
         world.other_id = *b;
-        dispatch(world, *a, 4, 0)?;
+        dispatch(world, *a, 4, ob)?;
         world.other_id = 0;
         if world.get_ref(*a).is_none() || world.get_ref(*b).is_none() {
             continue;
         }
+        let oa = world.get_ref(*a).map(|i| i.object as u32).unwrap_or(u32::MAX);
         world.other_id = *a;
-        dispatch(world, *b, 4, 0)?;
+        dispatch(world, *b, 4, oa)?;
         world.other_id = 0;
         // Still solid-overlapping after the events: the runner re-reverts.
         if solid && world.get_ref(*a).is_some() && world.get_ref(*b).is_some()
