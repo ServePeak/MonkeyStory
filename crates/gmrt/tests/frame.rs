@@ -25,7 +25,7 @@ fn def(name: &str, events: Vec<Event>) -> ObjectDef {
 fn world_with(events: Vec<Event>) -> World {
     let mut w = World::default();
     w.objects.push(def("a", events));
-    w.sprites.insert(0, SpriteInfo { width: 16.0, height: 16.0, xorigin: 8.0, yorigin: 8.0, masks: vec![] });
+    w.sprites.insert(0, SpriteInfo { width: 16.0, height: 16.0, xorigin: 8.0, yorigin: 8.0, masks: vec![], frames: 1 });
     w.current_room = Some(0);
     w
 }

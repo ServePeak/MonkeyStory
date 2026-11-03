@@ -715,24 +715,66 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             Ok(Value::Real(0.0))
         }
         "instance_number" => {
+            // GM8: -1 asks about `self`, -2 about `other` — 1 when that
+            // instance is alive, 0 otherwise. An object index counts its
+            // live instances.
             let object = num_arg(args, 0) as i32;
-            let n = world.of_object(object.max(0) as usize).len();
-            Ok(Value::Real(if object < 0 { world.count() as f64 } else { n as f64 }))
+            if object == -1 {
+                let alive = world.live().any(|i| i.id == world.self_id);
+                Ok(Value::Real(alive as i32 as f64))
+            } else if object == -2 {
+                let alive = world.live().any(|i| i.id == world.other_id);
+                Ok(Value::Real(alive as i32 as f64))
+            } else {
+                let n = world.of_object(object.max(0) as usize).len();
+                Ok(Value::Real(if object < 0 { 0.0 } else { n as f64 }))
+            }
         }
         "instance_change" => {
+            // The runner (FUN_004e532c) does NOT mutate the instance in place:
+            // it fires Destroy on the old instance, creates a NEW instance of
+            // the new object (new instance id), copies the old instance's
+            // state into it, then fires Create on the new one.
             let object = num_arg(args, 0).max(0.0) as usize;
             let perform = num_arg(args, 1) >= 0.5;
-            let id = world.self_id;
+            let old = world.self_id;
             let saved = world.self_id;
             if perform {
-                dispatch(world, id, 1, 0)?;
+                dispatch(world, old, 1, 0)?;
+                world.self_id = saved;
             }
-            world.self_id = saved;
-            if let Ok(inst) = world.get(id) {
-                inst.object = object;
+            let new = world.create(object);
+            if let Some(prev) = world.get_ref(old).cloned() {
+                if let Ok(inst) = world.get(new) {
+                    inst.x = prev.x;
+                    inst.y = prev.y;
+                    inst.xprevious = prev.xprevious;
+                    inst.yprevious = prev.yprevious;
+                    inst.xstart = prev.xstart;
+                    inst.ystart = prev.ystart;
+                    inst.depth = prev.depth;
+                    inst.sprite_index = prev.sprite_index;
+                    inst.image_index = prev.image_index;
+                    inst.image_speed = prev.image_speed;
+                    inst.image_xscale = prev.image_xscale;
+                    inst.image_yscale = prev.image_yscale;
+                    inst.angle = prev.angle;
+                    inst.visible = prev.visible;
+                    inst.solid = prev.solid;
+                    inst.persistent = prev.persistent;
+                    // speed/direction are derived from hspeed/vspeed.
+                    inst.hspeed = prev.hspeed;
+                    inst.vspeed = prev.vspeed;
+                    inst.friction = prev.friction;
+                    inst.gravity = prev.gravity;
+                    inst.gravity_direction = prev.gravity_direction;
+                    inst.alarms = prev.alarms;
+                    inst.vars = prev.vars.clone();
+                }
             }
+            world.destroy(old);
             if perform {
-                dispatch(world, id, 0, 0)?;
+                world.dispatch_event(new, 0, 0)?;
                 world.self_id = saved;
             }
             Ok(Value::Real(0.0))
@@ -943,13 +985,15 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
                 // distance_to_object returns for boxes.
                 best = best.min((dx + dy).max(dx.max(dy)));
             }
-            Ok(Value::Real(if best.is_finite() { best } else { 100000.0 }))
+            Ok(Value::Real(if best.is_finite() { best } else { 1000000.0 }))
         }
         "execute_string" => {
             let source = str_arg(args, 0);
             // GM's execute_string takes an expression or statements; the game
-            // passes `return <expr>` and reads the value back.
-            let value = world.run_instance_code(&source)?;
+            // passes `return <expr>` and reads the value back. Extra arguments
+            // bind as argument0..15 in the evaluated code.
+            let extra: Vec<gmvm::value::Value> = args.iter().skip(1).cloned().collect();
+            let value = world.run_instance_code_with_args(&source, &extra)?;
             Ok(value)
         }
         "sprite_get_name" => {
@@ -1213,7 +1257,15 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
         // with the x87 helper before indexing it.
         "keyboard_check" | "keyboard_check_direct" => {
             let code = round_key(num_arg(args, 0));
-            Ok(Value::Real(if world.key_held(code) { 1.0 } else { 0.0 }))
+            // vk_nokey (0): 1 when NO key is held; vk_anykey (1): 1 when any
+            // key is held — both scan the same 256-entry table.
+            if code == 0 {
+                Ok(Value::Real(if world.any_key_held() { 0.0 } else { 1.0 }))
+            } else if code == 1 {
+                Ok(Value::Real(if world.any_key_held() { 1.0 } else { 0.0 }))
+            } else {
+                Ok(Value::Real(if world.key_held(code) { 1.0 } else { 0.0 }))
+            }
         }
         "keyboard_check_pressed" => {
             let code = round_key(num_arg(args, 0));
@@ -1438,13 +1490,11 @@ fn format_gm_number(n: f64) -> String {
 }
 
 
-/// GM's round: halves go up, unlike Rust's round-to-even.
+/// The runner's `round()` and every integer argument coercion go through the
+/// x87 `fistp` helper FUN_00403498, whose rounding mode is the default
+/// round-to-nearest-even: round(2.5) = 2, round(3.5) = 4.
 fn gm_round(v: f64) -> f64 {
-    if v >= 0.0 {
-        (v + 0.5).floor()
-    } else {
-        (v - 0.5).ceil()
-    }
+    v.round_ties_even()
 }
 
 

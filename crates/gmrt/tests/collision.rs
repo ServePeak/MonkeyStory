@@ -11,7 +11,7 @@ fn obj(name: &str, sprite: i32, mask: i32) -> ObjectDef {
 }
 
 fn sprite(w: f64, h: f64, ox: f64, oy: f64) -> SpriteInfo {
-    SpriteInfo { width: w, height: h, xorigin: ox, yorigin: oy, masks: vec![] }
+    SpriteInfo { width: w, height: h, xorigin: ox, yorigin: oy, masks: vec![], frames: 1 }
 }
 
 #[test]

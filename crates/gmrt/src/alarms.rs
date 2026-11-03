@@ -1,38 +1,72 @@
-//! Alarms: the runner's `a7dc` phase.
+//! Alarms: the runner's `a7dc` phase (FUN_0053a7dc).
 //!
-//! Each armed alarm counts down by one per frame and fires when it reaches zero,
-//! clearing itself to -1. An alarm set to 1 therefore fires on the next frame,
-//! not this one.
+//! The runner walks SLOT-OUTER: for each of the 12 alarm slots it takes the
+//! event table's registered object list (only objects that actually have that
+//! Alarm event — inherited from a parent counts), then each of that object's
+//! instances in room order, decrementing and firing inline. An alarm set to 1
+//! fires on the next frame, not this one; a fired alarm reads 0 until the next
+//! frame's decrement retires it to -1.
 
 use crate::events::dispatch;
 use crate::instance::ALARM_COUNT;
 use crate::world::World;
 use gmvm::error::Error;
 
-/// Count down and fire every instance's alarms. Returns the alarms that fired.
+impl World {
+    /// Does this object (or any parent) have the Alarm event `slot`? The
+    /// runner's registered-object list is built from the same event lookup.
+    fn has_alarm_event(&self, object: usize, slot: usize) -> bool {
+        let mut current = Some(object);
+        let mut guard = 0;
+        while let Some(o) = current {
+            if guard > 64 {
+                break;
+            }
+            guard += 1;
+            let Some(def) = self.objects.get(o) else { break };
+            if def.actions_for(2, slot as u32).is_empty() {
+                current = if def.parent >= 0 { Some(def.parent as usize) } else { None };
+            } else {
+                return true;
+            }
+        }
+        false
+    }
+}
+
+/// Count down and fire every instance's alarms, slot-outer, in the runner's
+/// object-grouped order. Returns the alarms that fired.
 pub fn phase(world: &mut World) -> Result<Vec<(i32, usize)>, Error> {
-    let ids: Vec<i32> = world.live().map(|i| i.id).collect();
     let mut fired = Vec::new();
-    for id in ids {
-        for slot in 0..ALARM_COUNT {
-            let Some(inst) = world.instances.iter_mut().find(|i| i.id == id) else {
-                continue;
-            };
-            if inst.alarms[slot] > 0 {
-                inst.alarms[slot] -= 1;
+    for slot in 0..ALARM_COUNT {
+        // The registered objects for this slot, ascending object id — the
+        // event table's own order.
+        let objects: Vec<usize> = (0..world.objects.len())
+            .filter(|o| world.has_alarm_event(*o, slot))
+            .collect();
+        for object in objects {
+            let ids: Vec<i32> = world
+                .instances
+                .iter()
+                .filter(|i| i.alive && i.object == object)
+                .map(|i| i.id)
+                .collect();
+            for id in ids {
+                let Some(inst) = world.instances.iter_mut().find(|i| i.id == id) else {
+                    continue;
+                };
+                if inst.alarms[slot] > -1 {
+                    inst.alarms[slot] -= 1;
+                }
                 if inst.alarms[slot] == 0 {
                     fired.push((id, slot));
-                    inst.alarms[slot] = -1;
+                    dispatch(world, id, 2, slot as u32)?;
+                    if world.room_change.is_some() {
+                        return Ok(fired);
+                    }
                 }
             }
         }
-    }
-    for (id, slot) in &fired {
-        // An instance may have been destroyed by an earlier alarm this frame.
-        if world.get_ref(*id).is_none() {
-            continue;
-        }
-        dispatch(world, *id, 2, *slot as u32)?;
     }
     Ok(fired)
 }

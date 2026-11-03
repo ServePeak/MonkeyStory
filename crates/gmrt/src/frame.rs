@@ -154,21 +154,7 @@ pub fn frame(world: &mut World, renderer: &mut dyn Renderer, input: &Input, room
     let hits = world.instances_at(world.input.mouse_x, world.input.mouse_y);
     let previous = world.mouse_over.clone();
     let now: std::collections::BTreeSet<i32> = hits.iter().copied().collect();
-    // The runner delivers nothing to a dead instance: a NUB the Antihackr
-    // spawns under the cursor and kills in its own Create event still shows
-    // up in the enter set, and a monster killed this frame is still in last
-    // frame's set — both must be skipped, not dispatched.
-    for id in now.difference(&previous) {
-        if world.get_ref(*id).is_some() {
-            dispatch(world, *id, 6, 10)?;
-        }
-    }
-    for id in previous.difference(&now) {
-        if world.get_ref(*id).is_some() {
-            dispatch(world, *id, 6, 11)?;
-        }
-    }
-    world.mouse_over = now;
+    world.mouse_over = now.clone();
     for button in &mouse {
         step_family_to(world, 6, *button, &hits)?;
         step_family(world, 6, 50 + *button)?;
@@ -205,6 +191,22 @@ pub fn frame(world: &mut World, renderer: &mut dyn Renderer, input: &Input, room
             return Ok(());
         }
     }
+    // Mouse enter/leave run AFTER all the button events (the runner's
+    // FUN_0053a280 sits at the end of FUN_0053a43c). The runner delivers
+    // nothing to a dead instance: a NUB the Antihackr spawns under the cursor
+    // and kills in its own Create event still shows up in the enter set, and a
+    // monster killed this frame is still in last frame's set — both must be
+    // skipped, not dispatched.
+    for id in now.difference(&previous) {
+        if world.get_ref(*id).is_some() {
+            dispatch(world, *id, 6, 10)?;
+        }
+    }
+    for id in previous.difference(&now) {
+        if world.get_ref(*id).is_some() {
+            dispatch(world, *id, 6, 11)?;
+        }
+    }
     // ---- End Step ----
     step_event(world, 0)?;
     if warped(world) {
@@ -227,28 +229,40 @@ pub fn frame(world: &mut World, renderer: &mut dyn Renderer, input: &Input, room
         let _ = moved;
     }
 
-    // The views move before the draw events run: the game's own draw code reads
-    // view_xview to place the minimap and the HUD.
+    // ---- collision ----
+    collision::phase(world)?;
+    if warped(world) {
+        return Ok(());
+    }
+    // ---- End Step ----
+    step_event(world, 2)?;
+    if warped(world) {
+        return Ok(());
+    }
+
+    // ---- render pass (the runner's FUN_004bf830, after collision and End
+    // Step): views move first (the game's own draw code reads view_xview to
+    // place the minimap and the HUD), then the depth-sorted merge dispatches
+    // each visible instance's Draw event inline. An object with a sprite and
+    // no Draw event has that sprite drawn in its place, which is GM's rule.
     world.update_views();
-    // Draw order is depth, then creation order (the runner sorts the draw list).
-    // Tiles take part in that sort: each carries its own depth (CTile+0x28),
-    // and at equal depth a tile draws before the instances (room load order).
-    // Each visible instance runs its Draw event; an object with a sprite and no
-    // Draw event has that sprite drawn in its place, which is GM's own rule.
+    // Draw order is depth descending; at equal depth an INSTANCE draws before
+    // a tile (the runner's merge in FUN_004befb4 picks the instance branch on
+    // the tie), instances in creation order, tiles in room order.
     world.draw.begin();
-    let mut ordered: Vec<(f64, i32, DrawItem)> = world
+    let mut ordered: Vec<(f64, u8, i32, DrawItem)> = world
         .live()
         .filter(|i| i.visible)
-        .map(|i| (i.depth, i.id, DrawItem::Instance(i.id)))
+        .map(|i| (i.depth, 0u8, i.id, DrawItem::Instance(i.id)))
         .collect();
     for (i, t) in world.tiles.iter().enumerate() {
-        ordered.push((t.7, -(i as i32) - 1, DrawItem::Tile(i)));
+        ordered.push((t.7, 1u8, i as i32, DrawItem::Tile(i)));
     }
     ordered.sort_by(|a, b| {
-        b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal).then(a.1.cmp(&b.1))
+        b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2))
     });
     for item in &ordered {
-        match &item.2 {
+        match &item.3 {
             DrawItem::Tile(i) => {
                 let (x, y, bg, sx, sy, w, h, _) = world.tiles[*i];
                 world.draw.tile(x as f64, y as f64, bg, sx, sy, w, h);
@@ -260,22 +274,22 @@ pub fn frame(world: &mut World, renderer: &mut dyn Renderer, input: &Input, room
     renderer.ops(&world.draw.ops);
     renderer.end();
 
-    // ---- collision ----
-    collision::phase(world)?;
-    if warped(world) {
-        return Ok(());
-    }
-    // ---- End of Draw ----
-    step_event(world, 2)?;
-    if warped(world) {
-        return Ok(());
-    }
-
-    // ---- animation advance: image_index += image_speed, wrapping ----
+    // ---- animation advance: image_index += image_speed, wrapping at the
+    // sprite's sub-image count, and Animation End (7,7) fires on wrap ----
     let ids: Vec<i32> = world.live().map(|i| i.id).collect();
     for id in ids {
-        if let Some(inst) = world.instances.iter_mut().find(|i| i.id == id) {
-            advance_animation(inst, 1.0);
+        let frames = world.sprite_frame_count(id);
+        let wrapped = {
+            let Some(inst) = world.instances.iter_mut().find(|i| i.id == id) else {
+                continue;
+            };
+            advance_animation(inst, frames)
+        };
+        if wrapped {
+            dispatch(world, id, 7, 7)?;
+            if warped(world) {
+                return Ok(());
+            }
         }
     }
 
@@ -287,13 +301,31 @@ fn warped(world: &World) -> bool {
     world.room_change.is_some()
 }
 
+/// The runner dispatches each event object-grouped: FUN_00539974 builds, per
+/// sub-event, an ascending object-id list, so every instance of the lowest
+/// object id handles the event before any instance of the next object. Within
+/// one object, instances run in creation (slot) order — a stable sort by
+/// object id over the creation-ordered list preserves that.
+fn object_grouped(world: &World, ids: Vec<i32>) -> Vec<i32> {
+    let mut keyed: Vec<(usize, usize, i32)> = ids
+        .into_iter()
+        .filter_map(|id| {
+            let inst = world.get_ref(id)?;
+            let order = world.instances.iter().position(|i| i.id == id)?;
+            Some((inst.object, order, id))
+        })
+        .collect();
+    keyed.sort_by_key(|(object, order, _)| (*object, *order));
+    keyed.into_iter().map(|(_, _, id)| id).collect()
+}
+
 /// Dispatch a family/sub-event pair to the given instances only.
 fn step_family_to(world: &mut World, group: u32, kind: u32, ids: &[i32]) -> Result<(), Error> {
-    for id in ids {
-        if world.get_ref(*id).is_none() {
+    for id in object_grouped(world, ids.to_vec()) {
+        if world.get_ref(id).is_none() {
             continue;
         }
-        dispatch(world, *id, group, kind)?;
+        dispatch(world, id, group, kind)?;
         if world.room_change.is_some() {
             return Ok(());
         }
@@ -303,7 +335,7 @@ fn step_family_to(world: &mut World, group: u32, kind: u32, ids: &[i32]) -> Resu
 
 /// Dispatch a family/sub-event pair to every live instance.
 fn step_family(world: &mut World, group: u32, kind: u32) -> Result<(), Error> {
-    let ids: Vec<i32> = world.live().map(|i| i.id).collect();
+    let ids: Vec<i32> = object_grouped(world, world.live().map(|i| i.id).collect());
     for id in ids {
         if world.get_ref(id).is_none() {
             continue;
@@ -318,7 +350,7 @@ fn step_family(world: &mut World, group: u32, kind: u32) -> Result<(), Error> {
 
 /// Dispatch a Step-family sub-event to every live instance.
 fn step_event(world: &mut World, event: u32) -> Result<(), Error> {
-    let ids: Vec<i32> = world.live().map(|i| i.id).collect();
+    let ids: Vec<i32> = object_grouped(world, world.live().map(|i| i.id).collect());
     for id in ids {
         if world.get_ref(id).is_none() {
             continue;
@@ -331,14 +363,17 @@ fn step_event(world: &mut World, event: u32) -> Result<(), Error> {
     Ok(())
 }
 
-/// The draw-phase animation advance. `frames` is the sprite's sub-image count;
-/// the caller passes 1 when it does not know, which still advances the index.
-pub fn advance_animation(inst: &mut Instance, frames: f64) {
+/// Advance `image_index` by `image_speed`, wrapping at `frames` (the sprite's
+/// sub-image count). Returns true when the index wrapped this call — the
+/// runner dispatches the Animation End event (7,7) on that wrap.
+pub fn advance_animation(inst: &mut Instance, frames: f64) -> bool {
     if inst.image_speed == 0.0 {
-        return;
+        return false;
     }
     inst.image_index += inst.image_speed;
     if frames > 0.0 && inst.image_index >= frames {
         inst.image_index = inst.image_index.rem_euclid(frames);
+        return true;
     }
+    false
 }

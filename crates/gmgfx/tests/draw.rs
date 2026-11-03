@@ -67,7 +67,7 @@ fn an_instance_draws_its_sub_image_at_its_position() {
         name: "a".into(), parent: -1, sprite: 0, mask: -1, depth: 0.0,
         solid: false, visible: true, persistent: false, events: vec![],
     });
-    w.sprites.insert(0, SpriteInfo { width: 2.0, height: 2.0, xorigin: 1.0, yorigin: 1.0, masks: vec![] });
+    w.sprites.insert(0, SpriteInfo { width: 2.0, height: 2.0, xorigin: 1.0, yorigin: 1.0, masks: vec![], frames: 1 });
     let id = w.create(0);
     w.get(id).unwrap().x = 8.0;
     w.get(id).unwrap().y = 8.0;

@@ -119,7 +119,8 @@ pub struct DrawList {
 impl DrawList {
     pub fn begin(&mut self) {
         self.ops.clear();
-        self.state = State::default();
+        // The runner's draw state (color, alpha, font, alignment) persists
+        // across frames — only the op list resets.
     }
 
     pub fn push(&mut self, op: Op) {

@@ -42,7 +42,7 @@ fn world() -> World {
     // 16x16 sprite, origin 8,8: instance at (x,y) occupies [x-8, x+7].
     w.sprites.insert(
         0,
-        SpriteInfo { width: 16.0, height: 16.0, xorigin: 8.0, yorigin: 8.0, masks: vec![] },
+        SpriteInfo { width: 16.0, height: 16.0, xorigin: 8.0, yorigin: 8.0, masks: vec![], frames: 1 },
     );
     w
 }

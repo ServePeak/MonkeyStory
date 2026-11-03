@@ -68,6 +68,8 @@ pub struct SpriteInfo {
     pub yorigin: f64,
     /// One mask per sub-image when the sprite is transparent, otherwise one.
     pub masks: Vec<MaskData>,
+    /// Sub-image count — what `image_index` wraps over.
+    pub frames: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -255,6 +257,14 @@ impl Default for World {
 }
 
 impl World {
+    /// The sprite's sub-image count — what `image_index` wraps over. An
+    /// instance with no sprite never wraps (the runner skips the advance).
+    pub fn sprite_frame_count(&self, id: i32) -> f64 {
+        let Some(inst) = self.get_ref(id) else { return 0.0 };
+        let sprite = if inst.sprite_index >= 0 { inst.sprite_index } else { return 0.0 };
+        self.sprites.get(&sprite).map(|s| s.frames as f64).unwrap_or(0.0)
+    }
+
     pub fn create(&mut self, object: usize) -> i32 {
         let id = self.next_id;
         self.next_id += 1;
@@ -841,6 +851,11 @@ impl World {
         self.input.keys.contains(&code)
     }
 
+    /// True when any key in the 256-entry table is held (vk_anykey).
+    pub fn any_key_held(&self) -> bool {
+        !self.input.keys.is_empty()
+    }
+
     pub fn key_pressed(&self, code: u32) -> bool {
         self.input.pressed.contains(&code)
     }
@@ -898,6 +913,13 @@ impl World {
     /// Run GML with the current instance bound: a code action's body or an
     /// `execute_string` call.
     pub fn run_instance_code(&mut self, source: &str) -> Result<Value, Error> {
+        self.run_instance_code_with_args(source, &[])
+    }
+
+    /// Like `run_instance_code`, with `args` bound as `argument0..15` (the
+    /// runner's execute_string saves/restores its argument registers and binds
+    /// the extra arguments this way).
+    pub fn run_instance_code_with_args(&mut self, source: &str, args: &[gmvm::value::Value]) -> Result<Value, Error> {
         // The runner compiles a code action once at load; the port parses on
         // first run and reuses the program after that, because the source of a
         // code action never changes at runtime.
@@ -905,6 +927,13 @@ impl World {
         let scripts = self.scripts.clone();
         let mut interp = gmvm::interp::Interp::new(self);
         interp.scripts = scripts;
+        if !args.is_empty() {
+            let mut frame = std::collections::BTreeMap::new();
+            for (i, v) in args.iter().enumerate().take(gmvm::interp::ARGUMENT_SLOTS) {
+                frame.insert(format!("argument{i}"), v.clone());
+            }
+            interp.vars.push_frame(frame);
+        }
         interp.run(&program)
     }
 

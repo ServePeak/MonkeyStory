@@ -175,6 +175,7 @@ pub fn world_with(
                         pixels: m.pixels.clone(),
                     })
                     .collect(),
+                frames: s.frames.len().max(1),
             },
         );
     }

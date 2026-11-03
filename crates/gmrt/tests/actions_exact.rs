@@ -11,7 +11,7 @@ fn world() -> World {
     let mut w = World::default();
     w.objects.push(obj("a"));
     w.objects.push(obj("b"));
-    w.sprites.insert(0, SpriteInfo { width: 16.0, height: 16.0, xorigin: 8.0, yorigin: 8.0, masks: vec![] });
+    w.sprites.insert(0, SpriteInfo { width: 16.0, height: 16.0, xorigin: 8.0, yorigin: 8.0, masks: vec![], frames: 1 });
     w
 }
 
