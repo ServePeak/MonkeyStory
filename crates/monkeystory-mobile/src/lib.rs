@@ -60,10 +60,7 @@ impl Scene {
         if let Some(backend) = audio.take() {
             world.audio = backend;
         }
-        mkboot::start(&mut world, room)?;
-        if first_boot {
-            mkboot::game_start(&mut world)?;
-        }
+        mkboot::start_with(&mut world, room, first_boot)?;
         let views = gmrt::view::Views::from_room(room);
         let surface = views.surface(room.width, room.height);
         let mut renderer = gmgfx::renderer::FrameRenderer::capture(&world, surface.0, surface.1);
@@ -108,7 +105,7 @@ impl Scene {
         slot: usize,
         audio: &mut Option<Box<dyn gmrt::audio::Backend>>,
     ) {
-        let _ = mkboot::end_room(&mut self.world);
+        let _ = mkboot::end_room(&mut self.world, false);
         let carried = self.world.take_persistent();
         let (lives, score, health) = (self.world.lives, self.world.score, self.world.health);
         *audio = Some(self.world.audio_for_handover());

@@ -15,6 +15,9 @@ pub enum Op {
         y: f64,
         xscale: f64,
         yscale: f64,
+        /// Rotation in degrees counter-clockwise (draw_sprite_ext's rot /
+        /// image_angle). 0 for every draw this game makes today.
+        rot: f64,
         colour: u32,
         alpha: f64,
     },
@@ -134,7 +137,7 @@ impl DrawList {
 
     /// The instance's implicit draw: an object with a sprite and no Draw event
     /// has its sprite drawn at its position, scaled and rotated as it stands.
-    pub fn implicit_sprite(&mut self, sprite: i32, subimg: f64, x: f64, y: f64, xscale: f64, yscale: f64) {
+    pub fn implicit_sprite(&mut self, sprite: i32, subimg: f64, x: f64, y: f64, xscale: f64, yscale: f64, rot: f64) {
         if sprite < 0 {
             return;
         }
@@ -150,6 +153,7 @@ impl DrawList {
             y,
             xscale,
             yscale,
+            rot,
             colour: 0x00FF_FFFF,
             alpha: 1.0,
         });

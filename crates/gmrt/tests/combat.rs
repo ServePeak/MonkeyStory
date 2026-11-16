@@ -58,7 +58,7 @@ fn the_attack_key_swings_and_starts_its_cooldown() {
         .position(|r| r.as_ref().map(|r| r.name == "Monkey Cage").unwrap_or(false))
         .expect("the cage");
     let room = game.rooms[cage].as_ref().unwrap();
-    let mut world = mkboot::world(&game, room).expect("a world");
+    let mut world = mkboot::booted_world(&game, room).expect("a world");
     world.current_room = Some(cage as i32);
     mkboot::start(&mut world, room).expect("the room starts");
 
@@ -136,7 +136,7 @@ fn the_jump_key_only_jumps_from_the_ground() {
         .position(|r| r.as_ref().map(|r| r.name == "Monkey Cage").unwrap_or(false))
         .expect("the cage");
     let room = game.rooms[cage].as_ref().unwrap();
-    let mut world = mkboot::world(&game, room).expect("a world");
+    let mut world = mkboot::booted_world(&game, room).expect("a world");
     world.current_room = Some(cage as i32);
     mkboot::start(&mut world, room).expect("the room starts");
     let existing = world.live().find(|i| i.object == 0).map(|i| i.id);
@@ -146,8 +146,10 @@ fn the_jump_key_only_jumps_from_the_ground() {
     };
     world.self_id = player;
 
-    // Put the player on a solid: the room's own geometry has one under him when
-    // he stands at the room's spawn; place him above the first solid instead.
+    // Put the player in the air above a solid and let him fall: the room's
+    // own geometry has one under his spawn. He must land naturally (the
+    // collision phase reverts a solid overlap and zeroes speed, so an
+    // embedded start would cancel the jump the same frame it is set).
     let (solid_x, solid_top) = {
         let solid = world
             .live()
@@ -159,15 +161,24 @@ fn the_jump_key_only_jumps_from_the_ground() {
     };
     if let Ok(inst) = world.get(player) {
         inst.x = solid_x;
-        inst.y = solid_top - 40.0;
-        inst.vspeed = 0.0;
+        inst.y = solid_top - 100.0;
     }
-    // Fall onto it first, so the ground test is true rather than hoped for.
+    // Fall until he rests: the position stops changing (the collision phase
+    // has moved him back onto the surface and zeroed his speed).
     let mut recording = Recording::default();
     let size = (world.room_width, world.room_height);
+    let mut stable = 0;
+    let mut last_y = f64::NAN;
     for _ in 0..30 {
         frame(&mut world, &mut recording, &Input::empty(), size).expect("a frame");
-        if value(&world, player, "vspeed") == 0.0 {
+        let y = world.get_ref(player).expect("the player").y;
+        if (y - last_y).abs() < 1e-9 {
+            stable += 1;
+        } else {
+            stable = 0;
+        }
+        last_y = y;
+        if stable >= 3 {
             break;
         }
     }
@@ -205,7 +216,7 @@ fn a_ledge_opens_for_a_jumping_player_and_closes_behind_him() {
         .position(|r| r.as_ref().map(|r| r.name == "Monkey Cage").unwrap_or(false))
         .expect("the cage");
     let room = game.rooms[cage].as_ref().unwrap();
-    let mut world = mkboot::world(&game, room).expect("a world");
+    let mut world = mkboot::booted_world(&game, room).expect("a world");
     world.current_room = Some(cage as i32);
     mkboot::start(&mut world, room).expect("the room starts");
 
@@ -234,11 +245,13 @@ fn a_ledge_opens_for_a_jumping_player_and_closes_behind_him() {
 
     // Below the ledge: it opens, so he can rise through it.
     frame(&mut world, &mut recording, &Input::empty(), size).expect("the frame runs");
-    assert_eq!(
-        world.get_ref(ledge).map(|i| i.object),
-        Some(soft),
-        "the ledge opened for him"
-    );
+    // instance_change (FUN_004e532c) fires Destroy on the old instance and
+    // creates a NEW instance (new id) of the new object with the old state,
+    // so the ledge is found again by object and place, not by the stale id.
+    let opened = world
+        .live()
+        .find(|i| i.object == soft && (i.x - px).abs() < 1e-9 && (i.y - (py - 30.0)).abs() < 1e-9);
+    assert!(opened.is_some(), "the ledge opened for him");
 
     // Above it: it closes again, so he can stand. "Above" is the game's own
     // test — his bounding box's bottom edge clear of the ledge's y — so the
@@ -250,13 +263,13 @@ fn a_ledge_opens_for_a_jumping_player_and_closes_behind_him() {
         inst.vspeed = 0.0;
     }
     frame(&mut world, &mut recording, &Input::empty(), size).expect("the frame runs");
-    assert_eq!(
-        world.get_ref(ledge).map(|i| i.object),
-        Some(solid),
-        "and closed once he was above it"
-    );
-    // The instance kept its identity and its place through both changes.
-    let inst = world.get_ref(ledge).expect("the same instance");
+    let closed = world
+        .live()
+        .find(|i| i.object == solid && (i.x - px).abs() < 1e-9 && (i.y - (py - 30.0)).abs() < 1e-9);
+    assert!(closed.is_some(), "and closed once he was above it");
+    // The changed instance kept its place through both changes (the state the
+    // runner copies across the destroy/create).
+    let inst = closed.expect("the closed ledge");
     assert_eq!((inst.x, inst.y), (px, py - 30.0), "it stayed where it was");
 }
 
@@ -278,7 +291,7 @@ fn the_direction_pad_picks_a_marked_direction() {
         .position(|r| r.as_ref().map(|r| r.name == "Monkey Cage").unwrap_or(false))
         .expect("the cage");
     let room = game.rooms[cage].as_ref().unwrap();
-    let mut world = mkboot::world(&game, room).expect("a world");
+    let mut world = mkboot::booted_world(&game, room).expect("a world");
     world.current_room = Some(cage as i32);
     mkboot::start(&mut world, room).expect("the room starts");
     let existing = world.live().find(|i| i.object == 0).map(|i| i.id);
@@ -368,7 +381,7 @@ fn a_monsters_damage_reaches_the_players_health() {
         .position(|r| r.as_ref().map(|r| r.name == "Monkey Cage").unwrap_or(false))
         .expect("the cage");
     let room = game.rooms[cage].as_ref().unwrap();
-    let mut world = mkboot::world(&game, room).expect("a world");
+    let mut world = mkboot::booted_world(&game, room).expect("a world");
     world.current_room = Some(cage as i32);
     mkboot::start(&mut world, room).expect("the room starts");
 
@@ -443,7 +456,7 @@ fn a_bounce_reverses_the_axis_that_hit() {
         .position(|r| r.as_ref().map(|r| r.name == "Monkey Cage").unwrap_or(false))
         .expect("the cage");
     let room = game.rooms[cage].as_ref().unwrap();
-    let mut world = mkboot::world(&game, room).expect("a world");
+    let mut world = mkboot::booted_world(&game, room).expect("a world");
     world.current_room = Some(cage as i32);
     mkboot::start(&mut world, room).expect("the room starts");
 
@@ -501,7 +514,7 @@ fn a_thrown_banana_kills_a_nub_and_scores() {
         .position(|r| r.as_ref().map(|r| r.name == "Monkey Cage").unwrap_or(false))
         .expect("the cage");
     let room = game.rooms[cage].as_ref().unwrap();
-    let mut world = mkboot::world(&game, room).expect("a world");
+    let mut world = mkboot::booted_world(&game, room).expect("a world");
     world.current_room = Some(cage as i32);
     mkboot::start(&mut world, room).expect("the room starts");
 

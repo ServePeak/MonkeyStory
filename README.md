@@ -52,10 +52,19 @@ Gradle — aapt2, zip, zipalign, apksigner. Requires the Android SDK
 (build-tools 34, platforms;android-34) and the NDK for the aarch64 linker:
 
 ```
+export ANDROID_NDK_HOME=$HOME/Library/Android/sdk/ndk/30.0.16248370   # macOS
+# export ANDROID_NDK_HOME=$HOME/Android/Sdk/ndk/30.0.16248370         # Linux
+HOST_TAG=$(uname -s | sed 's/Darwin/darwin-x86_64/; s/Linux/linux-x86_64/')
+export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/$HOST_TAG/bin/aarch64-linux-android24-clang"
+export CARGO_TARGET_AARCH64_LINUX_ANDROID_AR="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/$HOST_TAG/bin/llvm-ar"
 cargo build --release --target aarch64-linux-android -p monkeystory-mobile
 MONKEYSTORY_EXE=/path/to/MonkeyStoryv400.exe android/build-apk.sh
 adb install -r android/monkey.apk
 ```
+
+The linker comes from the environment rather than a checked-in path, so the
+repository builds on any host with an NDK; `.cargo/config.toml` carries only
+the target's page-size flag.
 
 The game's executable ships inside the APK as an asset; the shell reads it
 from its own install directory. Verified installed and running on a device.

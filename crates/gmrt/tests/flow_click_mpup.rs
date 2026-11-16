@@ -80,7 +80,7 @@ fn click_button_load_save_and_reach_stat_screen() {
         if let Some(target) = world.room_change.take() {
             eprintln!("room change at frame {f}: -> {target}");
             let target = target.max(0) as usize;
-            let _ = mkboot::end_room(&mut world);
+            let _ = mkboot::end_room(&mut world, false);
             let carried = world.take_persistent();
             if let Some(next_room) = game.rooms.get(target).and_then(|r| r.as_ref()) {
                 if let Ok(next) = mkboot::world_with(&game, next_room, carried) {
@@ -293,7 +293,7 @@ fn click_button_and_follow_room_change() {
         if let Some(target) = world.room_change.take() {
             eprintln!("room change requested at frame {f}: -> {target}");
             let target = target.max(0) as usize;
-            let _ = mkboot::end_room(&mut world);
+            let _ = mkboot::end_room(&mut world, false);
             let carried = world.take_persistent();
             let (lives, score, health) = (world.lives, world.score, world.health);
             if let Some(next_room) = game.rooms.get(target).and_then(|r| r.as_ref()) {
@@ -370,7 +370,7 @@ fn click_button_and_follow_room_change() {
         if let Some(next_target) = world.room_change.take() {
             eprintln!("room change at frame {f}: -> {next_target}");
             let t = next_target.max(0) as usize;
-            let _ = mkboot::end_room(&mut world);
+            let _ = mkboot::end_room(&mut world, false);
             let carried = world.take_persistent();
             let (lives, score, health) = (world.lives, world.score, world.health);
             if let Some(nr) = game.rooms.get(t).and_then(|r| r.as_ref()) {

@@ -205,8 +205,9 @@ impl Default for World {
         World {
             instances: Vec::new(),
             objects: Vec::new(),
-            // The runner's first id is 100000.
-            next_id: 100_000,
+            // The runner's counter starts at 100000 and PRE-increments
+            // (FUN_004aed84), so the first id is 100001.
+            next_id: 100_001,
             clock: 0,
             room_change: None,
             self_id: 0,
@@ -257,11 +258,22 @@ impl Default for World {
 }
 
 impl World {
-    /// The sprite's sub-image count — what `image_index` wraps over. An
-    /// instance with no sprite never wraps (the runner skips the advance).
+    /// The sub-image count of the sprite an INSTANCE draws (its own
+    /// `sprite_index`, or the nearest ancestor's when it has none). Used by the
+    /// animation advance, which is per instance. An instance with no sprite
+    /// never wraps (the runner skips the advance).
     pub fn sprite_frame_count(&self, id: i32) -> f64 {
         let Some(inst) = self.get_ref(id) else { return 0.0 };
         let sprite = if inst.sprite_index >= 0 { inst.sprite_index } else { return 0.0 };
+        self.frames_of_sprite(sprite)
+    }
+
+    /// The sub-image count of a SPRITE SLOT, for the draw_* builtins whose
+    /// first argument is a sprite index rather than an instance.
+    pub fn frames_of_sprite(&self, sprite: i32) -> f64 {
+        if sprite < 0 {
+            return 0.0;
+        }
         self.sprites.get(&sprite).map(|s| s.frames as f64).unwrap_or(0.0)
     }
 
@@ -670,6 +682,14 @@ impl World {
             .collect();
         self.boxes_cache.borrow_mut().replace(out.clone());
         out
+    }
+
+    /// Drop the per-frame bbox cache. Anything that moves instances outside
+    /// the world's own mutators (the frame's motion pass) must call this, or
+    /// the collision phase pairs against stale positions — a frame late,
+    /// which strands a mover inside the solid it should have landed on.
+    pub fn invalidate_boxes(&self) {
+        self.boxes_cache.borrow_mut().take();
     }
 
     /// Instances whose bounding box contains `(x, y)`, topmost first (the draw

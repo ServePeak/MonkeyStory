@@ -1,3 +1,11 @@
+# Android cross-compilation needs an NDK. Set ANDROID_NDK_HOME (or ANDROID_NDK_ROOT)
+# to the NDK directory; the linker path is derived from it per host. The NDK's
+# own `llvm-ar` sits beside the clang wrappers in toolchains/llvm/prebuilt/*/bin.
+#
+#   export ANDROID_NDK_HOME=$HOME/Library/Android/sdk/ndk/30.0.16248370   # macOS
+#   export ANDROID_NDK_HOME=$HOME/Android/Sdk/ndk/30.0.16248370           # Linux
+#
+# A repo-local override can live in .cargo/config.toml (untracked) if a machine
+# needs a different NDK revision.
 [target.aarch64-linux-android]
-linker = "/Users/jia/Library/Android/sdk/ndk/30.0.16248370/toolchains/llvm/prebuilt/darwin-x86_64/bin/aarch64-linux-android24-clang"
-ar = "/Users/jia/Library/Android/sdk/ndk/30.0.16248370/toolchains/llvm/prebuilt/darwin-x86_64/bin/llvm-ar"
+rustflags = ["-C", "link-arg=-Wl,-z,max-page-size=16384"]

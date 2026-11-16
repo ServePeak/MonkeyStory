@@ -198,7 +198,7 @@ impl FrameRenderer {
             None => (1.0, 1.0),
         };
         match op {
-            Op::Sprite { sprite, subimg, x, y, xscale, yscale, colour, alpha } => {
+            Op::Sprite { sprite, subimg, x, y, xscale, yscale, rot, colour, alpha } => {
                 let Some(frames) = self.textures.get(sprite) else { return };
                 if frames.is_empty() {
                     return;
@@ -207,7 +207,7 @@ impl FrameRenderer {
                 let tex = &frames[index];
                 let (ox, oy) = self.origins.get(sprite).copied().unwrap_or((0.0, 0.0));
                 let (dx, dy) = self.map(x - ox * xscale, y - oy * yscale);
-                blit_tinted(&mut self.canvas, tex, dx, dy, xscale * sx, yscale * sy, *colour, *alpha);
+                blit_rotated(&mut self.canvas, tex, dx, dy, xscale * sx, yscale * sy, *rot, *colour, *alpha);
             }
             Op::SpriteStretched { sprite, subimg, x, y, w, h, colour, alpha } => {
                 let Some(frames) = self.textures.get(sprite) else { return };
@@ -260,15 +260,33 @@ impl FrameRenderer {
                 let Some(f) = self.fonts.get(font) else { return };
                 let (dx, dy) = self.map(*x, *y);
                 let rgba = bgr_to_rgba(*colour, *alpha);
-                if *halign != 0 {
-                    // Measure first, shift the origin, draw once — the runner
-                    // measures the string and shifts; a draw-then-redraw left
-                    // ghost glyphs at the unshifted origin.
-                    let width = draw_text_opt(&mut self.canvas, f, text, dx, dy, rgba, false) - dx;
-                    let shift = if *halign == 1 { width / 2.0 } else { width };
-                    draw_text(&mut self.canvas, f, text, dx - shift, dy, rgba);
-                } else {
-                    draw_text(&mut self.canvas, f, text, dx, dy, rgba);
+                // The runner's draw_text (FUN_00549908): split into lines,
+                // shift y by the TOTAL height for the alignment (center:
+                // count*height/2, bottom: count*height), then per line measure
+                // and shift x (center/right), draw, and advance y by the line
+                // height.
+                let lines: Vec<&str> = text.split('\n').collect();
+                let line_height = crate::text::line_height(f);
+                let mut pen_y = dy;
+                match *valign {
+                    1 => pen_y -= (lines.len() as f64 * line_height / 2.0).floor(),
+                    2 => pen_y -= lines.len() as f64 * line_height,
+                    _ => {}
+                }
+                for line in &lines {
+                    let line_x = match *halign {
+                        1 => {
+                            let width = draw_text_opt(&mut self.canvas, f, line, dx, pen_y, rgba, false) - dx;
+                            dx - (width / 2.0).floor()
+                        }
+                        2 => {
+                            let width = draw_text_opt(&mut self.canvas, f, line, dx, pen_y, rgba, false) - dx;
+                            dx - width
+                        }
+                        _ => dx,
+                    };
+                    draw_text(&mut self.canvas, f, line, line_x, pen_y, rgba);
+                    pen_y += line_height;
                 }
             }
         }
@@ -318,31 +336,95 @@ fn bgr_to_rgba(colour: u32, alpha: f64) -> [u8; 4] {
 }
 
 fn blit_tinted(dst: &mut Canvas, tex: &Texture, x: f64, y: f64, xs: f64, ys: f64, colour: u32, alpha: f64) {
-    if colour == 0x00FF_FFFF && alpha >= 0.999 {
-        blit(dst, tex, x, y, xs, ys, Blend::Normal);
+    blit_rotated(dst, tex, x, y, xs, ys, 0.0, colour, alpha);
+}
+
+/// Blit with an optional rotation (degrees counter-clockwise, GM8's
+/// image_angle / draw_sprite_ext rot). Rotation pivots on the ORIGIN — the
+/// (x, y) anchor — matching the runner's transform order (translate to
+/// origin, rotate, scale, translate back). A zero rotation takes the
+/// axis-aligned fast paths.
+fn blit_rotated(dst: &mut Canvas, tex: &Texture, x: f64, y: f64, xs: f64, ys: f64, rot: f64, colour: u32, alpha: f64) {
+    if rot == 0.0 {
+        if colour == 0x00FF_FFFF && alpha >= 0.999 {
+            blit(dst, tex, x, y, xs, ys, Blend::Normal);
+            return;
+        }
+        if !(x.is_finite() && y.is_finite() && xs.is_finite() && ys.is_finite()) {
+            return;
+        }
+        let tint = bgr_to_rgba(colour, alpha);
+        let w = (tex.width as f64 * xs.abs()).round().max(1.0) as i64;
+        let h = (tex.height as f64 * ys.abs()).round().max(1.0) as i64;
+        let x0 = x.round() as i64;
+        let y0 = y.round() as i64;
+        let Some((dx_start, dx_end, dy_start, dy_end)) = crate::clip::visible(dst.width, dst.height, x0, y0, w, h) else {
+            return;
+        };
+        for dy in dy_start..dy_end {
+            for dx in dx_start..dx_end {
+                let tx = (((dx - x0) as f64 / w as f64) * tex.width as f64) as u32;
+                let ty = (((dy - y0) as f64 / h as f64) * tex.height as f64) as u32;
+                let p = tex.pixel(tx.min(tex.width.saturating_sub(1)), ty.min(tex.height.saturating_sub(1)));
+                if p[3] == 0 {
+                    continue;
+                }
+                let a = (p[3] as f64 / 255.0) * (tint[3] as f64 / 255.0);
+                blend(dst, dx, dy, [
+                    (p[0] as f64 * tint[0] as f64 / 255.0) as u8,
+                    (p[1] as f64 * tint[1] as f64 / 255.0) as u8,
+                    (p[2] as f64 * tint[2] as f64 / 255.0) as u8,
+                    (a * 255.0) as u8,
+                ]);
+            }
+        }
         return;
     }
     if !(x.is_finite() && y.is_finite() && xs.is_finite() && ys.is_finite()) {
         return;
     }
     let tint = bgr_to_rgba(colour, alpha);
-    let w = (tex.width as f64 * xs.abs()).round().max(1.0) as i64;
-    let h = (tex.height as f64 * ys.abs()).round().max(1.0) as i64;
-    let x0 = x.round() as i64;
-    let y0 = y.round() as i64;
-    let Some((dx_start, dx_end, dy_start, dy_end)) = crate::clip::visible(dst.width, dst.height, x0, y0, w, h) else {
-        return;
+    // GM8's transform: the sprite's ORIGIN is the pivot — destination =
+    // (x,y) + R(rot) * (source - origin) * scale. Inverse: source = origin +
+    // R(-rot) * (dest - (x,y)) / scale. GM rotates counter-clockwise in a
+    // y-down screen space, which is the standard matrix with a flipped sin.
+    let rad = rot.to_radians();
+    let (sin, cos) = rad.sin_cos();
+    let fw = tex.width as f64;
+    let fh = tex.height as f64;
+    // Bounding box: project the four source corners through the forward
+    // transform.
+    let forward = |sx: f64, sy: f64| {
+        let dx = (sx - 0.0) * xs;
+        let dy = (sy - 0.0) * ys;
+        (x + dx * cos + dy * sin, y - dx * sin + dy * cos)
     };
-    for dy in dy_start..dy_end {
-        for dx in dx_start..dx_end {
-            let tx = (((dx - x0) as f64 / w as f64) * tex.width as f64) as u32;
-            let ty = (((dy - y0) as f64 / h as f64) * tex.height as f64) as u32;
-            let p = tex.pixel(tx.min(tex.width.saturating_sub(1)), ty.min(tex.height.saturating_sub(1)));
+    let pts = [forward(0.0, 0.0), forward(fw, 0.0), forward(0.0, fh), forward(fw, fh)];
+    let min_x = pts.iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
+    let max_x = pts.iter().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max);
+    let min_y = pts.iter().map(|p| p.1).fold(f64::INFINITY, f64::min);
+    let max_y = pts.iter().map(|p| p.1).fold(f64::NEG_INFINITY, f64::max);
+    for py in min_y.floor() as i64..max_y.ceil() as i64 {
+        for px in min_x.floor() as i64..max_x.ceil() as i64 {
+            if px < 0 || py < 0 || px >= dst.width as i64 || py >= dst.height as i64 {
+                continue;
+            }
+            // Inverse-rotate the destination offset back into source space.
+            let ox = px as f64 + 0.5 - x;
+            let oy = py as f64 + 0.5 - y;
+            let sx = (ox * cos - oy * sin) / xs;
+            let sy = (ox * sin + oy * cos) / ys;
+            if sx < 0.0 || sy < 0.0 || sx >= fw || sy >= fh {
+                continue;
+            }
+            let tx = sx as u32;
+            let ty = sy as u32;
+            let p = tex.pixel(tx, ty);
             if p[3] == 0 {
                 continue;
             }
             let a = (p[3] as f64 / 255.0) * (tint[3] as f64 / 255.0);
-            blend(dst, dx, dy, [
+            blend(dst, px, py, [
                 (p[0] as f64 * tint[0] as f64 / 255.0) as u8,
                 (p[1] as f64 * tint[1] as f64 / 255.0) as u8,
                 (p[2] as f64 * tint[2] as f64 / 255.0) as u8,

@@ -197,6 +197,12 @@ pub fn world_with(
             // The room position is where `action_move_start` returns to.
             entry.xstart = entry.x;
             entry.ystart = entry.y;
+            // The runner's CInstance ctor (FUN_004ab45c) seeds
+            // xprevious/yprevious with the spawn position too — a collision or
+            // place_meeting during Create/Room Start reads the spawn position,
+            // not (0,0).
+            entry.xprevious = entry.x;
+            entry.yprevious = entry.y;
         }
     }
     w.restore_persistent(carried);
@@ -233,6 +239,36 @@ fn empty_object() -> Object {
     }
 }
 
+/// A world for `room` that has been through the game's own boot: the runner
+/// creates the FIRST room's instances (the room order's head, the title
+/// screen), and that room's Game Start (Other, kind 2) events run — `Prep`
+/// sets `lives = 1`, `health = 100`, `score = 0`. Those are game globals, so
+/// they carry into every later room; the title's instances do not (none of
+/// the title objects are persistent). A world built straight into a play room
+/// without this step reads `lives = 0`, which opens the game's own anticheat
+/// gates (`draw.bars`: `if lives < 1` spawns Antihackr every step — the
+/// splash, the -9999999 score, and the game_save spam).
+pub fn booted_world(game: &Game, room: &Room) -> Result<World, Box<dyn std::error::Error>> {
+    let head = game
+        .room_order
+        .first()
+        .copied()
+        .unwrap_or(0) as usize;
+    let title = game
+        .rooms
+        .get(head)
+        .and_then(|r| r.as_ref())
+        .ok_or("the room order's head names no room")?;
+    let mut boot = world(game, title)?;
+    game_start(&mut boot)?;
+    let (lives, score, health) = (boot.lives, boot.score, boot.health);
+    let mut w = world(game, room)?;
+    w.lives = lives;
+    w.score = score;
+    w.health = health;
+    Ok(w)
+}
+
 /// Start a room the way `FUN_0053dcf8` does: every instance's Create event
 /// (group 0) in slot order, then the room's own creation code, then Room Start
 /// (Other, kind 4).
@@ -243,9 +279,27 @@ fn empty_object() -> Object {
 /// 2 Game Start, 3 Game End, 4 Room Start, 5 Room End, 6 No More Lives,
 /// 7 Animation End, 8 End Of Path, 9 No More Health, 10..25 User Defined.
 pub fn start(world: &mut World, room: &Room) -> Result<(), gmvm::error::Error> {
+    start_with(world, room, false)
+}
+
+/// Start a room, with `game_start` controlling the Game Start event. The
+/// runner (`FUN_0053dcf8`) dispatches, in order: every instance's Create
+/// event, then Game Start (7,2) — only when creating the game's FIRST room's
+/// instances — then the room's creation code, then Room Start (7,4).
+pub fn start_with(
+    world: &mut World,
+    room: &Room,
+    game_start: bool,
+) -> Result<(), gmvm::error::Error> {
     let ids: Vec<i32> = world.live().map(|i| i.id).collect();
     for id in ids {
         world.dispatch_event(id, 0, 0)?;
+    }
+    if game_start {
+        let ids: Vec<i32> = world.live().map(|i| i.id).collect();
+        for id in ids {
+            world.dispatch_event(id, 7, 2)?;
+        }
     }
     if !room.creation_code.is_empty() {
         world.run_code(&room.creation_code)?;
@@ -257,8 +311,7 @@ pub fn start(world: &mut World, room: &Room) -> Result<(), gmvm::error::Error> {
     Ok(())
 }
 
-/// Game Start (Other, kind 2). `FUN_0053dcf8` runs it only when it is creating
-/// the instances of the game's first room, not on every room change.
+/// Game Start (Other, kind 2). Kept for callers that dispatch it separately.
 pub fn game_start(world: &mut World) -> Result<(), gmvm::error::Error> {
     let ids: Vec<i32> = world.live().map(|i| i.id).collect();
     for id in ids {
@@ -267,15 +320,24 @@ pub fn game_start(world: &mut World) -> Result<(), gmvm::error::Error> {
     Ok(())
 }
 
-/// End the room the way `FUN_0053e270` does: Room End (Other, kind 5), then
-/// every instance's Destroy event (group 1).
-pub fn end_room(world: &mut World) -> Result<(), gmvm::error::Error> {
+/// End the room the way `FUN_0053e270` does: Room End (Other, kind 5) to every
+/// live instance, optionally Game End (7,3) when quitting — and nothing else.
+/// The runner fires NO Destroy events at room end; it carries the persistent
+/// instances out by direct copy.
+pub fn end_room(world: &mut World, quitting: bool) -> Result<(), gmvm::error::Error> {
     let ids: Vec<i32> = world.live().map(|i| i.id).collect();
-    for id in &ids {
-        world.dispatch_event(*id, 7, 5)?;
-    }
     for id in ids {
-        world.dispatch_event(id, 1, 0)?;
+        if world.get_ref(id).is_some() {
+            world.dispatch_event(id, 7, 5)?;
+        }
+    }
+    if quitting {
+        let ids: Vec<i32> = world.live().map(|i| i.id).collect();
+        for id in ids {
+            if world.get_ref(id).is_some() {
+                world.dispatch_event(id, 7, 3)?;
+            }
+        }
     }
     Ok(())
 }

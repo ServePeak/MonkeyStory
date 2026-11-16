@@ -75,7 +75,7 @@ fn an_instance_draws_its_sub_image_at_its_position() {
     let mut r = FrameRenderer::capture(&w, 16, 16);
     r.textures.insert(0, vec![tex(2, 2, [7, 8, 9, 255])]);
     r.begin(16, 16);
-    r.ops(&[gmrt::draw::Op::Sprite { sprite: 0, subimg: 0.0, x: 8.0, y: 8.0, xscale: 1.0, yscale: 1.0, colour: 0xFFFFFF, alpha: 1.0 }]);
+    r.ops(&[gmrt::draw::Op::Sprite { sprite: 0, subimg: 0.0, x: 8.0, y: 8.0, xscale: 1.0, yscale: 1.0, rot: 0.0, colour: 0xFFFFFF, alpha: 1.0 }]);
     r.end();
     assert_eq!(r.canvas.get(7, 7), [7, 8, 9, 255], "origin 1,1 puts the top-left at 7,7");
     assert_eq!(r.canvas.get(8, 8), [7, 8, 9, 255]);
@@ -91,7 +91,7 @@ fn an_instance_without_a_sprite_draws_nothing() {
     });
     let _id = w.create(0);
     let mut r = FrameRenderer::capture(&w, 8, 8);
-    r.ops(&[gmrt::draw::Op::Sprite { sprite: 0, subimg: 0.0, x: 4.0, y: 4.0, xscale: 1.0, yscale: 1.0, colour: 0xFFFFFF, alpha: 1.0 }]);
+    r.ops(&[gmrt::draw::Op::Sprite { sprite: 0, subimg: 0.0, x: 4.0, y: 4.0, xscale: 1.0, yscale: 1.0, rot: 0.0, colour: 0xFFFFFF, alpha: 1.0 }]);
     assert_eq!(r.canvas.fingerprint(), Canvas::new(8, 8).fingerprint());
     let empty = gmdata::sprite::Sprite { name: "s".into(), origin: (0, 0), frames: vec![], transparent: false, masks: vec![] };
     assert!(texture_from_sprite(&empty, 0).is_none());

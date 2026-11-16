@@ -24,6 +24,19 @@ pub fn pre_step(inst: &mut Instance) {
             inst.set_speed_direction(new_speed, direction);
         }
     }
+    // Gravity along an axis adds gravity*cos(dir) to the perpendicular
+    // component; for the axis directions cos is float noise (~1e-16), not
+    // real motion. The runner's real speeds are never this small, so snap
+    // negligible components to zero: direction() then reads 0 rather than
+    // 180 (atan2(0, -ε)), and a landing move(direction) holds still instead
+    // of sliding sideways.
+    const NOISE: f64 = 1e-9;
+    if inst.hspeed.abs() < NOISE {
+        inst.hspeed = 0.0;
+    }
+    if inst.vspeed.abs() < NOISE {
+        inst.vspeed = 0.0;
+    }
 }
 
 /// Apply the horizontal and vertical speeds. `xprevious`/`yprevious` are taken

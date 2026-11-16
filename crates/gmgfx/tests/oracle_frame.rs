@@ -160,7 +160,7 @@ fn m4_boot_room_matches_the_oracle_within_the_named_budget() {
         // new room's world, and rebind the renderer to the new surface.
         if let Some(target) = w.room_change.take() {
             let slot = if target < 0 { w.current_room.unwrap_or(0) as usize } else { target as usize };
-            let _ = mkboot::end_room(&mut w);
+            let _ = mkboot::end_room(&mut w, false);
             let carried = w.take_persistent();
             let (lives, score, health) = (w.lives, w.score, w.health);
             let next_room = game.rooms.get(slot).and_then(|r| r.as_ref()).expect("a live slot");

@@ -393,7 +393,18 @@ fn run_gml_for_targets(world
     if std::env::var_os("MONKEY_MP_WATCH").is_some() && source.contains("MP") {
         eprintln!("[GML] action {:?} source: {}", a.name, source);
     }
-    match a.field72 {
+    if std::env::var_os("MONKEY_JP_WATCH").is_some() && source.contains("jpcontrol") {
+        let sid = world.self_id;
+        let onrope = world.eval_expression("Monkey.onrope").ok();
+        let jp = world.eval_expression("jpcontrol").ok();
+        let pressed = world.eval_expression("keyboard_check_pressed(jpcontrol)").ok();
+        let lit = world.eval_expression("keyboard_check_pressed(18)").ok();
+        let pm = world.eval_expression("place_meeting(x,y+1,Wall)").ok();
+        let spdb = world.eval_expression("spdb").ok();
+        eprintln!("[JP] self={sid} onrope={onrope:?} jp={jp:?} pressed_gate={pressed:?} literal18={lit:?} place_meeting={pm:?} spdb={spdb:?}");
+    }
+    let watch = std::env::var_os("MONKEY_JP_WATCH").is_some() && source.contains("jpcontrol");
+    let result = match a.field72 {
         u32::MAX | 4294967294 => world.run_instance_code(source).map(|_| ()),
         object => {
             let targets: Vec<i32> = world
@@ -410,7 +421,14 @@ fn run_gml_for_targets(world
             }
             Ok(())
         }
+    };
+    if watch {
+        let sid = world.self_id;
+        let vs = world.get_ref(sid).map(|i| i.vspeed);
+        let al = world.get_ref(sid).map(|i| i.alarms[2]);
+        eprintln!("[JP/after] self={sid} vspeed={vs:?} alarm2={al:?} result={result:?}");
     }
+    result
 }
 
 /// A definition's event groups, for diagnostics.

@@ -42,10 +42,7 @@ fn enter_room_opt(
     w.lives = world.lives;
     w.health = world.health;
     w.globals = world.globals.clone();
-    mkboot::start(&mut w, &room).expect("the room starts");
-    if first_boot {
-        mkboot::game_start(&mut w).expect("game start runs");
-    }
+    mkboot::start_with(&mut w, &room, first_boot).expect("the room starts");
     w
 }
 

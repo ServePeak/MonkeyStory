@@ -591,10 +591,15 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             // component is -sin, matching the runner's decompiled step
             // (FUN_004e4cb8: y += -in_ST0) and the port's own `lengthdir_y`.
             let (dx, dy) = (radius.cos(), -radius.sin());
+            let trace = std::env::var_os("MONKEY_COLL_TRACE").is_some();
             for _ in 0..steps.max(0) {
                 let Some(inst) = world.get_ref(id) else { break };
                 let (nx, ny) = (inst.x + dx, inst.y + dy);
-                if world.collides_at(id, nx, ny, against_all) {
+                let hit = world.collides_at(id, nx, ny, against_all);
+                if trace {
+                    eprintln!("[MC] dir={direction} step to {},{} hit={}", nx, ny, hit);
+                }
+                if hit {
                     break;
                 }
                 if let Ok(inst) = world.get(id) {
@@ -738,10 +743,9 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             let object = num_arg(args, 0).max(0.0) as usize;
             let perform = num_arg(args, 1) >= 0.5;
             let old = world.self_id;
-            let saved = world.self_id;
             if perform {
                 dispatch(world, old, 1, 0)?;
-                world.self_id = saved;
+                world.self_id = old;
             }
             let new = world.create(object);
             if let Some(prev) = world.get_ref(old).cloned() {
@@ -775,8 +779,10 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             world.destroy(old);
             if perform {
                 world.dispatch_event(new, 0, 0)?;
-                world.self_id = saved;
             }
+            // Self follows the replacement: the caller became the new
+            // instance, so code after the call reads the new instance's state.
+            world.self_id = new;
             Ok(Value::Real(0.0))
         }
         "place_meeting" => {
@@ -1034,7 +1040,7 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
                 let (subimg, x, y, xs, ys) =
                     (inst.image_index, inst.x, inst.y, inst.image_xscale, inst.image_yscale);
                 let sprite = world.sprite_of(inst);
-                world.draw.implicit_sprite(sprite, subimg, x, y, xs, ys);
+                world.draw.implicit_sprite(sprite, subimg, x, y, xs, ys, 0.0);
             }
             Ok(Value::Real(0.0))
         }
@@ -1046,6 +1052,11 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
                 (num_arg(args, 2), num_arg(args, 3), num_arg(args, 1))
             };
             let subimg = if subimg < 0.0 { world.self_image_index() } else { subimg };
+            // The runner wraps the sub-image index modulo the frame count
+            // (image_index semantics); an explicit subimg that already
+            // counts frames wraps the same way.
+            let frames = world.frames_of_sprite(sprite);
+            let subimg = if frames > 0.0 { subimg.rem_euclid(frames) } else { subimg };
             // GM8's `draw_sprite` blends with the instance's `image_blend`
             // (white; this game never writes it), not with `draw_set_colour`
             // — the game leaves that black around text, and multiplying by it
@@ -1057,6 +1068,9 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
         "draw_sprite_ext" | "draw_sprite_stretched" | "draw_sprite_part" | "draw_sprite_part_ext" => {
             let sprite = num_arg(args, 0) as i32;
             let subimg = num_arg(args, 1);
+            // Same modulo wrap as draw_sprite; the argument is a sprite slot.
+            let frames = world.frames_of_sprite(sprite);
+            let subimg = if frames > 0.0 { subimg.rem_euclid(frames) } else { subimg };
             let (colour, alpha) = (world.draw.state.colour, world.draw.state.alpha);
             let op = if name == "draw_sprite_stretched" {
                 if std::env::var_os("MONKEYSTORY_TRACE_RECT").is_some() {
@@ -1080,10 +1094,14 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
                     y: num_arg(args, 3),
                     xscale: num_arg(args, 4),
                     yscale: num_arg(args, 5),
+                    // draw_sprite_ext(sprite, subimg, x, y, xs, ys, rot, colour, alpha)
+                    rot: num_arg(args, 6),
                     colour: num_arg(args, 7) as u32 & 0x00FF_FFFF,
                     alpha: if args.len() > 8 { num_arg(args, 8) } else { alpha },
                 }
             } else {
+                // draw_sprite_part_ext(sprite, subimg, left, top, w, h, x, y,
+                // xscale, yscale, colour, alpha) — 12 args.
                 crate::draw::Op::SpritePart {
                     sprite,
                     subimg,
@@ -1093,10 +1111,10 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
                     h: num_arg(args, 5),
                     x: num_arg(args, 6),
                     y: num_arg(args, 7),
-                    xscale: if args.len() > 9 { num_arg(args, 9) } else { 1.0 },
-                    yscale: if args.len() > 10 { num_arg(args, 10) } else { 1.0 },
-                    colour,
-                    alpha,
+                    xscale: if args.len() > 8 { num_arg(args, 8) } else { 1.0 },
+                    yscale: if args.len() > 9 { num_arg(args, 9) } else { 1.0 },
+                    colour: if args.len() > 10 { num_arg(args, 10) as u32 & 0x00FF_FFFF } else { colour },
+                    alpha: if args.len() > 11 { num_arg(args, 11) } else { alpha },
                 }
             };
             world.draw.push(op);
@@ -1477,7 +1495,7 @@ fn gmrt_op_sprite(sprite: i32, subimg: f64, x: f64, y: f64, xs: f64, ys: f64, co
     if std::env::var_os("MONKEYSTORY_TRACE_RECT").is_some() {
         eprintln!("sprite {} at {},{} scale {},{}", sprite, x, y, xs, ys);
     }
-    crate::draw::Op::Sprite { sprite, subimg, x, y, xscale: xs, yscale: ys, colour, alpha }
+    crate::draw::Op::Sprite { sprite, subimg, x, y, xscale: xs, yscale: ys, rot: 0.0, colour, alpha }
 }
 
 /// GM prints a real without a trailing `.0` and with two decimals otherwise.

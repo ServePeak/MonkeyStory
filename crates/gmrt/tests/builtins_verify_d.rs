@@ -63,14 +63,15 @@ fn close(got: Value, want: f64, what: &str) {
 
 // ---- math conventions (the load-bearing ones) ----
 
-/// Kills: floor (2.5->2) and truncation (-2.5 -> -2) roundings; GM rounds
-/// halves away from zero (builtins.rs gm_round).
+/// The runner's round() and every integer argument coercion go through the
+/// x87 fistp helper, whose rounding mode is round-to-nearest-even:
+/// round(2.5) = 2, round(3.5) = 4, round(-2.5) = -2.
 #[test]
-fn round_goes_away_from_zero_at_halves() {
+fn round_goes_to_even_at_halves() {
     let mut w = World::default();
-    assert_eq!(w.call("round", &[real(2.5)]).unwrap(), real(3.0));
+    assert_eq!(w.call("round", &[real(2.5)]).unwrap(), real(2.0));
     assert_eq!(w.call("round", &[real(3.5)]).unwrap(), real(4.0));
-    assert_eq!(w.call("round", &[real(-2.5)]).unwrap(), real(-3.0));
+    assert_eq!(w.call("round", &[real(-2.5)]).unwrap(), real(-2.0));
     assert_eq!(w.call("round", &[real(2.4)]).unwrap(), real(2.0));
 }
 
@@ -157,6 +158,31 @@ fn instance_destroy_removes_only_the_caller() {
     assert_eq!(w.count(), 2);
 }
 
+/// Kills: counting object slots instead of live instances (a destroyed
+/// instance would still count), and -1/-2 treated as object indices.
+#[test]
+fn instance_number_counts_only_live_instances() {
+    let mut w = world();
+    let a = w.create(0);
+    let b1 = w.create(1);
+    let b2 = w.create(1);
+    close(w.call("instance_number", &[real(1.0)]).unwrap(), 2.0, "two live b instances");
+    w.destroy(b1);
+    close(w.call("instance_number", &[real(1.0)]).unwrap(), 1.0, "destroyed instance no longer counts");
+    // -1 asks about self: 1 while self is alive, 0 once it is gone.
+    w.self_id = a;
+    close(w.call("instance_number", &[real(-1.0)]).unwrap(), 1.0, "self alive");
+    w.destroy(a);
+    close(w.call("instance_number", &[real(-1.0)]).unwrap(), 0.0, "self destroyed");
+    // -2 asks about other.
+    w.other_id = b2;
+    close(w.call("instance_number", &[real(-2.0)]).unwrap(), 1.0, "other alive");
+    w.destroy(b2);
+    close(w.call("instance_number", &[real(-2.0)]).unwrap(), 0.0, "other destroyed");
+    // An object index with no live instances is 0, not an error.
+    close(w.call("instance_number", &[real(2.0)]).unwrap(), 0.0, "object c has no instances");
+}
+
 /// Kills: center-to-center distance (208/234), euclidean box distance,
 /// or an implementation that ignores the object filter.
 #[test]
@@ -180,7 +206,7 @@ fn distance_to_object_is_the_box_gap_on_the_diagonal() {
     w.self_id = me;
     close(w.call("distance_to_object", &[real(1.0)]).unwrap(), 286.0, "box gap diagonal");
     // A different object id does not match: -3 matches any.
-    close(w.call("distance_to_object", &[real(2.0)]).unwrap(), 100000.0, "no match sentinel");
+    close(w.call("distance_to_object", &[real(2.0)]).unwrap(), 1000000.0, "no match sentinel");
     close(w.call("distance_to_object", &[real(-3.0)]).unwrap(), 286.0, "any object matches");
 }
 
@@ -218,7 +244,56 @@ fn execute_string_evaluates_and_assigns_in_instance_context() {
     );
 }
 
+/// Kills: dropping the extra arguments (the game passes values into its
+/// runtime-built code) or binding them one slot late.
+#[test]
+fn execute_string_binds_extra_arguments_as_argument0_n() {
+    let mut w = world();
+    let id = w.create(0);
+    w.self_id = id;
+    close(
+        w.call("execute_string", &[
+            Value::Str("return argument0 + argument1;".into()),
+            real(5.0),
+            real(3.0),
+        ])
+        .unwrap(),
+        8.0,
+        "argument0 + argument1",
+    );
+    w.call("execute_string", &[Value::Str("got = argument0;".into()), real(11.0)]).unwrap();
+    assert_eq!(
+        w.get(id).unwrap().vars.get("got"),
+        Some(&Value::Real(11.0)),
+        "argument0 reached the assignment"
+    );
+}
+
 // ---- drawing state and ops ----
+
+/// Kills: an in-place object swap (same instance id survives — the runner
+/// destroys the old instance and creates a NEW one), a dropped state copy,
+/// or a skipped Create event.
+#[test]
+fn instance_change_creates_a_new_instance_and_copies_state() {
+    let mut w = world();
+    let old = w.create(0);
+    w.self_id = old;
+    if let Ok(inst) = w.get(old) {
+        inst.x = 40.0;
+        inst.y = 60.0;
+        inst.vars.insert("carry".into(), Value::Real(9.0));
+    }
+    w.call("instance_change", &[real(1.0), real(1.0)]).unwrap();
+    assert!(w.get_ref(old).is_none(), "the old instance is destroyed");
+    assert_eq!(w.count(), 1, "exactly one instance remains");
+    let new = w.instances[0].id;
+    assert_ne!(new, old, "the replacement is a NEW instance id");
+    assert_eq!(w.instances[0].object, 1, "it is now object b");
+    assert_eq!(w.instances[0].x, 40.0, "position carried over");
+    assert_eq!(w.instances[0].vars.get("carry"), Some(&Value::Real(9.0)), "user vars carried over");
+    assert_eq!(w.self_id, new, "self follows the new instance");
+}
 
 /// Kills: an alpha that is stored raw (1.5 would tint beyond opaque in the
 /// renderer's blend) or floored to 0/1.
@@ -252,5 +327,57 @@ fn draw_sprite_stretched_records_a_stretched_op_with_state_alpha() {
             assert_eq!(*y, 20.0);
         }
         other => panic!("expected a stretched op, got {other:?}"),
+    }
+}
+
+/// Kills: dropping the colour/alpha arguments of `draw_sprite_part_ext`
+/// (falling back to the draw state), and using the wrong argument positions.
+#[test]
+fn draw_sprite_part_ext_carries_its_own_colour_and_alpha() {
+    let mut w = World::default();
+    // A non-white draw state: the op must NOT inherit it.
+    w.call("draw_set_color", &[real(0x0011_2233 as f64)]).unwrap();
+    w.call("draw_set_alpha", &[real(0.5)]).unwrap();
+    w.call(
+        "draw_sprite_part_ext",
+        &[
+            real(3.0), real(2.0),      // sprite, subimg
+            real(4.0), real(5.0),      // left, top
+            real(6.0), real(7.0),      // w, h
+            real(10.0), real(20.0),    // x, y
+            real(2.0), real(3.0),      // xscale, yscale
+            real(0x00AB_CDEF as f64), real(0.25), // colour, alpha
+        ],
+    )
+    .unwrap();
+    match w.draw.ops.last() {
+        Some(Op::SpritePart { sprite, subimg, left, top, w: ww, h: hh, x, y, xscale, yscale, colour, alpha }) => {
+            assert_eq!(*sprite, 3);
+            assert_eq!(*subimg, 2.0);
+            assert_eq!((*left, *top, *ww, *hh), (4.0, 5.0, 6.0, 7.0));
+            assert_eq!((*x, *y), (10.0, 20.0));
+            assert_eq!((*xscale, *yscale), (2.0, 3.0));
+            assert_eq!(*colour, 0x00AB_CDEF, "its own colour, not the draw state's");
+            assert_eq!(*alpha, 0.25, "its own alpha, not the draw state's");
+        }
+        other => panic!("expected a SpritePart op, got {other:?}"),
+    }
+}
+
+/// Kills: leaving a negative or out-of-range sub-image unwrapped (the
+/// renderer would clamp, drawing the last frame instead of the correct one).
+#[test]
+fn sprite_draws_wrap_the_sub_image_into_range() {
+    let mut w = World::default();
+    w.sprites.insert(0, SpriteInfo { width: 8.0, height: 8.0, xorigin: 0.0, yorigin: 0.0, masks: vec![], frames: 4 });
+    // -1 is GM's "use the instance's image_index" (0 here), not a wrap.
+    for (given, expected) in [(-1.0, 0.0), (4.0, 0.0), (5.0, 1.0), (2.0, 2.0)] {
+        w.call("draw_sprite", &[real(0.0), real(given), real(0.0), real(0.0)]).unwrap();
+        match w.draw.ops.last() {
+            Some(Op::Sprite { subimg, .. }) => {
+                assert_eq!(*subimg, expected, "subimg {given} wraps to {expected}");
+            }
+            other => panic!("expected a Sprite op, got {other:?}"),
+        }
     }
 }

@@ -22,15 +22,17 @@ fn world() -> World {
 }
 
 #[test]
-fn ids_are_unique_and_start_at_100000() {
+fn ids_are_unique_and_start_at_100001() {
+    // The runner's counter starts at 100000 and pre-increments
+    // (FUN_004aed84), so the first id is 100001.
     let mut w = world();
     let a = w.create(0);
     let b = w.create(0);
-    assert_eq!(a, 100_000);
-    assert_eq!(b, 100_001);
+    assert_eq!(a, 100_001);
+    assert_eq!(b, 100_002);
     w.destroy(a);
     let c = w.create(0);
-    assert_eq!(c, 100_002, "the runner never reuses an id");
+    assert_eq!(c, 100_003, "the runner never reuses an id");
     assert_eq!(w.count(), 2);
 }
 
@@ -53,7 +55,7 @@ fn the_host_reads_and_writes_instance_fields() {
     w.self_id = id;
     w.instance_set(Who::Self_, "x", None, r(42.0)).unwrap();
     assert_eq!(w.instance_get(Who::Self_, "x", None).unwrap(), Some(r(42.0)));
-    assert_eq!(w.instance_get(Who::Self_, "id", None).unwrap(), Some(r(100_000.0)));
+    assert_eq!(w.instance_get(Who::Self_, "id", None).unwrap(), Some(r(100_001.0)));
     assert_eq!(w.instance_get(Who::Self_, "object_index", None).unwrap(), Some(r(0.0)));
 }
 

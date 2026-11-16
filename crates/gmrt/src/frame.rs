@@ -5,10 +5,13 @@
 //!   Begin Step (def 3, event 1)
 //!   timeline, alarm, keyboard, joystick, mouse
 //!   End Step (def 3, event 0)
-//!   apply motion per instance; moved sub-event (def 7, event 8)
-//!   draw begin, draw, end
-//!   collision (def 4), End of Draw (def 3, event 2)
-//!   animation advance
+//!   apply motion per instance
+//!   boundary events: Outside Room (7,0), Outside View (7,40+i),
+//!     Intersect Boundary View (7,50+i)
+//!   draw pass: views move, then the depth-sorted Draw events
+//!   collision (def 4)
+//!   End of Draw (def 3, event 2)
+//!   animation advance; Animation End (7,7) on wrap
 //!
 //! A room change in any phase clears the rest of the chain and the whole draw
 //! phase: the runner checks the room-state word after every phase, which is what
@@ -51,7 +54,7 @@ fn draw_instance(world: &mut World, id: i32) -> Result<(), Error> {
             inst.image_xscale,
             inst.image_yscale,
         );
-        world.draw.implicit_sprite(sprite, subimg, x, y, xs, ys);
+        world.draw.implicit_sprite(sprite, subimg, x, y, xs, ys, inst.angle);
         Ok(())
     }
 }
@@ -99,7 +102,6 @@ pub fn frame(world: &mut World, renderer: &mut dyn Renderer, input: &Input, room
             pre_step(inst);
         }
     }
-
     // ---- Begin Step ----
     step_event(world, 1)?;
     if warped(world) {
@@ -207,44 +209,61 @@ pub fn frame(world: &mut World, renderer: &mut dyn Renderer, input: &Input, room
             dispatch(world, *id, 6, 11)?;
         }
     }
+    // The GLOBAL enter/leave (6,12)/(6,13) and the global button variants
+    // (6,60)/(6,61) are dispatched to EVERY instance, not just those under the
+    // cursor — FUN_0053a280's two passes and FUN_0053a120's 0x3c/0x3d calls.
+    // The game's job-skill tables use them to close themselves when the
+    // pointer leaves their window.
+    let entered = !now.is_empty() && previous.is_empty();
+    let left = now.is_empty() && !previous.is_empty();
+    if entered {
+        step_family(world, 6, 12)?;
+        if warped(world) {
+            return Ok(());
+        }
+    }
+    if left {
+        step_family(world, 6, 13)?;
+        if warped(world) {
+            return Ok(());
+        }
+    }
     // ---- End Step ----
     step_event(world, 0)?;
     if warped(world) {
         return Ok(());
     }
 
-    // ---- draw phase ----
+    // ---- motion applied to positions (FUN_004ac034), then the draw pass ----
+    // The runner's order is draw FIRST, then collision, then End of Draw
+    // (FUN_0053e53c: ab34 -> 539bb4 -> a8b4(2)). The port had collision before
+    // the draw pass, which changes what a Draw event sees on the frame it
+    // collides and lets a collision kill an instance before it is drawn.
     let ids: Vec<i32> = world.live().map(|i| i.id).collect();
     for id in ids {
-        let moved = {
-            let Some(inst) = world.instances.iter_mut().find(|i| i.id == id) else {
-                continue;
-            };
+        if let Some(inst) = world.instances.iter_mut().find(|i| i.id == id) {
             apply(inst);
-            inst.x != inst.xprevious || inst.y != inst.yprevious
-        };
-        // (7,8) is Other: End Of Path in the runner's numbering, dispatched
-        // when an instance's path finishes. This game has no paths (the paths
-        // section holds only an empty slot), so it never fires here.
-        let _ = moved;
+        }
     }
+    // The motion moved instances behind the bbox cache's back; the boundary
+    // checks and the collision phase must see post-motion positions.
+    world.invalidate_boxes();
 
-    // ---- collision ----
-    collision::phase(world)?;
-    if warped(world) {
-        return Ok(());
-    }
-    // ---- End Step ----
-    step_event(world, 2)?;
+    // ---- Outside Room / Outside View boundary events (FUN_0053ab34) ----
+    // The draw pass dispatches (7,0) for an instance whose position left the
+    // room, and (7,40+i)/(7,50+i) for the view rectangles. The game uses
+    // (7,0) heavily (every projectile and monster kills itself) and (7,40)
+    // for HUD placement, so these are not decorative.
+    boundary_events(world)?;
     if warped(world) {
         return Ok(());
     }
 
-    // ---- render pass (the runner's FUN_004bf830, after collision and End
-    // Step): views move first (the game's own draw code reads view_xview to
-    // place the minimap and the HUD), then the depth-sorted merge dispatches
-    // each visible instance's Draw event inline. An object with a sprite and
-    // no Draw event has that sprite drawn in its place, which is GM's rule.
+    // ---- render pass (the runner's FUN_0053ab34): views move first (the
+    // game's own draw code reads view_xview to place the minimap and the HUD),
+    // then the depth-sorted merge dispatches each visible instance's Draw event
+    // inline. An object with a sprite and no Draw event has that sprite drawn
+    // in its place, which is GM's rule.
     world.update_views();
     // Draw order is depth descending; at equal depth an INSTANCE draws before
     // a tile (the runner's merge in FUN_004befb4 picks the instance branch on
@@ -274,6 +293,17 @@ pub fn frame(world: &mut World, renderer: &mut dyn Renderer, input: &Input, room
     renderer.ops(&world.draw.ops);
     renderer.end();
 
+    // ---- collision (FUN_00539bb4), AFTER the draw pass ----
+    collision::phase(world)?;
+    if warped(world) {
+        return Ok(());
+    }
+    // ---- End of Draw (FUN_0053a8b4(2)) ----
+    step_event(world, 2)?;
+    if warped(world) {
+        return Ok(());
+    }
+
     // ---- animation advance: image_index += image_speed, wrapping at the
     // sprite's sub-image count, and Animation End (7,7) fires on wrap ----
     let ids: Vec<i32> = world.live().map(|i| i.id).collect();
@@ -292,13 +322,89 @@ pub fn frame(world: &mut World, renderer: &mut dyn Renderer, input: &Input, room
             }
         }
     }
-
     world.clock += 1;
     Ok(())
 }
 
 fn warped(world: &World) -> bool {
     world.room_change.is_some()
+}
+
+/// The runner's boundary events, from the draw pass `FUN_0053ab34`:
+///
+/// * `(7, 0)` Outside Room — the instance's position left the room rectangle.
+///   Every projectile and monster in the game kills itself here.
+/// * `(7, 40 + i)` Outside View i and `(7, 50 + i)` Intersect Boundary View i —
+///   the same test against each enabled view's rectangle. The HUD's
+///   `statsbarthi` uses `(7, 40)` to follow view 0.
+///
+/// The runner runs the room test first, then per-view tests, each object-grouped.
+fn boundary_events(world: &mut World) -> Result<(), Error> {
+    let (rw, rh) = (world.room_width as f64, world.room_height as f64);
+    let outside: Vec<i32> = world
+        .live()
+        .filter(|i| i.x < 0.0 || i.x > rw || i.y < 0.0 || i.y > rh)
+        .map(|i| i.id)
+        .collect();
+    for id in object_grouped(world, outside) {
+        if world.get_ref(id).is_none() {
+            continue;
+        }
+        dispatch(world, id, 7, 0)?;
+        if world.room_change.is_some() {
+            return Ok(());
+        }
+    }
+    if !world.views.enabled {
+        return Ok(());
+    }
+    let views: Vec<(usize, i32, i32, i32, i32)> = world
+        .views
+        .list
+        .iter()
+        .enumerate()
+        .filter(|(_, v)| v.visible)
+        .map(|(i, v)| (i, v.xview, v.yview, v.wview, v.hview))
+        .collect();
+    for (i, vx, vy, vw, vh) in views {
+        let (x0, y0, x1, y1) = (vx as f64, vy as f64, (vx + vw) as f64, (vy + vh) as f64);
+        let outside: Vec<i32> = world
+            .live()
+            .filter(|inst| inst.x < x0 || inst.x > x1 || inst.y < y0 || inst.y > y1)
+            .map(|inst| inst.id)
+            .collect();
+        for id in object_grouped(world, outside) {
+            if world.get_ref(id).is_none() {
+                continue;
+            }
+            dispatch(world, id, 7, 40 + i as u32)?;
+            if world.room_change.is_some() {
+                return Ok(());
+            }
+        }
+        // Intersect Boundary View: the instance's bbox meets the view edge.
+        let touching: Vec<i32> = world
+            .live()
+            .filter(|inst| match world.bbox_of(inst.id) {
+                Some(b) => {
+                    b.left <= x1 && b.right >= x0 && b.top <= y1 && b.bottom >= y0
+                        && (b.left <= x0 || b.right >= x1 || b.top <= y0 || b.bottom >= y1)
+                }
+                None => false,
+            })
+            .map(|inst| inst.id)
+            .collect();
+        for id in object_grouped(world, touching) {
+            if world.get_ref(id).is_none() {
+                continue;
+            }
+            dispatch(world, id, 7, 50 + i as u32)?;
+            if world.room_change.is_some() {
+                return Ok(());
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The runner dispatches each event object-grouped: FUN_00539974 builds, per
@@ -367,12 +473,15 @@ fn step_event(world: &mut World, event: u32) -> Result<(), Error> {
 /// sub-image count). Returns true when the index wrapped this call — the
 /// runner dispatches the Animation End event (7,7) on that wrap.
 pub fn advance_animation(inst: &mut Instance, frames: f64) -> bool {
-    if inst.image_speed == 0.0 {
-        return false;
-    }
     inst.image_index += inst.image_speed;
-    if frames > 0.0 && inst.image_index >= frames {
-        inst.image_index = inst.image_index.rem_euclid(frames);
+    // FUN_0053e53c: `t = ROUND(image_index); n = frame_count(inst);
+    // if n <= t { image_index -= n; dispatch(7, 7) }` — the comparison is on
+    // the ROUNDED index (FUN_004238e8), and the wrap subtracts ONE frame count
+    // rather than taking a modulus, so a speed larger than the frame count
+    // wraps by one per frame and keeps firing until it is back in range.
+    let rounded = inst.image_index.round();
+    if frames > 0.0 && frames <= rounded {
+        inst.image_index -= frames;
         return true;
     }
     false

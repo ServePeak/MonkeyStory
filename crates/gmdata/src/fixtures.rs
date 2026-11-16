@@ -21,7 +21,29 @@ pub fn resolve(raw: Option<OsString>) -> Option<PathBuf> {
     }
 }
 
-/// The executable named by `MONKEYSTORY_EXE`, if it exists.
+/// The executable named by `MONKEYSTORY_EXE`, if it exists. When the variable
+/// is unset, the repo-local copies are tried (`fixtures/MonkeyStoryv400.exe`,
+/// then the file next to the repository) so a checkout that carries the binary
+/// works without exporting anything.
 pub fn executable() -> Option<PathBuf> {
-    resolve(std::env::var_os("MONKEYSTORY_EXE"))
+    if let Some(path) = resolve(std::env::var_os("MONKEYSTORY_EXE")) {
+        return Some(path);
+    }
+    let mut roots: Vec<PathBuf> = Vec::new();
+    if let Ok(dir) = std::env::var("CARGO_MANIFEST_DIR") {
+        let mut p = PathBuf::from(dir);
+        for _ in 0..3 {
+            p.push("..");
+            roots.push(p.clone());
+        }
+    }
+    for root in roots {
+        for candidate in ["fixtures/MonkeyStoryv400.exe", "MonkeyStoryv400.exe"] {
+            let path = root.join(candidate);
+            if path.is_file() {
+                return Some(path);
+            }
+        }
+    }
+    None
 }

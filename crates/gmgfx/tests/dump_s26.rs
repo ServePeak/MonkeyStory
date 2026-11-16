@@ -3,7 +3,8 @@
 #[test]
 fn dump_sprite26() {
     let exe = std::env::var("MONKEYSTORY_EXE")
-        .unwrap_or_else(|_| "/Users/jia/Downloads/MonkeyStoryv400.exe".into());
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|_| gmdata::fixtures::executable().expect("MONKEYSTORY_EXE (or the repo-local exe)"));
     let (game, _) = mkboot::load(std::path::Path::new(&exe)).expect("load");
     let texs = mkboot::textures(&game);
     let frames = texs.get(&26).expect("sprite 26");

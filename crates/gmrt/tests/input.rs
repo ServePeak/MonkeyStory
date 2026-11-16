@@ -49,6 +49,19 @@ fn key_codes_are_rounded_and_out_of_range_is_nothing() {
     assert_eq!(w.call("keyboard_check", &[r(300.0)]).unwrap(), r(0.0));
 }
 
+/// vk_nokey (0) is 1 when NOTHING is held; vk_anykey (1) is 1 when anything
+/// is. Both scan the same 256-entry table the runner indexes.
+#[test]
+fn vk_nokey_and_vk_anykey_scan_the_table() {
+    let mut w = World::default();
+    w.set_input(held(&[]));
+    assert_eq!(w.call("keyboard_check", &[r(0.0)]).unwrap(), r(1.0), "vk_nokey with nothing held");
+    assert_eq!(w.call("keyboard_check", &[r(1.0)]).unwrap(), r(0.0), "vk_anykey with nothing held");
+    w.set_input(held(&[37]));
+    assert_eq!(w.call("keyboard_check", &[r(0.0)]).unwrap(), r(0.0), "vk_nokey with a key held");
+    assert_eq!(w.call("keyboard_check", &[r(1.0)]).unwrap(), r(1.0), "vk_anykey with a key held");
+}
+
 #[test]
 fn mouse_buttons_are_checkable() {
     let mut w = World::default();

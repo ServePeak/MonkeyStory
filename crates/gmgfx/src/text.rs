@@ -34,6 +34,13 @@ impl Table {
     }
 }
 
+/// The font's line height — the runner's FUN_00519fbc, which draw_text uses
+/// both for the alignment shift and the per-line y advance. The glyph Height
+/// table holds the font's height (the same value for every glyph).
+pub fn line_height(font: &Font) -> f64 {
+    Table::of(font, Table::Height, b'A') as f64
+}
+
 /// Draw `text` at `(x, y)` in the font's colour, advancing by each glyph's
 /// advance. Returns the pen position after the last glyph.
 pub fn draw_text(

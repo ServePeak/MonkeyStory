@@ -31,3 +31,7 @@ twin/test_vm
 twin/test_world
 twin/test_boot
 twin/*.dSYM
+
+# The game executable itself: never committed (see the header above)
+MonkeyStoryv400.exe
+MonkeyStory16.exe

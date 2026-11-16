@@ -73,6 +73,11 @@ pub fn phase(world: &mut World) -> Result<Vec<(i32, i32)>, Error> {
                 continue;
             }
             if world.collides(ida, idb) {
+                if std::env::var_os("MONKEY_COLL_TRACE").is_some() {
+                    let pa = world.get_ref(ida).map(|i| (i.x, i.y, i.vspeed)).unwrap_or_default();
+                    let pb = world.get_ref(idb).map(|i| (i.x, i.y)).unwrap_or_default();
+                    eprintln!("[COLL] pair {} obj{} {:?} vs {} obj{} {:?}", ida, oa, pa, idb, ob, pb);
+                }
                 pairs.push((ida, idb));
             }
         }

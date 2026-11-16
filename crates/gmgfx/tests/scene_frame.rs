@@ -13,7 +13,7 @@ fn load() -> Option<mkboot::Game> {
 }
 
 fn world_from(game: &mkboot::Game, room: &gmdata::room::Room) -> World {
-    mkboot::world(game, room).expect("a world")
+    mkboot::booted_world(game, room).expect("a world")
 }
 
 #[test]

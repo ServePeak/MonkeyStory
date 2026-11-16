@@ -90,10 +90,7 @@ impl Scene {
         // (no persistent instances carried in), not a room change. The
         // game's Game Start sets the runner's lives (Prep:
         // `action_set_life 1`), which the anticheat checks read.
-        mkboot::start(&mut world, room)?;
-        if first_boot {
-            mkboot::game_start(&mut world)?;
-        }
+        mkboot::start_with(&mut world, room, first_boot)?;
         let views = gmrt::view::Views::from_room(room);
         let surface = views.surface(room.width, room.height);
         let mut renderer = FrameRenderer::capture(&world, surface.0, surface.1);
@@ -389,7 +386,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             };
             // The runner tears the room down (Room End, then every Destroy
             // event) and carries the persistent instances into the new room.
-            let _ = mkboot::end_room(&mut scene.world);
+            let _ = mkboot::end_room(&mut scene.world, false);
             let carried = scene.world.take_persistent();
             // The runner's globals persist across room changes: lives, score
             // and health belong to the game, not the room. Losing them reset

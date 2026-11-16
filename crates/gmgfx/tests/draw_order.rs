@@ -96,6 +96,7 @@ fn sprite_draws_on_top_of_behind_layers() {
         y: 0.0,
         xscale: 1.0,
         yscale: 1.0,
+        rot: 0.0,
         colour: 0xFFFFFF,
         alpha: 1.0,
     });
@@ -119,6 +120,7 @@ fn foreground_layers_draw_after_sprites() {
         y: 0.0,
         xscale: 1.0,
         yscale: 1.0,
+        rot: 0.0,
         colour: 0xFFFFFF,
         alpha: 1.0,
     });
