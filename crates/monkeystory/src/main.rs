@@ -294,8 +294,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     // A real output device when the platform has one; the runtime then plays
     // the game's music and effects instead of recording that it was asked to.
-    let mut audio: Option<Box<dyn gmrt::audio::Backend>> =
-        match gmsnd::backend_rodio::RodioBackend::new() {
+    let mut audio: Option<Box<dyn gmrt::audio::Backend>> = None;
+    #[cfg(feature = "real")]
+    {
+        audio = match gmsnd::backend_rodio::RodioBackend::new() {
             Some(backend) => {
                 eprintln!("audio: an output device was opened");
                 Some(Box::new(backend))
@@ -305,6 +307,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 None
             }
         };
+    }
+    #[cfg(not(feature = "real"))]
+    {
+        eprintln!("audio: built without the rodio backend; sounds are recorded, not played");
+    }
     let mut scene = Scene::enter(&game, slot, &textures, &backgrounds, Vec::new(), &mut audio)?;
     eprintln!(
         "{}: {}x{}, {} instances, {} objects, {} sprites",

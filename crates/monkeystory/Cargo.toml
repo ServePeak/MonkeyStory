@@ -4,6 +4,13 @@ version = "0.1.0"
 edition.workspace = true
 license.workspace = true
 
+default = ["real"]
+
+[features]
+# The rodio (ALSA/Windows/CoreAudio) playback backend. Off, the binary builds
+# with no audio dependency and records the calls it would have made.
+real = ["gmsnd/real"]
+
 [[bin]]
 name = "monkeystory"
 path = "src/main.rs"
@@ -13,7 +20,7 @@ gmdata = { path = "../gmdata" }
 gmvm = { path = "../gmvm" }
 gmrt = { path = "../gmrt" }
 gmgfx = { path = "../gmgfx" }
-gmsnd = { path = "../gmsnd", features = ["real"] }
+gmsnd = { path = "../gmsnd" }
 mkboot = { path = "../mkboot" }
 minifb = "0.28"
 parking_lot = "0.12"
