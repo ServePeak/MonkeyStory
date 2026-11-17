@@ -14,6 +14,7 @@ pub fn pre_step(inst: &mut Instance) {
         let rad = inst.gravity_direction.to_radians();
         inst.hspeed += inst.gravity * rad.cos();
         inst.vspeed -= inst.gravity * rad.sin();
+        inst.refresh_direction();
     }
     if inst.friction != 0.0 {
         let speed = inst.speed();

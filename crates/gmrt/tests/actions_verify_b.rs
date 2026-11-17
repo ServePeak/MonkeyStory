@@ -169,20 +169,71 @@ fn the_if_life_op_table_matches_the_runner() {
     assert_eq!(call(&mut w, "action_if_life", &[real(100.0), real(0.0)]), 0.0);
 }
 
-/// `action_if_empty` (table_0054c674 -> FUN_004e4948/FUN_004e48b4): true when
-/// no live instance of the object exists. Kills the inverted reading and the
-/// "the resource exists" reading (which would always answer 0 for a real
-/// object).
+/// `action_if_empty` (LAB_0054c674): the args are (x, y, object), the caller's
+/// position is added when the action is relative, and the handler calls
+/// place_free for object 0 / place_empty otherwise. The old "does the object
+/// have zero live instances" reading made every ledge check meaningless.
 #[test]
-fn if_empty_answers_whether_the_object_has_live_instances() {
+fn if_empty_checks_the_position_not_the_object_count() {
     let mut w = world();
-    // Object 21 (Button) is present in the title room; object 540 is not.
-    assert!(!w.of_object(21).is_empty(), "the title has Buttons");
-    assert_eq!(call(&mut w, "action_if_empty", &[real(21.0)]), 0.0, "occupied");
-    assert_eq!(call(&mut w, "action_if_empty", &[real(540.0)]), 1.0, "empty");
-    // Creating one flips the answer: it counts live instances, not the file.
-    w.create(540);
-    assert_eq!(call(&mut w, "action_if_empty", &[real(540.0)]), 0.0, "occupied now");
+    // The caller needs a real sprite mask; the title's buttons are tiny.
+    let me = w.create(0);
+    w.self_id = me;
+    if let Ok(inst) = w.get(me) {
+        inst.x = 320.0;
+        inst.y = 240.0;
+    }
+    // Find a clear spot, then put a solid wall there and ask again.
+    let (rw, rh) = (w.room_width as i32, w.room_height as i32);
+    let mut spot = None;
+    'search: for y in (0..rh).step_by(8) {
+        for x in (0..rw).step_by(8) {
+            if w.place_free_at(me, x as f64, y as f64) {
+                spot = Some((x as f64, y as f64));
+                break 'search;
+            }
+        }
+    }
+    let (x, y) = spot.expect("the title room has a clear spot");
+    assert_eq!(
+        call(&mut w, "action_if_empty", &[real(x), real(y), real(0.0)]),
+        1.0,
+        "no solid there"
+    );
+    let wall = w.create(3);
+    if let Ok(inst) = w.get(wall) {
+        // Inside the caller's mask, not at its transparent top-left corner:
+        // place_empty is a box/mask test, not a point test.
+        inst.x = x + 20.0;
+        inst.y = y + 20.0;
+        inst.solid = true;
+    }
+    assert_eq!(
+        call(&mut w, "action_if_empty", &[real(x), real(y), real(0.0)]),
+        0.0,
+        "the wall occupies the position"
+    );
+    // The runner does not filter place_empty by the object argument: any
+    // non-zero object means "no instance at all here" (FUN_004e48b4). The
+    // wall occupying the spot must therefore fail the check even when the
+    // action names an unrelated object (540 here).
+    assert_eq!(
+        call(&mut w, "action_if_empty", &[real(x), real(y), real(3.0)]),
+        0.0,
+        "place_empty finds the wall"
+    );
+    assert_eq!(
+        call(&mut w, "action_if_empty", &[real(x), real(y), real(540.0)]),
+        0.0,
+        "place_empty is not filtered by the object index"
+    );
+    // And once the wall is gone, the same probe is empty again.
+    w.destroy(wall);
+    assert_eq!(
+        call(&mut w, "action_if_empty", &[real(x), real(y), real(540.0)]),
+        1.0,
+        "the position is empty again"
+    );
 }
 
 /// `action_message` (table_0054bf00 -> FUN_004e32ec) shows the parameter as a

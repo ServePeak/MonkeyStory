@@ -30,12 +30,16 @@ pub struct Action {
     pub f04: u32,
     pub f08: u32,
     pub f0c: u32,
-    /// `bool_0x10`, `bool_0x14`, `bool_0x18`.
+    /// CAction+0x10, +0x11, +0x12. They are three separate bool dwords in the
+    /// stream, not bytes in one dword:
+    ///   +0x10 relative-parameter gate,
+    ///   +0x11 this action owns a body (FUN_004b18a4/FUN_004b1d8c),
+    ///   +0x12 an applies-to target is present in `field72`.
     pub bool16: bool,
     pub bool20: bool,
     pub bool24: bool,
-    /// The question's invert flag: the +0x10 dword's third byte, which
-    /// the runner's conditional dispatcher reads at +0x12.
+    /// Alias of `bool24`: FUN_004b1910/FUN_004b1a60 read CAction+0x12 before
+    /// using CAction+0x48 as an instance/object target.
     pub invert: bool,
     /// `unused_0x1c`.
     pub field28: u32,
@@ -52,8 +56,12 @@ pub struct Action {
     /// position to the parameters when it is set (`FUN_005295dc` copies it into
     /// the runner's relative global only when `bool16` is also set).
     pub relative: bool,
-    /// `unused_0x150`.
-    pub tail: bool,
+    /// CAction+0x150: the question's "Not" checkbox. `FUN_0052a240` reads
+    /// this byte after the parameters; the game's inverted questions carry it
+    /// (for example Monkey 3/0's `if !place_meeting(x,y+1,SolidJump)` and
+    /// every enemy's `if Invincible = 1` damage guard). The parser previously
+    /// called it `tail` and treated it as unused.
+    pub negate: bool,
     pub str_params: Vec<String>,
 }
 
@@ -126,21 +134,21 @@ fn read_action(p: &[u8], at: &mut usize) -> Result<Action, Error> {
     let f04 = take_u32(p, at)?;
     let f08 = take_u32(p, at)?;
     let f0c = take_u32(p, at)?;
-    // The +0x10 dword carries two flags the runner reads at the byte
-    // level: +0x10 is the dword's own bool, and +0x12 (the third byte)
-    // inverts a DnD question ("if the number of instances is NOT ...").
-    // The runner's FUN_004b1910 tests *(char*)(action + 0x12) before it
-    // applies a conditional action.
-    let flags16 = take_u32(p, at)?;
-    let bool16 = flags16 != 0;
-    let invert = (flags16 >> 16) & 1 != 0;
+    // FUN_0052a240 reads three separate bool dwords into CAction+0x10,
+    // +0x11 and +0x12 (each FUN_004813b8 consumes four bytes but stores one
+    // byte), then the u32 at +0x14. Their meanings, from the runner:
+    //   +0x10 bool16: relative-parameter gate (FUN_005295dc)
+    //   +0x11 bool20: action owns a body (FUN_004b18a4 / FUN_004b1d8c)
+    //   +0x12 bool24: action has an "applies to" target in +0x48
+    //                (FUN_004b1910 reads this before field72)
+    // Reading the first dword as a bitfield put the body/target flags in the
+    // wrong bytes; that made every conditional skip a nested if/else as if
+    // its else belonged to the outer condition.
+    let bool16 = take_bool(p, at)?;
     let bool20 = take_bool(p, at)?;
     let bool24 = take_bool(p, at)?;
+    let invert = bool24;
     let field28 = take_u32(p, at)?;
-    let dump = std::env::var_os("MONKEYSTORY_DUMP_RAW").is_some();
-    if dump {
-        eprintln!("action@{:x} bytes[4..64]: {:?}", start, &p[start..start + 60]);
-    }
     let name = take_str(p, at)?;
     let code = take_str(p, at)?;
     let field36 = take_u32(p, at)?;
@@ -162,7 +170,7 @@ fn read_action(p: &[u8], at: &mut usize) -> Result<Action, Error> {
     for _ in 0..str_count {
         str_params.push(take_str(p, at)?);
     }
-    let tail = take_bool(p, at)?;
+    let negate = take_bool(p, at)?;
     Ok(Action {
         f04,
         f08,
@@ -178,7 +186,7 @@ fn read_action(p: &[u8], at: &mut usize) -> Result<Action, Error> {
         int_params,
         field72,
         relative,
-        tail,
+        negate,
         str_params,
     })
 }

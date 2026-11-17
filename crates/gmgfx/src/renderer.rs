@@ -116,7 +116,12 @@ impl FrameRenderer {
     /// with the instances the way the runner's own draw list is.
     pub fn room(&mut self, colour: u32, backgrounds: &BTreeMap<u32, Texture>) {
         self.canvas.fill_gm_colour(colour);
-        self.backgrounds = backgrounds.clone();
+        // The caller repeats this every frame to clear the canvas. The
+        // background map is large (every texture's pixels), so cloning it
+        // per frame dominated the frame time; the first call is enough.
+        if self.backgrounds.is_empty() {
+            self.backgrounds = backgrounds.clone();
+        }
     }
 
     /// World coordinates to canvas coordinates: through the view when there is
@@ -186,6 +191,10 @@ impl Renderer for FrameRenderer {
     }
 
     fn end(&mut self) {}
+
+    fn set_view(&mut self, view: Option<&gmrt::view::View>) {
+        self.view = view.map(ViewRect::of);
+    }
 }
 
 impl FrameRenderer {
@@ -228,11 +237,25 @@ impl FrameRenderer {
                 }
                 let index = (subimg.floor().max(0.0) as usize).min(frames.len() - 1);
                 let tex = &frames[index];
+                // A bar whose numerator went below zero (the EXP bar before
+                // the 314 XP zero point, or a negative HP/MP fill) computes a
+                // negative width. Casting that to u32 made a 4-billion-pixel
+                // texture; GM clips it to an empty part instead.
+                if !(*w > 0.0) || !(*h > 0.0) {
+                    return;
+                }
+                let left = (*left).max(0.0).min(tex.width as f64) as u32;
+                let top = (*top).max(0.0).min(tex.height as f64) as u32;
+                let w = (*w).min(tex.width as f64 - left as f64).max(0.0);
+                let h = (*h).min(tex.height as f64 - top as f64).max(0.0);
+                if w <= 0.0 || h <= 0.0 {
+                    return;
+                }
                 let (dx, dy) = self.map(*x, *y);
                 let part = Texture {
-                    width: *w as u32,
-                    height: *h as u32,
-                    pixels: crop(tex, *left as u32, *top as u32, *w as u32, *h as u32),
+                    width: w as u32,
+                    height: h as u32,
+                    pixels: crop(tex, left, top, w as u32, h as u32),
                 };
                 blit_tinted(&mut self.canvas, &part, dx, dy, xscale * sx, yscale * sy, *colour, *alpha);
             }
@@ -520,7 +543,7 @@ fn draw_line(dst: &mut Canvas, x1: f64, y1: f64, x2: f64, y2: f64, colour: u32, 
     }
 }
 
-fn draw_ellipse(dst: &mut Canvas, x1: f64, y1: f64, x2: f64, y2: f64, _filled: bool, colour: u32, alpha: f64) {
+fn draw_ellipse(dst: &mut Canvas, x1: f64, y1: f64, x2: f64, y2: f64, filled: bool, colour: u32, alpha: f64) {
     let rgba = bgr_to_rgba(colour, alpha);
     let (cx, cy) = ((x1 + x2) / 2.0, (y1 + y2) / 2.0);
     let (rx, ry) = ((x2 - x1).abs() / 2.0, (y2 - y1).abs() / 2.0);
@@ -539,6 +562,23 @@ fn draw_ellipse(dst: &mut Canvas, x1: f64, y1: f64, x2: f64, y2: f64, _filled: b
     )
     .is_none()
     {
+        return;
+    }
+    if filled {
+        // The DnD "filled" checkbox and draw_ellipse's outline=false both
+        // mean the interior is painted. The old path always walked the
+        // outline, so the teleport ring's filled ellipse drew as a thin oval.
+        let y0 = (cy - ry).ceil().max(0.0) as i64;
+        let y1 = (cy + ry).floor().min((dst.height - 1) as f64) as i64;
+        for y in y0..=y1 {
+            let t = (y as f64 - cy) / ry;
+            let half = rx * (1.0 - t * t).max(0.0).sqrt();
+            let x0 = (cx - half).ceil().max(0.0) as i64;
+            let x1 = (cx + half).floor().min((dst.width - 1) as f64) as i64;
+            for x in x0..=x1 {
+                blend(dst, x, y, rgba);
+            }
+        }
         return;
     }
     let steps = (((rx + ry) * 4.0) as usize + 8).min(((dst.width + dst.height) as usize) * 8);

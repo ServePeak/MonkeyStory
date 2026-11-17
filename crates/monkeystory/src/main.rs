@@ -71,6 +71,7 @@ impl Scene {
         backgrounds: &std::collections::BTreeMap<u32, gmgfx::texture::Texture>,
         carried: Vec<gmrt::instance::Instance>,
         audio: &mut Option<Box<dyn gmrt::audio::Backend>>,
+        globals: Option<(f64, f64, f64, std::collections::HashMap<String, gmvm::value::Value>)>,
     ) -> Result<Scene, Box<dyn std::error::Error>> {
         let room = game
             .rooms
@@ -79,6 +80,21 @@ impl Scene {
             .ok_or_else(|| format!("room slot {slot} is empty"))?;
         let first_boot = carried.is_empty();
         let mut world = mkboot::world_with(game, room, carried)?;
+        // The room's Create/Room Start events read the runner's globals. On a
+        // room change those must already be the outgoing room's values: Monkey's
+        // Room Start only restores health when `lives >= 1`, and `draw.bars`
+        // spawns Antihackr when `lives < 1`. Setting them after `start_with`
+        // (as the first version did) ran every start event against a fresh
+        // world's zeroed globals.
+        if let Some((lives, score, health, globals)) = globals {
+            world.lives = lives;
+            world.score = score;
+            world.health = health;
+            // `global.hprand` and the other explicit globals belong to the
+            // game, not the room, and the incoming room's Create/Room Start
+            // events may read them.
+            world.globals = globals;
+        }
         // The runner's music is a device-level player: it keeps going across a
         // room change, so the same backend is handed to each room's world.
         if let Some(backend) = audio.take() {
@@ -312,7 +328,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     {
         eprintln!("audio: built without the rodio backend; sounds are recorded, not played");
     }
-    let mut scene = Scene::enter(&game, slot, &textures, &backgrounds, Vec::new(), &mut audio)?;
+    let mut scene = Scene::enter(&game, slot, &textures, &backgrounds, Vec::new(), &mut audio, None)?;
     eprintln!(
         "{}: {}x{}, {} instances, {} objects, {} sprites",
         scene.name,
@@ -401,9 +417,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // fresh `lives` reads 0, and `if lives < 1` is its hacked-lives
             // check) and rickrolled the room.
             let (lives, score, health) = (scene.world.lives, scene.world.score, scene.world.health);
+            let globals = scene.world.globals.clone();
             audio = Some(scene.world.audio_for_handover());
-            match Scene::enter(&game, slot, &textures, &backgrounds, carried, &mut audio) {
+            match Scene::enter(&game, slot, &textures, &backgrounds, carried, &mut audio, Some((lives, score, health, globals))) {
                 Ok(mut next) => {
+                    // `enter` already seeded these before Create/Room Start;
+                    // keep the assignment for clarity and for callers that
+                    // change globals while the scene is being built.
                     next.world.lives = lives;
                     next.world.score = score;
                     next.world.health = health;
@@ -422,6 +442,43 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 Err(e) => eprintln!("room change to {slot} failed: {e}"),
             }
+        }
+
+        // `game_restart`/`action_restart_game`: start over from the first
+        // room with fresh globals. This used to set `world.restart` and then
+        // nothing in the binary ever read it, so the game's Restart button did
+        // nothing.
+        if scene.world.restart {
+            scene.world.restart = false;
+            let _ = mkboot::end_room(&mut scene.world, false);
+            let _ = scene.world.take_persistent();
+            audio = Some(scene.world.audio_for_handover());
+            let first = game.room_order.first().copied().unwrap_or(0) as usize;
+            match Scene::enter(&game, first, &textures, &backgrounds, Vec::new(), &mut audio, None) {
+                Ok(mut next) => {
+                    scene = next;
+                    *shared.size.lock() = scene.surface;
+                    shared.buffer.lock().clear();
+                    shared
+                        .buffer
+                        .lock()
+                        .resize((scene.surface.0 * scene.surface.1) as usize, 0);
+                    message_host = take_host(&mut scene.world);
+                    scene.world.messages = message_host;
+                    prev_mouse_down = [false; 3];
+                    if let Some(win) = window.lock().as_mut() {
+                        win.set_title(&scene.name);
+                    }
+                }
+                Err(e) => eprintln!("game restart to room {first} failed: {e}"),
+            }
+        }
+        // `game_end`/`action_end_game`: fire Game End and close the window.
+        // The flag was likewise only written, never consumed, so Quit did
+        // nothing in the port.
+        if scene.world.quit {
+            let _ = mkboot::end_room(&mut scene.world, true);
+            break;
         }
 
         let mut input = Input::empty();

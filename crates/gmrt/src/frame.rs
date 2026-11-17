@@ -123,6 +123,16 @@ pub fn frame(world: &mut World, renderer: &mut dyn Renderer, input: &Input, room
     let pressed_keys = world.input.pressed.clone();
     let released_keys = world.input.released.clone();
     let mouse = world.input.mouse.clone();
+    // Event (5,0) is GameMaker's "No key" event. The Monkey's step uses it to
+    // stop after a movement key is released and to put the standing sprite
+    // back when `anim=0`; the runner fires it exactly when no key is held.
+    // Dispatching only the held keys meant this event never ran at all.
+    if held.is_empty() {
+        step_family(world, 5, 0)?;
+        if warped(world) {
+            return Ok(());
+        }
+    }
     for key in &held {
         step_family(world, 5, *key)?;
         if warped(world) {
@@ -150,7 +160,7 @@ pub fn frame(world: &mut World, renderer: &mut dyn Renderer, input: &Input, room
     // cursor (the engine's hit test); global ones go to everyone.
     let mouse_pressed = world.input.mouse_pressed.clone();
     let mouse_released = world.input.mouse_released.clone();
-    if std::env::var_os("MONKEYSTORY_TRACE").is_some() && (!mouse_pressed.is_empty() || !mouse_released.is_empty()) {
+    if crate::debug::flags().trace && (!mouse_pressed.is_empty() || !mouse_released.is_empty()) {
         eprintln!("mouse held {:?} pressed {:?} released {:?} at {},{}", world.input.mouse, mouse_pressed, mouse_released, world.input.mouse_x, world.input.mouse_y);
     }
     let hits = world.instances_at(world.input.mouse_x, world.input.mouse_y);
@@ -166,7 +176,7 @@ pub fn frame(world: &mut World, renderer: &mut dyn Renderer, input: &Input, room
     }
     for button in &mouse_pressed {
         let hits_dbg = world.instances_at(world.input.mouse_x, world.input.mouse_y);
-        if std::env::var_os("MONKEYSTORY_TRACE").is_some() {
+        if crate::debug::flags().trace {
             for id in &hits_dbg {
                 if let Some(r) = world.get_ref(*id) {
                     let nm = world.objects.get(r.object as usize).map(|o| o.name.clone()).unwrap_or_default();
@@ -265,6 +275,10 @@ pub fn frame(world: &mut World, renderer: &mut dyn Renderer, input: &Input, room
     // inline. An object with a sprite and no Draw event has that sprite drawn
     // in its place, which is GM's rule.
     world.update_views();
+    // The camera moved; hand the new rect to the renderer before any Draw
+    // event runs. Without this the renderer kept the room-enter snapshot and
+    // the world never scrolled even though `view_xview` was changing.
+    renderer.set_view(world.views.draw_rect().map(|_| &world.views.list[0]));
     // Draw order is depth descending; at equal depth an INSTANCE draws before
     // a tile (the runner's merge in FUN_004befb4 picks the instance branch on
     // the tie), instances in creation order, tiles in room order.
@@ -413,15 +427,20 @@ fn boundary_events(world: &mut World) -> Result<(), Error> {
 /// one object, instances run in creation (slot) order — a stable sort by
 /// object id over the creation-ordered list preserves that.
 fn object_grouped(world: &World, ids: Vec<i32>) -> Vec<i32> {
+    // One id -> (object, slot) index instead of a linear scan per id. The
+    // old position() lookup made every event phase quadratic in the number of
+    // instances (the cage has 600+), which showed up as milliseconds per frame.
+    let index: std::collections::HashMap<i32, (usize, usize)> = world
+        .instances
+        .iter()
+        .enumerate()
+        .map(|(slot, inst)| (inst.id, (inst.object, slot)))
+        .collect();
     let mut keyed: Vec<(usize, usize, i32)> = ids
         .into_iter()
-        .filter_map(|id| {
-            let inst = world.get_ref(id)?;
-            let order = world.instances.iter().position(|i| i.id == id)?;
-            Some((inst.object, order, id))
-        })
+        .filter_map(|id| index.get(&id).map(|(object, slot)| (*object, *slot, id)))
         .collect();
-    keyed.sort_by_key(|(object, order, _)| (*object, *order));
+    keyed.sort_by_key(|(object, slot, _)| (*object, *slot));
     keyed.into_iter().map(|(_, _, id)| id).collect()
 }
 

@@ -85,3 +85,30 @@ fn tiles_keep_their_depth() {
         "the game authors negative tile depths (foreground tiles); the field must stay signed and reach the render path"
     );
 }
+
+/// The stream's six named constants are the game's own (`map_view`,
+/// `horizontal_indent`, `vertical_indent`, `back_alpha`, `back_color`,
+/// `map_size`). Dropping them left every identifier reading 0, which made the
+/// minimap rectangle `room_width / 0` wide and put the overlay at (0,0)
+/// instead of its asked inset. Kills that drop.
+#[test]
+fn the_constants_section_reaches_the_world() {
+    let (game, _) = load();
+    let cage = game
+        .rooms
+        .iter()
+        .flatten()
+        .find(|r| r.name == "Monkey Cage")
+        .expect("the cage room");
+    let w = mkboot::booted_world(&game, cage).expect("the cage boots");
+    for (name, want) in [
+        ("map_view", 0.0),
+        ("horizontal_indent", 10.0),
+        ("vertical_indent", 48.0),
+        ("back_alpha", 0.5),
+        ("back_color", 0x0040_4040 as f64),
+        ("map_size", 16.0),
+    ] {
+        assert_eq!(w.constants.get(name).copied(), Some(want), "{name}");
+    }
+}

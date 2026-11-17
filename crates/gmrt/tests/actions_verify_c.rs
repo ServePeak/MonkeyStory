@@ -8,7 +8,7 @@
 //! implementation it kills. Existing distinguishing coverage (cited, not
 //! duplicated): `action_move_start` (actions.rs
 //! `move_start_returns_to_the_rooms_position`), `action_change_object`
-//! (actions.rs `change_object_carries_the_state_and_runs_both_events`),
+//! (actions.rs `change_object_carries_the_state`),
 //! `action_move_contact` (actions.rs
 //! `move_contact_direction_ninety_moves_up_toward_a_solid`), `action_if_sound`
 //! (actions.rs `if_sound_follows_the_backend`), `action_set_caption`
@@ -170,48 +170,98 @@ fn draw_ellipse_records_an_ellipse_with_the_given_bounds() {
     }
 }
 
-/// `action_draw_life` (`&LAB_0054d294` -> `FUN_00549908`): draws the health
-/// bar as a background rectangle plus a FOREGROUND bar whose width is the
-/// amount's fraction of the bar, green from 50 up (the GM colour blend).
-/// Kills the full-width-bar reading (the width must scale with the amount)
-/// and the swapped colour threshold.
+/// `action_draw_life` (`&LAB_0054d294` -> `FUN_00549908`): NOT a health
+/// bar. It converts the runner's `lives` global to text, concatenates the
+/// action's optional caption, and draws it at (x, y), adding the caller's
+/// position when the action is relative. The old implementation invented a
+/// five-argument health bar, so the game's three-argument stat drawer got two
+/// zero-sized rectangles at the origin.
 #[test]
-fn draw_life_scales_the_bar_with_the_amount() {
+fn draw_life_draws_the_lives_count_as_text() {
     let mut w = world();
+    let id = w.live().next().expect("an instance").id;
+    w.self_id = id;
+    if let Ok(inst) = w.get(id) {
+        inst.x = 100.0;
+        inst.y = 200.0;
+    }
+    w.action_relative = true;
+    w.lives = 3.0;
     let before = w.draw.ops.len();
-    // x1=10, x2=110: a 100-wide bar, 75% full.
-    call(
-        &mut w,
-        "action_draw_life",
-        &[real(10.0), real(20.0), real(110.0), real(30.0), real(75.0)],
-    );
-    let ops = &w.draw.ops[before..];
-    assert_eq!(ops.len(), 2, "backdrop plus the bar itself");
-    let (backdrop, bar) = match (&ops[0], &ops[1]) {
-        (Op::Rectangle { .. }, Op::Rectangle { .. }) => (&ops[0], &ops[1]),
-        other => panic!("two rectangle ops, got {other:?}"),
-    };
-    let (Op::Rectangle { x2: back_x2, colour: back_colour, .. }, Op::Rectangle { x1, x2, colour, .. }) =
-        (backdrop, bar)
-    else {
-        unreachable!()
-    };
-    assert_eq!(*back_x2, 110.0, "the backdrop spans the whole bar");
-    assert_eq!(*x1, 10.0, "the bar starts at the left edge");
-    assert!((*x2 - 85.0).abs() < 1e-9, "75% of 100 wide: {}", *x2);
-    assert_eq!(*colour, 0x00FF00, "green at 75%");
-    assert_eq!(*back_colour, 0x0000FF, "the backdrop is the red base");
+    call(&mut w, "action_draw_life", &[real(70.0), real(29.0), Value::Str("".into())]);
+    match &w.draw.ops[before] {
+        Op::Text { text, x, y, .. } => {
+            assert_eq!(text, "3", "the lives global, as text");
+            assert_eq!((*x, *y), (170.0, 229.0), "relative to the caller");
+        }
+        other => panic!("a text op, got {other:?}"),
+    }
+    // A caption is prepended, as FUN_00405c44 concatenates it.
+    let before = w.draw.ops.len();
+    call(&mut w, "action_draw_life", &[real(10.0), real(20.0), Value::Str("Lives: ".into())]);
+    match &w.draw.ops[before] {
+        Op::Text { text, .. } => assert_eq!(text, "Lives: 3"),
+        other => panic!("a text op, got {other:?}"),
+    }
+}
 
-    // And below half, the bar colour flips: the blend the runner applies.
+/// The DnD draw actions have a "relative" checkbox. The runner's handlers
+/// (table_0054e494 for text, table_0054ce34 for a variable, table_0054e1b8
+/// for a sprite) add the caller's x/y in that branch. The port used to ignore
+/// it, which put 226 relative game draws at absolute screen coordinates.
+#[test]
+fn relative_draw_actions_add_the_callers_position() {
+    let mut w = world();
+    let id = w.live().next().expect("an instance").id;
+    w.self_id = id;
+    if let Ok(inst) = w.get(id) {
+        inst.x = 100.0;
+        inst.y = 200.0;
+    }
+    w.action_relative = true;
+
     let before = w.draw.ops.len();
-    call(
-        &mut w,
-        "action_draw_life",
-        &[real(10.0), real(20.0), real(110.0), real(30.0), real(25.0)],
-    );
-    match &w.draw.ops[w.draw.ops.len() - 1] {
-        Op::Rectangle { colour, .. } => assert_eq!(*colour, 0x0000FF, "red at 25%"),
-        other => panic!("a rectangle op, got {other:?}"),
+    call(&mut w, "action_draw_text", &[Value::Str("hi".into()), real(10.0), real(20.0)]);
+    match &w.draw.ops[before] {
+        Op::Text { x, y, .. } => assert_eq!((*x, *y), (110.0, 220.0)),
+        other => panic!("a text op, got {other:?}"),
+    }
+
+    let before = w.draw.ops.len();
+    call(&mut w, "action_draw_variable", &[Value::Str("7".into()), real(10.0), real(20.0)]);
+    match &w.draw.ops[before] {
+        Op::Text { x, y, .. } => assert_eq!((*x, *y), (110.0, 220.0)),
+        other => panic!("a text op, got {other:?}"),
+    }
+
+    let before = w.draw.ops.len();
+    call(&mut w, "action_draw_sprite", &[real(3.0), real(10.0), real(20.0), real(-1.0)]);
+    match &w.draw.ops[before] {
+        Op::Sprite { x, y, .. } => assert_eq!((*x, *y), (110.0, 220.0)),
+        other => panic!("a sprite op, got {other:?}"),
+    }
+}
+
+/// `action_draw_ellipse` carries its Filled checkbox in the record's
+/// `bool16`, exactly like `action_draw_rectangle`. The old build hard-coded
+/// outline, so the game's teleport-ring action drew nothing where the
+/// original filled the ring.
+#[test]
+fn draw_ellipse_uses_the_filled_checkbox() {
+    let mut w = world();
+    w.action_checkbox = true;
+    let before = w.draw.ops.len();
+    call(&mut w, "action_draw_ellipse", &[real(5.0), real(6.0), real(25.0), real(46.0)]);
+    match &w.draw.ops[before] {
+        Op::Ellipse { filled, .. } => assert!(*filled, "the Filled checkbox is set"),
+        other => panic!("an ellipse op, got {other:?}"),
+    }
+    w.action_checkbox = false;
+    let before = w.draw.ops.len();
+    call(&mut w, "action_draw_ellipse", &[real(5.0), real(6.0), real(25.0), real(46.0)]);
+    match &w.draw.ops[before] {
+        Op::Ellipse { filled, .. } => assert!(!*filled, "unchecked means outline"),
+        other => panic!("an ellipse op, got {other:?}"),
     }
 }
 

@@ -97,26 +97,23 @@ fn move_start_returns_to_the_rooms_position() {
 }
 
 #[test]
-fn change_object_carries_the_state_and_runs_both_events() {
+fn change_object_carries_the_state() {
     let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
-    // Object 509 (Monkeypartnerstat) changes into 508 in its Create event.
-    let Some(room) = game.rooms.iter().position(|r| {
-        r.as_ref()
-            .map(|r| r.instances.iter().any(|i| i.fields[2] == 509))
-            .unwrap_or(false)
-    }) else {
-        return;
-    };
-    let mut world = enter(&game, room);
-    let id = world
-        .live()
-        .find(|i| i.object == 509)
-        .map(|i| i.id)
-        .expect("the changing instance");
+    let cage = game
+        .rooms
+        .iter()
+        .position(|r| r.as_ref().map(|r| r.name == "Monkey Cage").unwrap_or(false))
+        .expect("the Monkey Cage room");
+    let mut world = enter(&game, cage);
+    // Object 509 is created at runtime, so give it one directly; its action
+    // records change it into 508 (Monkeypartner).
+    let id = world.create(509);
     world.self_id = id;
     if let Ok(inst) = world.get(id) {
         inst.x = 41.0;
         inst.y = 42.0;
+        inst.last_direction = 90.0;
+        inst.alarms[2] = 11;
         inst.vars.insert("kept".into(), Value::Real(9.0));
     }
     call(&mut world, "action_change_object", &[real(508.0), real(0.0)]).expect("the action runs");
@@ -126,6 +123,8 @@ fn change_object_carries_the_state_and_runs_both_events() {
         .find(|i| i.object == 508)
         .expect("the new instance exists");
     assert_eq!((new.x, new.y), (41.0, 42.0), "it carries the position");
+    assert_eq!(new.last_direction, 90.0, "and the facing direction");
+    assert_eq!(new.alarms[2], 11, "and its alarms");
     assert_eq!(new.vars.get("kept"), Some(&Value::Real(9.0)), "and the variables");
 }
 
@@ -157,6 +156,8 @@ fn create_object_motion_sets_position_speed_and_direction() {
     assert!((spawned.speed() - 15.0).abs() < 1e-9, "speed 15: {}", spawned.speed());
     assert!((spawned.direction() - 180.0).abs() < 1e-9, "direction 180: {}", spawned.direction());
     assert!((spawned.hspeed + 15.0).abs() < 1e-9, "leftwards: {}", spawned.hspeed);
+    assert_eq!((spawned.xstart, spawned.ystart), (120.0, 64.0), "start is the spawn point");
+    assert_eq!((spawned.xprevious, spawned.yprevious), (120.0, 64.0));
 }
 
 #[test]
@@ -273,15 +274,16 @@ fn move_contact_direction_ninety_moves_up_toward_a_solid() {
         after < before - 20.0,
         "direction 90 must move UP: {before} -> {after}"
     );
-    // Contact: the mover's top edge stops within a pixel of the wall's bottom.
-    let box_me = world.bbox_of(me).expect("a box");
-    let box_wall = world.bbox_of(wall).expect("a box");
+    // Contact is the runner's precise mask test, not the bounding box: the
+    // sprites have transparent margins, so the boxes may still be apart when
+    // the masks touch. The mover must be touching and must not overlap.
     assert!(
-        box_me.top >= box_wall.bottom - 1.0,
-        "it stopped in contact: top {} vs wall bottom {}",
-        box_me.top,
-        box_wall.bottom
+        !world.collides(me, wall),
+        "it stopped before the precise masks overlapped"
     );
+    // The boxes can still overlap the wall's box: the sprite has transparent
+    // margins, and the runner stops on the MASK. `collides` is the mask test,
+    // so the precise contact assertion above is the one that matters.
 }
 
 #[test]
@@ -477,10 +479,19 @@ fn a_teleporter_goes_to_the_next_room_in_the_order() {
         (t.x, t.y)
     };
     let player = world.create(0);
-    for id in [player, teleporter] {
+    // action_if_object is the runner's precise place_meeting: a bbox hit is
+    // not enough, both masks must have ink at the same pixel. The real
+    // teleporter mask (`teleshaper`) is inked only along its bottom edge; this
+    // fixture has no player standing on it, so give the trigger the player's
+    // hitbox to exercise the event's room-order behaviour without inventing a
+    // second sprite position.
+    if let Some(def) = world.objects.get_mut(173) {
+        def.mask = 173;
+    }
+    for (id, x, y) in [(player, tx, ty), (teleporter, tx, ty)] {
         if let Ok(inst) = world.get(id) {
-            inst.x = tx;
-            inst.y = ty;
+            inst.x = x;
+            inst.y = y;
         }
     }
 

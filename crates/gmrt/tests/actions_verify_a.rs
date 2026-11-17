@@ -98,20 +98,39 @@ fn move_to_is_absolute_and_then_relative() {
     assert_eq!((inst.x, inst.y), (50.0, 65.0), "relative: an offset from it");
 }
 
-/// `action_set_gravity` / `action_set_vspeed` write exactly the caller's one
-/// field (`set_field`). A wrong implementation that writes the value into
-/// `hspeed` as well, or swaps gravity/vspeed, is killed by the untouched
-/// neighbour assertion.
+/// `action_set_gravity` takes (direction, gravity) and writes exactly those
+/// two fields; `action_set_vspeed` writes only the vertical speed. A wrong
+/// implementation that stores the direction in `gravity` (the old handler)
+/// is killed by the distinct pair.
 #[test]
 fn the_speed_setters_write_only_their_own_field() {
     let mut w = world();
     call(&mut w, "action_set_vspeed", &[real(-3.0)]).expect("the action runs");
-    call(&mut w, "action_set_gravity", &[real(0.5)]).expect("the action runs");
+    call(&mut w, "action_set_gravity", &[real(90.0), real(0.5)]).expect("the action runs");
     let inst = w.get_ref(w.self_id).unwrap();
     assert_eq!(inst.vspeed, -3.0, "the vertical speed");
     assert_eq!(inst.gravity, 0.5, "and the gravity");
+    assert_eq!(inst.gravity_direction, 90.0, "and its direction");
     assert_eq!(inst.hspeed, 0.0, "the horizontal speed is untouched");
-    assert_eq!(inst.gravity_direction, 270.0, "and its direction is the default");
+}
+
+/// The runner stores `direction` as its own variable (`+0x88`); it is the
+/// angle of the last movement and does NOT become 0 when the speed is zeroed.
+/// The landing code (`4/834`) runs `action_move_contact(direction, 12)` right
+/// after `action_set_vspeed 0`, so a port that recomputes direction from
+/// (hspeed, vspeed) feeds 0 into `action_move_contact` and slides the player
+/// sideways. Kills that recomputation.
+#[test]
+fn direction_survives_a_stop() {
+    let mut w = world();
+    call(&mut w, "action_set_vspeed", &[real(12.0)]).expect("the action runs");
+    assert_eq!(w.get_ref(w.self_id).unwrap().direction(), 270.0, "falling");
+    call(&mut w, "action_set_vspeed", &[real(0.0)]).expect("the action runs");
+    assert_eq!(
+        w.get_ref(w.self_id).unwrap().direction(),
+        270.0,
+        "stopped, but the stored direction is the last one"
+    );
 }
 
 /// `action_font` (FUN_0054e9f8) sets both the font and, from its second
@@ -125,6 +144,10 @@ fn font_sets_the_face_and_the_alignment() {
     assert_eq!(w.draw.state.font, 5, "the face");
     assert_eq!(w.draw.state.halign, 2, "right-aligned");
     assert_eq!(w.draw.state.colour, 0x00FF_FFFF, "the colour is untouched");
+    // FUN_00549710 clamps any other alignment value to left. The game's
+    // SCOREKEEP records `action_font(3, 4)`, which must not become halign 4.
+    call(&mut w, "action_font", &[real(3.0), real(4.0)]).expect("the action runs");
+    assert_eq!(w.draw.state.halign, 0, "4 clamps to left, like FUN_00549710");
 }
 
 /// `action_draw_variable` (FUN_0054ce34) draws its first parameter, an

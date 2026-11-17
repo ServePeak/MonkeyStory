@@ -9,6 +9,11 @@ pub trait Renderer {
     fn ops(&mut self, ops: &[crate::draw::Op]);
     /// End the draw phase and present.
     fn end(&mut self);
+    /// The view the current draw pass uses. The frame loop calls this after
+    /// `update_views`, because the camera is stepped per frame and the game's
+    /// own Draw events read the new `view_xview`/`view_yview` in that same
+    /// frame. A renderer that does not care can ignore it.
+    fn set_view(&mut self, _view: Option<&crate::view::View>) {}
 }
 
 /// A renderer that records what it was asked, for headless tests.

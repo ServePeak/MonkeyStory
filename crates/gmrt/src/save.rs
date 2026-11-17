@@ -12,13 +12,12 @@
 //! version dword, the registration id dword, the room index, the
 //! transition kind, score and lives as dwords, health as a double, the
 //! uninterpreted dword, the frame counter as a dword, and the draw
-//! flag as a dword bool. Two differences from the runner's writer
-//! remain, stated rather than hidden: the globals block
-//! (`FUN_00525b44`) is not yet serialized, and only the current
-//! room's instances are written rather than every loaded room's
-//! (`FUN_004aea0c` per room, behind a slot-occupied bool) — a save
-//! made here restores the player's room and stats, not the off-room
-//! state.
+//! flag as a dword bool. The globals block is written, but the loader
+//! still restores only the player's room and counters: it does not apply
+//! the globals block or the instance dump, and only the current room's
+//! instances are written rather than every loaded room's
+//! (`FUN_004aea0c` per room, behind a slot-occupied bool). A save made
+//! here restores the player's room and stats, not the off-room state.
 
 use std::path::Path;
 

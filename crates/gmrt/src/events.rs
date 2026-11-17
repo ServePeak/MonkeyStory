@@ -48,7 +48,11 @@ pub fn dispatch(world: &mut World, id: i32, group: u32, kind: u32) -> Result<(),
     let saved = world.self_id;
     world.self_id = id;
     let lists = action_lists(world, object, group, kind);
-    let trace = std::env::var_os("MONKEYSTORY_TRACE").is_some();
+    let trace = crate::debug::flags().trace;
+    if trace {
+        let def = world.objects.get(object).map(|d| d.name.clone()).unwrap_or_default();
+        eprintln!("event {group}/{kind} on {def} ({id})");
+    }
     let result = (|| {
         for list in lists {
             run_actions(world, &list)?;
@@ -58,9 +62,6 @@ pub fn dispatch(world: &mut World, id: i32, group: u32, kind: u32) -> Result<(),
     if let Err(e) = &result {
         let def = world.objects.get(object).map(|d| d.name.clone()).unwrap_or_default();
         eprintln!("event {group}/{kind} on {def} ({id}): {e}");
-    } else if trace {
-        let def = world.objects.get(object).map(|d| d.name.clone()).unwrap_or_default();
-        eprintln!("event {group}/{kind} on {def} ({id})");
     }
     world.self_id = saved;
     world.current_event = saved_event;
@@ -75,143 +76,168 @@ pub fn dispatch(world: &mut World, id: i32, group: u32, kind: u32) -> Result<(),
 /// of them kind 0.
 pub fn run_actions(world: &mut World, actions: &[Action]) -> Result<(), Error> {
     let mut i = 0;
-    // The truth of the most recent question this loop has seen, used to
-    // gate an else's block. A question is any action whose name starts
-    // with `action_if`.
-    let mut truth_of_last_question = false;
     while i < actions.len() {
         // An action that destroyed its own instance ends the list: the runner
         // stops running an event whose owner is gone instead of reading it.
         if world.self_id != 0 && world.get_ref(world.self_id).is_none() {
             return Ok(());
         }
-        let a = &actions[i];
-        if is_condition(&a.name) {
-            // A question runs in the applies-to's scope, like any action
-            // (the runner's FUN_004b1910 targets it the same way): the
-            // MPUp's allocate-check reads the MONKEY's AP, not its own.
-            // The record's invert flag then flips the question ("if the
-            // number is NOT larger than..." and so on).
-            let saved_self = world.self_id;
-            let targets: Vec<i32> = match a.field72 {
-                u32::MAX | 4294967294 => vec![world.self_id],
-                object => world
-                    .live()
-                    .filter(|i| i.object == object as usize)
-                    .map(|i| i.id)
-                    .collect(),
-            };
-            let mut truth = false;
-            for target in targets {
-                world.self_id = target;
-                truth = condition_holds(world, a)?;
-                world.self_id = saved_self;
-            }
-            world.self_id = saved_self;
-            truth_of_last_question = truth != a.invert;
-        }
-        match a.f0c {
-            1 => {
-                let end = matching_end(actions, i);
-                run_actions(world, &actions[i + 1..end])?;
-                i = end + 1;
-                continue;
-            }
-            2 => {
-                // A stray end marker does nothing on its own.
-            }
-            3 => {
-                // An else pairs with the nearest preceding question: its
-                // block runs only when that question was false. A stray
-                // else with no question before it does nothing, which is
-                // the runner's own behavior for an unmatched else.
-                let (body, after) = following_block(actions, i + 1);
-                if !body.is_empty() && !truth_of_last_question {
-                    run_actions(world, &actions[body])?;
-                }
-                i = after;
-                continue;
-            }
-            6 => {
-                // A "Set Variable" action (kind 6): the first text parameter is
-                // the target, the second the value, both GML. The record's
-                // relative flag is the action's "relative" checkbox, which adds
-                // to the variable instead of assigning: `health += 50` and
-                // `Monkey.redpot += -1` in the potion keys are relative records,
-                // while `Monkey.basemaxhp = 100` is not. 553 of the records are
-                // relative and 2,641 absolute, so the flag is load-bearing.
-                // The record's applies-to qualifier binds self the same way it
-                // does for any action (FUN_004b1910 reads CAction+0x48 before
-                // dispatching): REPRESSION1ST's create writes `MP = 30` with
-                // applies-to Monkey, and run in its own scope it would initialize
-                // the wrong instance — the stat chain the bars read.
-                if let (Some(target), Some(value)) = (a.str_params.first(), a.str_params.get(1)) {
-                    let target = target.trim();
-                    if !target.is_empty() {
-                        let source = if a.relative {
-                            format!("{target} = {target} + ({value})")
-                        } else {
-                            format!("{target} = {value}")
-                        };
-                        run_gml_for_targets(world, a, &source)?;
-                    }
-                }
-                i += 1;
-                continue;
-            }
-            7 => {
-                // A code action: the record's first text parameter is GML that
-                // the runner compiled at load and runs here, with `self` bound
-                // to the applies-to target like any action.
-                if let Some(code) = a.str_params.first() {
-                    if !code.trim().is_empty() {
-                        run_gml_for_targets(world, a, code)?;
-                    }
-                }
-                i += 1;
-                continue;
-            }
-            5 => {
-                // Conditional repeat: the count is the action's own value and
-                // the body follows the same body rule as a condition.
-                let count = a.str_params.first().map(|s| s.trim().parse::<i64>().unwrap_or(0)).unwrap_or(0);
-                let (body, after) = following_block(actions, i + 1);
-                for _ in 0..count.max(0) {
-                    if !body.is_empty() {
-                        run_actions(world, &actions[body.clone()])?;
-                    }
-                }
-                i = after;
-                continue;
-            }
-            _ => {}
-        }
-        if is_condition(&a.name) {
-            // The truth was computed when the else-tracker saw this
-            // question; reusing it keeps evaluation single-shot.
-            let truth = truth_of_last_question;
-            let (body, after) = following_block(actions, i + 1);
-            if truth && !body.is_empty() {
-                run_actions(world, &actions[body])?;
-            }
-            let mut j = after;
-            if j < actions.len() && actions[j].f0c == 3 {
-                let (elsebody, after2) = following_block(actions, j + 1);
-                if !truth && !elsebody.is_empty() {
-                    run_actions(world, &actions[elsebody])?;
-                }
-                j = after2;
-            }
-            i = j;
-            continue;
-        }
-        if std::env::var_os("MONKEYSTORY_TRACE").is_some() {
-            eprintln!("  action {:?} {:?}", a.name, &a.str_params[..a.str_params.len().min(3)]);
-        }
-        run_for_targets(world, a)?;
-        i += 1;
+        i = dispatch_one(world, actions, i)?;
     }
     Ok(())
+}
+
+/// FUN_004b1d8c: run exactly one action, which may own a body, and return the
+/// index just past it.
+///
+/// The runner does not walk the flat list with a truth flag. A begin owns its
+/// body through the matching end; a repeat owns the one action after it; a
+/// condition calls FUN_004b1a60, which runs the then-body, then consumes the
+/// else marker and either runs or skips the else-body. Every other action is
+/// one slot.
+fn dispatch_one(world: &mut World, actions: &[Action], i: usize) -> Result<usize, Error> {
+    if i >= actions.len() {
+        return Ok(actions.len());
+    }
+    let a = &actions[i];
+    match a.f0c {
+        1 => {
+            // FUN_004b1d30: run until the matching end. The end itself is a
+            // marker; execution resumes one slot after it.
+            let end = matching_end(actions, i);
+            run_actions(world, &actions[i + 1..end])?;
+            Ok((end + 1).min(actions.len()))
+        }
+        2 => Ok(i + 1),
+        3 => {
+            // An else is only meaningful to the condition that owns it. A
+            // stray one is a no-op.
+            Ok(i + 1)
+        }
+        5 => {
+            // FUN_004b1c0c: dispatch the body action `count` times, then skip
+            // past it. The body is one action, exactly as in skip_action.
+            let count = a
+                .str_params
+                .first()
+                .map(|s| s.trim().parse::<i64>().unwrap_or(0))
+                .unwrap_or(0);
+            for _ in 0..count.max(0) {
+                dispatch_one(world, actions, i + 1)?;
+            }
+            Ok(body_after(actions, i + 1))
+        }
+        6 => {
+            // A "Set Variable" action: the first text parameter is the target,
+            // the second the value, both GML. The record's relative flag adds to
+            // the variable instead of assigning.
+            if let (Some(target), Some(value)) = (a.str_params.first(), a.str_params.get(1)) {
+                let target = target.trim();
+                if !target.is_empty() {
+                    let source = if a.relative {
+                        format!("{target} = {target} + ({value})")
+                    } else {
+                        format!("{target} = {value}")
+                    };
+                    run_gml_for_targets(world, a, &source)?;
+                }
+            }
+            Ok(i + 1)
+        }
+        7 => {
+            // A code action: the first text parameter is GML compiled at load.
+            if let Some(code) = a.str_params.first() {
+                if !code.trim().is_empty() {
+                    run_gml_for_targets(world, a, code)?;
+                }
+            }
+            Ok(i + 1)
+        }
+        _ if is_condition(&a.name) => run_condition(world, actions, i),
+        _ => {
+            if crate::debug::flags().trace {
+                eprintln!("  action {:?} {:?}", a.name, &a.str_params[..a.str_params.len().min(3)]);
+            }
+            run_for_targets(world, a)?;
+            Ok(i + 1)
+        }
+    }
+}
+
+/// FUN_004b1a60: evaluate a condition, run or skip its then-body, consume the
+/// else marker, and run or skip the else-body.
+///
+/// The then-body is exactly the action after the condition. When that action
+/// is a begin, its matching end closes both the then and the else segments,
+/// and the else marker lives inside the begin's range. That is why
+/// `following_block` cannot simply return the whole begin body: the condition
+/// has to stop at the else marker and choose one half.
+fn run_condition(world: &mut World, actions: &[Action], i: usize) -> Result<usize, Error> {
+    let a = &actions[i];
+    let saved_self = world.self_id;
+    // Only CAction+0x12 (the third boolean, parsed as `invert`/bool24) makes
+    // +0x48 a target. Without it the field is unused data and the question
+    // runs on the event's own instance.
+    let targets: Vec<i32> = if !a.invert {
+        vec![world.self_id]
+    } else {
+        match a.field72 {
+            u32::MAX => vec![world.self_id],
+            // CAction+0x48 == -2 is the collision's other instance.
+            4294967294 => {
+                if world.other_id != 0 { vec![world.other_id] } else { vec![] }
+            }
+            object => world
+                .live()
+                .filter(|inst| inst.object == object as usize)
+                .map(|inst| inst.id)
+                .collect(),
+        }
+    };
+    // FUN_004b1a60 with an object applies-to: every live instance of that
+    // object must satisfy the question; the first failure ends the check.
+    // With no instance of the object the runner leaves its accumulator at 1.
+    let mut truth = true;
+    for target in targets {
+        world.self_id = target;
+        let mut one = condition_holds(world, a)?;
+        // CAction+0x150 is the question's "Not" checkbox. It is not one of the
+        // three bools the dispatcher reads, so the handler returns the raw
+        // predicate and the inversion belongs here, per target (the runner
+        // ANDs every applies-to instance). Monkey's ground check is
+        // `if !place_meeting(x,y+1,SolidJump)`, so without this the game never
+        // arms gravity; the Invincible guards in every enemy are also
+        // recorded Not and used to reach their vulnerable branch.
+        if a.negate {
+            one = !one;
+        }
+        world.self_id = saved_self;
+        if !one {
+            truth = false;
+            break;
+        }
+    }
+    world.self_id = saved_self;
+
+    if crate::debug::flags().trace {
+        eprintln!("    [block] cond idx={i} name={:?} truth={truth}", a.name);
+    }
+
+    // Then segment.
+    let mut j = if truth {
+        dispatch_one(world, actions, i + 1)?
+    } else {
+        skip_action(actions, i + 1)
+    };
+    // Else segment immediately after the then segment.
+    if j < actions.len() && actions[j].f0c == 3 {
+        j = if truth {
+            skip_action(actions, j + 1)
+        } else {
+            dispatch_one(world, actions, j + 1)?
+        };
+    }
+    Ok(j.min(actions.len()))
 }
 
 /// A condition action: the runtime evaluates it and its result gates the block
@@ -220,39 +246,52 @@ fn is_condition(name: &str) -> bool {
     name.starts_with("action_if")
 }
 
+/// FUN_004b18a4: skip one action and the body it owns.
+///
+/// A begin owns everything up to its matching end. A repeat owns one body. A
+/// condition (CAction+0x11 set) owns one body; its else is a *separate* marker
+/// handled by FUN_004b1a60, not part of the body. Everything else is one slot.
+fn skip_action(actions: &[Action], from: usize) -> usize {
+    if from >= actions.len() {
+        return from;
+    }
+    let a = &actions[from];
+    match a.f0c {
+        1 => (matching_end(actions, from) + 1).min(actions.len()),
+        5 => skip_action(actions, from + 1),
+        _ if a.bool20 => skip_action(actions, from + 1),
+        _ => from + 1,
+    }
+}
+
+/// FUN_004b1874: the index of the end that closes the begin at `from`.
+///
+/// It walks the flat list with `skip_action`, so a nested condition and its
+/// else are consumed as a unit instead of the else being mistaken for the
+/// enclosing block's own else.
 fn matching_end(actions: &[Action], from: usize) -> usize {
-    let mut depth = 0i32;
-    for (i, a) in actions.iter().enumerate().skip(from) {
-        match a.f0c {
-            1 => depth += 1,
-            2 => {
-                depth -= 1;
-                if depth <= 0 {
-                    return i;
-                }
-            }
-            _ => {}
+    let mut i = from + 1;
+    while i < actions.len() {
+        if actions[i].f0c == 2 {
+            return i;
         }
+        i = skip_action(actions, i);
     }
     actions.len()
 }
 
-/// The body a condition or else applies to, and the index just past it.
-///
-/// A body is the action directly after the condition; if that action is a begin
-/// (f0c 1), the body runs to its matching end. A condition whose body is a
-/// single action has no begin/end, and treating the *next* begin as its body
-/// silently attaches the following condition's block to it.
-fn following_block(actions: &[Action], from: usize) -> (std::ops::Range<usize>, usize) {
+/// The index just past the body at `from`, including a nested condition's
+/// else when the body is itself a single condition (`FUN_004b1d8c`'s return).
+fn body_after(actions: &[Action], from: usize) -> usize {
     if from >= actions.len() {
-        return (from..from, from);
+        return from;
     }
-    if actions[from].f0c == 1 {
-        let end = matching_end(actions, from);
-        (from + 1..end, (end + 1).min(actions.len()))
-    } else {
-        (from..from + 1, from + 1)
+    let a = &actions[from];
+    let mut after = skip_action(actions, from);
+    if a.bool20 && after < actions.len() && actions[after].f0c == 3 {
+        after = skip_action(actions, after + 1);
     }
+    after
 }
 
 /// One parameter of an action, evaluated the way the runner evaluates it.
@@ -324,7 +363,7 @@ fn condition_holds(world: &mut World, a: &Action) -> Result<bool, Error> {
     world.action_relative = saved;
     world.action_checkbox = saved_box;
     let v = v?;
-    if std::env::var_os("MONKEYSTORY_TRACE").is_some() {
+    if crate::debug::flags().trace {
         eprintln!("  cond {:?} {:?} -> {:?}", a.name, args, v);
     }
     match v {
@@ -362,8 +401,21 @@ fn call_action(world: &mut World, a: &Action) -> Result<(), Error> {
 /// they shrank their own hit box to the cursor's 32×32 hand, so clicks at
 /// the visible button missed.
 fn run_for_targets(world: &mut World, a: &Action) -> Result<(), Error> {
+    if !a.invert {
+        return call_action(world, a);
+    }
     match a.field72 {
-        u32::MAX | 4294967294 => call_action(world, a),
+        u32::MAX => call_action(world, a),
+        4294967294 => {
+            if world.other_id == 0 {
+                return Ok(());
+            }
+            let saved = world.self_id;
+            world.self_id = world.other_id;
+            let r = call_action(world, a);
+            world.self_id = saved;
+            r
+        }
         object => {
             let targets: Vec<i32> = world
                 .live()
@@ -390,10 +442,10 @@ fn run_gml_for_targets(world
 : &mut World
 , a: &Action, source: &str
 ) -> Result<(), Error> {
-    if std::env::var_os("MONKEY_MP_WATCH").is_some() && source.contains("MP") {
+    if crate::debug::flags().mp_watch && source.contains("MP") {
         eprintln!("[GML] action {:?} source: {}", a.name, source);
     }
-    if std::env::var_os("MONKEY_JP_WATCH").is_some() && source.contains("jpcontrol") {
+    if crate::debug::flags().jp_watch && source.contains("jpcontrol") {
         let sid = world.self_id;
         let onrope = world.eval_expression("Monkey.onrope").ok();
         let jp = world.eval_expression("jpcontrol").ok();
@@ -403,9 +455,22 @@ fn run_gml_for_targets(world
         let spdb = world.eval_expression("spdb").ok();
         eprintln!("[JP] self={sid} onrope={onrope:?} jp={jp:?} pressed_gate={pressed:?} literal18={lit:?} place_meeting={pm:?} spdb={spdb:?}");
     }
-    let watch = std::env::var_os("MONKEY_JP_WATCH").is_some() && source.contains("jpcontrol");
+    let watch = crate::debug::flags().jp_watch && source.contains("jpcontrol");
+    if !a.invert {
+        return world.run_instance_code(source).map(|_| ());
+    }
     let result = match a.field72 {
-        u32::MAX | 4294967294 => world.run_instance_code(source).map(|_| ()),
+        u32::MAX => world.run_instance_code(source).map(|_| ()),
+        4294967294 => {
+            if world.other_id == 0 {
+                return Ok(());
+            }
+            let saved = world.self_id;
+            world.self_id = world.other_id;
+            let r = world.run_instance_code(source).map(|_| ());
+            world.self_id = saved;
+            r
+        }
         object => {
             let targets: Vec<i32> = world
                 .live()

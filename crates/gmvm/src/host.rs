@@ -11,6 +11,9 @@ use crate::value::Value;
 pub enum Who {
     Self_,
     Other,
+    /// An explicit `global.name` access. The host owns the storage; it is not
+    /// an instance variable, so it must not resolve against self.
+    Global,
 }
 
 pub trait Host {

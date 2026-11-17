@@ -29,6 +29,12 @@ pub struct Instance {
     pub yprevious: f64,
     pub hspeed: f64,
     pub vspeed: f64,
+    /// The last non-zero movement direction. GameMaker keeps `direction` as a
+    /// variable: bringing `speed` to zero does not reset it, which is why a
+    /// landing collision (`action_move_contact(direction, n)` followed by
+    /// `vspeed = 0`) keeps moving along the direction it fell. Computing the
+    /// direction from (0, 0) would answer 0 and slide the instance sideways.
+    pub last_direction: f64,
     pub gravity: f64,
     /// Degrees; 270 is downwards in GameMaker's y-down space.
     pub gravity_direction: f64,
@@ -66,6 +72,7 @@ impl Instance {
             yprevious: 0.0,
             hspeed: 0.0,
             vspeed: 0.0,
+            last_direction: 0.0,
             gravity: 0.0,
             gravity_direction: 270.0,
             friction: 0.0,
@@ -90,12 +97,22 @@ impl Instance {
         self.hspeed.hypot(self.vspeed)
     }
 
-    /// `direction`: degrees, in GameMaker's y-down space.
+    /// `direction`: degrees, in GameMaker's y-down space. A stationary
+    /// instance keeps the last direction it moved in; the runner stores
+    /// `direction` separately and never zeroes it when `speed` reaches 0.
     pub fn direction(&self) -> f64 {
         if self.hspeed == 0.0 && self.vspeed == 0.0 {
-            0.0
+            self.last_direction
         } else {
             (-self.vspeed).atan2(self.hspeed).to_degrees().rem_euclid(360.0)
+        }
+    }
+
+    /// Recompute the stored direction after a speed component changed. A
+    /// zero speed is not a direction, so it leaves `last_direction` alone.
+    pub(crate) fn refresh_direction(&mut self) {
+        if self.hspeed != 0.0 || self.vspeed != 0.0 {
+            self.last_direction = (-self.vspeed).atan2(self.hspeed).to_degrees().rem_euclid(360.0);
         }
     }
 
@@ -103,6 +120,7 @@ impl Instance {
         let rad = direction.to_radians();
         self.hspeed = speed * rad.cos();
         self.vspeed = -speed * rad.sin();
+        self.last_direction = direction.rem_euclid(360.0);
     }
 
     fn real(name: &str, v: &Value) -> Option<f64> {
@@ -159,8 +177,14 @@ impl Instance {
             "y" => self.y = n,
             "xprevious" => self.xprevious = n,
             "yprevious" => self.yprevious = n,
-            "hspeed" => self.hspeed = n,
-            "vspeed" => self.vspeed = n,
+            "hspeed" => {
+                self.hspeed = n;
+                self.refresh_direction();
+            }
+            "vspeed" => {
+                self.vspeed = n;
+                self.refresh_direction();
+            }
             "speed" => {
                 let d = self.direction();
                 self.set_speed_direction(n, d);

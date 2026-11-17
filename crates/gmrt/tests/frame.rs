@@ -12,7 +12,7 @@ fn action(name: &str, ints: Vec<u32>) -> Action {
         field28: 0, name: name.into(), code: String::new(), field36: 0,
         // "applies to": -1 means the instance whose event this is. 0 would
         // retarget every instance of object 0, which is a different action.
-        int_params: ints, field72: u32::MAX, relative: false, tail: false, str_params: vec![],
+        int_params: ints, field72: u32::MAX, relative: false, negate: false, str_params: vec![],
     }
 }
 

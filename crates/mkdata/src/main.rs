@@ -53,6 +53,7 @@ fn main() -> ExitCode {
         "--action-params" => action_params(path, args.get(2).map(|s| s.as_str())),
         "--scripts" => scripts(path),
         "--action-kinds" => action_kinds(path),
+        "--event-actions" => event_actions(path, args.get(2), args.get(3), args.get(4)),
         "--room-order" => room_order(path),
         "--keys" => key_bindings(path),
         "--key-events" => key_events(path, args.get(2).and_then(|v| v.parse::<i32>().ok())),
@@ -211,6 +212,32 @@ fn room_order(path: &str) -> Result<String, Box<dyn std::error::Error>> {
 /// Every use of `name` (or of every action when `name` is `None`), with the
 /// parameters the record carries: the int parameters in order, then the text
 /// parameters, then the flags the runner reads.
+/// Every action in one event, in file order, with the record flags and the
+/// resolved positional parameters. `--event-actions <object> <group> <kind>`.
+fn event_actions(
+    path: &str,
+    object: Option<&String>,
+    group: Option<&String>,
+    kind: Option<&String>,
+) -> Result<String, Box<dyn std::error::Error>> {
+    let (game, _stream) = mkboot::load(std::path::Path::new(path))?;
+    let object: usize = object.ok_or("event-actions needs an object index")?.parse()?;
+    let group: u32 = group.ok_or("event-actions needs an event group")?.parse()?;
+    let kind: u32 = kind.ok_or("event-actions needs an event kind")?.parse()?;
+    let def = game.objects.get(object).and_then(|o| o.as_ref()).ok_or("no such object")?;
+    let event = def.events.iter().find(|e| e.group == group && e.kind as u32 == kind)
+        .ok_or("no such event")?;
+    let mut out = String::new();
+    for (i, a) in event.actions.iter().enumerate() {
+        out.push_str(&format!(
+            "{i:3} kind={} f04={} f08={} bool={}{}{} inv={} field72={} rel={} negate={} name={:?} int={:?} str={:?}\n",
+            a.f0c, a.f04, a.f08, a.bool16 as u8, a.bool20 as u8, a.bool24 as u8,
+            a.invert, a.field72, a.relative, a.negate, a.name, a.int_params, a.str_params,
+        ));
+    }
+    Ok(out)
+}
+
 fn action_params(path: &str, name: Option<&str>) -> Result<String, Box<dyn std::error::Error>> {
     let (game, _stream) = mkboot::load(std::path::Path::new(path))?;
     let mut out = String::new();
@@ -221,9 +248,9 @@ fn action_params(path: &str, name: Option<&str>) -> Result<String, Box<dyn std::
                 if name.map(|n| n == a.name).unwrap_or(true) {
                     let ints: Vec<String> = a.int_params.iter().map(|v| v.to_string()).collect();
                     out.push_str(&format!(
-                        "{} | object {} ({}) {}/{} | int[{}] str{:?} rel={} f04={} f08={} f0c={} b={}{}{}\n",
+                        "{} | object {} ({}) {}/{} | int[{}] str{:?} rel={} f04={} f08={} f0c={} b={}{}{} inv={} f72={} negate={}\n",
                         a.name, i, o.name, e.group, e.kind, ints.join(","), a.str_params, a.relative,
-                        a.f04, a.f08, a.f0c, a.bool16 as u8, a.bool20 as u8, a.bool24 as u8,
+                        a.f04, a.f08, a.f0c, a.bool16 as u8, a.bool20 as u8, a.bool24 as u8, a.invert, a.field72, a.negate,
                     ));
                 }
             }

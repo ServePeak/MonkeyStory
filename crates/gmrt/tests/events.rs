@@ -21,7 +21,7 @@ fn action(kind: u32, name: &str, ints: Vec<u32>) -> Action {
         field36: 0,
         int_params: ints,
         field72: u32::MAX, relative: false,
-        tail: false,
+        negate: false,
         str_params: vec![],
     }
 }
@@ -175,4 +175,52 @@ fn a_condition_is_true_when_it_is_not_zero() {
         dispatch(&mut w, id, 0, 0).expect("the event runs");
         assert_eq!(w.count(), if expected { 2 } else { 1 }, "value {value} is {expected}");
     }
+}
+
+/// `action_kill_object` (`table_0054b91c`) runs the Destroy event before it
+/// clears the alive byte. The old implementation skipped it, which silently
+/// removed every death/loot/effect chain behind the game's 1,540 kills.
+#[test]
+fn kill_object_runs_the_destroy_event() {
+    let mut w = World::default();
+    // `a`'s Destroy event creates a `b`; if the Destroy event is skipped the
+    // b never appears.
+    w.objects.push(def(
+        "a",
+        vec![Event {
+            group: 1,
+            kind: 0,
+            actions: vec![action(0, "action_create_object", vec![1])],
+        }],
+        -1,
+    ));
+    w.objects.push(def("b", vec![], -1));
+    let id = w.create(0);
+    w.self_id = id;
+    gmrt::builtins::call(&mut w, "action_kill_object", &[]).unwrap();
+    assert!(w.get_ref(id).is_none(), "the caller is destroyed");
+    assert_eq!(w.count(), 1, "the Destroy event's create ran");
+    assert!(w.live().all(|i| i.object == 1), "and it is the b object");
+}
+
+#[test]
+fn a_not_question_inverts_the_condition_result() {
+    let mut w = World::default();
+    let mut condition = action(0, "action_if_number", vec![0, 0, 0]);
+    condition.bool20 = true;
+    condition.negate = true;
+    w.objects.push(def(
+        "a",
+        vec![Event {
+            group: 0,
+            kind: 0,
+            actions: vec![condition, action(0, "action_create_object", vec![1])],
+        }],
+        -1,
+    ));
+    w.objects.push(def("b", vec![], -1));
+    let id = w.create(0);
+    // One instance exists, so `count == 0` is false; the Not checkbox flips it.
+    dispatch(&mut w, id, 0, 0).unwrap();
+    assert_eq!(w.count(), 2, "the inverted condition ran its then-branch");
 }

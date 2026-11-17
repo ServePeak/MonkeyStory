@@ -49,6 +49,12 @@ pub struct Game {
     /// Resource name to slot, which is what the runner's compiler resolves a
     /// bare identifier like `HenesysBGM` or `objMonkey` to.
     pub resources: HashMap<String, f64>,
+    /// The game's own constants section (`map_view`, `horizontal_indent`,
+    /// `vertical_indent`, `map_size`, ...). The runner resolves these as
+    /// constants, not as variables, so a port that drops the section reads 0
+    /// for all of them — which puts the minimap at the wrong place and divides
+    /// its scale by zero.
+    pub constants: Vec<(String, String)>,
 }
 
 /// Read one section, keeping its slots: a record with no name is a gap.
@@ -107,7 +113,19 @@ pub fn load(path: &std::path::Path) -> Result<(Game, Stream), Box<dyn std::error
     names(&rooms, |r| &r.name, &mut resources);
 
     Ok((
-        Game { sounds, sprites, backgrounds, scripts, fonts, objects, rooms, room_order: stream.room_order.clone(), game_id: stream.word, resources },
+        Game {
+            sounds,
+            sprites,
+            backgrounds,
+            scripts,
+            fonts,
+            objects,
+            rooms,
+            room_order: stream.room_order.clone(),
+            game_id: stream.word,
+            resources,
+            constants: stream.constants.clone(),
+        },
         stream,
     ))
 }
@@ -217,6 +235,17 @@ pub fn world_with(
     w.sounds = gmsnd::table::Table::from_sounds(&sounds);
     w.resources = game.resources.clone();
     w.game_id = game.game_id;
+    // The game's own constants are values, not variables: resolve numeric
+    // literals and the runner's colour/key constants (`back_color=c_dkgray`)
+    // into the same table the GML variable lookup already consults.
+    for (name, value) in &game.constants {
+        let resolved = value
+            .parse::<f64>()
+            .ok()
+            .or_else(|| w.constants.get(value).copied())
+            .unwrap_or(0.0);
+        w.constants.insert(name.clone(), resolved);
+    }
     for script in game.scripts.iter().flatten() {
         let program = gmvm::parser::parse(&script.source)
             .map_err(|e| format!("script {:?}: {e}", script.name))?;

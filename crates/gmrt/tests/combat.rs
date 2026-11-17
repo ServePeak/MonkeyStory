@@ -184,13 +184,14 @@ fn the_jump_key_only_jumps_from_the_ground() {
     }
     // Standing on something is the game's own precondition for a jump
     // (`place_meeting(x, y+1, Wall)`); the probe here is the same idea against
-    // any solid, and the assertion below only runs when it holds.
+    // any solid. The fall above has to end on a surface, or the jump branch
+    // could not be exercised at all.
     let (x, y) = {
         let inst = world.get_ref(player).expect("the player");
         (inst.x, inst.y)
     };
     if !world.collides_at(player, x, y + 1.0, false) {
-        return;
+        panic!("the player never landed on a solid at ({x}, {y}); the jump precondition cannot be tested");
     }
 
     let input = Input { pressed: vec![18], ..Input::empty() };
@@ -445,8 +446,8 @@ fn a_monsters_damage_reaches_the_players_health() {
 
 /// A bounce reverses the axis that hit something, and backs the instance out of
 /// the wall first — it does not turn both components around and shove it
-/// further in. The runner's own core is `004e4ec0`, called with "against all"
-/// from the first parameter and the precise flag from the second.
+/// further in. The runner's own core is `004e4ec0`: the first parameter is
+/// "precise" (the back-out branch) and the second is "against all".
 #[test]
 fn a_bounce_reverses_the_axis_that_hit() {
     let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
@@ -493,7 +494,9 @@ fn a_bounce_reverses_the_axis_that_hit() {
         inst.x = x + 58.0;
         let _ = wall_left;
     }
-    gmrt::builtins::call(&mut world, "action_bounce", &[Value::Real(0.0), Value::Real(0.0)])
+    // precise=1 (back out), against_all=0 (solid instances only) — the
+    // parameter order every `action_bounce(1,0)` record in this game uses.
+    gmrt::builtins::call(&mut world, "action_bounce", &[Value::Real(1.0), Value::Real(0.0)])
         .expect("the bounce runs");
     let inst = world.get_ref(mover).expect("the mover");
     assert!(inst.hspeed < 0.0, "it turned around: {}", inst.hspeed);
@@ -590,4 +593,137 @@ fn a_thrown_banana_kills_a_nub_and_scores() {
         world.live().find(|i| i.object == nub_slot).is_some(),
         "the NUB survives this placement (the y gap is the finding)"
     );
+}
+
+/// `action_bounce`'s second parameter is "against all". With `0` the runner
+/// uses place_free: only SOLID instances count. The old port took the first
+/// parameter as against-all, so every `action_bounce(1,0)` in the game also
+/// bounced off non-solid objects. This pins the distinction with the same
+/// overlapping instance made solid and non-solid.
+#[test]
+fn a_bounce_against_solid_only_ignores_a_non_solid_instance() {
+    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
+    let cage = game
+        .rooms
+        .iter()
+        .position(|r| r.as_ref().map(|r| r.name == "Monkey Cage").unwrap_or(false))
+        .expect("the cage");
+    let room = game.rooms[cage].as_ref().unwrap();
+    let mut world = mkboot::booted_world(&game, room).expect("a world");
+    world.current_room = Some(cage as i32);
+    mkboot::start(&mut world, room).expect("the room starts");
+
+    let mover = world.live().next().expect("an instance").id;
+    world.self_id = mover;
+    // A spot clear of every solid, so only the deliberately non-solid wall
+    // is in question (the cage's spawn point itself stands on a platform).
+    let (rw, rh) = (world.room_width as i32, world.room_height as i32);
+    let mut spot = None;
+    'search: for y in (0..rh).step_by(8) {
+        for x in (0..rw).step_by(8) {
+            if world.place_free_at(mover, x as f64, y as f64) {
+                spot = Some((x as f64, y as f64));
+                break 'search;
+            }
+        }
+    }
+    let (x, y) = spot.expect("the cage has a clear spot");
+    let wall = world.create(3);
+    if let Ok(inst) = world.get(wall) {
+        inst.x = x;
+        inst.y = y;
+        inst.solid = false;
+    }
+    if let Ok(inst) = world.get(mover) {
+        inst.x = x;
+        inst.y = y;
+        inst.hspeed = 4.0;
+        inst.vspeed = 0.0;
+    }
+
+    // precise=1, against_all=0: the non-solid wall is not an obstacle.
+    gmrt::builtins::call(&mut world, "action_bounce", &[Value::Real(1.0), Value::Real(0.0)])
+        .expect("the bounce runs");
+    assert_eq!(world.get_ref(mover).unwrap().hspeed, 4.0, "non-solid ignored");
+
+    // precise=1, against_all=1: now it is, and the bounce reverses hspeed.
+    if let Ok(inst) = world.get(mover) {
+        inst.x = x;
+        inst.y = y;
+        inst.hspeed = 4.0;
+        inst.vspeed = 0.0;
+    }
+    world.get(wall).unwrap().solid = true;
+    gmrt::builtins::call(&mut world, "action_bounce", &[Value::Real(1.0), Value::Real(1.0)])
+        .expect("the bounce runs");
+    assert!(world.get_ref(mover).unwrap().hspeed < 0.0, "solid counted");
+}
+
+/// Contact damage, through NUB's own Step event rather than by calling
+/// `action_set_health` directly.
+///
+/// The monster's record guards the hit with `if Invincible=1`, but that is the
+/// *hit-stun* flag its damage branch sets afterwards: the vulnerable branch is
+/// the one that rolls the dodge and subtracts `Monkey.damagetaken`. Running the
+/// real event catches both the event-tree bug (a false condition skipped the
+/// whole nested begin/else, so no damage branch ever ran) and the guard's
+/// polarity. The second half proves the buff suppresses the same contact.
+#[test]
+fn a_monsters_contact_step_damages_a_vulnerable_player_once() {
+    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
+    let cage = game
+        .rooms
+        .iter()
+        .position(|r| r.as_ref().map(|r| r.name == "Monkey Cage").unwrap_or(false))
+        .expect("the cage");
+    let room = game.rooms[cage].as_ref().unwrap();
+    let mut world = mkboot::booted_world(&game, room).expect("a world");
+    world.current_room = Some(cage as i32);
+    mkboot::start(&mut world, room).expect("the room starts");
+
+    let player = world
+        .live()
+        .find(|i| i.object == slot_of(&game, "Monkey"))
+        .map(|i| i.id)
+        .expect("the monkey");
+    let monster = world
+        .live()
+        .find(|i| i.object == slot_of(&game, "NUB!!!!!"))
+        .map(|i| i.id)
+        .expect("the monster starts in the cage");
+    let (mx, my) = {
+        let m = world.get_ref(monster).unwrap();
+        (m.x, m.y)
+    };
+    {
+        let p = world.get(player).unwrap();
+        p.x = mx;
+        p.y = my;
+        p.vars.insert("Invincible".into(), Value::Real(0.0));
+        // Make the dodge roll effectively never succeed; the branch under test
+        // is the damage else, not the random source.
+        p.vars.insert("avoid".into(), Value::Real(1.0));
+    }
+    world.health = 100.0;
+    world.self_id = monster;
+    world.dispatch_event(monster, 3, 0).expect("the monster's step runs");
+    assert!(
+        world.health < 100.0,
+        "contact with a vulnerable player subtracts Monkey.damagetaken (health {})",
+        world.health
+    );
+    assert_eq!(value(&world, player, "Invincible"), 1.0, "the hit sets hit-stun");
+
+    // The same contact with the invulnerability buff active does not damage:
+    // the guard's vulnerable branch is skipped, and no second hit lands.
+    {
+        let p = world.get(player).unwrap();
+        p.x = mx;
+        p.y = my;
+        p.vars.insert("Invincible".into(), Value::Real(1.0));
+    }
+    world.health = 100.0;
+    world.self_id = monster;
+    world.dispatch_event(monster, 3, 0).expect("the monster's step runs");
+    assert_eq!(world.health, 100.0, "invincibility suppresses the contact hit");
 }

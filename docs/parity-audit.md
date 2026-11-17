@@ -120,6 +120,12 @@ What the trace caught and fixed, all verified in-suite:
 - **Aligned text drew twice**: the runner's measure-then-shift-then-draw is
   now a measure pass plus one draw; the doubled ghost glyphs in the HUD's
   percentage are gone.
+- **Negated DnD questions ran positive**: CAction+0x150 is the question's
+  "Not" checkbox. The loader had stored it as `tail` and never applied it, so
+  `if !place_meeting(...)` and every enemy's `if Invincible = 1` guard used the
+  wrong polarity. The player could stand in mid-air (no gravity), and the
+  damage path only worked through a name-based special case. Both are gone;
+  the executor inverts the predicate per applies-to target.
 
 Full suite with the game binary: 189 passed, 0 failed. The journey trace
 (title → Play → name entry → Playbutton → Monkey Cage) runs clean and

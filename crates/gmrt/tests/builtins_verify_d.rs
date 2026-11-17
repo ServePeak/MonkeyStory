@@ -92,6 +92,33 @@ fn floor_goes_down_for_negatives() {
     assert_eq!(w.call("floor", &[real(2.9)]).unwrap(), real(2.0));
 }
 
+/// Kills: routing `random` through the runner's integer drawer. GameMaker's
+/// `random(1)` is the half-open real interval [0,1), which the game uses for
+/// crit and mastery rolls; the integer version always answered 0.
+#[test]
+fn random_is_real_valued_and_irandom_is_integral() {
+    let mut w = World::default();
+    let mut saw_fraction = false;
+    let mut saw_nonzero = false;
+    for _ in 0..64 {
+        match w.call("random", &[real(1.0)]).unwrap() {
+            Value::Real(v) => {
+                assert!((0.0..1.0).contains(&v), "random(1) in [0,1): {v}");
+                saw_nonzero |= v != 0.0;
+                saw_fraction |= v.fract() != 0.0;
+            }
+            other => panic!("random returned {other:?}"),
+        }
+        match w.call("irandom", &[real(1.0)]).unwrap() {
+            Value::Real(v) => assert!(v == 0.0 || v == 1.0, "irandom(1) is 0 or 1: {v}"),
+            other => panic!("irandom returned {other:?}"),
+        }
+    }
+    assert!(saw_nonzero, "random(1) is not a constant zero");
+    assert!(saw_fraction, "random(1) has a fractional part");
+    assert_eq!(w.call("random", &[real(0.0)]).unwrap(), real(0.0));
+}
+
 /// Kills: `a * b` (2*10=20) and an integer-exponent-only pow (2^0.5).
 #[test]
 fn power_is_exponentiation_not_multiplication() {
@@ -277,11 +304,21 @@ fn execute_string_binds_extra_arguments_as_argument0_n() {
 #[test]
 fn instance_change_creates_a_new_instance_and_copies_state() {
     let mut w = world();
+    let (def_sprite, def_solid, def_visible) = {
+        let d = &w.objects[1];
+        (d.sprite, d.solid, d.visible)
+    };
     let old = w.create(0);
     w.self_id = old;
     if let Ok(inst) = w.get(old) {
         inst.x = 40.0;
         inst.y = 60.0;
+        inst.sprite_index = -1;
+        inst.solid = !def_solid;
+        inst.visible = !def_visible;
+        inst.last_direction = 123.0;
+        inst.alarms[3] = 7;
+        inst.image_xscale = 2.0;
         inst.vars.insert("carry".into(), Value::Real(9.0));
     }
     w.call("instance_change", &[real(1.0), real(1.0)]).unwrap();
@@ -292,6 +329,12 @@ fn instance_change_creates_a_new_instance_and_copies_state() {
     assert_eq!(w.instances[0].object, 1, "it is now object b");
     assert_eq!(w.instances[0].x, 40.0, "position carried over");
     assert_eq!(w.instances[0].vars.get("carry"), Some(&Value::Real(9.0)), "user vars carried over");
+    assert_eq!(w.instances[0].last_direction, 123.0, "the direction is carried over");
+    assert_eq!(w.instances[0].alarms[3], 7, "armed alarms are carried over");
+    assert_eq!(w.instances[0].image_xscale, 2.0, "animation state is carried over");
+    assert_eq!(w.instances[0].sprite_index, def_sprite, "the sprite is the new object's");
+    assert_eq!(w.instances[0].solid, def_solid, "solidity is the new object's");
+    assert_eq!(w.instances[0].visible, def_visible, "visibility is the new object's");
     assert_eq!(w.self_id, new, "self follows the new instance");
 }
 
@@ -313,6 +356,9 @@ fn draw_set_alpha_clamps_to_the_unit_range() {
 #[test]
 fn draw_sprite_stretched_records_a_stretched_op_with_state_alpha() {
     let mut w = World::default();
+    let id = w.create(0);
+    w.self_id = id;
+    w.get(id).unwrap().image_index = 2.0;
     w.call("draw_set_alpha", &[real(0.25)]).unwrap();
     w.call(
         "draw_sprite_stretched",
@@ -320,13 +366,86 @@ fn draw_sprite_stretched_records_a_stretched_op_with_state_alpha() {
     )
     .unwrap();
     match w.draw.ops.last() {
-        Some(Op::SpriteStretched { sprite, subimg, x, y, w: _ww, h: _h, alpha: _alpha, .. }) => {
+        Some(Op::SpriteStretched { sprite, subimg, x, y, w: _ww, h: _h, alpha, .. }) => {
             assert_eq!(*sprite, 3);
-            assert_eq!(*subimg, -1.0);
+            assert_eq!(*subimg, 2.0, "-1 means the caller's current frame");
             assert_eq!(*x, 10.0);
             assert_eq!(*y, 20.0);
+            assert_eq!(*alpha, 0.25, "draw_set_alpha is used");
         }
         other => panic!("expected a stretched op, got {other:?}"),
+    }
+}
+
+/// The EXP bar calls `draw_sprite_part(Expfilled,-1,...)`. A negative subimage
+/// must resolve to the caller's current frame instead of wrapping to the last
+/// frame of the strip.
+#[test]
+fn draw_sprite_part_with_a_negative_subimage_uses_the_callers_frame() {
+    let mut w = World::default();
+    let id = w.create(0);
+    w.self_id = id;
+    w.get(id).unwrap().image_index = 3.0;
+    w.call(
+        "draw_sprite_part",
+        &[real(980.0), real(-1.0), real(0.0), real(0.0), real(40.0), real(14.0), real(5.0), real(6.0)],
+    )
+    .unwrap();
+    match w.draw.ops.last() {
+        Some(Op::SpritePart { subimg, .. }) => assert_eq!(*subimg, 3.0),
+        other => panic!("expected a SpritePart op, got {other:?}"),
+    }
+}
+
+/// `draw_sprite_part` has no colour argument: the runner passes the
+/// hard-coded white blend (`FUN_00540a3c`). The game calls
+/// `draw_set_color(c_blue)` before it for the MP bar, so a port that reads the
+/// draw state here paints the MP/EXP fill blue/green instead of the sprite's
+/// own colours.
+#[test]
+fn draw_sprite_part_uses_white_not_the_draw_state() {
+    let mut w = World::default();
+    w.call("draw_set_color", &[real(0x0000_00FF as f64)]).unwrap();
+    w.call(
+        "draw_sprite_part",
+        &[
+            real(980.0), real(0.0),
+            real(0.0), real(0.0), real(105.0), real(14.0),
+            real(10.0), real(20.0),
+        ],
+    )
+    .unwrap();
+    match w.draw.ops.last() {
+        Some(Op::SpritePart { colour, alpha, .. }) => {
+            assert_eq!(*colour, 0x00FF_FFFF, "white, not the current draw colour");
+            assert_eq!(*alpha, 1.0, "alpha is the draw state (default 1)");
+        }
+        other => panic!("expected a SpritePart op, got {other:?}"),
+    }
+}
+
+/// The EXP bar wrapper sets `draw_set_alpha(0.5)` before `draw_sprite_part`.
+/// A port that hardcodes alpha to 1 (as the first white-blend fix did) makes
+/// the EXP strip opaque; alpha still comes from the draw state.
+#[test]
+fn draw_sprite_part_keeps_the_draw_state_alpha() {
+    let mut w = World::default();
+    w.call("draw_set_alpha", &[real(0.5)]).unwrap();
+    w.call(
+        "draw_sprite_part",
+        &[
+            real(980.0), real(0.0),
+            real(0.0), real(0.0), real(105.0), real(14.0),
+            real(10.0), real(20.0),
+        ],
+    )
+    .unwrap();
+    match w.draw.ops.last() {
+        Some(Op::SpritePart { colour, alpha, .. }) => {
+            assert_eq!(*colour, 0x00FF_FFFF);
+            assert_eq!(*alpha, 0.5, "the draw state's alpha is kept");
+        }
+        other => panic!("expected a SpritePart op, got {other:?}"),
     }
 }
 
@@ -380,4 +499,28 @@ fn sprite_draws_wrap_the_sub_image_into_range() {
             other => panic!("expected a Sprite op, got {other:?}"),
         }
     }
+}
+
+/// `instance_create` is the GML function: absolute coordinates, and the new
+/// instance's `xstart`/`ystart` (and previous position) are its spawn point,
+/// so a later `action_move_start` returns there, not to (0,0). The old
+/// handler briefly treated it as a relative DnD create and left xstart 0.
+#[test]
+fn instance_create_is_absolute_and_records_the_start_position() {
+    let mut w = world();
+    let me = w.create(0);
+    w.self_id = me;
+    if let Ok(inst) = w.get(me) {
+        inst.x = 400.0;
+        inst.y = 300.0;
+    }
+    w.action_relative = true;
+    let id = match w.call("instance_create", &[real(10.0), real(20.0), real(0.0)]) {
+        Ok(Value::Real(id)) => id as i32,
+        other => panic!("instance_create returned {other:?}"),
+    };
+    let inst = w.get_ref(id).expect("the new instance");
+    assert_eq!((inst.x, inst.y), (10.0, 20.0), "absolute, not 410/320");
+    assert_eq!((inst.xstart, inst.ystart), (10.0, 20.0), "start is the spawn");
+    assert_eq!((inst.xprevious, inst.yprevious), (10.0, 20.0));
 }

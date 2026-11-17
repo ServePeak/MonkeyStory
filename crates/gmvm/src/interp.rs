@@ -260,6 +260,7 @@ impl<'h> Interp<'h> {
                 };
                 let who = match scope {
                     crate::ast::Scope::Other => Who::Other,
+                    crate::ast::Scope::Global => Who::Global,
                     _ => Who::Self_,
                 };
                 let final_value = match op {
@@ -305,6 +306,7 @@ impl<'h> Interp<'h> {
                 };
                 let who = match scope {
                     Scope::Other => Who::Other,
+                    Scope::Global => Who::Global,
                     _ => Who::Self_,
                 };
                 self.vars.get(name, idx, who, self.host)

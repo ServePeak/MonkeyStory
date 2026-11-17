@@ -102,11 +102,19 @@ ledger row → source address → test vs twin. Known open items first:
   `dnd_ops.rs`). Divergences found and fixed by the sweep:
   `action_move_contact`'s y sign, compound assignment on qualified targets
   (wrote the bare RHS — every `Monkey.x += v` lost its accumulation), and
-  Set-Variable/code actions bypassing the applies-to qualifier. One table
-  stays deliberately unsettled: `action_if_number`'s op 2 — the decompiled
-  fragment is garbled and the working stats toggle requires equality through
-  the port's argument order; the Wine oracle re-adjudicates it (noted at the
-  handler and in `dnd_ops.rs`).
+  Set-Variable/code actions bypassing the applies-to qualifier. The
+  `action_if_number` op table was re-read from the handler's own op-2 branch
+  (`value < count`) and from Banana's Create, which only consumes an Ilban
+  upgrade when Ilbanstatus exists; op 2 is GREATER, not the equality a dead
+  alarm's menu toggle had suggested. `dnd_ops.rs` pins that table.
+  The question record's "Not" checkbox is CAction+0x150 (the field the loader
+  had called `tail` and ignored). It is set on 205 `action_if_object` sites, 81
+  `action_if_variable` sites, 16 `action_if_number` sites and one
+  `action_if_sound`. Without it Monkey 3/0's `if !place_meeting(SolidJump)`
+  never armed gravity, the player stood in mid-air, and every enemy's
+  `if Invincible = 1` damage guard ran on the wrong polarity. The condition
+  executor now inverts per applies-to target; the old name-based Invincible
+  special case is gone (`tests/events.rs`).
 - Fresh-flow gate green: title → Inputname → cage through the player's own
   clicks asserts lives=1/health=100, maxhp=100, the fake-stat chase, and the
   score=314 XP zero point (`tests/fresh_flow.rs`).

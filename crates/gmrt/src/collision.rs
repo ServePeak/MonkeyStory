@@ -39,11 +39,20 @@ pub fn bbox(x: f64, y: f64, w: f64, h: f64, xorigin: f64, yorigin: f64) -> Box2 
 /// room's tiled walls — no collision events between them — cost nothing beyond
 /// the bbox overlap check.
 fn has_collision_event(world: &World, owner: usize, other: usize) -> bool {
-    world
-        .objects
-        .get(owner)
-        .map(|o| o.events.iter().any(|e| e.group == 4 && e.kind == other as i32))
-        .unwrap_or(false)
+    let mut current = Some(owner);
+    let mut guard = 0;
+    while let Some(o) = current {
+        if guard > 64 {
+            break;
+        }
+        guard += 1;
+        let Some(def) = world.objects.get(o) else { break };
+        if def.events.iter().any(|e| e.group == 4 && e.kind == other as i32) {
+            return true;
+        }
+        current = if def.parent >= 0 { Some(def.parent as usize) } else { None };
+    }
+    false
 }
 
 /// Run the collision phase: every instance against every other, dispatching the
@@ -73,7 +82,7 @@ pub fn phase(world: &mut World) -> Result<Vec<(i32, i32)>, Error> {
                 continue;
             }
             if world.collides(ida, idb) {
-                if std::env::var_os("MONKEY_COLL_TRACE").is_some() {
+                if crate::debug::flags().coll_trace {
                     let pa = world.get_ref(ida).map(|i| (i.x, i.y, i.vspeed)).unwrap_or_default();
                     let pb = world.get_ref(idb).map(|i| (i.x, i.y)).unwrap_or_default();
                     eprintln!("[COLL] pair {} obj{} {:?} vs {} obj{} {:?}", ida, oa, pa, idb, ob, pb);

@@ -61,6 +61,37 @@ fn zero_area_textures_draw_nothing() {
 }
 
 #[test]
+fn a_filled_ellipse_paints_its_interior_and_an_outline_does_not() {
+    let mut r = FrameRenderer::capture(&World::default(), 32, 32);
+    r.begin(32, 32);
+    r.ops(&[gmrt::draw::Op::Ellipse {
+        x1: 4.0,
+        y1: 4.0,
+        x2: 28.0,
+        y2: 28.0,
+        filled: true,
+        colour: 0x0000_00FF,
+        alpha: 1.0,
+    }]);
+    r.end();
+    assert_eq!(r.canvas.get(16, 16), [255, 0, 0, 255], "the interior is filled");
+
+    let mut outline = FrameRenderer::capture(&World::default(), 32, 32);
+    outline.begin(32, 32);
+    outline.ops(&[gmrt::draw::Op::Ellipse {
+        x1: 4.0,
+        y1: 4.0,
+        x2: 28.0,
+        y2: 28.0,
+        filled: false,
+        colour: 0x0000_00FF,
+        alpha: 1.0,
+    }]);
+    outline.end();
+    assert_eq!(outline.canvas.get(16, 16), [0, 0, 0, 0], "outline leaves the interior empty");
+}
+
+#[test]
 fn an_instance_draws_its_sub_image_at_its_position() {
     let mut w = World::default();
     w.objects.push(ObjectDef {

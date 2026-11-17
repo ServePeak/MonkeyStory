@@ -23,6 +23,36 @@ fn place(inst: &mut Instance, x: f64, y: f64) {
     inst.ystart = y;
 }
 
+/// Copy the state `instance_change`/`action_change_object` carries from the
+/// old instance to its replacement, following `FUN_004ab670`.
+///
+/// The runner copies the whole CInstance and then sets the new object (and its
+/// sprite and object-defined flags) over it. So position, motion, animation
+/// phase, alarms, depth and user variables move across, while `sprite_index`,
+/// `visible`, `solid` and `persistent` come from the new object's definition.
+fn carry_instance_state(old: &Instance, fresh: &mut Instance) {
+    fresh.x = old.x;
+    fresh.y = old.y;
+    fresh.xstart = old.xstart;
+    fresh.ystart = old.ystart;
+    fresh.xprevious = old.xprevious;
+    fresh.yprevious = old.yprevious;
+    fresh.hspeed = old.hspeed;
+    fresh.vspeed = old.vspeed;
+    fresh.last_direction = old.last_direction;
+    fresh.gravity = old.gravity;
+    fresh.gravity_direction = old.gravity_direction;
+    fresh.friction = old.friction;
+    fresh.image_index = old.image_index;
+    fresh.image_speed = old.image_speed;
+    fresh.image_xscale = old.image_xscale;
+    fresh.image_yscale = old.image_yscale;
+    fresh.angle = old.angle;
+    fresh.depth = old.depth;
+    fresh.alarms = old.alarms;
+    fresh.vars = old.vars.clone();
+}
+
 /// Whether the runtime implements a name at all. The dispatcher is asked with a
 /// throwaway world and no arguments: only its own "not implemented" answer means
 /// no, every other error (a missing instance, a bad index) still proves that the
@@ -38,16 +68,23 @@ pub fn implements(name: &str) -> bool {
 
 pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Error> {
     match name {
-        // Destroy the calling instance.
+        // Destroy the calling instance. The runner's handler
+        // (`table_0054b91c`) calls `FUN_004b20b0(inst, inst, 1, 0)` before it
+        // marks the instance dead: group 1 is Destroy, so the DnD "destroy"
+        // action runs the object's Destroy event exactly like
+        // `instance_destroy`. The old port only cleared the alive byte, so
+        // every one of this game's 1,540 `action_kill_object` calls skipped
+        // its loot/death/effect chain.
         "action_kill_object" => {
             let id = world.self_id;
+            dispatch(world, id, 1, 0)?;
             world.destroy(id);
             Ok(Value::Real(0.0))
         }
         // Create an instance of the object named by the first argument, at the
         // second and third (defaulting to the caller's position).
         "action_create_object" => {
-            if std::env::var_os("MONKEYSTORY_TRACE_CREATE").is_some() {
+            if crate::debug::flags().trace_create {
                 let oname = world.objects.get(world.get_ref(world.self_id).map(|r| r.object).unwrap_or(usize::MAX)).map(|o| o.name.clone()).unwrap_or_default();
                 eprintln!("dnd-create: object {} (self {} = {} at {:?}) event {}/{} rel={} args={:?}", args.first().and_then(num).unwrap_or(-1.0), world.self_id, oname, world.get_ref(world.self_id).map(|p| (p.x, p.y)).unwrap_or((f64::NAN, f64::NAN)), world.current_event.0, world.current_event.1, world.action_relative, args);
             }
@@ -78,11 +115,11 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             };
             place(inst, nx, ny);
             // GM runs the Create event before the action returns.
-            if std::env::var_os("MONKEYSTORY_TRACE_CREATE").is_some() {
+            if crate::debug::flags().trace_create {
                 eprintln!("  create pos: rel={relative} px=({px},{py}) x={x:?} y={y:?} -> inst=({},{})", inst.x, inst.y);
             }
             world.dispatch_event(id, 0, 0)?;
-            if std::env::var_os("MONKEYSTORY_TRACE_CREATE").is_some() {
+            if crate::debug::flags().trace_create {
                 let after = world.get_ref(id).map(|p| (p.x, p.y)).unwrap_or((f64::NAN, f64::NAN));
                 eprintln!("  create AFTER event: ({}, {})", after.0, after.1);
             }
@@ -93,7 +130,7 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             // for the Play button is ["15", "0"].
             let value = args.first().and_then(num).unwrap_or(0.0) as i32;
             let slot = args.get(1).and_then(num).unwrap_or(-1.0) as i64;
-            if std::env::var_os("MONKEYSTORY_TRACE_CREATE").is_some() {
+            if crate::debug::flags().trace_create {
                 let oname = world.objects.get(world.get_ref(world.self_id).map(|r| r.object).unwrap_or(usize::MAX)).map(|o| o.name.clone()).unwrap_or_default();
                 eprintln!("set-alarm: self {} ({}) slot {} steps {} from event {}/{}", world.self_id, oname, slot, value, world.current_event.0, world.current_event.1);
             }
@@ -118,17 +155,13 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
         // compares how many instances of it are alive (0x0054c7e0 ->
         // 0x004e40f0, which counts instances; -3 counts every instance).
         "action_if_number" => {
-            // The op table for this handler is NOT SETTLED: the decompiled
-            // FUN_0054c7e0 reads op 1 as `count < value`, and its op-2 branch
-            // is garbled by Ghidra's stack reconstruction (`value < count`
-            // vs `==` is not decidable from the fragment). The observed
-            // behavior is decisive: the stats toggle record (53, 0, op 2)
-            // must fire when the screen is CLOSED (count == 0), which needs
-            // op 2 to mean equality through this port's (object, value, op)
-            // argument order — the S-key flow never opens otherwise
-            // (skey_probe: Stats=0 with the count-greater reading). When the
-            // Wine differential oracle (G3) can run the original's toggle,
-            // re-adjudicate this table against its observed branch.
+            // FUN_0054c7e0: op 1 is `count < value`, op 2 is
+            // `value < count`, and anything else is equality. Op 2 is not a
+            // menu toggle: Banana's Create checks object 587 (Ilbanstatus)
+            // this way before consuming an Ilban upgrade. Reading op 2 as
+            // equality made every banana take the upgrade path even when
+            // the player owned no Ilban bananas, setting the Ilban sprite
+            // and driving Monkey.ilbans negative.
             let object = num_arg(args, 0) as i32;
             let value = num_arg(args, 1);
             let op = num_arg(args, 2) as i64;
@@ -139,6 +172,7 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             };
             let truth = match op {
                 1 => count < value,
+                2 => value < count,
                 _ => count == value,
             };
             Ok(Value::Real(if truth { 1.0 } else { 0.0 }))
@@ -156,12 +190,14 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             // number of dice. A chance of 1 (or less) is certain; otherwise the
             // runner rolls `random(chance * 1000)` — `flds 1000.0; fmull arg0` —
             // and succeeds when the roll is 1000 or less, which is a probability
-            // of about 1/chance. The game's own values are 2, 3, 20 and 50.
+            // of about 1/chance. The scale goes through the runner's x87
+            // round (FUN_00403498), not a truncation: `100/Monkey.avoid` is
+            // often fractional.
             let chance = num_arg(args, 0);
             let answer = if chance <= 1.0 {
                 true
             } else {
-                let scale = (chance * 1000.0) as u32;
+                let scale = gm_round(chance * 1000.0) as u32;
                 scale > 0 && world.random(scale) <= 1000
             };
             Ok(Value::Real(if answer { 1.0 } else { 0.0 }))
@@ -198,21 +234,62 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             Ok(Value::Real(if compare(world.health, op, value) { 1.0 } else { 0.0 }))
         }
         "action_if_object" => {
-            // FUN_004e49f0 -> FUN_004e46fc: an instance of the named object
-            // (or any, for -3) whose precise mask collides with the caller.
+            // `action_if_object(object, x, y)`: the runner's
+            // LAB_0054c88c rounds arg0 as the object, adds the caller's
+            // position to arg1/arg2 when the action is relative, and calls
+            // the place_meeting core (the precise mask test).
             let object = num_arg(args, 0) as i32;
+            let mut x = num_arg(args, 1);
+            let mut y = num_arg(args, 2);
             let me = world.self_id;
-            Ok(Value::Real(if world.object_colliding_with(me, object) { 1.0 } else { 0.0 }))
+            if world.action_relative {
+                if let Some(inst) = world.get_ref(me) {
+                    x += inst.x;
+                    y += inst.y;
+                }
+            }
+            Ok(Value::Real(if world.meeting_at(me, x, y, object) { 1.0 } else { 0.0 }))
         }
         "action_if_empty" => {
-            // No live instances of the named object?
-            let object = num_arg(args, 0) as usize;
-            Ok(Value::Real(if world.of_object(object).is_empty() { 1.0 } else { 0.0 }))
+            // `action_if_empty(x, y, object)`: the runner's
+            // LAB_0054c674 calls place_free when the object argument is 0
+            // (no solid instance at the position) and place_empty otherwise
+            // (no instance of that object at the position). The old
+            // "does the object have zero live instances" reading made every
+            // ledge/ground check meaningless.
+            let mut x = num_arg(args, 0);
+            let mut y = num_arg(args, 1);
+            let object = num_arg(args, 2) as i32;
+            let me = world.self_id;
+            if world.action_relative {
+                if let Some(inst) = world.get_ref(me) {
+                    x += inst.x;
+                    y += inst.y;
+                }
+            }
+            // The runner branches only on zero/non-zero: object 0 is
+            // `place_free` (solid instances only), any other value is
+            // `place_empty` (ALL instances). It does not filter place_empty by
+            // the object index; the graph's old build did, so a probe against
+            // WallV missed every other object.
+            let empty = if object == 0 {
+                world.place_free_at(me, x, y)
+            } else {
+                world.place_empty_at(me, x, y)
+            };
+            Ok(Value::Real(if empty { 1.0 } else { 0.0 }))
         }
         // A room change: the frame loop notices after the current phase and
         // skips the rest of the frame.
         "room_goto" | "room_restart" => {
-            let target = if name == "room_restart" { 0.0 } else { args.first().and_then(num).unwrap_or(0.0) };
+            // room_restart (table_0055d098) passes the *current* room index to
+            // FUN_004e5668. Treating it as room 0 restarts the title instead
+            // of the room the event runs in.
+            let target = if name == "room_restart" {
+                world.current_room.unwrap_or(0) as f64
+            } else {
+                args.first().and_then(num).unwrap_or(0.0)
+            };
             world.room_change = Some(target as i32);
             Ok(Value::Real(0.0))
         }
@@ -263,7 +340,22 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             }))
         }
         // Setters: the common shape action_set_X writes X on the caller.
-        "action_set_gravity" => set_field(world, "gravity", num_arg(args, 0)),
+        "action_set_gravity" => {
+            // `action_set_gravity(direction, gravity)`: the first parameter is
+            // the direction, the second the magnitude. Setting only `gravity`
+            // made the Monkey's own `action_set_gravity(270, 0.5)` store 270,
+            // so gravity pulled at 270 px/step and the terminal-speed clamp
+            // snapped every fall to 12 px/frame — the landing overshot the
+            // platform and the collision handler slid the player sideways.
+            let direction = num_arg(args, 0);
+            let gravity = num_arg(args, 1);
+            let id = world.self_id;
+            if let Ok(inst) = world.get(id) {
+                inst.gravity_direction = direction;
+                inst.gravity = gravity;
+            }
+            Ok(Value::Real(0.0))
+        }
         "action_set_hspeed" => set_field(world, "hspeed", num_arg(args, 0)),
         "action_set_vspeed" => set_field(world, "vspeed", num_arg(args, 0)),
         "action_set_friction" => set_field(world, "friction", num_arg(args, 0)),
@@ -401,12 +493,15 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             Ok(Value::Real(0.0))
         }
         "action_bounce" => {
-            // `0x54b320 -> 0x004e4ec0`: the first parameter is "against all
-            // objects" (it compares it with 0.5) and the second is the precise
-            // flag (compared with 1.0). The runner backs the instance out of what
-            // it is inside — one pixel at a time, up to 35 tries — and then
-            // reverses the component that caused the collision, not both.
-            let against_all = num_arg(args, 0) >= 0.5;
+            // `0x54b320 -> 0x004e4ec0`: the FIRST parameter is "precise" and
+            // the SECOND is "against all objects". In the runner's handler
+            // `param_2` (precise) chooses the 35-step back-out branch, and
+            // `param_3` (against all) picks place_free (solid only) versus
+            // place_empty (all instances). The old build had the two swapped:
+            // every `action_bounce(1,0)` in this game bounced off non-solid
+            // objects and never used the solid-only path the author selected.
+            let precise = num_arg(args, 0) >= 0.5;
+            let against_all = num_arg(args, 1) >= 0.5;
             let id = world.self_id;
             let (hs, vs) = match world.get_ref(id) {
                 Some(inst) => (inst.hspeed, inst.vspeed),
@@ -416,17 +511,19 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             // still: the bounce only steps along the axes it is moving on.
             let sign = |v: f64| if v > 0.0 { 1.0 } else if v < 0.0 { -1.0 } else { 0.0 };
             let (sx, sy) = (sign(hs), sign(vs));
-            for _ in 0..35 {
-                let (x, y) = match world.get_ref(id) {
-                    Some(inst) => (inst.x, inst.y),
-                    None => return Ok(Value::Real(0.0)),
-                };
-                if !world.collides_at(id, x, y, against_all) {
-                    break;
-                }
-                if let Ok(inst) = world.get(id) {
-                    inst.x = x - sx;
-                    inst.y = y - sy;
+            if precise {
+                for _ in 0..35 {
+                    let (x, y) = match world.get_ref(id) {
+                        Some(inst) => (inst.x, inst.y),
+                        None => return Ok(Value::Real(0.0)),
+                    };
+                    if !world.collides_at(id, x, y, against_all) {
+                        break;
+                    }
+                    if let Ok(inst) = world.get(id) {
+                        inst.x = x - sx;
+                        inst.y = y - sy;
+                    }
                 }
             }
             let (x, y) = match world.get_ref(id) {
@@ -439,12 +536,14 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
                 match (blocked_h, blocked_v) {
                     (true, false) => inst.hspeed = -hs,
                     (false, true) => inst.vspeed = -vs,
-                    // Nothing is in the way, or both are: the runner's own
-                    // fallback turns both around.
-                    _ => {
+                    (true, true) => {
                         inst.hspeed = -hs;
                         inst.vspeed = -vs;
                     }
+                    // The precise probe found nothing on either axis (for
+                    // example a non-solid instance when the second parameter
+                    // is 0): a bounce is not a "reverse everything" action.
+                    (false, false) => {}
                 }
             }
             Ok(Value::Real(0.0))
@@ -532,16 +631,7 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             }
             let new = world.create(object as usize);
             if let (Some(old), Ok(fresh)) = (world.get_ref(id).cloned(), world.get(new)) {
-                fresh.x = old.x;
-                fresh.y = old.y;
-                fresh.xstart = old.xstart;
-                fresh.ystart = old.ystart;
-                fresh.hspeed = old.hspeed;
-                fresh.vspeed = old.vspeed;
-                fresh.depth = old.depth;
-                fresh.image_index = old.image_index;
-                fresh.image_speed = old.image_speed;
-                fresh.vars = old.vars.clone();
+                carry_instance_state(&old, fresh);
             }
             world.destroy(id);
             if performs_events {
@@ -567,10 +657,7 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             let (x, y) = if relative { (ox + x, oy + y) } else { (x, y) };
             let new = world.create(object as usize);
             if let Ok(inst) = world.get(new) {
-                inst.x = x;
-                inst.y = y;
-                inst.xstart = x;
-                inst.ystart = y;
+                place(inst, x, y);
                 inst.set_speed_direction(num_arg(args, 3), num_arg(args, 4));
             }
             world.dispatch_event(new, 0, 0)?;
@@ -591,7 +678,7 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             // component is -sin, matching the runner's decompiled step
             // (FUN_004e4cb8: y += -in_ST0) and the port's own `lengthdir_y`.
             let (dx, dy) = (radius.cos(), -radius.sin());
-            let trace = std::env::var_os("MONKEY_COLL_TRACE").is_some();
+            let trace = crate::debug::flags().coll_trace;
             for _ in 0..steps.max(0) {
                 let Some(inst) = world.get_ref(id) else { break };
                 let (nx, ny) = (inst.x + dx, inst.y + dy);
@@ -653,12 +740,12 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             Ok(Value::Real((-dy).atan2(dx).to_degrees().rem_euclid(360.0)))
         }
         "random" => {
-            let range = num_arg(args, 0).max(0.0) as u32;
-            if range == 0 {
-                Ok(Value::Real(0.0))
-            } else {
-                Ok(Value::Real(world.random(range) as f64))
-            }
+            // `random(n)` is the real-valued runner function (0x00550634):
+            // FUN_004033a8 advances the LCG and pushes state/2^32, then the
+            // table multiplies by n. It is NOT `irandom`: the game writes
+            // `critchance = random(1)` and `random(0.5)`-style fractional
+            // ranges, which an integer drawer turns into a constant 0.
+            Ok(Value::Real(world.random_real(num_arg(args, 0))))
         }
         "irandom" => {
             let range = num_arg(args, 0).max(0.0) as u32;
@@ -689,22 +776,17 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
         })),
         // ---- instances ----
         "instance_create" => {
-            if std::env::var_os("MONKEYSTORY_TRACE_CREATE").is_some() {
+            if crate::debug::flags().trace_create {
                 let oname = world.objects.get(world.get_ref(world.self_id).map(|r| r.object).unwrap_or(usize::MAX)).map(|o| o.name.clone()).unwrap_or_default();
                 eprintln!("create: object {} at {},{} (self {} = {})", num_arg(args, 2), num_arg(args, 0), num_arg(args, 1), world.self_id, oname);
             }
             let object = num_arg(args, 2).max(0.0) as usize;
-            let (mut x, mut y) = (num_arg(args, 0), num_arg(args, 1));
-            if world.action_relative {
-                if let Some(me) = world.get_ref(world.self_id) {
-                    x += me.x;
-                    y += me.y;
-                }
-            }
+            // GML's instance_create takes ABSOLUTE room coordinates; only the
+            // DnD create actions have a relative checkbox.
+            let (x, y) = (num_arg(args, 0), num_arg(args, 1));
             let id = world.create(object);
             if let Ok(inst) = world.get(id) {
-                inst.x = x;
-                inst.y = y;
+                place(inst, x, y);
             }
             // GM runs the Create event (group 0) before instance_create returns.
             world.dispatch_event(id, 0, 0)?;
@@ -750,30 +832,7 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             let new = world.create(object);
             if let Some(prev) = world.get_ref(old).cloned() {
                 if let Ok(inst) = world.get(new) {
-                    inst.x = prev.x;
-                    inst.y = prev.y;
-                    inst.xprevious = prev.xprevious;
-                    inst.yprevious = prev.yprevious;
-                    inst.xstart = prev.xstart;
-                    inst.ystart = prev.ystart;
-                    inst.depth = prev.depth;
-                    inst.sprite_index = prev.sprite_index;
-                    inst.image_index = prev.image_index;
-                    inst.image_speed = prev.image_speed;
-                    inst.image_xscale = prev.image_xscale;
-                    inst.image_yscale = prev.image_yscale;
-                    inst.angle = prev.angle;
-                    inst.visible = prev.visible;
-                    inst.solid = prev.solid;
-                    inst.persistent = prev.persistent;
-                    // speed/direction are derived from hspeed/vspeed.
-                    inst.hspeed = prev.hspeed;
-                    inst.vspeed = prev.vspeed;
-                    inst.friction = prev.friction;
-                    inst.gravity = prev.gravity;
-                    inst.gravity_direction = prev.gravity_direction;
-                    inst.alarms = prev.alarms;
-                    inst.vars = prev.vars.clone();
+                    carry_instance_state(&prev, inst);
                 }
             }
             world.destroy(old);
@@ -805,7 +864,7 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             Ok(Value::Real(0.0))
         }
         "game_save" => {
-            if std::env::var_os("MONKEYSTORY_TRACE_SAVE").is_some() {
+            if crate::debug::flags().trace_save {
                 let oname = world.objects.get(world.get_ref(world.self_id).map(|r| r.object).unwrap_or(usize::MAX)).map(|o| o.name.clone()).unwrap_or_default();
                 eprintln!("game_save: self {} ({}) event {:?}", world.self_id, oname, world.current_event);
             }
@@ -1020,7 +1079,12 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             world.draw.state.font = num_arg(args, 0) as i32;
             // The DnD action's second parameter is the alignment: 0 left,
             // 1 centre, 2 right.
-            let align = num_arg(args, 1) as i32;
+            // FUN_00549710 clamps anything other than 0/1/2 to left.
+            let align = match num_arg(args, 1) as i32 {
+                1 => 1,
+                2 => 2,
+                _ => 0,
+            };
             if name == "action_font" {
                 world.draw.state.halign = align;
             }
@@ -1046,11 +1110,14 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
         }
         "draw_sprite" | "action_draw_sprite" => {
             let sprite = num_arg(args, 0) as i32;
-            let (x, y, subimg) = if name == "action_draw_sprite" {
+            let (mut x, mut y, subimg) = if name == "action_draw_sprite" {
                 (num_arg(args, 1), num_arg(args, 2), num_arg(args, 3))
             } else {
                 (num_arg(args, 2), num_arg(args, 3), num_arg(args, 1))
             };
+            let (ox, oy) = relative_offset(world);
+            x += ox;
+            y += oy;
             let subimg = if subimg < 0.0 { world.self_image_index() } else { subimg };
             // The runner wraps the sub-image index modulo the frame count
             // (image_index semantics); an explicit subimg that already
@@ -1060,20 +1127,40 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             // GM8's `draw_sprite` blends with the instance's `image_blend`
             // (white; this game never writes it), not with `draw_set_colour`
             // — the game leaves that black around text, and multiplying by it
-            // rendered every explicitly drawn sprite as a silhouette.
-            let (colour, alpha) = (0x00FF_FFFF, 1.0);
+            // rendered every explicitly drawn sprite as a silhouette. It DOES
+            // take `draw_set_alpha`; the status-bar event sets 0.7 before its
+            // explicit Statbar sprite, and the old hardcoded 1.0 made that
+            // bar opaque.
+            let (colour, alpha) = (0x00FF_FFFF, world.draw.state.alpha);
             world.draw.push(gmrt_op_sprite(sprite, subimg, x, y, 1.0, 1.0, colour, alpha));
             Ok(Value::Real(0.0))
         }
         "draw_sprite_ext" | "draw_sprite_stretched" | "draw_sprite_part" | "draw_sprite_part_ext" => {
             let sprite = num_arg(args, 0) as i32;
             let subimg = num_arg(args, 1);
+            // `subimg = -1` means the calling instance's current image_index,
+            // not the last frame. The EXP bar calls
+            // `draw_sprite_part(Expfilled,-1,...)` for exactly that.
+            let subimg = if subimg < 0.0 { world.self_image_index() } else { subimg };
             // Same modulo wrap as draw_sprite; the argument is a sprite slot.
             let frames = world.frames_of_sprite(sprite);
             let subimg = if frames > 0.0 { subimg.rem_euclid(frames) } else { subimg };
-            let (colour, alpha) = (world.draw.state.colour, world.draw.state.alpha);
+            // The runner's `draw_sprite_part` (0x4a5bf8) and
+            // `draw_sprite_stretched` (0x4a5f... ) pass a hard-coded white
+            // blend, exactly as `draw_sprite` does. Only the `_ext` forms take
+            // an explicit colour. Tinting the MP/EXP bar strips with the
+            // draw colour is what turned the MP bar the wrong colour.
+            let hard_white = matches!(name, "draw_sprite_part" | "draw_sprite_stretched");
+            let colour = if hard_white {
+                0x00FF_FFFF
+            } else {
+                world.draw.state.colour
+            };
+            // Alpha is the draw state for every non-`_ext` form: the EXP bar
+            // wrapper sets `draw_set_alpha(0.5)` before `draw_sprite_part`.
+            let alpha = world.draw.state.alpha;
             let op = if name == "draw_sprite_stretched" {
-                if std::env::var_os("MONKEYSTORY_TRACE_RECT").is_some() {
+                if crate::debug::flags().trace_rect {
                     eprintln!("stretched sprite {} at {},{} {}x{}", sprite, num_arg(args, 2), num_arg(args, 3), num_arg(args, 4), num_arg(args, 5));
                 }
                 crate::draw::Op::SpriteStretched {
@@ -1121,11 +1208,14 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             Ok(Value::Real(0.0))
         }
         "draw_text" | "action_draw_text" => {
-            let (text, x, y) = if name == "action_draw_text" {
+            let (text, mut x, mut y) = if name == "action_draw_text" {
                 (str_arg(args, 0), num_arg(args, 1), num_arg(args, 2))
             } else {
                 (str_arg(args, 2), num_arg(args, 0), num_arg(args, 1))
             };
+            let (ox, oy) = relative_offset(world);
+            x += ox;
+            y += oy;
             let (font, colour, alpha, halign, valign) = (
                 world.draw.state.font,
                 world.draw.state.colour,
@@ -1150,11 +1240,12 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
                 world.draw.state.halign,
                 world.draw.state.valign,
             );
+            let (ox, oy) = relative_offset(world);
             world.draw.push(crate::draw::Op::Text {
                 font,
                 text,
-                x: num_arg(args, 1),
-                y: num_arg(args, 2),
+                x: num_arg(args, 1) + ox,
+                y: num_arg(args, 2) + oy,
                 colour,
                 alpha,
                 halign,
@@ -1164,15 +1255,17 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
         }
         "draw_rectangle" | "action_draw_rectangle" => {
             let (x1, y1, x2, y2) = (num_arg(args, 0), num_arg(args, 1), num_arg(args, 2), num_arg(args, 3));
-            if std::env::var_os("MONKEYSTORY_TRACE_RECT").is_some() {
+            if crate::debug::flags().trace_rect {
                 let oname = world.objects.get(world.get_ref(world.self_id).map(|r| r.object).unwrap_or(usize::MAX)).map(|o| o.name.clone()).unwrap_or_default();
                 eprintln!("rect {} {} {} {} self {} ({})", x1, y1, x2, y2, world.self_id, oname);
             }
-            let (x1, y1, x2, y2) = if name == "action_draw_rectangle" {
-                (num_arg(args, 0), num_arg(args, 1), num_arg(args, 2), num_arg(args, 3))
-            } else {
-                (num_arg(args, 0), num_arg(args, 1), num_arg(args, 2), num_arg(args, 3))
-            };
+            let (mut x1, mut y1, mut x2, mut y2) =
+                (num_arg(args, 0), num_arg(args, 1), num_arg(args, 2), num_arg(args, 3));
+            let (ox, oy) = relative_offset(world);
+            x1 += ox;
+            y1 += oy;
+            x2 += ox;
+            y2 += oy;
             // GML's fifth argument is `outline` (false = fill: the healthbar
             // draws its fill with `draw_rectangle(..., false)`); the DnD
             // action's Filled checkbox is the record's bool16, plumbed as
@@ -1187,19 +1280,38 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             Ok(Value::Real(0.0))
         }
         "draw_ellipse" | "action_draw_ellipse" => {
-            let (x1, y1, x2, y2) = (num_arg(args, 0), num_arg(args, 1), num_arg(args, 2), num_arg(args, 3));
+            let (mut x1, mut y1, mut x2, mut y2) =
+                (num_arg(args, 0), num_arg(args, 1), num_arg(args, 2), num_arg(args, 3));
+            let (ox, oy) = relative_offset(world);
+            x1 += ox;
+            y1 += oy;
+            x2 += ox;
+            y2 += oy;
+            // The DnD action's Filled checkbox is `bool16`, exactly like
+            // action_draw_rectangle; the older build hard-coded outline.
+            let filled = if name == "action_draw_ellipse" {
+                world.action_checkbox
+            } else {
+                !(args.len() > 4 && num_arg(args, 4) >= 0.5)
+            };
             let (colour, alpha) = (world.draw.state.colour, world.draw.state.alpha);
-            world.draw.push(crate::draw::Op::Ellipse { x1, y1, x2, y2, filled: false, colour, alpha });
+            world.draw.push(crate::draw::Op::Ellipse { x1, y1, x2, y2, filled, colour, alpha });
             Ok(Value::Real(0.0))
         }
         "draw_line" | "action_draw_line" => {
-            let (x1, y1, x2, y2) = (num_arg(args, 0), num_arg(args, 1), num_arg(args, 2), num_arg(args, 3));
+            let (mut x1, mut y1, mut x2, mut y2) =
+                (num_arg(args, 0), num_arg(args, 1), num_arg(args, 2), num_arg(args, 3));
+            let (ox, oy) = relative_offset(world);
+            x1 += ox;
+            y1 += oy;
+            x2 += ox;
+            y2 += oy;
             let (colour, alpha) = (world.draw.state.colour, world.draw.state.alpha);
             world.draw.push(crate::draw::Op::Line { x1, y1, x2, y2, colour, alpha });
             Ok(Value::Real(0.0))
         }
-        "draw_healthbar" | "action_draw_life" => {
-            // GM's DnD life bar: position, colour blending from the amount.
+        "draw_healthbar" => {
+            // The GML `draw_healthbar` helper, kept for scripts that use it.
             let (x1, y1, x2, y2) = (num_arg(args, 0), num_arg(args, 1), num_arg(args, 2), num_arg(args, 3));
             let amount = num_arg(args, 4).clamp(0.0, 100.0) / 100.0;
             let (colour, alpha) = (world.draw.state.colour, world.draw.state.alpha);
@@ -1215,6 +1327,38 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
                 alpha,
             });
             let _ = colour;
+            Ok(Value::Real(0.0))
+        }
+        "action_draw_life" => {
+            // `table_0054d294` is NOT a health bar: it converts the runner's
+            // `lives` global to a string, concatenates the action's caption,
+            // and calls draw_text at (x, y) (plus the caller when relative).
+            // The old implementation drew two rectangles from four arguments
+            // this action does not have, so the stat drawer's life count was
+            // two zero-sized bars at the origin.
+            let caption = str_arg(args, 2);
+            let mut text = format_gm_number(world.lives);
+            if !caption.is_empty() {
+                text = format!("{caption}{text}");
+            }
+            let (ox, oy) = relative_offset(world);
+            let (font, colour, alpha, halign, valign) = (
+                world.draw.state.font,
+                world.draw.state.colour,
+                world.draw.state.alpha,
+                world.draw.state.halign,
+                world.draw.state.valign,
+            );
+            world.draw.push(crate::draw::Op::Text {
+                font,
+                text,
+                x: num_arg(args, 0) + ox,
+                y: num_arg(args, 1) + oy,
+                colour,
+                alpha,
+                halign,
+                valign,
+            });
             Ok(Value::Real(0.0))
         }
         // Drawing, sound, messages and fonts reach layers the runtime does not
@@ -1293,9 +1437,17 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             let code = round_key(num_arg(args, 0));
             Ok(Value::Real(if world.key_released(code) { 1.0 } else { 0.0 }))
         }
-        "mouse_check_button" | "mouse_check_button_pressed" | "mouse_check_button_released" => {
+        "mouse_check_button" => {
             let button = num_arg(args, 0) as u32;
             Ok(Value::Real(if world.mouse_held(button) { 1.0 } else { 0.0 }))
+        }
+        "mouse_check_button_pressed" => {
+            let button = num_arg(args, 0) as u32;
+            Ok(Value::Real(if world.input.mouse_pressed.contains(&button) { 1.0 } else { 0.0 }))
+        }
+        "mouse_check_button_released" => {
+            let button = num_arg(args, 0) as u32;
+            Ok(Value::Real(if world.input.mouse_released.contains(&button) { 1.0 } else { 0.0 }))
         }
         // Any other input builtin is not reached by this game.
         n if n.starts_with("keyboard_") || n.starts_with("mouse_") => Ok(Value::Real(0.0)),
@@ -1312,6 +1464,22 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             format!("builtin {name} is not implemented in the runtime yet").into_boxed_str(),
         ))),
     }
+}
+
+/// The caller's position added to a DnD action's x/y when its "relative"
+/// checkbox is set. The runner's draw handlers (`table_0054e494`,
+/// `table_0054ce34`, `table_0054e1b8`, ...) add `instance.x`/`instance.y` in
+/// that one branch; the draw port used to ignore it, so the 116 relative
+/// `action_draw_variable`, 101 relative `action_draw_text` and 9 relative
+/// `action_draw_sprite` calls in this game all drew at absolute coordinates.
+fn relative_offset(world: &World) -> (f64, f64) {
+    if !world.action_relative {
+        return (0.0, 0.0);
+    }
+    world
+        .get_ref(world.self_id)
+        .map(|inst| (inst.x, inst.y))
+        .unwrap_or((0.0, 0.0))
 }
 
 fn set_field(world: &mut World, field: &str, value: f64) -> Result<Value, Error> {
@@ -1419,25 +1587,6 @@ fn compare(a: f64, op: i64, b: f64) -> bool {
     }
 }
 
-/// Read a variable by name: `Object.field` through the object hook, anything
-/// else from the calling instance.
-fn read_variable(world: &mut World, name: &str) -> f64 {
-    if let Some((object, field)) = name.split_once('.') {
-        return world
-            .object_get(object, field, None)
-            .ok()
-            .and_then(|v| num(&v))
-            .unwrap_or(0.0);
-    }
-    use gmvm::host::{Host, Who};
-    world
-        .instance_get(Who::Self_, name, None)
-        .ok()
-        .flatten()
-        .and_then(|v| num(&v))
-        .unwrap_or(0.0)
-}
-
 /// The runner's own text for a first parameter that is not a direction pad.
 const WRONG_MOVE_ARGUMENT: &str = "Wrong argument to action_move().";
 
@@ -1492,7 +1641,7 @@ fn num(v: &Value) -> Option<f64> {
 /// A sprite draw with the sprite's origin carried along, so the renderer can
 /// place it the way the runner does: the origin lands on (x, y).
 fn gmrt_op_sprite(sprite: i32, subimg: f64, x: f64, y: f64, xs: f64, ys: f64, colour: u32, alpha: f64) -> crate::draw::Op {
-    if std::env::var_os("MONKEYSTORY_TRACE_RECT").is_some() {
+    if crate::debug::flags().trace_rect {
         eprintln!("sprite {} at {},{} scale {},{}", sprite, x, y, xs, ys);
     }
     crate::draw::Op::Sprite { sprite, subimg, x, y, xscale: xs, yscale: ys, rot: 0.0, colour, alpha }

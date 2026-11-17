@@ -5,9 +5,11 @@
 //!
 //! Provenance:
 //! - `action_if_number` — FUN_0054c7e0: op 1 `count < value`, op 2
-//!   `value < count`, else equality.
+//!   `value < count`, anything else equality. Op 2 is exercised by Banana's
+//!   Create, which only consumes an Ilban upgrade when an Ilbanstatus
+//!   instance exists (count > 0).
 //! - `action_if_variable` — the compare used by its 3-arg record, op table
-//!   0 =, 1 <, 2 > (the same shape as if_number's).
+//!   0 =, 1 <, 2 >.
 
 use gmrt::world::World;
 use gmvm::value::Value;
@@ -43,15 +45,22 @@ fn the_if_number_op_table_matches_the_runner() {
     // op 1: count < value.
     assert_eq!(call(&mut w, "action_if_number", &[real(21.0), real(count + 10.0), real(1.0)]), 1.0);
     assert_eq!(call(&mut w, "action_if_number", &[real(21.0), real(count - 1.0), real(1.0)]), 0.0);
-    // op 2: NOT SETTLED — see builtins.rs. The decompiled FUN_0054c7e0's
-    // op-2 branch is garbled by Ghidra's stack reconstruction, and the
-    // observed behavior (the stats toggle must fire when closed) needs
-    // equality through this port's argument order. Pinned as observed:
-    assert_eq!(call(&mut w, "action_if_number", &[real(21.0), real(count), real(2.0)]), 1.0);
-    assert_eq!(call(&mut w, "action_if_number", &[real(21.0), real(count + 1.0), real(2.0)]), 0.0);
+    // op 2: value < count. Banana's Create uses `action_if_number(587, 0, 2)`
+    // to test whether Ilbanstatus is present before consuming an upgrade.
+    assert_eq!(call(&mut w, "action_if_number", &[real(21.0), real(0.0), real(2.0)]), 1.0);
+    assert_eq!(call(&mut w, "action_if_number", &[real(21.0), real(count), real(2.0)]), 0.0);
+    assert_eq!(call(&mut w, "action_if_number", &[real(21.0), real(count - 1.0), real(2.0)]), 1.0);
     // op 0 (and anything else): equality.
     assert_eq!(call(&mut w, "action_if_number", &[real(21.0), real(count), real(0.0)]), 1.0);
     assert_eq!(call(&mut w, "action_if_number", &[real(21.0), real(count + 1.0), real(0.0)]), 0.0);
+}
+
+#[test]
+fn room_restart_requests_the_current_room_not_the_first_room() {
+    let mut w = world();
+    w.current_room = Some(5);
+    assert_eq!(call(&mut w, "room_restart", &[]), 0.0);
+    assert_eq!(w.room_change, Some(5), "room_restart must re-enter the caller's room");
 }
 
 #[test]

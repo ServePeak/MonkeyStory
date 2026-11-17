@@ -70,6 +70,47 @@ fn a_user_variable_reads_zero_until_written() {
 }
 
 #[test]
+fn room_code_globals_persist_between_runs() {
+    let mut w = world();
+    w.run_code("foo = 5;").expect("the first room code runs");
+    w.run_code("seen = foo + 1;").expect("the next room code runs");
+    assert_eq!(w.globals.get("seen"), Some(&Value::Real(6.0)));
+}
+
+#[test]
+fn room_is_readable_globally_and_assigning_it_warps() {
+    let mut w = world();
+    w.current_room = Some(5);
+    w.run_code("seen = room;").expect("the read runs");
+    assert_eq!(w.globals.get("seen"), Some(&Value::Real(5.0)));
+    w.run_code("room = 7;").expect("the assignment runs");
+    assert_eq!(w.room_change, Some(7));
+}
+
+#[test]
+fn explicit_global_variables_live_on_the_world_not_the_caller() {
+    let mut w = world();
+    let first = w.create(0);
+    w.self_id = first;
+    w.run_instance_code("global.hprand = 7;").expect("the write runs");
+    assert_eq!(w.instance_get(Who::Global, "hprand", None).unwrap(), Some(r(7.0)));
+
+    // A later event on a different instance must see the same global.
+    let second = w.create(0);
+    w.self_id = second;
+    w.run_instance_code("seen = global.hprand + 1;").expect("the read runs");
+    assert_eq!(
+        w.get(second).unwrap().vars.get("seen"),
+        Some(&r(8.0)),
+        "the second instance reads the first instance's global"
+    );
+    assert!(
+        !w.get(second).unwrap().vars.contains_key("hprand"),
+        "global.hprand must not be stored as an instance variable"
+    );
+}
+
+#[test]
 fn alarms_are_reachable_by_subscript() {
     let mut w = world();
     let id = w.create(0);

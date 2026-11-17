@@ -99,6 +99,12 @@ impl Scope {
         who: Who,
         host: &mut dyn Host,
     ) -> Result<Value, Error> {
+        if who == Who::Global {
+            return match host.instance_get(who, name, index)? {
+                Some(v) => Ok(v),
+                None => Ok(Value::Real(0.0)),
+            };
+        }
         if self.global_names.contains(name) {
             return Ok(self.globals.get(name).cloned().unwrap_or(Value::Real(0.0)));
         }
@@ -123,6 +129,12 @@ impl Scope {
         host: &mut dyn Host,
         value: Value,
     ) -> Result<(), Error> {
+        if who == Who::Global {
+            if !host.instance_set(who, name, index, value)? {
+                return Err(Error::Message("unknown variable"));
+            }
+            return Ok(());
+        }
         if self.global_names.contains(name) {
             self.globals.insert(name.to_string(), value);
             return Ok(());

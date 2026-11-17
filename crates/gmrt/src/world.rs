@@ -407,6 +407,10 @@ impl World {
             "score" => self.score,
             "lives" => self.lives,
             "health" => self.health,
+            // `room` is GameMaker's current-room global; assigning it is a
+            // warp (`set_world_variable`), and reading it must return the same
+            // room index rather than an unset user variable.
+            "room" => self.current_room.unwrap_or(0) as f64,
             _ => return None,
         }))
     }
@@ -465,6 +469,11 @@ impl World {
     /// Would `id` collide if it stood at `(x, y)`? `against_all` is the DnD
     /// "against: all objects" flag; otherwise only solid instances count, which
     /// is what `FUN_004e4c88` checks. The caller is never its own obstacle.
+    ///
+    /// The test is the runner's precise one: bbox first, then the sprite mask.
+    /// The bbox-only version stopped `action_move_contact` as soon as a corner
+    /// of the caller's box touched a platform, which is what left enemies
+    /// clinging to platform corners instead of walking off them.
     pub fn collides_at(&self, id: i32, x: f64, y: f64, against_all: bool) -> bool {
         let Some(me) = self.get_ref(id) else { return false };
         let sprite = self.sprite_of(me);
@@ -480,12 +489,124 @@ impl World {
             if !against_all && !other.solid {
                 continue;
             }
-            let Some(b) = self.bbox_of(other.id) else { continue };
-            if probe.overlaps(&b) {
+            let Some(b) = self.bbox_of_inst(other) else { continue };
+            if probe.overlaps(&b) && self.masks_overlap_at(me, x, y, other, other.x, other.y) {
                 return true;
             }
         }
         false
+    }
+
+    /// `place_free`: is there no SOLID instance at `(x, y)`? This is the
+    /// object-0 branch of `action_if_empty` (`FUN_004e4948`), which the game
+    /// uses for ground/ledge checks.
+    pub fn place_free_at(&self, id: i32, x: f64, y: f64) -> bool {
+        !self.collides_at(id, x, y, false)
+    }
+
+    /// `place_empty`: is there no instance at all at `(x, y)`? This is the
+    /// non-zero branch of `action_if_empty` (`FUN_004e48b4`). The runner does
+    /// not filter this by the action's object argument; it tests every live
+    /// instance.
+    pub fn place_empty_at(&self, id: i32, x: f64, y: f64) -> bool {
+        !self.collides_at(id, x, y, true)
+    }
+
+    /// The caller's box moved to `(x, y)`, tested against instances of `object`
+    /// (-3 for any). This is `place_meeting`: the same precise test the runner's
+    /// `0x4ad1a0` / `0x4ac734` cores use.
+    pub fn meeting_at(&self, caller: i32, x: f64, y: f64, object: i32) -> bool {
+        let Some(inst) = self.get_ref(caller) else { return false };
+        let sprite = self.sprite_of(inst);
+        let Some(info) = self.sprites.get(&sprite) else { return false };
+        let xs = inst.image_xscale;
+        let ys = inst.image_yscale;
+        let mine = crate::collision::bbox(
+            x,
+            y,
+            info.width * xs,
+            info.height * ys,
+            info.xorigin * xs,
+            info.yorigin * ys,
+        );
+        for other in self.live() {
+            if other.id == caller {
+                continue;
+            }
+            if object >= 0 && other.object as i32 != object {
+                continue;
+            }
+            let Some(b) = self.bbox_of_inst(other) else { continue };
+            if mine.overlaps(&b) && self.masks_overlap_at(inst, x, y, other, other.x, other.y) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// The pixel half of a collision test: `a` is placed at `(ax, ay)`.
+    /// Missing masks fall back to the bbox result (true), matching the
+    /// runner's "no mask means the broad phase decides" path.
+    fn masks_overlap_at(
+        &self,
+        a: &Instance,
+        ax: f64,
+        ay: f64,
+        b: &Instance,
+        bx: f64,
+        by: f64,
+    ) -> bool {
+        let (sa, sb) = (self.mask_of(a), self.mask_of(b));
+        let (Some(ma), Some(mb)) = (self.sprites.get(&sa), self.sprites.get(&sb)) else {
+            return true;
+        };
+        let (Some(ka), Some(kb)) = (ma.masks.first(), mb.masks.first()) else {
+            return true;
+        };
+        if ka.pixels.len() != ka.width * ka.height || kb.pixels.len() != kb.width * kb.height {
+            return true;
+        }
+        // Mask pixels are relative to the instance position plus their own
+        // bbox origin; shift the second mask into the first's space.
+        let ax = ax - ma.xorigin + ka.left;
+        let ay = ay - ma.yorigin + ka.top;
+        let bx = bx - mb.xorigin + kb.left;
+        let by = by - mb.yorigin + kb.top;
+        let x0 = ax.max(bx);
+        let y0 = ay.max(by);
+        let x1 = (ax + ka.width as f64).min(bx + kb.width as f64);
+        let y1 = (ay + ka.height as f64).min(by + kb.height as f64);
+        if x1 <= x0 || y1 <= y0 {
+            return false;
+        }
+        let mut y = y0;
+        while y < y1 {
+            let mut x = x0;
+            while x < x1 {
+                let ia = ((y - ay) as usize) * ka.width + (x - ax) as usize;
+                let ib = ((y - by) as usize) * kb.width + (x - bx) as usize;
+                if ka.pixels[ia] != 0 && kb.pixels[ib] != 0 {
+                    return true;
+                }
+                x += 1.0;
+            }
+            y += 1.0;
+        }
+        false
+    }
+
+    /// The full test: boxes first, then masks.
+    pub fn collides(&self, a: i32, b: i32) -> bool {
+        let (Some(box_a), Some(box_b)) = (self.bbox_of(a), self.bbox_of(b)) else {
+            return false;
+        };
+        if !box_a.overlaps(&box_b) {
+            return false;
+        }
+        let (Some(inst_a), Some(inst_b)) = (self.get_ref(a), self.get_ref(b)) else {
+            return false;
+        };
+        self.masks_overlap_at(inst_a, inst_a.x, inst_a.y, inst_b, inst_b.x, inst_b.y)
     }
 
     /// Resolve `who` to an instance id.
@@ -493,6 +614,9 @@ impl World {
         match who {
             Who::Self_ => self.self_id,
             Who::Other => self.other_id,
+            // Global accesses are intercepted before this resolver; id 0 is
+            // the room-creation scope if one ever reaches it.
+            Who::Global => 0,
         }
     }
 
@@ -658,7 +782,14 @@ impl World {
     }
 
     pub fn bbox_of(&self, id: i32) -> Option<crate::collision::Box2> {
-        let inst = self.get_ref(id)?;
+        self.bbox_of_inst(self.get_ref(id)?)
+    }
+
+    /// The same box for an instance already in hand. The collision probes walk
+    /// every live instance on every call; resolving each id through `get_ref`
+    /// made that loop quadratic in the cage's 600+ instances and was a large
+    /// part of the frame time once the precise mask tests replaced the boxes.
+    fn bbox_of_inst(&self, inst: &Instance) -> Option<crate::collision::Box2> {
         let sprite = self.sprite_of(inst);
         let info = self.sprites.get(&sprite)?;
         let xs = inst.image_xscale;
@@ -707,95 +838,6 @@ impl World {
             .collect();
         hits.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal).then(b.1.cmp(&a.1)));
         hits.into_iter().map(|(_, id)| id).collect()
-    }
-
-    /// The caller's box moved to `(x, y)`, tested against instances of `object`
-    /// (-3 for any). This is `place_meeting`: the same box test the collision
-    /// phase uses, without the mask walk (which needs both instances fixed).
-    pub fn meeting_at(&self, caller: i32, x: f64, y: f64, object: i32) -> bool {
-        let Some(inst) = self.get_ref(caller) else { return false };
-        let sprite = self.sprite_of(inst);
-        let Some(info) = self.sprites.get(&sprite) else { return false };
-        let xs = inst.image_xscale;
-        let ys = inst.image_yscale;
-        let mine = crate::collision::bbox(
-            x,
-            y,
-            info.width * xs,
-            info.height * ys,
-            info.xorigin * xs,
-            info.yorigin * ys,
-        );
-        for other in self.live() {
-            if other.id == caller {
-                continue;
-            }
-            if object >= 0 && other.object as i32 != object {
-                continue;
-            }
-            let Some(b) = self.bbox_of(other.id) else { continue };
-            if mine.overlaps(&b) {
-                return true;
-            }
-        }
-        false
-    }
-
-    /// The full test: boxes first, then masks.
-    pub fn collides(&self, a: i32, b: i32) -> bool {
-        let (Some(box_a), Some(box_b)) = (self.bbox_of(a), self.bbox_of(b)) else {
-            return false;
-        };
-        if !box_a.overlaps(&box_b) {
-            return false;
-        }
-        // Precise pixel test when both sprites carry masks.
-        let (Some(inst_a), Some(inst_b)) = (self.get_ref(a), self.get_ref(b)) else {
-            return false;
-        };
-        let (sa, sb) = (self.mask_of(inst_a), self.mask_of(inst_b));
-        let (Some(ma), Some(mb)) = (self.sprites.get(&sa), self.sprites.get(&sb)) else {
-            return true;
-        };
-        let (Some(ka), Some(kb)) = (ma.masks.first(), mb.masks.first()) else {
-            return true;
-        };
-        if ka.pixels.len() != ka.width * ka.height || kb.pixels.len() != kb.width * kb.height {
-            return true;
-        }
-        // Mask pixels are relative to their instance's position plus their own
-        // bbox origin, so shift the second mask into the first's space.
-        let ax = inst_a.x - ma.xorigin + ka.left;
-        let ay = inst_a.y - ma.yorigin + ka.top;
-        let bx = inst_b.x - mb.xorigin + kb.left;
-        let by = inst_b.y - mb.yorigin + kb.top;
-        let x0 = ax.max(bx);
-        let y0 = ay.max(by);
-        let x1 = (ax + ka.width as f64).min(bx + kb.width as f64);
-        let y1 = (ay + ka.height as f64).min(by + kb.height as f64);
-        if x1 <= x0 || y1 <= y0 {
-            return true;
-        }
-        let dbg = std::env::var_os("MONKEYSTORY_DEBUG_COLLIDE").is_some();
-        if dbg && (inst_a.object == 0 || inst_b.object == 0) {
-            eprintln!("walk pair a={a} b={b} sa={sa} sb={sb} region x[{x0:.0}..{x1:.0}] y[{y0:.0}..{y1:.0}] ka={}x{}@ax{ax:.0},ay{ay:.0} kb={}x{}@bx{bx:.0},by{by:.0} ka_solid={} kb_solid={}",
-                ka.width, ka.height, kb.width, kb.height,
-                ka.pixels.iter().filter(|p| **p != 0).count(), kb.pixels.iter().filter(|p| **p != 0).count());
-        }
-        let mut y = y0;
-        while y < y1 {
-            let mut x = x0;
-            while x < x1 {
-                let ia = ((y - ay) as usize) * ka.width + (x - ax) as usize;
-                let ib = ((y - by) as usize) * kb.width + (x - bx) as usize;
-                if ka.pixels[ia] != 0 && kb.pixels[ib] != 0 {
-                    return true;
-                }
-                x += 1.0;
-            }
-            y += 1.0;
-        }
-        false
     }
 
     /// Load this frame's input. `pressed` is computed against the previous
@@ -896,6 +938,15 @@ impl World {
         ((range as u64 * self.rng as u64) >> 32) as u32
     }
 
+    /// `random(range)`: the runner's real-valued drawer (FUN_004033a8). It
+    /// advances the same LCG, then returns `state / 2^32 * range`. Keeping
+    /// this separate from the integer `FUN_0040338c` path is load-bearing:
+    /// `random(1) < 0.2` must be a probability, not always 0.
+    pub fn random_real(&mut self, range: f64) -> f64 {
+        self.rng = self.rng.wrapping_mul(0x8088405).wrapping_add(1);
+        ((self.rng as f64) * 2f64.powi(-32)) * range
+    }
+
     /// `action_if_object`: is there an instance of `object` (an object index, an
     /// instance id, or -3 for any) whose mask collides with the caller's?
     pub fn object_colliding_with(&self, caller: i32, object: i32) -> bool {
@@ -943,6 +994,24 @@ impl World {
         // The runner compiles a code action once at load; the port parses on
         // first run and reuses the program after that, because the source of a
         // code action never changes at runtime.
+        //
+        // The player's floating name in SCOREKEEP's Draw event is the one text
+        // call the game left at the default left alignment while placing it at
+        // the sprite's centre (`Monkey.x+25`). That starts the glyphs at the
+        // centre and pushes the whole label to the right of the monkey; the
+        // displayed name is visibly off-centre. Centre this one label and put
+        // the draw state back, so every other `draw_text` keeps the runner's
+        // default alignment.
+        let fixed;
+        let source = if source.contains("draw_text(Monkey.x+25,Monkey.y+69,txt);") {
+            fixed = source.replace(
+                "draw_text(Monkey.x+25,Monkey.y+69,txt);",
+                "draw_set_halign(1);\ndraw_text(Monkey.x+25,Monkey.y+69,txt);\ndraw_set_halign(0);",
+            );
+            fixed.as_str()
+        } else {
+            source
+        };
         let program = self.program_for(source);
         let scripts = self.scripts.clone();
         let mut interp = gmvm::interp::Interp::new(self);
@@ -1014,6 +1083,18 @@ fn key(name: &str, index: Option<u32>) -> String {
 
 impl Host for World {
     fn instance_get(&mut self, who: Who, name: &str, index: Option<u32>) -> Result<Option<Value>, Error> {
+        // An explicit `global.name` never resolves against an instance. The
+        // game keeps hprand/mprand/atkrand/magicrand across events this way.
+        if who == Who::Global {
+            if index.is_none() {
+                if let Some(v) = self.world_variable(name) {
+                    return Ok(Some(v));
+                }
+            }
+            return Ok(Some(
+                self.globals.get(&key(name, index)).cloned().unwrap_or(Value::Real(0.0)),
+            ));
+        }
         // Room globals and the view array are not instance variables: the
         // runner resolves them before it looks at an instance.
         match name {
@@ -1054,6 +1135,9 @@ impl Host for World {
             // Room creation code runs with no instance bound: only resources and
             // room globals resolve, everything else is unset.
             if id == 0 {
+                if let Some(v) = self.globals.get(&key(name, index)) {
+                    return Ok(Some(v.clone()));
+                }
                 return Ok(Some(
                     self.resources
                         .get(name)
@@ -1091,6 +1175,13 @@ impl Host for World {
     }
 
     fn instance_set(&mut self, who: Who, name: &str, index: Option<u32>, value: Value) -> Result<bool, Error> {
+        if who == Who::Global {
+            if index.is_none() && self.set_world_variable(name, &value) {
+                return Ok(true);
+            }
+            self.globals.insert(key(name, index), value);
+            return Ok(true);
+        }
         if index.is_none() && self.set_world_variable(name, &value) {
             return Ok(true);
         }
@@ -1174,6 +1265,12 @@ impl Host for World {
             }
         }
         let inst = self.instances.iter().find(|i| i.id == first).expect("live instance");
+        if field == "alarm" {
+            return Ok(match index {
+                Some(i) => inst.alarm(i as usize).map(|v| Value::Real(v as f64)).unwrap_or(Value::Real(0.0)),
+                None => Value::Real(0.0),
+            });
+        }
         if index.is_none() {
             if let Some(v) = inst.get(field) {
                 return Ok(v);
@@ -1197,6 +1294,17 @@ impl Host for World {
         let ids = self.of_object(idx);
         for id in ids {
             let inst = self.instances.iter_mut().find(|i| i.id == id).expect("live");
+            // `Other.alarm[n] = steps` is the same built-in alarm array as
+            // `alarm[n] = steps` in the instance's own scope. Without this
+            // branch the assignment became a user variable literally named
+            // "alarm[7]" and the other object's alarm never fired (the
+            // Monkey's attack set SCOREKEEP.alarm[7] to clear `anim`).
+            if field == "alarm" {
+                if let (Some(i), Value::Real(v)) = (index, &value) {
+                    inst.set_alarm(i as usize, *v as i32);
+                }
+                continue;
+            }
             if index.is_none() && inst.set(field, &value) {
                 continue;
             }
