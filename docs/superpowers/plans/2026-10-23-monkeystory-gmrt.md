@@ -13,11 +13,11 @@
 
 ## Global Constraints
 
-- The frame order is the runner's, not a plausible one: pre-step motion, Begin Step (event 1 of def 3), timeline, alarm, keyboard, joystick, mouse, End Step (event 0), then draw, collision (def 4), end of draw (event 2), animation advance.
+- The frame order is the runner's, not a plausible one: pre-step motion, Begin Step (event 1 of def 3), timeline, alarm, keyboard, joystick, mouse, Step (event 0), motion and boundary events, then collision (def 4), End Step (event 2), the draw pass through the current view, the view advance, and animation advance.
 - A room change in any phase short-circuits the rest of the chain and the whole draw phase: that is the runner's instant-warp behaviour, and it is checked after every phase.
 - Alarms decay and fire on the runner's schedule, clamped to 0..11.
 - Collision uses the bounding box first and the sprite's mask only when the box overlaps, exactly as `FUN_004ad1a0` does; the bbox is inclusive.
-- `image_index += image_speed` happens in the draw phase and wraps at the frame count, running the Animation End event.
+- `image_index += image_speed` happens after the draw and the view advance and wraps at the frame count, running the Animation End event.
 - Determinism: the same room, the same scripted inputs and the same seeds produce byte-identical state dumps.
 
 ## File Structure
@@ -60,8 +60,8 @@
 
 **Interfaces:** `fn pre_step(inst: &mut Instance)`, `fn apply(inst: &mut Instance)`.
 
-- [ ] **Step 1: Write the failing tests** — gravity along `gravity_direction` changes `hspeed`/`vspeed`; friction decays speed without flipping its sign; `direction`/`speed` map to `hspeed`/`vspeed` and back; `apply` moves `x` by `hspeed` and `y` by `vspeed` and leaves `xprevious` alone; a zero-`hspeed` instance does not move.
-- [ ] **Step 2: Run** — expect FAIL. **Step 3: Implement** per `FUN_004ab3e8` and `FUN_004ac034`. **Step 4: Run.** **Step 5: Commit** — `gmrt: motion`.
+- [ ] **Step 1: Write the failing tests** — friction runs before gravity and decays speed without flipping its sign; gravity along `gravity_direction` changes `hspeed`/`vspeed`; `direction`/`speed` map to `hspeed`/`vspeed` and back; `apply` moves `x` by `hspeed` and `y` by `vspeed` and leaves `xprevious` alone; a zero-`hspeed` instance does not move.
+- [ ] **Step 2: Run** — expect FAIL. **Step 3: Implement** the motion pass (`FUN_004ac034`): friction first, then `FUN_004abfbc`'s gravity vector, after Step and before `x/y` are applied. The old plan put this in the pre-step; `FUN_0053e53c` applies it only in the post-Step motion loop. **Step 4: Run.** **Step 5: Commit** — `gmrt: motion`.
 
 ## Task 4: Events and actions
 
@@ -69,7 +69,7 @@
 
 **Interfaces:** `fn dispatch(world: &mut World, id: i32, def: u32, event: u32) -> Result<(), Error>`; action kinds 1 (begin) and 5 (repeat count) handled structurally.
 
-- [ ] **Step 1: Write the failing tests** — a Create event's actions run in order; an inherited event also runs the parent object's actions (`def == 4`); a kind-1 action runs its block; a kind-5 action repeats its body the count its expression gives; an action name the registry does not know is a typed error naming the action; the action dispatch passes `call_type = 6`.
+- [ ] **Step 1: Write the failing tests** — a Create event's actions run in order; an inherited event is the first matching event up the parent chain, not the child's and the parent's actions concatenated (`FUN_004b1e34`); a kind-1 action runs its block; a kind-5 action repeats its body the count its expression gives; a condition is selected by CAction+0x11 (`bool20`), not by its name; a Not checkbox (`negate`) inverts per applies-to target; an action name the registry does not know is a typed error naming the action; the action dispatch passes `call_type = 6`.
 - [ ] **Step 2: Run** — expect FAIL. **Step 3: Implement.** **Step 4: Run.** **Step 5: Commit** — `gmrt: event and action dispatch`.
 
 ## Task 5: The frame
@@ -78,7 +78,7 @@
 
 **Interfaces:** `fn frame(world: &mut World, renderer: &mut dyn Renderer) -> Result<(), Error>`; `trait Renderer { fn begin(&mut self, ...); fn draw(&mut self, ...); fn end(&mut self, ...); }`.
 
-- [ ] **Step 1: Write the failing tests** — with a recording renderer, one frame runs: pre-step, Begin Step, alarm/keyboard/mouse phases, End Step, then draw hooks, collision, end-of-draw; `image_index` advances by `image_speed` during draw and not before; a `room_goto` in Begin Step skips the remaining phases and the whole draw phase; the draw phase runs once per view when views are present.
+- [ ] **Step 1: Write the failing tests** — with a recording renderer, one frame runs: pre-step snapshot, Begin Step, alarm/keyboard/mouse phases, Step, friction/gravity and motion, boundary events, collision, End Step, then the draw pass; the draw uses the camera from before this frame's view advance; the view advances after the draw; `image_index` advances by `image_speed` after the draw and view advance, not during the draw; a `room_goto` in Begin Step skips the remaining phases and the whole draw phase.
 - [ ] **Step 2: Run** — expect FAIL. **Step 3: Implement** as a literal transcription of `FUN_0053e53c`, with the `state == -1` short-circuit after every phase. **Step 4: Run.** **Step 5: Commit** — `gmrt: the frame loop`.
 
 ## Task 6: Alarms
@@ -105,7 +105,7 @@
 ## Review Focus
 
 - The `state == -1` check after every phase: one missing check makes a warp run a half-frame. Pinned in Task 5.
-- `image_index` advances in draw, not in step: the wrong phase makes animation run at half rate. Pinned in Task 5.
+- `image_index` advances after the draw and the view advance, not in Step: the wrong phase makes animation run at the wrong rate. Pinned in Task 5.
 - Alarms fire on the decrement that reaches their value, not the next one. Pinned in Task 6.
 - Bounding boxes are inclusive at both edges. Pinned in Task 7.
-- An inherited event runs parent actions as well as the object's own (`def == 4`). Pinned in Task 4.
+- An inherited event is the FIRST match up the parent chain; it does not run the child's and the parent's actions together. Pinned in Task 4.

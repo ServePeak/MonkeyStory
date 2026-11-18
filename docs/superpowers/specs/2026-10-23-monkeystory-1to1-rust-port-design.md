@@ -194,20 +194,27 @@ for every claim. The parts the port hangs on:
 **The frame** is `FUN_0053e53c`, and the step order is the parity core:
 
 1. device-lost and overlay guards; a "can step" gate;
-2. pre-step: each instance's motion fields `+0x50..0x5c` are copied to
+2. pre-step: each instance's position `+0x50..0x5c` is copied to
    `+0x70..0x7c` (the previous-frame snapshot, `xprevious` first), then
-   `FUN_004ab3e8` applies gravity, friction and direction into `+0x50..0x5c`;
+   `FUN_004ab3e8` copies the path position `+0x110` into
+   `+0x118`/`path_positionprevious` (this game uses no paths);
+   gravity and friction are NOT applied here;
 3. `FUN_0053a8b4(1)` — the first step phase;
 4. in order, each gated on room state `PTR_DAT_0058f604 == -1`: **timeline**
    (`FUN_0053b184`), **alarm** (`FUN_0053a7dc`, which decays `alarm[0..11]` at
    instance `+0xd4`), **keyboard** (`FUN_0053a038`), **joystick** (`FUN_0053a5cc`),
    **mouse** (`FUN_0053a43c`), then `FUN_0053a8b4(0)`;
-5. only if no phase warped the room: the motion loop (`FUN_004ac034`,
-   `FUN_004ac2d4`, `FUN_004b20b0(inst, inst, 7, 8)`), then `FUN_0053ab34` —
-   the draw begin and draw pass over 8 views, then **collision**
+5. only if no phase warped the room: the motion loop (`FUN_004ac034` applies
+   friction first and then the gravity vector at `FUN_004abfbc`, and moves
+   `x/y`; `FUN_004ac2d4` advances paths, `FUN_004abf7c` refreshes the path
+   position/bbox), then `FUN_0053ab34` — the Outside Room,
+   Outside View and Intersect Boundary View other-events — then **collision**
    (`FUN_00539bb4`, inheritance-aware), then `FUN_0053a8b4(2)`;
-6. post-draw: `x += hspeed` per instance with camera clamping
-   (`FUN_004ab370`), a frame counter, and `FUN_00513ec8` presents.
+6. then `FUN_004be7bc` draws each visible view **through the view as it stands
+   at the start of the pass**; `FUN_004aefb0` removes destroyed instances, the
+   debug overlay runs, and `FUN_004af130` advances the views afterwards;
+   `image_index += image_speed` and the Animation End event (7, 7) follow, then
+   a frame counter and `FUN_00513ec8` presents.
 
 The *sequence* above is read from the code and verified. The labels are too:
 `FUN_0053a8b4(n)` dispatches the n-th entry of the Step event slot (index 3 of
@@ -219,7 +226,7 @@ passed through to `FUN_004b20b0(inst, inst, def=3, event=n)`:
 | --- | --- | --- | --- |
 | `1` | 1 | Begin Step | before timeline/alarm/keyboard/joystick/mouse |
 | `0` | 0 | Step (normal) | after all input phases, before draw |
-| `2` | 2 | End Step | after the draw pass |
+| `2` | 2 | End Step | after collision, before the draw pass |
 
 This is confirmed by `strings.csv` (5874b8 `ev_step`, 587d58 `ev_step_normal`,
 587d70 `ev_step_begin`, 587d88 `ev_step_end`) and the GML enum switch in
@@ -253,12 +260,11 @@ reads each variable (`tools/instance_fields.py`): `sprite_index` +0x08,
 `+0xcc` the action-list pointer, `+0xd4[0..11]` alarms (from their setter) and
 `+0x108` the alive flag.
 
-Deriving that map corrected a real error in the engine notes: the step loop's
-draw phase ends with `image_index += image_speed` and an animation wrap that runs
-the Animation End event (`def 7`, sub-event 8) — not, as an earlier note read it,
-`x += hspeed` with camera clamping. The consequence the plan must carry: **where
-`x += hspeed` actually happens is still unlocated**, and GM8 must apply motion
-somewhere.
+Deriving that map corrected a real error in the engine notes: after the draw
+pass and the view advance, the step loop runs `image_index += image_speed` and an
+animation wrap that runs the Animation End event (`def 7`, sub-event 8) — not
+`x += hspeed` with camera clamping. `x += hspeed` happens earlier, in
+`FUN_004ac034`'s motion loop after Step.
 
 **The room machine.** Room numbers are 0-based indices validated by
 `FUN_004b0aa0` (`0 ≤ idx < DAT_0058d4d4`, room count). The room table lives in

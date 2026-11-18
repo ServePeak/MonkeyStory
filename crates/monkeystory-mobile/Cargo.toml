@@ -11,6 +11,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 [dependencies]
 gmdata = { path = "../gmdata" }
 gmrt = { path = "../gmrt" }
+gmvm = { path = "../gmvm" }
 gmgfx = { path = "../gmgfx" }
 gmsnd = { path = "../gmsnd" }
 mkboot = { path = "../mkboot" }

@@ -110,17 +110,17 @@ pub fn read(path: &Path) -> std::io::Result<Option<Save>> {
         Err(e) => return Err(e),
     };
     let mut at = 0;
-    let mut u32_at = |at: &mut usize| -> Option<u32> {
+    let u32_at = |at: &mut usize| -> Option<u32> {
         let v = bytes.get(*at..*at + 4)?;
         *at += 4;
         Some(u32::from_le_bytes([v[0], v[1], v[2], v[3]]))
     };
-    let mut f64_at = |at: &mut usize| -> Option<f64> {
+    let f64_at = |at: &mut usize| -> Option<f64> {
         let v = bytes.get(*at..*at + 8)?;
         *at += 8;
         Some(f64::from_le_bytes(v.try_into().ok()?))
     };
-    let mut str_at = |at: &mut usize| -> Option<String> {
+    let str_at = |at: &mut usize| -> Option<String> {
         let n = u32_at(at)? as usize;
         let v = bytes.get(*at..*at + n)?;
         *at += n;

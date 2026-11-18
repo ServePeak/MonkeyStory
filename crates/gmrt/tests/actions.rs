@@ -139,6 +139,18 @@ fn change_object_into_a_missing_object_is_an_error() {
 }
 
 #[test]
+fn create_object_into_a_missing_object_is_an_error() {
+    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
+    let mut world = enter(&game, game.room_order[0] as usize);
+    let id = world.live().next().unwrap().id;
+    world.self_id = id;
+    let before = world.count();
+    let err = call(&mut world, "action_create_object", &[real(9999.0), real(0.0), real(0.0)]).unwrap_err();
+    assert!(format!("{err}").contains("non-existing object"), "{err}");
+    assert_eq!(world.count(), before, "nothing was created");
+}
+
+#[test]
 fn create_object_motion_sets_position_speed_and_direction() {
     let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
     let mut world = enter(&game, game.room_order[0] as usize);

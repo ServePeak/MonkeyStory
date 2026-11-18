@@ -13,7 +13,7 @@ use std::sync::Arc;
 use gmrt::frame::{frame, Input};
 use gmsnd::backend::NullBackend;
 use winit::application::ApplicationHandler;
-use winit::event::{ElementState, Ime, MouseButton, TouchPhase, WindowEvent};
+use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::PhysicalKey;
 use winit::window::{Window, WindowId};
@@ -28,6 +28,7 @@ struct Scene {
     room_width: u32,
     room_height: u32,
     surface: (u32, u32),
+    colour: u32,
     backgrounds: std::collections::BTreeMap<u32, gmgfx::texture::Texture>,
 }
 
@@ -48,6 +49,8 @@ impl Scene {
         assets: &Assets,
         slot: usize,
         carried: Vec<gmrt::instance::Instance>,
+        first_boot: bool,
+        globals: Option<(f64, f64, f64, std::collections::HashMap<String, gmvm::value::Value>)>,
         audio: &mut Option<Box<dyn gmrt::audio::Backend>>,
     ) -> Result<Scene, Box<dyn std::error::Error>> {
         let room = game
@@ -55,8 +58,17 @@ impl Scene {
             .get(slot)
             .and_then(|r| r.as_ref())
             .ok_or_else(|| format!("room slot {slot} is empty"))?;
-        let first_boot = carried.is_empty();
         let mut world = mkboot::world_with(game, room, carried)?;
+        // The room's Create/Room Start events read the game-wide counters and
+        // explicit globals, so seed them before either runs — the desktop shell
+        // does the same, and doing it afterwards let a room start against zeroed
+        // lives/health.
+        if let Some((lives, score, health, globals)) = globals {
+            world.lives = lives;
+            world.score = score;
+            world.health = health;
+            world.globals = globals;
+        }
         if let Some(backend) = audio.take() {
             world.audio = backend;
         }
@@ -79,13 +91,14 @@ impl Scene {
             room_width: room.width,
             room_height: room.height,
             surface,
+            colour: room.colour,
             backgrounds: assets.backgrounds.clone(),
         })
     }
 
     /// Run one frame; return a requested room-change target, if any.
     fn step(&mut self, input: &Input) -> Option<usize> {
-        self.renderer.room(0, &self.backgrounds);
+        self.renderer.room(self.colour, &self.backgrounds);
         frame(
             &mut self.world,
             &mut self.renderer,
@@ -108,11 +121,17 @@ impl Scene {
         let _ = mkboot::end_room(&mut self.world, false);
         let carried = self.world.take_persistent();
         let (lives, score, health) = (self.world.lives, self.world.score, self.world.health);
+        let globals = self.world.globals.clone();
         *audio = Some(self.world.audio_for_handover());
-        if let Ok(mut next) = Scene::enter(game, assets, slot, carried, audio) {
-            next.world.lives = lives;
-            next.world.score = score;
-            next.world.health = health;
+        if let Ok(next) = Scene::enter(
+            game,
+            assets,
+            slot,
+            carried,
+            false,
+            Some((lives, score, health, globals)),
+            audio,
+        ) {
             *self = next;
         }
     }
@@ -157,8 +176,12 @@ struct App {
     audio: Option<Box<dyn gmrt::audio::Backend>>,
     keys: std::collections::BTreeSet<u32>,
     pressed: Vec<u32>,
+    released: Vec<u32>,
     mouse: std::collections::BTreeSet<u32>,
     mouse_pressed: Vec<u32>,
+    mouse_released: Vec<u32>,
+    wheel_up: bool,
+    wheel_down: bool,
     mouse_pos: (f64, f64),
     chars: Vec<u32>,
     next_frame: std::time::Instant,
@@ -176,8 +199,12 @@ impl App {
             audio: None,
             keys: Default::default(),
             pressed: Vec::new(),
+            released: Vec::new(),
             mouse: Default::default(),
             mouse_pressed: Vec::new(),
+            mouse_released: Vec::new(),
+            wheel_up: false,
+            wheel_down: false,
             mouse_pos: (0.0, 0.0),
             chars: Vec::new(),
             next_frame: std::time::Instant::now(),
@@ -201,19 +228,6 @@ impl App {
         }
     }
 
-    fn input(&self) -> Input {
-        Input {
-            keys: self.keys.iter().copied().collect(),
-            pressed: self.pressed.clone(),
-            released: Vec::new(),
-            mouse: self.mouse.iter().copied().collect(),
-            mouse_pressed: self.mouse_pressed.clone(),
-            mouse_released: Vec::new(),
-            mouse_x: self.mouse_pos.0,
-            mouse_y: self.mouse_pos.1,
-            chars: self.chars.clone(),
-        }
-    }
 
     fn boot(&mut self, event_loop: &ActiveEventLoop) {
         if self.game.is_none() {
@@ -248,7 +262,7 @@ impl App {
                 self.window = Some(window);
                 let slot = *game.room_order.first().expect("room order") as usize;
                 let mut audio = Some(Box::new(NullBackend::new()) as Box<dyn gmrt::audio::Backend>);
-                match Scene::enter(game, assets, slot, Vec::new(), &mut audio) {
+                match Scene::enter(game, assets, slot, Vec::new(), true, None, &mut audio) {
                     Ok(scene) => {
                         eprintln!("booted: {} ({}x{})", scene.name, scene.surface.0, scene.surface.1);
                         self.scene = Some(scene);
@@ -281,13 +295,15 @@ impl App {
         let input = Input {
             keys: self.keys.iter().copied().collect(),
             pressed: std::mem::take(&mut self.pressed),
-            released: Vec::new(),
+            released: std::mem::take(&mut self.released),
             mouse: self.mouse.iter().copied().collect(),
             mouse_pressed: std::mem::take(&mut self.mouse_pressed),
-            mouse_released: Vec::new(),
+            mouse_released: std::mem::take(&mut self.mouse_released),
             mouse_x: self.mouse_pos.0,
             mouse_y: self.mouse_pos.1,
             chars: std::mem::take(&mut self.chars),
+            wheel_up: std::mem::take(&mut self.wheel_up),
+            wheel_down: std::mem::take(&mut self.wheel_down),
         };
         if let Some(target) = scene.step(&input) {
             let mut audio = self.audio.take();
@@ -335,7 +351,9 @@ impl ApplicationHandler for App {
                             }
                         }
                         ElementState::Released => {
-                            self.keys.remove(&code);
+                            if self.keys.remove(&code) {
+                                self.released.push(code);
+                            }
                         }
                     }
                 }
@@ -357,7 +375,9 @@ impl ApplicationHandler for App {
                         }
                     }
                     ElementState::Released => {
-                        self.mouse.remove(&b);
+                        if self.mouse.remove(&b) {
+                            self.mouse_released.push(b);
+                        }
                     }
                 }
             }
@@ -373,9 +393,22 @@ impl ApplicationHandler for App {
                         }
                     }
                     TouchPhase::Ended | TouchPhase::Cancelled => {
-                        self.mouse.remove(&0);
+                        if self.mouse.remove(&0) {
+                            self.mouse_released.push(0);
+                        }
                     }
                     TouchPhase::Moved => {}
+                }
+            }
+            WindowEvent::MouseWheel { delta, .. } => {
+                let y = match delta {
+                    MouseScrollDelta::LineDelta(_, y) => y,
+                    MouseScrollDelta::PixelDelta(p) => p.y as f32,
+                };
+                if y > 0.0 {
+                    self.wheel_up = true;
+                } else if y < 0.0 {
+                    self.wheel_down = true;
                 }
             }
             WindowEvent::Ime(Ime::Commit(text)) => {

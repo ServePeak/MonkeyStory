@@ -69,7 +69,7 @@ fn put_pixel(dst: &mut Canvas, x: i64, y: i64, mut src: [u8; 4], blend: Blend, f
                         v & 0xF8 | (v >> 5)
                     } else if f.q565r {
                         let t = ((v as u16) + 4) & 0xF8;
-                        ((t | (((v >> 5) & 1) as u16)) as u8)
+                        (t | (((v >> 5) & 1) as u16)) as u8
                     } else {
                         v
                     }

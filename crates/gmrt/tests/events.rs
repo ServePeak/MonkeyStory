@@ -107,25 +107,67 @@ fn a_block_runs_its_members_and_ends_at_the_marker() {
 }
 
 #[test]
-fn a_collision_event_runs_the_parents_actions_too() {
+fn a_collision_event_is_not_concatenated_with_the_parents() {
     let mut w = World::default();
     w.objects.push(def("parent", vec![Event { group: 4, kind: 0, actions: vec![action(0, "action_create_object", vec![0])] }], -1));
     let child = 1;
     w.objects.push(def("child", vec![Event { group: 4, kind: 0, actions: vec![action(0, "action_create_object", vec![0])] }], 0));
     let id = w.create(child);
     dispatch(&mut w, id, 4, 0).unwrap();
-    // The child's and the parent's lists both ran: two creates.
-    assert_eq!(w.count(), 3, "child + two created");
+    // FUN_004b1e34 returns the FIRST event in the parent chain: the child's
+    // own collision event overrides the parent's, it does not run both.
+    assert_eq!(w.count(), 2, "child + one created");
 }
 
 #[test]
-fn a_non_collision_event_does_not_inherit() {
+fn a_collision_event_inherits_from_a_parent_when_the_child_has_none() {
     let mut w = World::default();
-    w.objects.push(def("parent", vec![Event { group: 0, kind: 0, actions: vec![action(0, "action_create_object", vec![0])] }], -1));
+    w.objects.push(def("parent", vec![Event { group: 4, kind: 0, actions: vec![action(0, "action_create_object", vec![0])] }], -1));
     w.objects.push(def("child", vec![], 0));
     let id = w.create(1);
+    dispatch(&mut w, id, 4, 0).unwrap();
+    assert_eq!(w.count(), 2, "the parent's collision event ran");
+}
+
+#[test]
+fn a_collision_event_can_name_a_parent_of_the_other_instance() {
+    let mut w = World::default();
+    // Self accepts a collision with the other object's PARENT (object 2), not
+    // the child (object 3). FUN_004b1e34's second loop walks the other chain.
+    w.objects.push(def(
+        "self",
+        vec![Event { group: 4, kind: 1, actions: vec![action(0, "action_create_object", vec![0])] }],
+        -1,
+    ));
+    w.objects.push(def("other-parent", vec![], -1));
+    w.objects.push(def("other-child", vec![], 1));
+    let me = w.create(0);
+    let other = w.create(2);
+    w.other_id = other;
+    dispatch(&mut w, me, 4, 2).unwrap();
+    assert_eq!(w.count(), 3, "the parent-of-other event ran");
+}
+
+#[test]
+fn a_non_collision_event_inherits_from_the_parent() {
+    let mut w = World::default();
+    w.objects.push(def("parent", vec![Event { group: 0, kind: 0, actions: vec![action(0, "action_create_object", vec![2])] }], -1));
+    w.objects.push(def("child", vec![], 0));
+    w.objects.push(def("safe", vec![], -1));
+    let id = w.create(1);
     dispatch(&mut w, id, 0, 0).unwrap();
-    assert_eq!(w.count(), 1, "the create event is not inherited");
+    assert_eq!(w.count(), 2, "the parent's Create event ran for the child");
+}
+
+#[test]
+fn a_non_collision_event_inherits_but_the_child_overrides_it() {
+    let mut w = World::default();
+    w.objects.push(def("parent", vec![Event { group: 0, kind: 0, actions: vec![action(0, "action_create_object", vec![2])] }], -1));
+    w.objects.push(def("child", vec![Event { group: 0, kind: 0, actions: vec![action(0, "action_create_object", vec![2])] }], 0));
+    w.objects.push(def("safe", vec![], -1));
+    let id = w.create(1);
+    dispatch(&mut w, id, 0, 0).unwrap();
+    assert_eq!(w.count(), 2, "the child's own Create overrides the parent's");
 }
 
 #[test]
@@ -160,7 +202,11 @@ fn a_condition_is_true_when_it_is_not_zero() {
                 group: 0,
                 kind: 0,
                 actions: vec![
-                    action(0, "action_if", vec![]),
+                    {
+                        let mut a = action(0, "action_if", vec![]);
+                        a.bool20 = true;
+                        a
+                    },
                     action(0, "action_create_object", vec![1]),
                 ],
             }],
@@ -223,4 +269,26 @@ fn a_not_question_inverts_the_condition_result() {
     // One instance exists, so `count == 0` is false; the Not checkbox flips it.
     dispatch(&mut w, id, 0, 0).unwrap();
     assert_eq!(w.count(), 2, "the inverted condition ran its then-branch");
+}
+
+/// A "set visible" applied to the parent object reaches the child instance:
+/// the object table files an instance under its ancestors, so applies-to is a
+/// parent query, not an exact-object comparison.
+#[test]
+fn applies_to_a_parent_reaches_child_instances() {
+    let mut w = World::default();
+    let mut a = action(0, "action_set_visible", vec![0]);
+    a.invert = true;
+    a.field72 = 1;
+    w.objects.push(def(
+        "exec",
+        vec![Event { group: 0, kind: 0, actions: vec![a] }],
+        -1,
+    ));
+    w.objects.push(def("parent", vec![], -1));
+    w.objects.push(def("child", vec![], 1));
+    let child = w.create(2);
+    let exec = w.create(0);
+    dispatch(&mut w, exec, 0, 0).unwrap();
+    assert!(!w.get_ref(child).unwrap().visible, "the parent-applies-to action reached the child");
 }

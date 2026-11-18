@@ -4,6 +4,7 @@ use gmdata::object::{Action, Event, Object};
 use gmrt::frame::{advance_animation, frame, Input};
 use gmrt::instance::Instance;
 use gmrt::render::Recording;
+use gmrt::view::View;
 use gmrt::world::{ObjectDef, SpriteInfo, World};
 
 fn action(name: &str, ints: Vec<u32>) -> Action {
@@ -46,8 +47,38 @@ fn one_frame_runs_the_phases_in_the_runner_order() {
     assert_eq!(w.clock, 1);
 }
 
+/// Kills: advancing the view before the Draw events. `FUN_0053e53c` draws
+/// through `FUN_004be7bc` and only then calls `FUN_004af130`, so the first
+/// frame of a room is drawn at the room's view origin; a pre-draw update would
+/// hand the renderer the camera already centred on the player.
 #[test]
-fn image_index_advances_in_the_draw_phase_only() {
+fn the_draw_pass_uses_the_previous_camera_and_the_view_advances_afterwards() {
+    let mut w = world_with(vec![]);
+    w.room_width = 1300;
+    w.room_height = 550;
+    w.views.enabled = true;
+    w.views.list = vec![View {
+        visible: true,
+        xview: 0, yview: 0,
+        wview: 640, hview: 550,
+        xport: 0, yport: 0, wport: 640, hport: 550,
+        hborder: 200, vborder: 200,
+        hspeed: -1, vspeed: -1,
+        object: 0,
+    }];
+    let id = w.create(0);
+    w.get(id).unwrap().x = 800.0;
+    w.get(id).unwrap().y = 275.0;
+    let mut r = Recording::default();
+    frame(&mut w, &mut r, &Input::empty(), (640, 550)).unwrap();
+    assert_eq!(r.view.expect("a view was handed to the draw pass").xview, 0,
+        "the draw pass used the camera as it stood before this frame");
+    assert_eq!(w.views.list[0].xview, 360,
+        "the camera followed the player only after the pass");
+}
+
+#[test]
+fn image_index_advances_after_the_draw_pass() {
     let mut w = world_with(vec![]);
     let id = w.create(0);
     w.get(id).unwrap().image_speed = 0.25;
@@ -150,34 +181,33 @@ fn an_unarmed_or_negative_alarm_never_fires() {
     assert_eq!(w.count(), 1);
 }
 
-/// The runner's order is draw, then collision, then End of Draw
-/// (`FUN_0053e53c`: `ab34` → `539bb4` → `a8b4(2)`). Kills: the port's earlier
-/// order (collision before the draw pass), which let a collision kill an
-/// instance before its Draw event ran and gave a Draw event stale positions.
+/// The runner's order is collision, then End Step, then draw
+/// (`FUN_0053e53c`: `ab34` -> `539bb4` -> `a8b4(2)` -> `be7bc`). Kills: the
+/// old port drew first, which let a collision kill an instance before its Draw
+/// event ran and hid collision-created instances until the next frame.
 #[test]
-fn collision_runs_after_the_draw_pass_and_before_end_of_draw() {
-    // Object a: Draw event records a marker op; Collision event kills itself.
+fn collision_runs_before_the_draw_pass_and_before_end_step() {
+    // Object a: Draw event creates a probe instance; Collision event kills
+    // itself. b carries the End Step probe.
     let mut w = World::default();
     w.objects.push(def(
         "a",
         vec![
-            Event { group: 8, kind: 0, actions: vec![action("draw_self", vec![])] },
+            Event { group: 8, kind: 0, actions: vec![action("action_create_object", vec![2])] },
             // Collision events are keyed by the OTHER object's index: b is
             // object 1, so a's collision event is (4, 1).
             Event { group: 4, kind: 1, actions: vec![action("action_kill_object", vec![0])] },
         ],
     ));
-    // b carries the End of Draw probe: it must still run AFTER the collision
-    // killed a (the runner walks live instances for the sub-event).
     w.objects.push(def(
         "b",
-        vec![Event { group: 3, kind: 2, actions: vec![action("action_create_object", vec![0])] }],
+        vec![Event { group: 3, kind: 2, actions: vec![action("action_create_object", vec![2])] }],
     ));
+    w.objects.push(def("probe", vec![]));
     w.sprites.insert(0, SpriteInfo { width: 16.0, height: 16.0, xorigin: 8.0, yorigin: 8.0, masks: vec![], frames: 1 });
     w.current_room = Some(0);
     let a = w.create(0);
     let b = w.create(1);
-    // Overlap them so the pair collides.
     w.get(a).unwrap().x = 50.0;
     w.get(a).unwrap().y = 50.0;
     w.get(b).unwrap().x = 50.0;
@@ -185,17 +215,15 @@ fn collision_runs_after_the_draw_pass_and_before_end_of_draw() {
     w.invalidate_boxes();
     let mut r = Recording::default();
     frame(&mut w, &mut r, &Input::empty(), (320, 240)).unwrap();
-    // The Draw event ran even though the collision killed the instance: draw
-    // comes first. One op from a's own Draw event (b has no Draw event, so its
-    // sprite is drawn implicitly) — and the instance is gone afterwards.
+    // a died in collision, before its Draw event could create a probe. End Step
+    // ran after the collision and created b's probe. The draw pass then saw
+    // only b and that probe.
     assert!(w.get_ref(a).is_none(), "the collision killed a");
-    assert!(r.ops >= 2, "both instances were drawn before the collision: {}", r.ops);
-    // End of Draw ran AFTER the collision: b's (3,2) event created a new
-    // instance, and the dead a got no End of Draw of its own.
-    assert_eq!(w.count(), 2, "b plus the End-of-Draw instance: {}", w.count());
+    assert_eq!(w.count(), 2, "b plus the End Step probe: {}", w.count());
+    assert!(r.ops >= 1, "b was drawn");
 }
 
-/// Outside Room `(7,0)` is dispatched by the draw pass and is how every
+/// Outside Room `(7,0)` is dispatched by the boundary pass and is how every
 /// projectile and monster in the game disposes of itself.
 #[test]
 fn an_instance_outside_the_room_runs_its_outside_room_event() {
@@ -332,10 +360,11 @@ fn mouse_enter_and_leave_are_per_instance_and_run_after_buttons() {
     assert_eq!(w.live().filter(|i| i.object == 1).count(), 2, "leave fired once");
 }
 
-/// The GLOBAL enter/leave (6,12)/(6,13) go to every instance regardless of
-/// where the cursor is — the job-skill windows use them.
+/// The generic global press/release sub-events (6,12)/(6,13) go to every
+/// instance, regardless of where the cursor is. They are not the mouse-entry
+/// events: 10/11 are local enter/leave and 60/61 are the wheel.
 #[test]
-fn global_mouse_enter_and_leave_reach_every_instance() {
+fn global_press_and_release_reach_every_instance() {
     let mut w = World::default();
     w.objects.push(def(
         "panel",
@@ -344,36 +373,70 @@ fn global_mouse_enter_and_leave_reach_every_instance() {
             Event { group: 6, kind: 13, actions: vec![action("action_create_object", vec![1])] },
         ],
     ));
-    // The markers are a different object with no mouse events of their own,
-    // so they do not take part in the transition they count.
     w.objects.push(def("marker", vec![]));
     w.sprites.insert(0, SpriteInfo { width: 8.0, height: 8.0, xorigin: 4.0, yorigin: 4.0, masks: vec![], frames: 1 });
     w.sprites.insert(1, SpriteInfo { width: 8.0, height: 8.0, xorigin: 4.0, yorigin: 4.0, masks: vec![], frames: 1 });
     w.current_room = Some(0);
     w.room_width = 320;
     w.room_height = 240;
-    // Two panels, neither under the cursor's path.
-    let a = w.create(0);
-    let b = w.create(0);
-    w.get(a).unwrap().x = 300.0;
-    w.get(a).unwrap().y = 200.0;
-    w.get(b).unwrap().x = 300.0;
-    w.get(b).unwrap().y = 220.0;
-    w.invalidate_boxes();
-    // A third instance under the cursor, so the global enter is a real
-    // transition (nothing -> something).
-    let under = w.create(0);
-    w.get(under).unwrap().x = 100.0;
-    w.get(under).unwrap().y = 100.0;
+    // Three panels, none under the cursor: the event is global, not spatial.
+    for (x, y) in [(300.0, 200.0), (300.0, 220.0), (280.0, 200.0)] {
+        let id = w.create(0);
+        w.get(id).unwrap().x = x;
+        w.get(id).unwrap().y = y;
+    }
     w.invalidate_boxes();
     let mut r = Recording::default();
-    let over = Input { mouse_x: 100.0, mouse_y: 100.0, ..Input::empty() };
-    frame(&mut w, &mut r, &over, (320, 240)).unwrap();
-    let markers = |w: &World| w.live().filter(|i| i.object == 1).count();
-    assert_eq!(markers(&w), 3, "the global enter reached all three panels");
     let away = Input { mouse_x: 10.0, mouse_y: 10.0, ..Input::empty() };
     frame(&mut w, &mut r, &away, (320, 240)).unwrap();
-    assert_eq!(markers(&w), 6, "the global leave reached all three panels too");
+    let markers = |w: &World| w.live().filter(|i| i.object == 1).count();
+    assert_eq!(markers(&w), 0, "no press yet");
+    let pressed = Input {
+        mouse_x: 10.0,
+        mouse_y: 10.0,
+        mouse: vec![0],
+        ..Input::empty()
+    };
+    frame(&mut w, &mut r, &pressed, (320, 240)).unwrap();
+    assert_eq!(markers(&w), 3, "global press reached all three panels");
+    frame(&mut w, &mut r, &away, (320, 240)).unwrap();
+    assert_eq!(markers(&w), 6, "global release reached all three panels");
+}
+
+/// (6,60)/(6,61) are Mouse Wheel Up/Down, not enter/leave. The game's job-skill
+/// tables listen on exactly these events.
+#[test]
+fn mouse_wheel_events_reach_every_instance() {
+    let mut w = World::default();
+    w.objects.push(def(
+        "panel",
+        vec![
+            Event { group: 6, kind: 60, actions: vec![action("action_create_object", vec![1])] },
+            Event { group: 6, kind: 61, actions: vec![action("action_create_object", vec![1])] },
+        ],
+    ));
+    w.objects.push(def("marker", vec![]));
+    w.sprites.insert(0, SpriteInfo { width: 8.0, height: 8.0, xorigin: 4.0, yorigin: 4.0, masks: vec![], frames: 1 });
+    w.sprites.insert(1, SpriteInfo { width: 8.0, height: 8.0, xorigin: 4.0, yorigin: 4.0, masks: vec![], frames: 1 });
+    w.current_room = Some(0);
+    w.room_width = 320;
+    w.room_height = 240;
+    let id = w.create(0);
+    w.get(id).unwrap().x = 300.0;
+    w.get(id).unwrap().y = 200.0;
+    w.invalidate_boxes();
+    let mut r = Recording::default();
+    let away = Input { mouse_x: 10.0, mouse_y: 10.0, ..Input::empty() };
+    frame(&mut w, &mut r, &away, (320, 240)).unwrap();
+    let markers = |w: &World| w.live().filter(|i| i.object == 1).count();
+    assert_eq!(markers(&w), 0, "no wheel edge yet");
+    let up = Input { wheel_up: true, mouse_x: 10.0, mouse_y: 10.0, ..Input::empty() };
+    frame(&mut w, &mut r, &up, (320, 240)).unwrap();
+    assert_eq!(markers(&w), 1, "wheel up fired (6,60)");
+    frame(&mut w, &mut r, &away, (320, 240)).unwrap();
+    let down = Input { wheel_down: true, mouse_x: 10.0, mouse_y: 10.0, ..Input::empty() };
+    frame(&mut w, &mut r, &down, (320, 240)).unwrap();
+    assert_eq!(markers(&w), 2, "wheel down fired (6,61)");
 }
 
 /// Step events dispatch object-grouped: every instance of the lowest object id

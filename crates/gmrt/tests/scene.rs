@@ -165,6 +165,36 @@ fn persistent_instances_cross_rooms() {
     let world = mkboot::world_with(&game, next, carried).expect("a world");
     let kept = world.get_ref(keeper_id).expect("the keeper came along");
     assert_eq!(kept.vars.get("kept"), Some(&gmvm::value::Value::Real(7.0)), "with its variables");
+    let ids: std::collections::BTreeSet<i32> = world.live().map(|i| i.id).collect();
+    assert_eq!(ids.len(), world.count(), "no newborn reused the carried id");
+    assert_eq!(world.live().filter(|i| i.id == keeper_id).count(), 1, "one keeper, not two");
+}
+
+/// A persistent instance keeps its state across a room change: the room-entry
+/// Create pass must skip the carried-in instance. `SCOREKEEP`'s Create sets
+/// `percentage = 0`; a carried keeper with 50 must still have 50 after
+/// `start_with`.
+#[test]
+fn a_carried_persistent_instance_does_not_rerun_its_create_event() {
+    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
+    let cage = game.rooms.iter().flatten().find(|r| r.name == "Monkey Cage").expect("cage");
+    let mut world = mkboot::world(&game, cage).expect("a world");
+    mkboot::start(&mut world, cage).expect("starts");
+    let keeper_id = world
+        .live()
+        .find(|i| world.objects.get(i.object).map(|d| d.name == "SCOREKEEP").unwrap_or(false))
+        .expect("the cage has SCOREKEEP")
+        .id;
+    world.get(keeper_id).unwrap().vars.insert("percentage".into(), gmvm::value::Value::Real(50.0));
+    let carried = world.take_persistent();
+    let road = game.rooms.iter().flatten().find(|r| r.name == "MonkeyRoad").expect("road");
+    let mut next = mkboot::world_with(&game, road, carried).expect("a world");
+    mkboot::start_with(&mut next, road, false).expect("room entry runs");
+    assert_eq!(
+        next.get_ref(keeper_id).and_then(|i| i.vars.get("percentage")),
+        Some(&gmvm::value::Value::Real(50.0)),
+        "the carried keeper's Create must not run again"
+    );
 }
 
 /// A short play session on the game's own events: walk right, jump, attack and

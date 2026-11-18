@@ -102,6 +102,11 @@ pub struct World {
     /// Instances carried into the next room (`inst+0x10`: the object def is
     /// persistent). `FUN_0053dcf8` re-attaches them by object index.
     pub persistent: Vec<Instance>,
+    /// Ids of instances that were just carried in from another room. The
+    /// runner skips their Create event (`FUN_0053dcf8` checks instance+0x108,
+    /// the flag it sets on the carried-in instances); without this a room
+    /// change re-runs Create and resets every persistent keeper's state.
+    restored: std::collections::BTreeSet<i32>,
     /// The room the world is currently in, as an index into the game's rooms.
     pub current_room: Option<i32>,
     /// The room order (the data's magic-700 section): the sequence
@@ -217,6 +222,7 @@ impl Default for World {
             current_room: None,
             room_order: Vec::new(),
             persistent: Vec::new(),
+            restored: std::collections::BTreeSet::new(),
             room_width: 0,
             room_height: 0,
             views: crate::view::Views::default(),
@@ -298,6 +304,11 @@ impl World {
     }
 
     pub fn get(&mut self, id: i32) -> Result<&mut Instance, Error> {
+        // A mutable instance is about to change (position, sprite, scale), and
+        // the bbox cache is keyed on exactly those fields. Dropping it here
+        // covers every caller that moves an instance through `get`; the frame's
+        // direct motion loop invalidates separately.
+        self.boxes_cache.borrow_mut().take();
         self.instances
             .iter_mut()
             .find(|i| i.id == id)
@@ -333,8 +344,22 @@ impl World {
         self.boxes_cache.borrow_mut().take();
         for mut inst in carried {
             inst.alive = true;
+            // The id counter is game-wide in the runner, not per room. A fresh
+            // World starts at 100001 again, so without this a carried
+            // persistent instance and the next room's first newborn would share
+            // an id; get_ref then resolves the stale one and the newborn is
+            // unreachable.
+            self.next_id = self.next_id.max(inst.id.saturating_add(1));
+            self.restored.insert(inst.id);
             self.instances.push(inst);
         }
+    }
+
+    /// Take the carried-in ids for this room's Create pass. The runner runs
+    /// Create only for instances whose +0x108 flag is clear; persistent
+    /// instances carried in already had theirs.
+    pub fn take_restored(&mut self) -> std::collections::BTreeSet<i32> {
+        std::mem::take(&mut self.restored)
     }
 
     pub fn live(&self) -> impl Iterator<Item = &Instance> {
@@ -533,7 +558,13 @@ impl World {
             if other.id == caller {
                 continue;
             }
-            if object >= 0 && other.object as i32 != object {
+            // A GML object argument can be an object index (and then a parent
+            // includes its children), a concrete instance id (>= 100000, the
+            // runner's id space), or -3 for every instance. Other negatives
+            // select nothing, exactly as the runner's object table does.
+            if !self.object_matches(other.object, object)
+                && !(object >= 100_000 && other.id == object)
+            {
                 continue;
             }
             let Some(b) = self.bbox_of_inst(other) else { continue };
@@ -542,6 +573,51 @@ impl World {
             }
         }
         false
+    }
+
+    /// The mask record an instance uses for its current sub-image. A sprite
+    /// with `transparent` masks has one per frame; the runner indexes it with
+    /// the rounded `image_index`, not always frame zero.
+    fn mask_for<'a>(&self, inst: &Instance, info: &'a SpriteInfo) -> Option<&'a MaskData> {
+        if info.masks.len() <= 1 {
+            return info.masks.first();
+        }
+        let frame = inst.image_index.round() as i64;
+        let index = frame.rem_euclid(info.masks.len() as i64) as usize;
+        info.masks.get(index).or_else(|| info.masks.first())
+    }
+
+    /// Is `(x, y)` inside this instance's precise mouse mask? The runner's
+    /// `FUN_004ac734(inst, 1, ..., mouse_x, mouse_y)` takes the bbox branch and
+    /// then tests the current frame's mask; the port used to stop at the bbox,
+    /// so clicks in a sprite's transparent corner still hit the instance.
+    fn point_in_instance(&self, inst: &Instance, x: f64, y: f64) -> bool {
+        let Some(box2) = self.bbox_of_inst(inst) else { return false };
+        if x < box2.left || x > box2.right || y < box2.top || y > box2.bottom {
+            return false;
+        }
+        let sprite = self.mask_of(inst);
+        let Some(info) = self.sprites.get(&sprite) else { return true };
+        let Some(mask) = self.mask_for(inst, info) else { return true };
+        if mask.width == 0
+            || mask.height == 0
+            || mask.pixels.len() != mask.width * mask.height
+        {
+            return true;
+        }
+        let xs = inst.image_xscale;
+        let ys = inst.image_yscale;
+        if xs == 0.0 || ys == 0.0 {
+            return false;
+        }
+        let px = (x - inst.x) / xs + info.xorigin - mask.left;
+        let py = (y - inst.y) / ys + info.yorigin - mask.top;
+        if px < 0.0 || py < 0.0 || px >= mask.width as f64 || py >= mask.height as f64 {
+            return false;
+        }
+        let ix = px.floor() as usize;
+        let iy = py.floor() as usize;
+        mask.pixels[iy * mask.width + ix] != 0
     }
 
     /// The pixel half of a collision test: `a` is placed at `(ax, ay)`.
@@ -560,7 +636,7 @@ impl World {
         let (Some(ma), Some(mb)) = (self.sprites.get(&sa), self.sprites.get(&sb)) else {
             return true;
         };
-        let (Some(ka), Some(kb)) = (ma.masks.first(), mb.masks.first()) else {
+        let (Some(ka), Some(kb)) = (self.mask_for(a, ma), self.mask_for(b, mb)) else {
             return true;
         };
         if ka.pixels.len() != ka.width * ka.height || kb.pixels.len() != kb.width * kb.height {
@@ -695,8 +771,8 @@ impl World {
     }
 
     /// Advance the room's views by one step, following the object each names.
-    /// Called after the step phases and before the draw events, because the
-    /// game's draw code reads `view_xview`.
+    /// Called after the draw pass (`FUN_004af130` runs after `FUN_004be7bc`), so
+    /// the next frame's Step and Draw events read the advanced camera.
     pub fn update_views(&mut self) {
         let (w, h) = (self.room_width as i32, self.room_height as i32);
         let instances = &self.instances;
@@ -708,19 +784,41 @@ impl World {
     pub fn of_object(&self, object: usize) -> Vec<i32> {
         let mut out = Vec::new();
         for inst in self.live() {
-            let mut o = inst.object as i32;
-            loop {
-                if o == object as i32 {
-                    out.push(inst.id);
-                    break;
-                }
-                match self.objects.get(o as usize) {
-                    Some(def) if def.parent >= 0 => o = def.parent,
-                    _ => break,
-                }
+            if self.object_matches(inst.object, object as i32) {
+                out.push(inst.id);
             }
         }
         out
+    }
+
+    /// Does an instance of `actual` answer a query for `wanted`? The runner
+    /// files every instance under each object in its parent chain
+    /// (`FUN_004ad930` walks `CObject+0x14`), so a query for a parent includes
+    /// its children. `-3` is `all`, a concrete instance id (>= 100000) is
+    /// exact, and any other negative object selects nothing.
+    pub fn object_matches(&self, actual: usize, wanted: i32) -> bool {
+        if wanted == -3 {
+            return true;
+        }
+        if wanted < 0 {
+            return false;
+        }
+        if wanted >= 100_000 {
+            return actual as i32 == wanted;
+        }
+        let mut o = actual as i32;
+        let mut guard = 0;
+        while guard < 64 {
+            guard += 1;
+            if o == wanted {
+                return true;
+            }
+            match self.objects.get(o as usize) {
+                Some(def) if def.parent >= 0 => o = def.parent,
+                _ => return false,
+            }
+        }
+        false
     }
 
     /// The current instance's sub-image, for `draw_sprite`'s -1.
@@ -829,11 +927,7 @@ impl World {
         let mut hits: Vec<(f64, i32)> = self
             .live()
             .filter(|i| i.visible)
-            .filter(|i| {
-                self.bbox_of(i.id)
-                    .map(|b| x >= b.left && x <= b.right && y >= b.top && y <= b.bottom)
-                    .unwrap_or(false)
-            })
+            .filter(|i| self.point_in_instance(i, x, y))
             .map(|i| (i.depth, i.id))
             .collect();
         hits.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal).then(b.1.cmp(&a.1)));
@@ -860,9 +954,17 @@ impl World {
         pressed.sort_unstable();
         let previous_mouse: std::collections::BTreeSet<u32> = self.input.mouse.iter().copied().collect();
         let now_mouse: std::collections::BTreeSet<u32> = new.mouse.iter().copied().collect();
-        let mut mouse_pressed: Vec<u32> = now_mouse.difference(&previous_mouse).copied().collect();
+        // The window reports mouse edges too, and a scripted trace may report
+        // an edge without the held list; keep both sources, deduplicated.
+        let mut mouse_pressed: std::collections::BTreeSet<u32> =
+            now_mouse.difference(&previous_mouse).copied().collect();
+        mouse_pressed.extend(new.mouse_pressed.iter().copied());
+        let mut mouse_pressed: Vec<u32> = mouse_pressed.into_iter().collect();
         mouse_pressed.sort_unstable();
-        let mut mouse_released: Vec<u32> = previous_mouse.difference(&now_mouse).copied().collect();
+        let mut mouse_released: std::collections::BTreeSet<u32> =
+            previous_mouse.difference(&now_mouse).copied().collect();
+        mouse_released.extend(new.mouse_released.iter().copied());
+        let mut mouse_released: Vec<u32> = mouse_released.into_iter().collect();
         mouse_released.sort_unstable();
         self.mouse_lastbutton = self.input.mouse.first().copied().or(self.mouse_lastbutton);
         // Typed characters go through the key table: backspace deletes, and
@@ -896,15 +998,20 @@ impl World {
             self.keyboard_key = 0;
         }
         self.input = crate::frame::Input {
-            keys: new.keys,
+            // The runner dispatches keyboard and mouse events in key/button
+            // order, not in whatever order the window reported them; a
+            // scripted trace or minifb's key vector can carry either.
+            keys: now.iter().copied().collect(),
             pressed,
             released,
-            mouse: new.mouse,
+            mouse: now_mouse.iter().copied().collect(),
             chars: new.chars,
             mouse_x: new.mouse_x,
             mouse_y: new.mouse_y,
             mouse_pressed,
             mouse_released,
+            wheel_up: new.wheel_up,
+            wheel_down: new.wheel_down,
         };
     }
 

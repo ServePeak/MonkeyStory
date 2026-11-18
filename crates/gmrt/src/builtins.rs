@@ -88,7 +88,13 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
                 let oname = world.objects.get(world.get_ref(world.self_id).map(|r| r.object).unwrap_or(usize::MAX)).map(|o| o.name.clone()).unwrap_or_default();
                 eprintln!("dnd-create: object {} (self {} = {} at {:?}) event {}/{} rel={} args={:?}", args.first().and_then(num).unwrap_or(-1.0), world.self_id, oname, world.get_ref(world.self_id).map(|p| (p.x, p.y)).unwrap_or((f64::NAN, f64::NAN)), world.current_event.0, world.current_event.1, world.action_relative, args);
             }
-            let object = args.first().and_then(num).unwrap_or(0.0) as usize;
+            let object = args.first().and_then(num).unwrap_or(0.0);
+            if object < 0.0 || object as usize >= world.objects.len() {
+                return Err(Error::Message(leak(format!(
+                    "Creating instance for non-existing object: {object}"
+                ))));
+            }
+            let object = object as usize;
             let (x, y) = (args.get(1).and_then(num), args.get(2).and_then(num));
             let parent = world.self_id;
             let (px, py) = world
@@ -594,11 +600,14 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
         // order the data stores them. Setting any caption arms the flag the HUD
         // gate reads (`*0x0058f964`), which is why it is set unconditionally.
         "action_set_caption" => {
-            set_global_bool(world, "show_score", num_arg(args, 0) == 1.0);
+            // FUN_00403498 rounds each shown flag; the handler compares the
+            // rounded value with 1, so 1.0000001 still means show.
+            let shown = |v: f64| gm_round(v) as i64 == 1;
+            set_global_bool(world, "show_score", shown(num_arg(args, 0)));
             world.globals.insert("caption_score".into(), Value::Str(str_arg(args, 1).into()));
-            set_global_bool(world, "show_lives", num_arg(args, 2) == 1.0);
+            set_global_bool(world, "show_lives", shown(num_arg(args, 2)));
             world.globals.insert("caption_lives".into(), Value::Str(str_arg(args, 3).into()));
-            set_global_bool(world, "show_health", num_arg(args, 4) == 1.0);
+            set_global_bool(world, "show_health", shown(num_arg(args, 4)));
             world.globals.insert("caption_health".into(), Value::Str(str_arg(args, 5).into()));
             set_global_bool(world, "caption_set", true);
             Ok(Value::Real(0.0))
@@ -780,7 +789,13 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
                 let oname = world.objects.get(world.get_ref(world.self_id).map(|r| r.object).unwrap_or(usize::MAX)).map(|o| o.name.clone()).unwrap_or_default();
                 eprintln!("create: object {} at {},{} (self {} = {})", num_arg(args, 2), num_arg(args, 0), num_arg(args, 1), world.self_id, oname);
             }
-            let object = num_arg(args, 2).max(0.0) as usize;
+            let object = num_arg(args, 2);
+            if object < 0.0 || object as usize >= world.objects.len() {
+                return Err(Error::Message(leak(format!(
+                    "Creating instance for non-existing object: {object}"
+                ))));
+            }
+            let object = object as usize;
             // GML's instance_create takes ABSOLUTE room coordinates; only the
             // DnD create actions have a relative checkbox.
             let (x, y) = (num_arg(args, 0), num_arg(args, 1));
@@ -812,6 +827,9 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             } else if object == -2 {
                 let alive = world.live().any(|i| i.id == world.other_id);
                 Ok(Value::Real(alive as i32 as f64))
+            } else if object == -3 {
+                // `all` is -3 in GM's object constants.
+                Ok(Value::Real(world.count() as f64))
             } else {
                 let n = world.of_object(object.max(0) as usize).len();
                 Ok(Value::Real(if object < 0 { 0.0 } else { n as f64 }))
@@ -823,6 +841,11 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             // the new object (new instance id), copies the old instance's
             // state into it, then fires Create on the new one.
             let object = num_arg(args, 0).max(0.0) as usize;
+            if object >= world.objects.len() {
+                return Err(Error::Message(leak(format!(
+                    "Asking to change into non-existing object: {object}"
+                ))));
+            }
             let perform = num_arg(args, 1) >= 0.5;
             let old = world.self_id;
             if perform {
@@ -857,8 +880,7 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
                 let dy = y - inst.y;
                 let len = (dx * dx + dy * dy).sqrt();
                 if len > 0.0 {
-                    inst.hspeed = dx / len * sp;
-                    inst.vspeed = dy / len * sp;
+                    inst.set_speed_direction(sp, (-dy).atan2(dx).to_degrees().rem_euclid(360.0));
                 }
             }
             Ok(Value::Real(0.0))
@@ -871,6 +893,13 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             // FUN_004e5b10: the runner's MSAV writer. Ours keeps the fields the
             // port owns; see gmrt::save for what is written and what is not.
             let name = str_arg(args, 0);
+            // `game_save` reports success as 0/1; it does not abort the event
+            // when the name is empty or the write fails. The title's autosave
+            // can reach it before the player has a name, and the old Err here
+            // ended the whole step event (and the headless run).
+            if name.trim().is_empty() {
+                return Ok(Value::Real(0.0));
+            }
             let path = world.audio_dir.join(&name);
             if let Some(dir) = path.parent() {
                 let _ = std::fs::create_dir_all(dir);
@@ -919,8 +948,7 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
                 room_count: 1,
                 instances,
             };
-            crate::save::write(&path, &save).map_err(|e| Error::Message(crate::builtins::leak(format!("save failed: {e}"))))?;
-            Ok(Value::Real(1.0))
+            Ok(Value::Real(if crate::save::write(&path, &save).is_ok() { 1.0 } else { 0.0 }))
         }
         "game_load" => {
             let name = str_arg(args, 0);
@@ -931,7 +959,9 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
                 return Ok(Value::Real(0.0));
             }
             let path = world.audio_dir.join(&name);
-            let save = crate::save::read(&path).map_err(|e| Error::Message(crate::builtins::leak(format!("load failed: {e}"))))?;
+            // Like game_save, a bad file answers 0 rather than aborting the
+            // event; the Load object already guards with file_exists.
+            let save = crate::save::read(&path).unwrap_or(None);
             if let Some(save) = save {
                 world.score = save.score;
                 world.lives = save.lives;
@@ -1038,17 +1068,22 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
                     continue;
                 }
                 let Some(inst) = world.get_ref(other) else { continue };
-                if inst.object as i32 != object && object != -3 {
-                    // GM matches the exact object unless -3 (any) is asked for.
+                if !world.object_matches(inst.object, object)
+                    && !(object >= 100_000 && other == object)
+                {
+                    // The object table files an instance under every ancestor
+                    // (`FUN_004ad930`), so a parent query includes children;
+                    // -3 is all, a concrete instance id is exact, and other
+                    // negatives select nothing.
                     continue;
                 }
                 // Box-to-box distance: the gap on each axis, zero when they
                 // overlap on that axis.
                 let dx = (b.left - mine.right).max(mine.left - b.right).max(0.0);
                 let dy = (b.top - mine.bottom).max(mine.top - b.bottom).max(0.0);
-                // Manhattan gap along the diagonal, which is what GM's
-                // distance_to_object returns for boxes.
-                best = best.min((dx + dy).max(dx.max(dy)));
+                // FUN_0055b438 squares both box gaps and calls the x87 sqrt
+                // (FUN_00403488), so the gap is Euclidean, not Manhattan.
+                best = best.min((dx * dx + dy * dy).sqrt());
             }
             Ok(Value::Real(if best.is_finite() { best } else { 1000000.0 }))
         }
@@ -1385,9 +1420,6 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             let answer = world.messages.ask(&crate::message::Message::message(text));
             Ok(Value::Real(answer.button as f64))
         }
-        // Drawing reaches the renderer, which the runtime does not own; these
-        // are accepted and do nothing here.
-        n if n.starts_with("draw_") || n.starts_with("display_") => Ok(Value::Real(0.0)),
         "sound_loop" => {
             let Some(name) = sound_key(world, args, 0) else { return Ok(Value::Real(0.0)) };
             let playing = start_sound(world, &name, true);
@@ -1449,17 +1481,9 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             let button = num_arg(args, 0) as u32;
             Ok(Value::Real(if world.input.mouse_released.contains(&button) { 1.0 } else { 0.0 }))
         }
-        // Any other input builtin is not reached by this game.
-        n if n.starts_with("keyboard_") || n.starts_with("mouse_") => Ok(Value::Real(0.0)),
-        // Generic setter: action_set_x writes a user variable named x.
-        n if n.starts_with("action_set_") => {
-            let var = n.trim_start_matches("action_set_");
-            let id = world.self_id;
-            if let Ok(inst) = world.get(id) {
-                inst.vars.insert(var.to_string(), Value::Real(num_arg(args, 0)));
-            }
-            Ok(Value::Real(0.0))
-        }
+        // No catch-alls here: every input function this game calls is above,
+        // and a silent zero (or a phantom `action_set_<suffix>` variable) hides
+        // an unimplemented action instead of failing the frame that ran it.
         _ => Err(Error::Message(Box::leak(
             format!("builtin {name} is not implemented in the runtime yet").into_boxed_str(),
         ))),
@@ -1577,12 +1601,14 @@ fn compare(a: f64, op: i64, b: f64) -> bool {
     // draw.bars' anticheat "if lives ? 999/1000" (a hacker's inflated
     // lives) uses op 2 — so 1 is LESS and 2 is GREATER, not the reverse.
     match op {
-        0 => (a - b).abs() < 1e-9,
+        // The handler's equality is a plain double compare, not an epsilon:
+        // GM's variables are doubles and `=` means bit-identical values.
+        0 => a == b,
         1 => a < b,
         2 => a > b,
         3 => a <= b,
         4 => a >= b,
-        5 => (a - b).abs() >= 1e-9,
+        5 => a != b,
         _ => false,
     }
 }

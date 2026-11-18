@@ -329,3 +329,51 @@ fn start_position_variables_are_readable() {
     assert_eq!(w.instance_get(Who::Self_, "ystart", None).unwrap(), Some(r(34.0)));
     assert_eq!(w.object_get("Monkey", "xstart", None).unwrap(), r(12.0), "and through an object");
 }
+
+#[test]
+fn mouse_hit_testing_uses_the_mask_not_just_the_bbox() {
+    use gmrt::world::{MaskData, SpriteInfo};
+    let mut w = World::default();
+    let mut obj = object("button", -1);
+    obj.sprite = 0;
+    w.objects.push(obj);
+    // A 4x4 box whose precise mask is only the left column.
+    let mut pixels = vec![0u8; 16];
+    for y in 0..4 {
+        pixels[y * 4] = 1;
+    }
+    w.sprites.insert(
+        0,
+        SpriteInfo {
+            width: 4.0,
+            height: 4.0,
+            xorigin: 0.0,
+            yorigin: 0.0,
+            masks: vec![MaskData { width: 4, height: 4, left: 0.0, top: 0.0, pixels }],
+            frames: 1,
+        },
+    );
+    let id = w.create(0);
+    w.get(id).unwrap().x = 10.0;
+    w.get(id).unwrap().y = 10.0;
+    w.invalidate_boxes();
+    // Inside the bbox but in the transparent right side: not a hit.
+    assert!(!w.instances_at(13.0, 12.0).contains(&id), "bbox-only hit test");
+    // Inside the opaque left column: a hit.
+    assert!(w.instances_at(10.0, 12.0).contains(&id), "mask hit");
+}
+
+#[test]
+fn carried_persistent_instances_keep_the_id_counter_ahead() {
+    let mut w = world();
+    let old = w.create(0);
+    w.get(old).unwrap().persistent = true;
+    let carried = w.take_persistent();
+    let mut next = world();
+    assert_eq!(next.next_id, 100_001, "a fresh world starts at the base id");
+    next.restore_persistent(carried);
+    let newborn = next.create(0);
+    assert!(newborn > old, "newborn id {newborn} must not collide with carried {old}");
+    assert_eq!(next.get_ref(old).map(|i| i.id), Some(old));
+    assert_eq!(next.get_ref(newborn).map(|i| i.id), Some(newborn));
+}

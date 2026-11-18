@@ -39,6 +39,27 @@ pub fn bbox(x: f64, y: f64, w: f64, h: f64, xorigin: f64, yorigin: f64) -> Box2 
 /// room's tiled walls — no collision events between them — cost nothing beyond
 /// the bbox overlap check.
 fn has_collision_event(world: &World, owner: usize, other: usize) -> bool {
+    // The event kind can name the other object or any of its ancestors: the
+    // runner's FUN_004b1e34 walks the other object's parent chain after the
+    // self chain. Without this an item child whose parent's collision names a
+    // parent of its collider is never even tested as a pair.
+    let mut named = vec![other as i32];
+    let mut ancestor = world
+        .objects
+        .get(other)
+        .and_then(|d| (d.parent >= 0).then_some(d.parent as usize));
+    let mut guard = 0;
+    while let Some(o) = ancestor {
+        if guard > 64 {
+            break;
+        }
+        guard += 1;
+        named.push(o as i32);
+        ancestor = world
+            .objects
+            .get(o)
+            .and_then(|d| (d.parent >= 0).then_some(d.parent as usize));
+    }
     let mut current = Some(owner);
     let mut guard = 0;
     while let Some(o) = current {
@@ -47,7 +68,11 @@ fn has_collision_event(world: &World, owner: usize, other: usize) -> bool {
         }
         guard += 1;
         let Some(def) = world.objects.get(o) else { break };
-        if def.events.iter().any(|e| e.group == 4 && e.kind == other as i32) {
+        if def
+            .events
+            .iter()
+            .any(|e| e.group == 4 && named.contains(&e.kind))
+        {
             return true;
         }
         current = if def.parent >= 0 { Some(def.parent as usize) } else { None };

@@ -197,6 +197,14 @@ pub fn world_with(
             },
         );
     }
+    // The id counter is game-wide: carried persistent instances already hold
+    // ids above the fresh World's 100001 base. Bump it before the room's own
+    // instances are created, or a persistent keeper and a new room instance can
+    // receive the same id (the carried one wins every get_ref and the newborn
+    // becomes unreachable).
+    if let Some(next) = carried.iter().map(|i| i.id.saturating_add(1)).max() {
+        w.next_id = w.next_id.max(next);
+    }
     for inst in &room.instances {
         let obj = inst.fields[2] as usize;
         if obj >= w.objects.len() {
@@ -320,14 +328,26 @@ pub fn start_with(
     room: &Room,
     game_start: bool,
 ) -> Result<(), gmvm::error::Error> {
+    // Persistent instances carried in from the previous room do not run
+    // Create again: FUN_0053dcf8 only runs it for entries whose +0x108 flag is
+    // clear, and it sets that flag on everything the carried list matched.
+    let restored = world.take_restored();
     let ids: Vec<i32> = world.live().map(|i| i.id).collect();
     for id in ids {
-        world.dispatch_event(id, 0, 0)?;
+        if restored.contains(&id) {
+            continue;
+        }
+        // An earlier Create may have destroyed a later room instance.
+        if world.get_ref(id).is_some() {
+            world.dispatch_event(id, 0, 0)?;
+        }
     }
     if game_start {
         let ids: Vec<i32> = world.live().map(|i| i.id).collect();
         for id in ids {
-            world.dispatch_event(id, 7, 2)?;
+            if world.get_ref(id).is_some() {
+                world.dispatch_event(id, 7, 2)?;
+            }
         }
     }
     if !room.creation_code.is_empty() {
@@ -335,7 +355,9 @@ pub fn start_with(
     }
     let ids: Vec<i32> = world.live().map(|i| i.id).collect();
     for id in ids {
-        world.dispatch_event(id, 7, 4)?;
+        if world.get_ref(id).is_some() {
+            world.dispatch_event(id, 7, 4)?;
+        }
     }
     Ok(())
 }
@@ -344,7 +366,9 @@ pub fn start_with(
 pub fn game_start(world: &mut World) -> Result<(), gmvm::error::Error> {
     let ids: Vec<i32> = world.live().map(|i| i.id).collect();
     for id in ids {
-        world.dispatch_event(id, 7, 2)?;
+        if world.get_ref(id).is_some() {
+            world.dispatch_event(id, 7, 2)?;
+        }
     }
     Ok(())
 }

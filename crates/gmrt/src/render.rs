@@ -9,10 +9,9 @@ pub trait Renderer {
     fn ops(&mut self, ops: &[crate::draw::Op]);
     /// End the draw phase and present.
     fn end(&mut self);
-    /// The view the current draw pass uses. The frame loop calls this after
-    /// `update_views`, because the camera is stepped per frame and the game's
-    /// own Draw events read the new `view_xview`/`view_yview` in that same
-    /// frame. A renderer that does not care can ignore it.
+    /// The view the current draw pass uses. The frame loop calls this before
+    /// the Draw events; `view_xview`/`view_yview` have not been advanced for
+    /// this pass yet, because FUN_004af130 advances them afterwards.
     fn set_view(&mut self, _view: Option<&crate::view::View>) {}
 }
 
@@ -23,6 +22,9 @@ pub struct Recording {
     pub instances: Vec<i32>,
     pub ops: usize,
     pub ended: usize,
+    /// The last view handed to the draw pass, so a test can tell which camera
+    /// the pass used.
+    pub view: Option<crate::view::View>,
 }
 
 impl Renderer for Recording {
@@ -39,5 +41,8 @@ impl Renderer for Recording {
     }
     fn end(&mut self) {
         self.ended += 1;
+    }
+    fn set_view(&mut self, view: Option<&crate::view::View>) {
+        self.view = view.copied();
     }
 }

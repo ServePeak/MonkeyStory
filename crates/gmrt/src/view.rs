@@ -95,7 +95,8 @@ impl Views {
 
 /// Advance every visible view by one step. `room` is the room's size; `follow`
 /// finds the instance a view names, and is the caller's because the object table
-/// lives in the world.
+/// lives in the world. The frame loop calls this after the draw pass, matching
+/// `FUN_004af130`, so the draw sees the previous step's camera.
 pub fn update(
     views: &mut Views,
     room_width: i32,

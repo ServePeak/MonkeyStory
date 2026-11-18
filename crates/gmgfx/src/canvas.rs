@@ -47,6 +47,27 @@ impl Canvas {
         self.pixels[i..i + 4].copy_from_slice(&px);
     }
 
+    /// Composite one BGRA pixel over the canvas with the runner's source-over
+    /// blend (the twin's `twin_px_blend`, integer math). Text glyphs and the
+    /// renderer's primitives both use it, so a translucent draw looks the same
+    /// whichever path produced it.
+    pub fn blend_pixel(&mut self, x: i64, y: i64, src: [u8; 4]) {
+        if !self.in_bounds(x, y) || src[3] == 0 {
+            return;
+        }
+        let under = self.get(x, y);
+        let a = src[3] as u32;
+        let ia = 255u32 - a;
+        let mix = |s: u8, d: u8| ((s as u32 * a + d as u32 * ia) / 255) as u8;
+        let out_a = a + under[3] as u32 * ia / 255;
+        self.set(x, y, [
+            mix(src[0], under[0]),
+            mix(src[1], under[1]),
+            mix(src[2], under[2]),
+            out_a as u8,
+        ]);
+    }
+
     pub fn get(&self, x: i64, y: i64) -> [u8; 4] {
         if !self.in_bounds(x, y) {
             return [0, 0, 0, 0];

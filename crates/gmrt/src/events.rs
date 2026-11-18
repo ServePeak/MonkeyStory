@@ -1,8 +1,10 @@
 //! Event and action dispatch.
 //!
 //! The runner's `b20b0(inst, inst, def, event)` looks up the instance's action
-//! list for that `(def, event)` pair and runs it. `def == 4` (the collision
-//! event) also walks the object's parent chain. Action kinds: 1 starts a block
+//! list for that `(def, event)` pair and runs it. The lookup walks the object's
+//! parent chain for every event family (`FUN_004b1e34`), returning the first
+//! match; a collision event also searches the other object's ancestors. Action
+//! kinds: 1 starts a block
 //! (the actions after it run as a group), 2 ends one, 5 repeats its body the
 //! count its expression gives; everything else is a standard action, dispatched
 //! by name through the GML host with `call_type = 6`.
@@ -13,10 +15,17 @@ use gmvm::error::Error;
 use gmvm::host::Host;
 use gmvm::value::Value;
 
-/// The action lists to run for `(group, kind)`, including inherited ones when
-/// `group == 4` (the collision event is the only one the runner inherits).
+/// The action lists to run for `(group, kind)`.
+///
+/// The runner's event lookup (`FUN_004b1e34`) walks the object's parent chain
+/// (`CObject+0x14`) and returns the FIRST event it finds. A child therefore
+/// inherits every event family from its parent — Create, Step, Draw, Alarm,
+/// collision — but a child event of the same `(group, kind)` overrides the
+/// parent's instead of running on top of it. The old port only walked the chain
+/// for collisions, so every enemy child of `basemonster` (object 922) silently
+/// lost the parent's Step, Draw and Outside Room events; item children lost the
+/// parent's collision with the solid-jump objects.
 pub fn action_lists(world: &World, object: usize, group: u32, kind: u32) -> Vec<Vec<Action>> {
-    let mut out = Vec::new();
     let mut current = Some(object);
     let mut guard = 0;
     while let Some(o) = current {
@@ -25,16 +34,17 @@ pub fn action_lists(world: &World, object: usize, group: u32, kind: u32) -> Vec<
         }
         guard += 1;
         let Some(def) = world.objects.get(o) else { break };
-        for list in def.actions_for(group, kind) {
-            out.push(list.to_vec());
+        let lists = def.actions_for(group, kind);
+        if !lists.is_empty() {
+            return lists.into_iter().map(|l| l.to_vec()).collect();
         }
-        current = if group == 4 && def.parent >= 0 {
+        current = if def.parent >= 0 {
             Some(def.parent as usize)
         } else {
             None
         };
     }
-    out
+    Vec::new()
 }
 
 /// Run every action list for `(group, kind)` against one instance.
@@ -47,7 +57,33 @@ pub fn dispatch(world: &mut World, id: i32, group: u32, kind: u32) -> Result<(),
     world.current_event = (group, kind as i32);
     let saved = world.self_id;
     world.self_id = id;
-    let lists = action_lists(world, object, group, kind);
+    let mut lists = action_lists(world, object, group, kind);
+    // A collision event can also name a PARENT of the other instance
+    // (`FUN_004b1e34`'s second loop): when the self chain has no event for the
+    // other's exact object, walk the other object's ancestors and look for an
+    // event naming each one. Item children inherit Baseitem's collision with the
+    // solid-jump objects through this path.
+    if lists.is_empty() && group == 4 {
+        let mut other = world
+            .get_ref(world.other_id)
+            .and_then(|i| world.objects.get(i.object))
+            .and_then(|d| (d.parent >= 0).then_some(d.parent as usize));
+        let mut guard = 0;
+        while let Some(ancestor) = other {
+            if guard > 64 {
+                break;
+            }
+            guard += 1;
+            lists = action_lists(world, object, group, ancestor as u32);
+            if !lists.is_empty() {
+                break;
+            }
+            other = world
+                .objects
+                .get(ancestor)
+                .and_then(|d| (d.parent >= 0).then_some(d.parent as usize));
+        }
+    }
     let trace = crate::debug::flags().trace;
     if trace {
         let def = world.objects.get(object).map(|d| d.name.clone()).unwrap_or_default();
@@ -71,9 +107,10 @@ pub fn dispatch(world: &mut World, id: i32, group: u32, kind: u32) -> Result<(),
 /// The action-list interpreter.
 ///
 /// GM's blocks are flat on disk: a condition action is followed by a begin/end
-/// pair, and an optional kind-3 else with its own pair. Condition actions are
-/// recognised by name (`action_if_*`), not by kind, because the data gives most
-/// of them kind 0.
+/// pair, and an optional kind-3 else with its own pair. A condition is the
+/// action whose `bool20` flag is set (`FUN_004b1d8c` reads CAction+0x11), not
+/// necessarily one whose name starts with `action_if`: the question actions
+/// use the same executor.
 pub fn run_actions(world: &mut World, actions: &[Action]) -> Result<(), Error> {
     let mut i = 0;
     while i < actions.len() {
@@ -153,7 +190,9 @@ fn dispatch_one(world: &mut World, actions: &[Action], i: usize) -> Result<usize
             }
             Ok(i + 1)
         }
-        _ if is_condition(&a.name) => run_condition(world, actions, i),
+        // FUN_004b1d8c reads CAction+0x11 to choose the condition executor,
+        // not the action name: every question carries that flag.
+        _ if a.bool20 => run_condition(world, actions, i),
         _ => {
             if crate::debug::flags().trace {
                 eprintln!("  action {:?} {:?}", a.name, &a.str_params[..a.str_params.len().min(3)]);
@@ -187,11 +226,7 @@ fn run_condition(world: &mut World, actions: &[Action], i: usize) -> Result<usiz
             4294967294 => {
                 if world.other_id != 0 { vec![world.other_id] } else { vec![] }
             }
-            object => world
-                .live()
-                .filter(|inst| inst.object == object as usize)
-                .map(|inst| inst.id)
-                .collect(),
+            object => world.of_object(object as usize),
         }
     };
     // FUN_004b1a60 with an object applies-to: every live instance of that
@@ -238,12 +273,6 @@ fn run_condition(world: &mut World, actions: &[Action], i: usize) -> Result<usiz
         };
     }
     Ok(j.min(actions.len()))
-}
-
-/// A condition action: the runtime evaluates it and its result gates the block
-/// that follows.
-fn is_condition(name: &str) -> bool {
-    name.starts_with("action_if")
 }
 
 /// FUN_004b18a4: skip one action and the body it owns.
@@ -417,13 +446,15 @@ fn run_for_targets(world: &mut World, a: &Action) -> Result<(), Error> {
             r
         }
         object => {
-            let targets: Vec<i32> = world
-                .live()
-                .filter(|i| i.object == object as usize)
-                .map(|i| i.id)
-                .collect();
+            // The object table files an instance under every ancestor
+            // (`FUN_004ad930`), so an applies-to parent runs on its children
+            // too, not only on the exact object slot.
+            let targets = world.of_object(object as usize);
             let saved = world.self_id;
             for id in targets {
+                if world.get_ref(id).is_none() {
+                    continue;
+                }
                 world.self_id = id;
                 let r = call_action(world, a);
                 world.self_id = saved;

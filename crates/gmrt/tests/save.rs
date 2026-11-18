@@ -10,10 +10,6 @@ use gmdata::fixtures::executable;
 use gmrt::world::World;
 use gmvm::value::Value;
 
-fn real(n: f64) -> Value {
-    Value::Real(n)
-}
-
 fn load_game_data() -> Option<(mkboot::Game, gmdata::stream::Stream)> {
     let path = executable()?;
     let (game, stream) = mkboot::load(std::path::Path::new(&path)).ok()?;
@@ -78,6 +74,18 @@ fn a_save_restores_the_stats_and_the_room() {
         gmrt::save::MAGIC,
         "the MSAV magic"
     );
+}
+
+#[test]
+fn an_empty_save_name_answers_zero_without_aborting_the_event() {
+    let (game, _stream) = load_game_data().expect("fixture present (G1: no vacuous skips)");
+    let dir = std::env::temp_dir().join("monkeystory-save-test-empty");
+    let _ = std::fs::create_dir_all(&dir);
+    let mut world = cage_world(&game);
+    world.audio_dir = dir;
+    let answer = gmrt::builtins::call(&mut world, "game_save", &[Value::Str("".into())])
+        .expect("an empty name is a failed save, not a runtime error");
+    assert_eq!(answer, Value::Real(0.0), "nothing was written");
 }
 
 #[test]

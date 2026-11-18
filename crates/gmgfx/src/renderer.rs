@@ -316,26 +316,10 @@ impl FrameRenderer {
     }
 }
 
-/// Alpha-blend one pixel; the canvas stores BGRA bytes.
+/// Alpha-blend one pixel; the canvas stores BGRA bytes and owns the twin's
+/// integer source-over math (`Canvas::blend_pixel`).
 fn blend(dst: &mut Canvas, x: i64, y: i64, src: [u8; 4]) {
-    if !dst.in_bounds(x, y) || src[3] == 0 {
-        return;
-    }
-    // The twin's twin_px_blend (queue/render.c), verbatim: integer math
-    // so the port's pixel blend is bit-exact against the oracle. The
-    // destination alpha composites (the twin does NOT force opaque; a
-    // partial source over a transparent region stays partial).
-    let under = dst.get(x, y);
-    let a = src[3] as u32;
-    let ia = 255u32 - a;
-    let mix = |s: u8, d: u8| ((s as u32 * a + d as u32 * ia) / 255) as u8;
-    let out_a = a + under[3] as u32 * ia / 255;
-    dst.set(x, y, [
-        mix(src[0], under[0]),
-        mix(src[1], under[1]),
-        mix(src[2], under[2]),
-        out_a as u8,
-    ]);
+    dst.blend_pixel(x, y, src);
 }
 
 fn crop(tex: &Texture, left: u32, top: u32, w: u32, h: u32) -> Vec<u8> {

@@ -33,6 +33,58 @@ fn action_if_object_requires_an_actual_collision() {
 }
 
 #[test]
+fn place_meeting_accepts_an_instance_id_as_well_as_an_object_index() {
+    let mut w = world();
+    let a = w.create(0);
+    let b = w.create(1);
+    w.get(b).unwrap().x = 8.0;
+    w.get(b).unwrap().y = 8.0;
+    assert!(w.meeting_at(a, 8.0, 8.0, 1), "object index");
+    assert!(w.meeting_at(a, 8.0, 8.0, b), "instance id");
+    let c = w.create(1);
+    w.get(c).unwrap().x = 1000.0;
+    w.get(c).unwrap().y = 1000.0;
+    assert!(!w.meeting_at(a, 8.0, 8.0, c), "a different instance of the same object");
+}
+
+/// Kills: matching collision queries by the exact object index. The runner
+/// files every instance under each ancestor in `FUN_004ad930`, so asking for a
+/// parent must see a child's mask; the old exact-index test missed it and the
+/// Monkey's attacks against a parent monster never connected.
+#[test]
+fn a_parent_object_query_sees_a_child_instance() {
+    let mut w = world();
+    w.objects[1].parent = 0;
+    let a = w.create(0);
+    let child = w.create(1);
+    w.get(child).unwrap().x = 8.0;
+    w.get(child).unwrap().y = 8.0;
+    assert!(w.meeting_at(a, 8.0, 8.0, 0), "the child answers for the parent");
+    w.self_id = a;
+    assert_eq!(
+        w.call("distance_to_object", &[gmvm::value::Value::Real(0.0)]).unwrap(),
+        gmvm::value::Value::Real(0.0),
+        "distance_to_object uses the same object table"
+    );
+    // The box gap is Euclidean: the child's box is 16 wide, so moving it to
+    // x=40 leaves a (40-16)=24 gap on x. With a y gap of 10 the answer is
+    // sqrt(24^2+10^2), not the Manhattan 34.
+    w.get(child).unwrap().x = 40.0;
+    w.get(child).unwrap().y = 34.0;
+    let d = w.call("distance_to_object", &[gmvm::value::Value::Real(0.0)]).unwrap();
+    let gmvm::value::Value::Real(d) = d else { panic!("distance is a real") };
+    let a_box = w.bbox_of(a).unwrap();
+    let c_box = w.bbox_of(child).unwrap();
+    let dx = (c_box.left - a_box.right).max(a_box.left - c_box.right).max(0.0);
+    let dy = (c_box.top - a_box.bottom).max(a_box.top - c_box.bottom).max(0.0);
+    let want = (dx * dx + dy * dy).sqrt();
+    assert!((d - want).abs() < 1e-9, "Euclidean box gap {want}, got {d} (Manhattan would be {})", dx + dy);
+    // A negative object other than all (-3) selects nothing, as the runner's
+    // object-table lookup does.
+    assert!(!w.meeting_at(a, 8.0, 8.0, -1));
+}
+
+#[test]
 fn action_if_object_with_any_excludes_the_caller_itself() {
     let mut w = world();
     let a = w.create(0);

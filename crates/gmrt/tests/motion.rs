@@ -69,3 +69,18 @@ fn speed_and_direction_round_trip_through_motion() {
     assert!((i.hspeed - h).abs() < 1e-9, "no gravity, no friction, no change");
     assert!((i.vspeed - v).abs() < 1e-9);
 }
+
+/// The runner's motion pass reduces speed with friction first and only then
+/// adds the gravity vector (`FUN_004ac034` then `FUN_004abfbc`). The other
+/// order gives a different speed on diagonal gravity; this kills it.
+#[test]
+fn friction_runs_before_gravity() {
+    let mut i = Instance::new(1, 0);
+    i.hspeed = 10.0;
+    i.friction = 5.0;
+    i.gravity = 5.0;
+    i.gravity_direction = 90.0; // up in y-down space
+    pre_step(&mut i);
+    assert!((i.hspeed - 5.0).abs() < 1e-9, "friction first: hspeed {}, not 5.526", i.hspeed);
+    assert!((i.vspeed + 5.0).abs() < 1e-9, "then gravity: vspeed {}", i.vspeed);
+}

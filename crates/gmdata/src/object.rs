@@ -130,7 +130,6 @@ fn take_version(p: &[u8], at: &mut usize, want: u32, what: &'static str) -> Resu
 
 fn read_action(p: &[u8], at: &mut usize) -> Result<Action, Error> {
     take_version(p, at, ACTION_VERSION, "action")?;
-    let start = *at;
     let f04 = take_u32(p, at)?;
     let f08 = take_u32(p, at)?;
     let f0c = take_u32(p, at)?;
@@ -191,7 +190,7 @@ fn read_action(p: &[u8], at: &mut usize) -> Result<Action, Error> {
     })
 }
 
-/// Read a named record as an object, requiring exact consumption.
+// Read a named record as an object, requiring exact consumption.
 thread_local! { pub static DUMP_IDX: std::cell::Cell<u32> = const { std::cell::Cell::new(u32::MAX) }; }
 
 pub fn read(decoded: &Decoded) -> Result<Object, Error> {

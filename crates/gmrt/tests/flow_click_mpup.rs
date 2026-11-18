@@ -108,9 +108,13 @@ fn click_button_load_save_and_reach_stat_screen() {
                 .instances.iter().find(|i| i.id == mpup_id_click)
                 .map(|m| m.vars.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
                 .unwrap_or_default();
+            // Click the middle of the button's box, not its origin: the
+            // precise mask's top-left pixel is transparent, so (x, y) itself
+            // is not inside the button.
             let (mx, my) = world.instances.iter()
                 .find(|i| world.objects.get(i.object).map(|o| o.name.as_str()) == Some("MPUp"))
-                .map(|i| (i.x, i.y))
+                .and_then(|i| world.bbox_of(i.id))
+                .map(|b| ((b.left + b.right) / 2.0, (b.top + b.bottom) / 2.0))
                 .unwrap_or((0.0, 0.0));
             for cf in 0..8u32 {
                 let mut cinput = Input::empty();
@@ -168,7 +172,9 @@ fn click_button_load_save_and_reach_stat_screen() {
                 let Some(btn) = world.instances.iter().find(|i| {
                     world.objects.get(i.object).map(|o| o.name.as_str()) == Some(name)
                 }) else { continue };
-                let (bx, by) = (btn.x, btn.y);
+                let (bx, by) = world.bbox_of(btn.id)
+                    .map(|b| ((b.left + b.right) / 2.0, (b.top + b.bottom) / 2.0))
+                    .unwrap_or((btn.x, btn.y));
                 let monkey_before: Vec<(String, Value)> = world
                     .instances.iter().find(|i| i.object == 0)
                     .map(|m| m.vars.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
@@ -271,8 +277,7 @@ fn click_button_and_follow_room_change() {
     let mut world = mkboot::world(&game, room).expect("fixture present (G1: no vacuous skips)");
     mkboot::game_start(&mut world).expect("game start");
 
-    let start_room = (world.current_room.unwrap_or(0));
-    let mut max_frame = 0;
+    let start_room = world.current_room.unwrap_or(0);
     for f in 0..60u32 {
         let mut input = Input::empty();
         // The Button (21) at (160,272), sprite 96 = 32x32: the click at
@@ -287,7 +292,6 @@ fn click_button_and_follow_room_change() {
         }
         let mut r = Recording::default();
         let _ = frame(&mut world, &mut r, &input, (640, 480));
-        max_frame = f;
         // The room change is the caller's job (main.rs's handover:
         // end_room, carry the persistents, rebuild into the target).
         if let Some(target) = world.room_change.take() {
@@ -356,7 +360,7 @@ fn click_button_and_follow_room_change() {
                     None
                 }
             });
-            if let Some((id, x, y)) = target {
+            if let Some((_id, x, y)) = target {
                 input.mouse_x = x;
                 input.mouse_y = y;
                 input.mouse.push(0);

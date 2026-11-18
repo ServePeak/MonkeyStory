@@ -55,6 +55,7 @@ fn main() -> ExitCode {
         "--action-kinds" => action_kinds(path),
         "--event-actions" => event_actions(path, args.get(2), args.get(3), args.get(4)),
         "--room-order" => room_order(path),
+        "--objects" => object_map(path),
         "--keys" => key_bindings(path),
         "--key-events" => key_events(path, args.get(2).and_then(|v| v.parse::<i32>().ok())),
         other => Err(format!("unknown mode {other}").into()),
@@ -123,6 +124,31 @@ fn scripts(path: &str) -> Result<String, Box<dyn std::error::Error>> {
     let mut out = String::new();
     for s in game.scripts.iter().flatten() {
         out.push_str(&format!("{}\n", s.name));
+    }
+    Ok(out)
+}
+
+
+/// The object table's parent links and event families. This is the inheritance
+/// graph: a child with no event of its own runs the nearest ancestor's, while a
+/// child with its own event overrides it (the runner's FUN_004b1e34 returns the
+/// first list it finds walking +0x14).
+fn object_map(path: &str) -> Result<String, Box<dyn std::error::Error>> {
+    let (game, _stream) = mkboot::load(std::path::Path::new(path))?;
+    let mut out = String::new();
+    for (i, o) in game.objects.iter().enumerate() {
+        let Some(o) = o else { continue };
+        let events: Vec<String> = o
+            .events
+            .iter()
+            .map(|e| format!("{}/{}", e.group, e.kind))
+            .collect();
+        out.push_str(&format!(
+            "{i}\t{}\tparent={}\t{}\n",
+            o.name,
+            o.f14 as i32,
+            events.join(",")
+        ));
     }
     Ok(out)
 }

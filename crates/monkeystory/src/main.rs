@@ -70,6 +70,7 @@ impl Scene {
         textures: &std::collections::BTreeMap<i32, Vec<gmgfx::texture::Texture>>,
         backgrounds: &std::collections::BTreeMap<u32, gmgfx::texture::Texture>,
         carried: Vec<gmrt::instance::Instance>,
+        first_boot: bool,
         audio: &mut Option<Box<dyn gmrt::audio::Backend>>,
         globals: Option<(f64, f64, f64, std::collections::HashMap<String, gmvm::value::Value>)>,
     ) -> Result<Scene, Box<dyn std::error::Error>> {
@@ -78,7 +79,6 @@ impl Scene {
             .get(slot)
             .and_then(|r| r.as_ref())
             .ok_or_else(|| format!("room slot {slot} is empty"))?;
-        let first_boot = carried.is_empty();
         let mut world = mkboot::world_with(game, room, carried)?;
         // The room's Create/Room Start events read the runner's globals. On a
         // room change those must already be the outgoing room's values: Monkey's
@@ -100,10 +100,8 @@ impl Scene {
         if let Some(backend) = audio.take() {
             world.audio = backend;
         }
-        // The loader's order: Create events, the room's own creation code,
-        // then Game Start — the runner runs Game Start when it creates the
-        // first room's instances (`FUN_0053dcf8`), which is a fresh boot
-        // (no persistent instances carried in), not a room change. The
+        // The loader's order (`FUN_0053dcf8`): Create events, Game Start on a
+        // fresh boot, the room's own creation code, then Room Start. The
         // game's Game Start sets the runner's lives (Prep:
         // `action_set_life 1`), which the anticheat checks read.
         mkboot::start_with(&mut world, room, first_boot)?;
@@ -133,6 +131,29 @@ impl Scene {
             backgrounds: backgrounds.clone(),
         })
     }
+}
+
+/// Re-create the window when a room change gives the game a different
+/// viewport. minifb has no `set_size`, and presenting a buffer whose dimensions
+/// do not match the window is an error, so the old window is dropped and a new
+/// one opened at the new surface size. A headless run has no window and is left
+/// alone.
+fn resize_window(
+    window: &std::sync::Arc<parking_lot::Mutex<Option<Window>>>,
+    title: &str,
+    surface: (u32, u32),
+) -> Result<(), Box<dyn std::error::Error>> {
+    let current = window.lock().as_ref().map(|w| w.get_size());
+    let wanted = (surface.0 as usize, surface.1 as usize);
+    if current.is_none() || current == Some(wanted) {
+        return Ok(());
+    }
+    let mut guard = window.lock();
+    *guard = None;
+    let mut win = Window::new(title, wanted.0, wanted.1, WindowOptions::default())?;
+    win.set_target_fps(60);
+    *guard = Some(win);
+    Ok(())
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -213,7 +234,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some(p) => std::path::PathBuf::from(p),
         None => exe_path(),
     };
-    let mut room_arg = positional.get(1).cloned().unwrap_or_default();
+    let room_arg = positional.get(1).cloned().unwrap_or_default();
     // `--script=FILE`: a JSON trace of scripted input, one object per line or
     // a single array. Entries: {"frame":N,"click":[x,y]}, {"frame":N,"key":
     // "RIGHT","until":M}. The same trace drives both sides of a parity run:
@@ -310,25 +331,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     // A real output device when the platform has one; the runtime then plays
     // the game's music and effects instead of recording that it was asked to.
-    let mut audio: Option<Box<dyn gmrt::audio::Backend>> = None;
     #[cfg(feature = "real")]
-    {
-        audio = match gmsnd::backend_rodio::RodioBackend::new() {
-            Some(backend) => {
-                eprintln!("audio: an output device was opened");
-                Some(Box::new(backend))
-            }
-            None => {
-                eprintln!("audio: no output device; sounds are recorded, not played");
-                None
-            }
-        };
-    }
+    let mut audio: Option<Box<dyn gmrt::audio::Backend>> = match gmsnd::backend_rodio::RodioBackend::new() {
+        Some(backend) => {
+            eprintln!("audio: an output device was opened");
+            Some(Box::new(backend))
+        }
+        None => {
+            eprintln!("audio: no output device; sounds are recorded, not played");
+            None
+        }
+    };
     #[cfg(not(feature = "real"))]
-    {
+    let mut audio: Option<Box<dyn gmrt::audio::Backend>> = {
         eprintln!("audio: built without the rodio backend; sounds are recorded, not played");
-    }
-    let mut scene = Scene::enter(&game, slot, &textures, &backgrounds, Vec::new(), &mut audio, None)?;
+        None
+    };
+    let mut scene = Scene::enter(&game, slot, &textures, &backgrounds, Vec::new(), true, &mut audio, None)?;
     eprintln!(
         "{}: {}x{}, {} instances, {} objects, {} sprites",
         scene.name,
@@ -419,7 +438,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let (lives, score, health) = (scene.world.lives, scene.world.score, scene.world.health);
             let globals = scene.world.globals.clone();
             audio = Some(scene.world.audio_for_handover());
-            match Scene::enter(&game, slot, &textures, &backgrounds, carried, &mut audio, Some((lives, score, health, globals))) {
+            match Scene::enter(&game, slot, &textures, &backgrounds, carried, false, &mut audio, Some((lives, score, health, globals))) {
                 Ok(mut next) => {
                     // `enter` already seeded these before Create/Room Start;
                     // keep the assignment for clarity and for callers that
@@ -436,6 +455,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         .resize((scene.surface.0 * scene.surface.1) as usize, 0);
                     message_host = take_host(&mut scene.world);
                     scene.world.messages = message_host;
+                    resize_window(window, &scene.name, scene.surface)?;
                     if let Some(win) = window.lock().as_mut() {
                         win.set_title(&scene.name);
                     }
@@ -454,8 +474,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let _ = scene.world.take_persistent();
             audio = Some(scene.world.audio_for_handover());
             let first = game.room_order.first().copied().unwrap_or(0) as usize;
-            match Scene::enter(&game, first, &textures, &backgrounds, Vec::new(), &mut audio, None) {
-                Ok(mut next) => {
+            match Scene::enter(&game, first, &textures, &backgrounds, Vec::new(), true, &mut audio, None) {
+                Ok(next) => {
                     scene = next;
                     *shared.size.lock() = scene.surface;
                     shared.buffer.lock().clear();
@@ -466,6 +486,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     message_host = take_host(&mut scene.world);
                     scene.world.messages = message_host;
                     prev_mouse_down = [false; 3];
+                    resize_window(window, &scene.name, scene.surface)?;
                     if let Some(win) = window.lock().as_mut() {
                         win.set_title(&scene.name);
                     }
@@ -480,6 +501,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let _ = mkboot::end_room(&mut scene.world, true);
             break;
         }
+
+        // The frame advances the camera AFTER drawing (FUN_004af130), so the
+        // renderer's `view` was the view the previous pass used. Input belongs
+        // to the frame about to run, which draws through the already-advanced
+        // `world.views`; refresh the rect before mapping mouse coordinates.
+        scene.renderer.view = scene.world.views.draw_rect()
+            .map(|_| ViewRect::of(&scene.world.views.list[0]));
 
         let mut input = Input::empty();
         // The window is locked only long enough to read it: the frame that
@@ -523,6 +551,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     };
                     input.mouse_x = wx;
                     input.mouse_y = wy;
+                }
+                if let Some((_, y)) = win.get_scroll_wheel() {
+                    if y > 0.0 {
+                        input.wheel_up = true;
+                    } else if y < 0.0 {
+                        input.wheel_down = true;
+                    }
                 }
                 let mut down = [false; 3];
                 for (button, id) in [

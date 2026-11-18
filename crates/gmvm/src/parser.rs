@@ -288,10 +288,6 @@ impl Parser {
         self.expr()
     }
 
-    fn assign_or_expr(&mut self) -> Result<Stmt, Error> {
-        self.assign_or_expr_with(true)
-    }
-
     /// Statement level: an lvalue followed by an assignment operator, or an
     /// expression. The operand is parsed with postfix first so a following `=`
     /// is assignment here and equality one level down.

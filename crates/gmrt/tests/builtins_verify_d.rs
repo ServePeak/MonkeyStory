@@ -194,6 +194,7 @@ fn instance_number_counts_only_live_instances() {
     let b1 = w.create(1);
     let b2 = w.create(1);
     close(w.call("instance_number", &[real(1.0)]).unwrap(), 2.0, "two live b instances");
+    close(w.call("instance_number", &[real(-3.0)]).unwrap(), 3.0, "all = every live instance");
     w.destroy(b1);
     close(w.call("instance_number", &[real(1.0)]).unwrap(), 1.0, "destroyed instance no longer counts");
     // -1 asks about self: 1 while self is alive, 0 once it is gone.
@@ -219,10 +220,9 @@ fn distance_to_object_is_the_box_gap_on_the_diagonal() {
     let other = w.create(1);
     // me at (8,8) with origin 8,8: box [0..15] on both axes. other at
     // (216,116): box [208..215]x[108..123].
-    // dx gap = 208 - 15 = 193, dy gap = 108 - 15 = 93;
-    // (dx+dy).max(max(dx,dy)) = 286 — not the center distance
-    // (208, 108 centers: sqrt(208^2 + 100^2) ~ 230.9) nor the euclidean
-    // box gap sqrt(193^2 + 93^2) ~ 214.3.
+    // dx gap = 208 - 15 = 193, dy gap = 108 - 15 = 93. FUN_0055b438 squares
+    // both gaps and calls the x87 sqrt, so the answer is
+    // sqrt(193^2 + 93^2) = 214.25…, not the Manhattan 286.
     w.get(me).unwrap().x = 8.0;
     w.get(me).unwrap().y = 8.0;
     {
@@ -231,10 +231,10 @@ fn distance_to_object_is_the_box_gap_on_the_diagonal() {
         o.y = 116.0;
     }
     w.self_id = me;
-    close(w.call("distance_to_object", &[real(1.0)]).unwrap(), 286.0, "box gap diagonal");
+    close(w.call("distance_to_object", &[real(1.0)]).unwrap(), (193.0f64 * 193.0 + 93.0 * 93.0).sqrt(), "Euclidean box gap diagonal");
     // A different object id does not match: -3 matches any.
     close(w.call("distance_to_object", &[real(2.0)]).unwrap(), 1000000.0, "no match sentinel");
-    close(w.call("distance_to_object", &[real(-3.0)]).unwrap(), 286.0, "any object matches");
+    close(w.call("distance_to_object", &[real(-3.0)]).unwrap(), (193.0f64 * 193.0 + 93.0 * 93.0).sqrt(), "any object matches");
 }
 
 // ---- strings / runtime compile ----
@@ -336,6 +336,16 @@ fn instance_change_creates_a_new_instance_and_copies_state() {
     assert_eq!(w.instances[0].solid, def_solid, "solidity is the new object's");
     assert_eq!(w.instances[0].visible, def_visible, "visibility is the new object's");
     assert_eq!(w.self_id, new, "self follows the new instance");
+}
+
+#[test]
+fn instance_change_into_a_missing_object_is_an_error() {
+    let mut w = world();
+    let old = w.create(0);
+    w.self_id = old;
+    let err = w.call("instance_change", &[real(9999.0), real(1.0)]).unwrap_err();
+    assert!(format!("{err}").contains("non-existing object"), "{err}");
+    assert!(w.get_ref(old).is_some(), "the caller survives a rejected change");
 }
 
 /// Kills: an alpha that is stored raw (1.5 would tint beyond opaque in the
@@ -523,4 +533,15 @@ fn instance_create_is_absolute_and_records_the_start_position() {
     assert_eq!((inst.x, inst.y), (10.0, 20.0), "absolute, not 410/320");
     assert_eq!((inst.xstart, inst.ystart), (10.0, 20.0), "start is the spawn");
     assert_eq!((inst.xprevious, inst.yprevious), (10.0, 20.0));
+}
+
+#[test]
+fn instance_create_into_a_missing_object_is_an_error() {
+    let mut w = world();
+    let me = w.create(0);
+    w.self_id = me;
+    let before = w.count();
+    let err = w.call("instance_create", &[real(0.0), real(0.0), real(9999.0)]).unwrap_err();
+    assert!(format!("{err}").contains("non-existing object"), "{err}");
+    assert_eq!(w.count(), before, "nothing was created");
 }

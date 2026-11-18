@@ -94,7 +94,7 @@ pub fn draw_text_opt(
                     }
                     let i = (sy * aw + sx) as usize;
                     if atlas.pixels.get(i).copied().unwrap_or(0) != 0 {
-                        canvas.set(pen.round() as i64 + px as i64, y.round() as i64 + py as i64, colour);
+                        canvas.blend_pixel(pen.round() as i64 + px as i64, y.round() as i64 + py as i64, colour);
                     }
                 }
             }
@@ -140,6 +140,17 @@ mod tests {
         let f = toy();
         assert_eq!(Table::of(&f, Table::Width, b'A'), 2);
         assert_eq!(Table::of(&f, Table::Advance, b'Z'), 3);
+    }
+
+    #[test]
+    fn a_translucent_glyph_is_composited_not_written_raw() {
+        let f = toy();
+        let mut c = Canvas::new(4, 4);
+        c.fill_gm_colour(0x000000);
+        draw_text(&mut c, &f, "A", 0.0, 0.0, [255, 255, 255, 128]);
+        // 128/255 of white over black is 128, not the raw 255 the old
+        // canvas.set path stored.
+        assert_eq!(c.get(0, 0), [128, 128, 128, 255]);
     }
 
     #[test]

@@ -85,4 +85,7 @@ fn the_if_score_op_table_matches_the_runner() {
     assert_eq!(call(&mut w, "action_if_score", &[real(300.0), real(2.0)]), 1.0);
     assert_eq!(call(&mut w, "action_if_score", &[real(400.0), real(2.0)]), 0.0);
     assert_eq!(call(&mut w, "action_if_score", &[real(314.0), real(0.0)]), 1.0);
+    // The handler's `=` is a plain double compare, not an epsilon: a score one
+    // ten-billionth away is not equal.
+    assert_eq!(call(&mut w, "action_if_score", &[real(314.0000000001), real(0.0)]), 0.0);
 }
