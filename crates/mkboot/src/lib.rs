@@ -149,6 +149,11 @@ pub fn world_with(
     carried: Vec<gmrt::instance::Instance>,
 ) -> Result<World, Box<dyn std::error::Error>> {
     let mut w = World::default();
+    // The game-wide `room` variable is the slot this room occupies. Every
+    // caller that builds a world from a room (the desktop shell, mobile, and
+    // the tests) needs it for room_restart / room_goto_next / room's own
+    // reads; deriving it here keeps the hand-built worlds from reading 0.
+    w.current_room = room_slot(game, &room.name).map(|slot| slot as i32);
     w.room_width = room.width;
     w.room_height = room.height;
     // The room's own tiles, depths included: the draw pass sorts them with

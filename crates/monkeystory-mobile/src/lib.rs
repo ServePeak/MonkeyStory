@@ -59,6 +59,11 @@ impl Scene {
             .and_then(|r| r.as_ref())
             .ok_or_else(|| format!("room slot {slot} is empty"))?;
         let mut world = mkboot::world_with(game, room, carried)?;
+        // `room` is a game-wide variable: room_restart, room_goto_next and
+        // room_previous all read it. Without this it stayed None (and read as
+        // room 0), so a restart jumped to the title and `next` was always
+        // measured from the title's slot.
+        world.current_room = Some(slot as i32);
         // The room's Create/Room Start events read the game-wide counters and
         // explicit globals, so seed them before either runs — the desktop shell
         // does the same, and doing it afterwards let a room start against zeroed

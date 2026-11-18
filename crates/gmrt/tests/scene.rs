@@ -19,7 +19,10 @@ fn world_from(game: &mkboot::Game, room: &gmdata::room::Room) -> World {
 fn monkey_cage_builds_a_world_and_runs_ten_frames_deterministically() {
     let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
     let room = game.rooms.iter().flatten().find(|r| r.name == "Monkey Cage").expect("Monkey Cage");
+    let slot = mkboot::room_slot(&game, "Monkey Cage").expect("the cage has a slot");
     assert!(!room.instances.is_empty(), "the room carries instances");
+    let w = world_from(&game, room);
+    assert_eq!(w.current_room, Some(slot as i32), "the world knows which room it is");
     let real = game.objects.iter().flatten().count();
     assert_eq!(real, 878, "real objects");
     assert_eq!(game.objects.len(), 957, "object slots, gaps included");
