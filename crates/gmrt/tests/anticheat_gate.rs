@@ -27,3 +27,36 @@ fn the_anticheat_gate_stays_closed_over_many_frames() {
     // And the score is not the -9999999 the anticheat writes.
     assert_eq!(w.score, 314.0, "the score is the XP zero point, not the penalty");
 }
+
+/// A debug launch that names a play room directly must still get the game's
+/// Game Start globals from the room order's head. Building the named room alone
+/// and dispatching Game Start to *its* instances missed `Prep`, so `lives` was
+/// 0 and `draw.bars` spawned two Antihackr splashes every step (the -9999999
+/// score and the 9x-splash lag). The front end now copies `game_globals` from
+/// the title room first; this test builds the world the same way.
+#[test]
+fn a_direct_room_launch_starts_with_the_games_game_start_globals() {
+    let path = gmdata::fixtures::executable().expect("MONKEYSTORY_EXE must be set (G1: no vacuous skips)");
+    let (game, _s) = mkboot::load(std::path::Path::new(&path)).expect("load");
+    let cage = game.rooms.iter().flatten().find(|r| r.name == "Monkey Cage").expect("cage");
+    let (lives, score, health, globals) = mkboot::game_globals(&game).expect("Game Start runs in the title");
+    assert_eq!(lives, 1.0, "Prep sets one life");
+    let mut w = mkboot::world(&game, cage).expect("a world");
+    w.lives = lives;
+    w.score = score;
+    w.health = health;
+    w.globals = globals;
+    mkboot::start_with(&mut w, cage, false).expect("the named room starts without a second Game Start");
+    assert_eq!(w.lives, 1.0, "and the room starts with that life");
+    let mut r = Recording::default();
+    for n in 0..60 {
+        frame(&mut w, &mut r, &Input::empty(), (640, 480)).expect("frame runs");
+        assert_eq!(w.lives, 1.0, "frame {n}: lives stay at 1");
+        assert_eq!(w.score, 314.0, "frame {n}: no anticheat penalty");
+        assert_eq!(
+            w.live().filter(|i| w.objects.get(i.object).map(|o| o.name.contains("Antihack")).unwrap_or(false)).count(),
+            0,
+            "frame {n}: no splash"
+        );
+    }
+}

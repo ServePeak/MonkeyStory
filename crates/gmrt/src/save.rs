@@ -131,7 +131,7 @@ pub fn read(path: &Path) -> std::io::Result<Option<Save>> {
     }
     let game_id = u32_at(&mut at).unwrap_or(0);
     let room = u32_at(&mut at).unwrap_or(0) as i32;
-    let _transition = u32_at(&mut at);
+    let transition = u32_at(&mut at).unwrap_or(0) as i32;
     let score = u32_at(&mut at).unwrap_or(0) as i32 as f64;
     let lives = u32_at(&mut at).unwrap_or(0) as i32 as f64;
     let health = f64_at(&mut at).unwrap_or(0.0);
@@ -165,6 +165,12 @@ pub fn read(path: &Path) -> std::io::Result<Option<Save>> {
         }
         instances.push((object as usize, x, y, vars));
     }
+    // The writer's trailing dwords (FUN_004e5c9a): keep them rather than
+    // inventing constants, so a read/write round trip is byte stable.
+    let trailing = [
+        u32_at(&mut at).unwrap_or(777),
+        u32_at(&mut at).unwrap_or(888),
+    ];
     Ok(Some(Save {
         game_id,
         room,
@@ -173,9 +179,9 @@ pub fn read(path: &Path) -> std::io::Result<Option<Save>> {
         health,
         frame,
         globals,
-        trailing: [777, 888],
+        trailing,
         room_count,
-        transition: 0,
+        transition,
         instances,
     }))
 }

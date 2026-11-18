@@ -24,7 +24,11 @@ fn world_with_sounds() -> World {
         pan: 0.0,
         field14: 1,
     };
-    let sounds = vec![mk("Jump", ".wav", wav), mk("HenesysBGM", ".mp3", mp3)];
+    let sounds = vec![
+        mk("Jump", ".wav", wav),
+        mk("HenesysBGM", ".mp3", mp3.clone()),
+        mk("ElliniaBGM", ".mp3", mp3),
+    ];
     let mut w = World::default();
     w.sounds = gmsnd::table::Table::from_sounds(&sounds);
     w
@@ -140,4 +144,23 @@ fn the_cages_creation_code_starts_its_music() {
     mkboot::start(&mut world, room).expect("the room starts");
     let playing = gmrt::builtins::call(&mut world, "sound_isplaying", &[r(bgm as f64)]).expect("the call");
     assert_eq!(playing, Value::Real(1.0), "the room's music is playing");
+}
+
+/// The runner's MCI music channel is single. `FUN_004859bc` stops the current
+/// music (`FUN_00483f28`) before it extracts the next file, so entering a room
+/// with a different BGM cannot leave the old one playing underneath. The port
+/// only stopped a sink with the *same name*, which let the previous room's BGM
+/// bleed through forever.
+#[test]
+fn a_second_music_track_stops_the_first_one() {
+    let mut w = world_with_sounds();
+    w.call("sound_loop", &[Value::Str("HenesysBGM".into())]).unwrap();
+    assert_eq!(w.call("sound_isplaying", &[Value::Str("HenesysBGM".into())]).unwrap(), r(1.0));
+    w.call("sound_loop", &[Value::Str("ElliniaBGM".into())]).unwrap();
+    assert_eq!(w.call("sound_isplaying", &[Value::Str("ElliniaBGM".into())]).unwrap(), r(1.0));
+    assert_eq!(
+        w.call("sound_isplaying", &[Value::Str("HenesysBGM".into())]).unwrap(),
+        r(0.0),
+        "the old BGM was stopped, not mixed with the new one"
+    );
 }

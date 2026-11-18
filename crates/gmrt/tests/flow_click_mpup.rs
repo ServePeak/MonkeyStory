@@ -258,9 +258,17 @@ fn click_button_load_save_and_reach_stat_screen() {
         eprintln!("  inst {} '{}' at ({},{}) vars {:?}", i.id, nm, i.x, i.y,
             i.vars.iter().map(|(k,v)| format!("{}={:?}", k, v)).take(4).collect::<Vec<_>>());
     }
-    // The S key's stats-toggle leaves the button live: the question's
-    // scope fix keeps the allocate-button alive through its own step.
-    assert_eq!(live, 1, "the MPUp allocate button should stay live");
+    // The buttons are AP-gated: each allocation spends a point, and once the
+    // last point is gone their own Step kills them. The old test expected one
+    // to survive because a snapshot Step phase let them miss that frame.
+    let monkey_ap_at_end = world
+        .instances
+        .iter()
+        .find(|i| i.object == 0)
+        .and_then(|m| m.vars.get("AP"))
+        .cloned();
+    assert_eq!(monkey_ap_at_end, Some(Value::Real(0.0)), "the flow spent the last ability point");
+    assert_eq!(live, 0, "the AP-gated stat buttons are gone once AP reaches zero");
     // The save's values were restored; the game's own flow then ran:
     // the SCOREKEEP's set-life, the cage's monsters hurting the Monkey,
     // so the lives at the end = the game's own post-flow state, not the

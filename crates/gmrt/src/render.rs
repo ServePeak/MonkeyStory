@@ -9,9 +9,10 @@ pub trait Renderer {
     fn ops(&mut self, ops: &[crate::draw::Op]);
     /// End the draw phase and present.
     fn end(&mut self);
-    /// The view the current draw pass uses. The frame loop calls this before
-    /// the Draw events; `view_xview`/`view_yview` have not been advanced for
-    /// this pass yet, because FUN_004af130 advances them afterwards.
+    /// The view the draw list is presented through. The frame follows the
+    /// camera after the Draw events (`FUN_004beca4`, called by `FUN_004bf830`)
+    /// and then calls this before `ops`; `FUN_004af130` afterwards is the
+    /// animation advance.
     fn set_view(&mut self, _view: Option<&crate::view::View>) {}
 }
 
@@ -22,9 +23,12 @@ pub struct Recording {
     pub instances: Vec<i32>,
     pub ops: usize,
     pub ended: usize,
-    /// The last view handed to the draw pass, so a test can tell which camera
-    /// the pass used.
+    /// The last view handed to the renderer, so a test can tell which camera
+    /// presented the draw list.
     pub view: Option<crate::view::View>,
+    /// Alpha of every sprite op, in draw order. Lets a regression test catch a
+    /// draw setting leaking from one frame into the next.
+    pub alphas: Vec<f64>,
 }
 
 impl Renderer for Recording {
@@ -34,8 +38,12 @@ impl Renderer for Recording {
     fn ops(&mut self, ops: &[crate::draw::Op]) {
         self.ops += ops.len();
         for op in ops {
-            if let crate::draw::Op::Sprite { sprite, .. } = op {
-                self.instances.push(*sprite);
+            match op {
+                crate::draw::Op::Sprite { sprite, alpha, .. } => {
+                    self.instances.push(*sprite);
+                    self.alphas.push(*alpha);
+                }
+                _ => {}
             }
         }
     }

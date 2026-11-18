@@ -17,6 +17,11 @@ pub trait Backend: std::fmt::Debug {
     /// Play music from a file. Returns false when the file cannot be opened —
     /// which is what MCI does with the eleven resources that are not music.
     fn play_music(&mut self, name: &str, path: &str, looping: bool) -> bool;
+    /// Stop the music channel before another track starts. The runner's MCI
+    /// player is a single device: `FUN_004859bc` calls `FUN_00483f28` on the
+    /// current music before opening the next file, so starting B does not leave
+    /// A audible underneath it.
+    fn stop_music(&mut self) {}
     fn play_effect(&mut self, name: &str, bytes: &[u8], looping: bool);
     fn stop(&mut self, name: &str);
     fn stop_all(&mut self);
@@ -30,6 +35,8 @@ pub trait Backend: std::fmt::Debug {
 pub struct NullBackend {
     pub calls: Arc<Mutex<Vec<Call>>>,
     pub playing: Arc<Mutex<BTreeMap<String, bool>>>,
+    /// The music channel, which is single: a new track replaces it.
+    pub music: Arc<Mutex<Option<String>>>,
     /// Names whose playback must fail, standing in for MCI's refusal.
     pub refuse: Arc<Mutex<Vec<String>>>,
 }
@@ -60,7 +67,15 @@ impl Backend for NullBackend {
             return false;
         }
         self.playing.lock().unwrap().insert(name.to_string(), true);
+        *self.music.lock().unwrap() = Some(name.to_string());
         true
+    }
+
+    fn stop_music(&mut self) {
+        if let Some(name) = self.music.lock().unwrap().take() {
+            self.calls.lock().unwrap().push(Call::Stop { name: name.clone() });
+            self.playing.lock().unwrap().remove(&name);
+        }
     }
 
     fn play_effect(&mut self, name: &str, bytes: &[u8], looping: bool) {
@@ -80,6 +95,7 @@ impl Backend for NullBackend {
     fn stop_all(&mut self) {
         self.calls.lock().unwrap().push(Call::StopAll);
         self.playing.lock().unwrap().clear();
+        *self.music.lock().unwrap() = None;
     }
 
     fn is_playing(&self, name: &str) -> bool {

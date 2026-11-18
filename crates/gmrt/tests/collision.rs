@@ -51,10 +51,10 @@ fn masks_reject_a_box_overlap_without_a_pixel_overlap() {
     let mut other = vec![0u8; 16];
     other[15] = 1; // bottom-right
     let mut info = sprite(4.0, 4.0, 0.0, 0.0);
-    info.masks = vec![MaskData { width: 4, height: 4, left: 0.0, top: 0.0, pixels: lazy }];
+    info.masks = vec![MaskData { width: 4, height: 4, left: 0.0, top: 0.0, right: 3.0, bottom: 3.0, pixels: lazy }];
     w.sprites.insert(0, info);
     let mut info2 = sprite(4.0, 4.0, 0.0, 0.0);
-    info2.masks = vec![MaskData { width: 4, height: 4, left: 0.0, top: 0.0, pixels: other }];
+    info2.masks = vec![MaskData { width: 4, height: 4, left: 0.0, top: 0.0, right: 3.0, bottom: 3.0, pixels: other }];
     w.sprites.insert(1, info2);
     w.objects.push(obj("b", 1, -1));
     let a = w.create(0);
@@ -70,12 +70,36 @@ fn masks_reject_a_box_overlap_without_a_pixel_overlap() {
 }
 
 #[test]
+fn the_mask_frame_is_the_floor_of_the_image_index() {
+    let mut w = World::default();
+    w.objects.push(obj("a", 0, -1));
+    w.objects.push(obj("b", 1, -1));
+    let full = MaskData { width: 4, height: 4, left: 0.0, top: 0.0, right: 3.0, bottom: 3.0, pixels: vec![1; 16] };
+    let empty = MaskData { width: 4, height: 4, left: 0.0, top: 0.0, right: 3.0, bottom: 3.0, pixels: vec![0; 16] };
+    let mut a = sprite(4.0, 4.0, 0.0, 0.0);
+    a.frames = 2;
+    a.masks = vec![full.clone(), empty];
+    w.sprites.insert(0, a);
+    let mut b = sprite(4.0, 4.0, 0.0, 0.0);
+    b.masks = vec![full];
+    w.sprites.insert(1, b);
+    let ai = w.create(0);
+    let bi = w.create(1);
+    w.get(ai).unwrap().image_index = 0.5;
+    // FUN_004238e8 is floor: frame 0 is the frame in use, and it is opaque.
+    // Rust's round() would select frame 1, whose mask is empty.
+    assert!(w.collides(ai, bi), "the floor frame 0 mask is the one tested");
+    w.get(ai).unwrap().image_index = 1.5;
+    assert!(!w.collides(ai, bi), "past 1.0 the empty frame 1 mask is tested");
+}
+
+#[test]
 fn a_mask_index_overrides_the_sprite() {
     let mut w = World::default();
     w.objects.push(obj("a", 0, 1));
     w.sprites.insert(0, sprite(4.0, 4.0, 0.0, 0.0));
     let mut mask = sprite(4.0, 4.0, 0.0, 0.0);
-    mask.masks = vec![MaskData { width: 4, height: 4, left: 0.0, top: 0.0, pixels: vec![1; 16] }];
+    mask.masks = vec![MaskData { width: 4, height: 4, left: 0.0, top: 0.0, right: 3.0, bottom: 3.0, pixels: vec![1; 16] }];
     w.sprites.insert(1, mask);
     let a = w.create(0);
     let inst = w.get_ref(a).unwrap();
@@ -111,7 +135,7 @@ fn the_collision_phase_dispatches_both_directions() {
     let b = w.create(1);
     let pairs = phase(&mut w).unwrap();
     assert_eq!(pairs.len(), 1, "the eventful pair is tested");
-    assert!(w.get_ref(a).is_some() && w.get_ref(b).is_some());
+    assert!(w.get_ref(a).map(|i| i.alive).unwrap_or(false) && w.get_ref(b).map(|i| i.alive).unwrap_or(false));
 
     // And the eventless pair is never tested at all.
     let mut w2 = World::default();
@@ -123,4 +147,66 @@ fn the_collision_phase_dispatches_both_directions() {
     let b2 = w2.create(1);
     assert!(w2.bbox_of(a2).unwrap().overlaps(&w2.bbox_of(b2).unwrap()));
     assert_eq!(phase(&mut w2).unwrap().len(), 0, "eventless pairs are never tested");
+}
+
+/// Kills: using the sprite rectangle as the collision box, and treating the
+/// mask's bbox `left/top` as the origin of its pixel array. `teleshaper` (the
+/// teleporter trigger) is a 65x136 mask whose ink is only rows 122..135; the
+/// bottom strip is the portal plate. The earlier test used the full sprite
+/// rectangle for the broad phase and added `top` again when indexing the
+/// pixels, so a player standing on the plate never met the trigger.
+#[test]
+fn a_mask_box_is_the_bbox_and_its_pixels_start_at_the_sprite_origin() {
+    let mut w = World::default();
+    w.objects.push(obj("trigger", 0, -1));
+    w.objects.push(obj("player", 1, -1));
+
+    let mut trigger = vec![0u8; 100];
+    for y in 8..10 {
+        for x in 2..8 {
+            trigger[y * 10 + x] = 1;
+        }
+    }
+    let mut info = sprite(10.0, 10.0, 0.0, 0.0);
+    info.masks = vec![MaskData {
+        width: 10,
+        height: 10,
+        left: 2.0,
+        top: 8.0,
+        right: 7.0,
+        bottom: 9.0,
+        pixels: trigger,
+    }];
+    w.sprites.insert(0, info);
+
+    let mut ink = vec![0u8; 100];
+    ink[0] = 1;
+    let mut player = sprite(10.0, 10.0, 0.0, 0.0);
+    player.masks = vec![MaskData {
+        width: 10,
+        height: 10,
+        left: 0.0,
+        top: 0.0,
+        right: 9.0,
+        bottom: 9.0,
+        pixels: ink,
+    }];
+    w.sprites.insert(1, player);
+
+    let trigger_id = w.create(0);
+    let player_id = w.create(1);
+    w.get(trigger_id).unwrap().x = 0.0;
+    w.get(trigger_id).unwrap().y = 0.0;
+    w.get(player_id).unwrap().x = 2.0;
+    w.get(player_id).unwrap().y = 8.0;
+
+    let box_ = w.bbox_of(trigger_id).expect("the mask has a box");
+    assert_eq!((box_.left, box_.top, box_.right, box_.bottom), (2.0, 8.0, 8.0, 10.0));
+    assert!(
+        w.collides(trigger_id, player_id),
+        "the player's ink at (2,8) is on the trigger's only ink row"
+    );
+    // One pixel to the left is outside the trigger's bbox and must not collide.
+    w.get(player_id).unwrap().x = 1.0;
+    assert!(!w.collides(trigger_id, player_id));
 }

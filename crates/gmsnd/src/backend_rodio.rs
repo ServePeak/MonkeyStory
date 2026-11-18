@@ -13,6 +13,8 @@ pub struct RodioBackend {
     _stream: rodio::OutputStream,
     handle: rodio::OutputStreamHandle,
     sinks: BTreeMap<String, rodio::Sink>,
+    /// MCI has one music channel; remember which sink owns it.
+    music: Option<String>,
 }
 
 impl RodioBackend {
@@ -24,6 +26,7 @@ impl RodioBackend {
             _stream: stream,
             handle,
             sinks: BTreeMap::new(),
+            music: None,
         })
     }
 
@@ -40,7 +43,7 @@ impl Backend for RodioBackend {
     fn play_music(&mut self, name: &str, path: &str, looping: bool) -> bool {
         let Ok(file) = std::fs::File::open(path) else { return false };
         let Ok(source) = rodio::Decoder::new(std::io::BufReader::new(file)) else { return false };
-        self.stop(name);
+        self.stop_music();
         let Some(sink) = self.sink(name) else { return false };
         // Looping music repeats the decoded source; the loop flag is the
         // MCI play parameter the runner passes.
@@ -50,7 +53,14 @@ impl Backend for RodioBackend {
             sink.append(source.buffered());
         }
         sink.play();
+        self.music = Some(name.to_string());
         true
+    }
+
+    fn stop_music(&mut self) {
+        if let Some(name) = self.music.take() {
+            self.stop(&name);
+        }
     }
 
     fn play_effect(&mut self, name: &str, bytes: &[u8], looping: bool) {
@@ -77,6 +87,7 @@ impl Backend for RodioBackend {
             sink.stop();
         }
         self.sinks.clear();
+        self.music = None;
     }
 
     fn is_playing(&self, name: &str) -> bool {

@@ -58,6 +58,12 @@ pub struct FrameRenderer {
     pub fonts: BTreeMap<i32, gmdata::font::Font>,
     /// Background textures by slot, for tiles and background layers.
     pub backgrounds: BTreeMap<u32, Texture>,
+    /// Per background-layer scroll offset, in pixels. The room record's
+    /// `hspeed`/`vspeed` are real parallax layers (the city and Luon rooms have
+    /// them); the renderer used to draw every layer at its fixed `x`/`y`, so
+    /// those layers never moved. One offset per layer index, advanced once on
+    /// the behind pass (the first call each frame).
+    pub background_offsets: Vec<(f64, f64)>,
 }
 
 impl FrameRenderer {
@@ -70,6 +76,7 @@ impl FrameRenderer {
             origins: BTreeMap::new(),
             fonts: BTreeMap::new(),
             backgrounds: BTreeMap::new(),
+            background_offsets: Vec::new(),
         }
     }
 
@@ -145,7 +152,21 @@ impl FrameRenderer {
         backgrounds: &BTreeMap<u32, Texture>,
         room: (u32, u32),
     ) {
-        for layer in layers {
+        // The behind pass runs once per frame, before the draw list; advance
+        // every layer there, including foreground layers drawn by the later
+        // pass. The later pass reuses the same offsets.
+        if behind {
+            if self.background_offsets.len() < layers.len() {
+                self.background_offsets.resize(layers.len(), (0.0, 0.0));
+            }
+            for (i, layer) in layers.iter().enumerate() {
+                if layer.enabled {
+                    self.background_offsets[i].0 += layer.hspeed as f64;
+                    self.background_offsets[i].1 += layer.vspeed as f64;
+                }
+            }
+        }
+        for (index, layer) in layers.iter().enumerate() {
             if !layer.enabled || layer.foreground != !behind {
                 continue;
             }
@@ -155,6 +176,11 @@ impl FrameRenderer {
             }
             let tw = tex.width as f64;
             let th = tex.height as f64;
+            let (raw_ox, raw_oy) = self
+                .background_offsets
+                .get(index)
+                .copied()
+                .unwrap_or((0.0, 0.0));
             if layer.stretch {
                 // The loader scales a stretched layer by the room/resource
                 // aspect, so it fills the room exactly.
@@ -163,12 +189,29 @@ impl FrameRenderer {
                 blit(&mut self.canvas, tex, dx, dy, (x1 - dx) / tw, (y1 - dy) / th, Blend::Normal);
                 continue;
             }
-            let cols = if layer.tile_h { ((room.0 as f64 - layer.x as f64) / tw).ceil().max(1.0) as i64 } else { 1 };
-            let rows = if layer.tile_v { ((room.1 as f64 - layer.y as f64) / th).ceil().max(1.0) as i64 } else { 1 };
+            // A tiled layer wraps its scroll offset by one tile; the extra
+            // tile on the left/top fills the uncovered edge. A non-tiled layer
+            // simply moves with its speed.
+            let ox = if layer.tile_h { raw_ox.rem_euclid(tw) } else { raw_ox };
+            let oy = if layer.tile_v { raw_oy.rem_euclid(th) } else { raw_oy };
+            let base_x = layer.x as f64 + ox;
+            let base_y = layer.y as f64 + oy;
+            let cols = if layer.tile_h {
+                (((room.0 as f64 - base_x) / tw).ceil().max(1.0) as i64) + 1
+            } else {
+                1
+            };
+            let rows = if layer.tile_v {
+                (((room.1 as f64 - base_y) / th).ceil().max(1.0) as i64) + 1
+            } else {
+                1
+            };
+            let first_x = if layer.tile_h && ox != 0.0 { base_x - tw } else { base_x };
+            let first_y = if layer.tile_v && oy != 0.0 { base_y - th } else { base_y };
             for ty in 0..rows {
                 for tx in 0..cols {
-                    let wx = layer.x as f64 + tx as f64 * tw;
-                    let wy = layer.y as f64 + ty as f64 * th;
+                    let wx = first_x + tx as f64 * tw;
+                    let wy = first_y + ty as f64 * th;
                     let (dx, dy) = self.map(wx, wy);
                     let scale_x = self.view.map(|v| v.sx).unwrap_or(1.0);
                     let scale_y = self.view.map(|v| v.sy).unwrap_or(1.0);

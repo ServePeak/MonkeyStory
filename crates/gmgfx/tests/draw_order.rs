@@ -81,6 +81,22 @@ fn room_fill_wipes_everything_before_it() {
 }
 
 #[test]
+fn background_layer_speed_advances_its_scroll_each_frame() {
+    // The city and Luon rooms use hspeed/vspeed layers for parallax. The
+    // renderer used to ignore the fields and draw every layer at its fixed
+    // x/y, so those layers never moved.
+    let mut r = FrameRenderer::new(32, 32);
+    let mut layer = behind_layer(0);
+    layer.hspeed = 1;
+    layer.vspeed = -2;
+    r.room(ROOM_BLUE, &textures());
+    r.layers(true, &[layer.clone()], &textures(), (32, 32));
+    assert_eq!(r.background_offsets[0], (1.0, -2.0), "one frame of hspeed/vspeed");
+    r.layers(true, &[layer], &textures(), (32, 32));
+    assert_eq!(r.background_offsets[0], (2.0, -4.0), "and again on the next frame");
+}
+
+#[test]
 fn sprite_draws_on_top_of_behind_layers() {
     // Instances draw after the behind layers: a sprite op must overwrite the
     // layer pixel beneath it.

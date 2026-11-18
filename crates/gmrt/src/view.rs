@@ -2,21 +2,25 @@
 //!
 //! The record layout and field meanings come from two places: the loader
 //! `FUN_004adf44` reads them in this order, and `room_set_view` at `0x0057045c`
-//! writes the same order, which is what names each field. What follows from the
-//! data: a room with `views_enabled` and a visible view draws only that view's
-//! rectangle, scaled into its port, and the view follows `object` keeping it
-//! inside `hborder`/`vborder`. `hspeed`/`vspeed` of -1 means the view jumps to
-//! the target; a positive speed moves at most that many pixels a step.
+//! writes the same order, which is what names each field. The follow rule is
+//! transcribed from `FUN_004beca4` (called by the view renderer `FUN_004bf830`
+//! after the Draw events and before the draw list is presented):
 //!
-//! The follow rule itself is GameMaker 8's documented behaviour; the data that
-//! drives it (borders 200, speeds -1, object 0) is the game's own. It is marked
-//! `[INFERENCE]` in `decompile/notes/subsystem-render.md` until a frame-diff
-//! against the running original confirms it.
+//! * a visible view follows the first live instance of `view_object`; an
+//!   object index includes its children, while a value >= 100000 is an instance
+//!   id;
+//! * the target's x/y are rounded to integers first (`FUN_00403498`);
+//! * when `2*border < size`, the border is a dead zone; otherwise the target is
+//!   centred using integer halving;
+//! * x/y are then clamped into the room, and a non-negative `hspeed`/`vspeed`
+//!   limits the movement from the previous view position to that many pixels.
+//!
+//! No part of this is a GM-manual guess: the routine's own branches are above.
 
 use crate::instance::Instance;
 
 /// One view, the runner's `CView`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct View {
     pub visible: bool,
     pub xview: i32,
@@ -27,6 +31,10 @@ pub struct View {
     pub yport: i32,
     pub wport: i32,
     pub hport: i32,
+    /// `view_angle` (`CView+0x28`, a double). The room loader initialises it
+    /// to zero; the game never reads or writes it, but the runner's variable
+    /// table exposes it, so it belongs here rather than being a phantom.
+    pub angle: f64,
     pub hborder: i32,
     pub vborder: i32,
     pub hspeed: i32,
@@ -46,6 +54,7 @@ impl From<&gmdata::room::View> for View {
             yport: v.yport,
             wport: v.wport,
             hport: v.hport,
+            angle: 0.0,
             hborder: v.hborder,
             vborder: v.vborder,
             hspeed: v.hspeed,
@@ -93,10 +102,9 @@ impl Views {
     }
 }
 
-/// Advance every visible view by one step. `room` is the room's size; `follow`
-/// finds the instance a view names, and is the caller's because the object table
-/// lives in the world. The frame loop calls this after the draw pass, matching
-/// `FUN_004af130`, so the draw sees the previous step's camera.
+/// Advance every visible view by one step. `follow` returns the rounded target
+/// position for a view's `object`; keep it simple because the runner's object
+/// list lookup and instance-id lookup happen in `World` before this call.
 pub fn update(
     views: &mut Views,
     room_width: i32,
@@ -106,67 +114,67 @@ pub fn update(
     if !views.enabled {
         return;
     }
-    let list = std::mem::take(&mut views.list);
-    views.list = list
-        .into_iter()
-        .map(|v| {
-            if !v.visible {
-                return v;
-            }
-            let Some((tx, ty)) = follow(v.object) else {
-                return v;
-            };
-            let mut next = v;
-            next.xview = step_axis(
-                v.xview, tx, v.wview, v.hborder, v.hspeed, room_width,
-            );
-            next.yview = step_axis(
-                v.yview, ty, v.hview, v.vborder, v.vspeed, room_height,
-            );
-            next
-        })
-        .collect();
+    for v in &mut views.list {
+        if !v.visible {
+            continue;
+        }
+        let Some((tx, ty)) = follow(v.object) else {
+            continue;
+        };
+        v.xview = step_axis(v.xview, tx, v.wview, v.hborder, v.hspeed, room_width);
+        v.yview = step_axis(v.yview, ty, v.hview, v.vborder, v.vspeed, room_height);
+    }
 }
 
-/// One axis of the follow: keep the target inside the border, clamp to the room,
-/// and honour the speed (negative is instant).
+/// One axis of `FUN_004beca4`'s follow. The target is rounded before any border
+/// arithmetic, and a positive speed limits how far the view may move from its
+/// previous position.
 fn step_axis(origin: i32, target: f64, size: i32, border: i32, speed: i32, room: i32) -> i32 {
-    // Where the view wants to be: borders keep the target this far from the
-    // edge; when the borders do not fit, the target is centred.
-    let wanted = if border > 0 && size > 2 * border {
-        let lo = origin as f64 + border as f64;
-        let hi = origin as f64 + size as f64 - border as f64;
-        if target < lo {
-            target - border as f64
-        } else if target > hi {
-            target - (size - border) as f64
+    // `FUN_00403498` is the runner's x87 round, whose default mode is
+    // round-to-nearest-even.
+    let target = target.round_ties_even() as i32;
+    let mut wanted = if border * 2 < size {
+        if target - border < origin {
+            target - border
+        } else if origin + size < target + border {
+            target + border - size
         } else {
-            origin as f64
+            origin
         }
     } else {
-        target - size as f64 / 2.0
+        // The runner uses a signed integer halving, not round-to-nearest.
+        target - size / 2
     };
-    let max = (room - size).max(0) as f64;
-    let clamped = wanted.clamp(0.0, max);
-    if speed < 0 {
-        return clamped.round() as i32;
+    // The decompile clamps to the left/top before it clamps to the room; it
+    // does not clamp a room smaller than the view back to zero.
+    if wanted < 0 {
+        wanted = 0;
     }
-    // Positive speed: move at most that many pixels a step, never past the
-    // clamped target.
-    let delta = clamped - origin as f64;
-    let step = delta.clamp(-(speed as f64), speed as f64);
-    ((origin as f64 + step).round() as i32).clamp(0, max as i32)
+    if room < wanted + size {
+        wanted = room - size;
+    }
+    if speed >= 0 {
+        // The speed limiter is applied after the desired position is clamped.
+        if wanted < origin && speed < origin - wanted {
+            wanted = origin - speed;
+        }
+        if origin < wanted && speed < wanted - origin {
+            wanted = origin + speed;
+        }
+    }
+    wanted
 }
 
-/// The instance a view follows, if one is alive. Object -1 follows nothing.
+/// The instance a view follows, if one is alive. Kept for callers that do not
+/// have the object table; `World::view_target` is the parent/id-aware lookup.
 pub fn follower<'a>(instances: impl Iterator<Item = &'a Instance>, object: i32) -> Option<(f64, f64)> {
     if object < 0 {
         return None;
     }
     instances
-        .filter(|i| i.alive && i.object == object as usize)
+        .filter(|i| i.alive)
+        .find(|i| if object >= 100_000 { i.id == object } else { i.object == object as usize })
         .map(|i| (i.x, i.y))
-        .next()
 }
 
 #[cfg(test)]
@@ -184,6 +192,7 @@ mod tests {
             yport: 0,
             wport: 640,
             hport: 550,
+            angle: 0.0,
             hborder: 200,
             vborder: 200,
             hspeed: -1,
@@ -219,8 +228,33 @@ mod tests {
     }
 
     #[test]
-    fn a_room_narrower_than_the_view_pins_the_view_to_zero() {
-        assert_eq!(step_axis(0, 300.0, 640, 200, -1, 400), 0);
+    fn a_room_narrower_than_the_view_takes_the_decompiled_negative_clamp() {
+        // FUN_004beca4 clamps to zero first, then to `room - size`; it does not
+        // clamp that second result back to zero. This is unreachable in the
+        // shipped rooms, but the branch is part of the transcribed rule.
+        assert_eq!(step_axis(0, 300.0, 640, 200, -1, 400), -240);
+    }
+
+    #[test]
+    fn the_target_is_rounded_before_the_centre_is_computed() {
+        // 700.7 rounds to 701; the centre offset is 641 / 2 = 320, so 381.
+        // Rounding the final float instead would give 380.
+        assert_eq!(step_axis(0, 700.7, 641, 400, -1, 1300), 381);
+        // Ties go to even, like FUN_00403498's x87 mode: 700.5 -> 700, so 380.
+        // Rust's ordinary round() would give 701 and 381.
+        assert_eq!(step_axis(0, 700.5, 641, 400, -1, 1300), 380);
+    }
+
+    #[test]
+    fn a_concrete_instance_id_is_a_follower() {
+        let mut a = Instance::new(100001, 0);
+        a.x = 7.0;
+        a.y = 8.0;
+        let mut b = Instance::new(100002, 0);
+        b.x = 9.0;
+        b.y = 10.0;
+        let list = [a, b];
+        assert_eq!(follower(list.iter(), 100002), Some((9.0, 10.0)));
     }
 
     #[test]

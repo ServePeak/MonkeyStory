@@ -51,6 +51,11 @@ pub struct Instance {
     pub alarms: [i32; ALARM_COUNT],
     /// The runner's alive flag at +0x108; false means destroyed.
     pub alive: bool,
+    /// The UI plane this instance belongs to, when it is a window and its
+    /// children. Room instances are 0. A window opened later gets a higher
+    /// plane, so its whole stack (background and its -12/-14 children) draws
+    /// above an older window instead of weaving through it.
+    pub ui_group: u32,
     /// User-defined variables (ids ≥ 10000 in the runner).
     pub vars: BTreeMap<String, Value>,
 }
@@ -88,6 +93,7 @@ impl Instance {
             // -1 means "not armed", which is how the runner marks a free alarm.
             alarms: [-1; ALARM_COUNT],
             alive: true,
+            ui_group: 0,
             vars: BTreeMap::new(),
         }
     }

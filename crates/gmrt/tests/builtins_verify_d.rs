@@ -179,9 +179,9 @@ fn instance_destroy_removes_only_the_caller() {
     let c = w.create(2);
     w.self_id = a;
     w.call("instance_destroy", &[]).unwrap();
-    assert!(w.get_ref(a).is_none(), "the caller is gone");
-    assert!(w.get_ref(b).is_some(), "the other instance of the same object survives");
-    assert!(w.get_ref(c).is_some());
+    assert!(!w.get_ref(a).map(|i| i.alive).unwrap_or(false), "the caller is gone");
+    assert!(w.get_ref(b).map(|i| i.alive).unwrap_or(false), "the other instance of the same object survives");
+    assert!(w.get_ref(c).map(|i| i.alive).unwrap_or(false));
     assert_eq!(w.count(), 2);
 }
 
@@ -194,6 +194,9 @@ fn instance_number_counts_only_live_instances() {
     let b1 = w.create(1);
     let b2 = w.create(1);
     close(w.call("instance_number", &[real(1.0)]).unwrap(), 2.0, "two live b instances");
+    // FUN_004e40f0's >=100000 branch is an exact instance id, not an object
+    // slot: `with (id)` and `instance_number(id)` must find that one instance.
+    close(w.call("instance_number", &[real(b2 as f64)]).unwrap(), 1.0, "a concrete instance id");
     close(w.call("instance_number", &[real(-3.0)]).unwrap(), 3.0, "all = every live instance");
     w.destroy(b1);
     close(w.call("instance_number", &[real(1.0)]).unwrap(), 1.0, "destroyed instance no longer counts");
@@ -304,15 +307,17 @@ fn execute_string_binds_extra_arguments_as_argument0_n() {
 #[test]
 fn instance_change_creates_a_new_instance_and_copies_state() {
     let mut w = world();
-    let (def_sprite, def_solid, def_visible) = {
+    w.objects[1].depth = 7.0;
+    let (def_sprite, def_solid, def_visible, def_depth) = {
         let d = &w.objects[1];
-        (d.sprite, d.solid, d.visible)
+        (d.sprite, d.solid, d.visible, d.depth)
     };
     let old = w.create(0);
     w.self_id = old;
     if let Ok(inst) = w.get(old) {
         inst.x = 40.0;
         inst.y = 60.0;
+        inst.depth = -3.0;
         inst.sprite_index = -1;
         inst.solid = !def_solid;
         inst.visible = !def_visible;
@@ -322,19 +327,21 @@ fn instance_change_creates_a_new_instance_and_copies_state() {
         inst.vars.insert("carry".into(), Value::Real(9.0));
     }
     w.call("instance_change", &[real(1.0), real(1.0)]).unwrap();
-    assert!(w.get_ref(old).is_none(), "the old instance is destroyed");
+    assert!(!w.get_ref(old).map(|i| i.alive).unwrap_or(false), "the old instance is destroyed");
     assert_eq!(w.count(), 1, "exactly one instance remains");
-    let new = w.instances[0].id;
+    let replacement = w.live().next().cloned().expect("the replacement is live");
+    let new = replacement.id;
     assert_ne!(new, old, "the replacement is a NEW instance id");
-    assert_eq!(w.instances[0].object, 1, "it is now object b");
-    assert_eq!(w.instances[0].x, 40.0, "position carried over");
-    assert_eq!(w.instances[0].vars.get("carry"), Some(&Value::Real(9.0)), "user vars carried over");
-    assert_eq!(w.instances[0].last_direction, 123.0, "the direction is carried over");
-    assert_eq!(w.instances[0].alarms[3], 7, "armed alarms are carried over");
-    assert_eq!(w.instances[0].image_xscale, 2.0, "animation state is carried over");
-    assert_eq!(w.instances[0].sprite_index, def_sprite, "the sprite is the new object's");
-    assert_eq!(w.instances[0].solid, def_solid, "solidity is the new object's");
-    assert_eq!(w.instances[0].visible, def_visible, "visibility is the new object's");
+    assert_eq!(replacement.object, 1, "it is now object b");
+    assert_eq!(replacement.x, 40.0, "position carried over");
+    assert_eq!(replacement.vars.get("carry"), Some(&Value::Real(9.0)), "user vars carried over");
+    assert_eq!(replacement.last_direction, 123.0, "the direction is carried over");
+    assert_eq!(replacement.alarms[3], 7, "armed alarms are carried over");
+    assert_eq!(replacement.image_xscale, 2.0, "animation state is carried over");
+    assert_eq!(replacement.sprite_index, def_sprite, "the sprite is the new object's");
+    assert_eq!(replacement.solid, def_solid, "solidity is the new object's");
+    assert_eq!(replacement.visible, def_visible, "visibility is the new object's");
+    assert_eq!(replacement.depth, def_depth, "depth is the new object's, not the old one's");
     assert_eq!(w.self_id, new, "self follows the new instance");
 }
 
@@ -345,7 +352,7 @@ fn instance_change_into_a_missing_object_is_an_error() {
     w.self_id = old;
     let err = w.call("instance_change", &[real(9999.0), real(1.0)]).unwrap_err();
     assert!(format!("{err}").contains("non-existing object"), "{err}");
-    assert!(w.get_ref(old).is_some(), "the caller survives a rejected change");
+    assert!(w.get_ref(old).map(|i| i.alive).unwrap_or(false), "the caller survives a rejected change");
 }
 
 /// Kills: an alpha that is stored raw (1.5 would tint beyond opaque in the
@@ -544,4 +551,31 @@ fn instance_create_into_a_missing_object_is_an_error() {
     let err = w.call("instance_create", &[real(0.0), real(0.0), real(9999.0)]).unwrap_err();
     assert!(format!("{err}").contains("non-existing object"), "{err}");
     assert_eq!(w.count(), before, "nothing was created");
+}
+
+/// `string` (`table_00551338`) has two branches: a string argument is copied
+/// through, and only a real is formatted. The old numeric-only path made the
+/// name-entry code draw `string(amount)` as "0" after the player typed a name.
+/// Kills: a draw_text that formats a real with Rust's Display ("12.5") rather
+/// than the runner's real-to-string formatter ("12.50").
+#[test]
+fn draw_text_formats_a_real_like_the_runner() {
+    let mut w = World::default();
+    w.self_id = w.create(0);
+    w.call("draw_text", &[real(0.0), real(0.0), real(12.5)]).unwrap();
+    match &w.draw.ops[0] {
+        Op::Text { text, .. } => assert_eq!(text, "12.50"),
+        other => panic!("expected a text op, got {other:?}"),
+    }
+}
+
+#[test]
+fn string_of_a_string_is_the_same_string() {
+    let mut w = World::default();
+    let got = w.call("string", &[Value::Str("Monkey".into())]).expect("string runs");
+    assert_eq!(got, Value::Str("Monkey".into()), "the string branch is a copy");
+    let got = w.call("string", &[Value::Real(12.0)]).expect("string runs");
+    assert_eq!(got, Value::Str("12".into()), "an integral real is formatted without a fraction");
+    let got = w.call("string", &[Value::Real(12.5)]).expect("string runs");
+    assert_eq!(got, Value::Str("12.50".into()), "a fractional real keeps two decimals");
 }

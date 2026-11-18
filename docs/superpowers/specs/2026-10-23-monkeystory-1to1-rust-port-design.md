@@ -210,11 +210,12 @@ for every claim. The parts the port hangs on:
    position/bbox), then `FUN_0053ab34` — the Outside Room,
    Outside View and Intersect Boundary View other-events — then **collision**
    (`FUN_00539bb4`, inheritance-aware), then `FUN_0053a8b4(2)`;
-6. then `FUN_004be7bc` draws each visible view **through the view as it stands
-   at the start of the pass**; `FUN_004aefb0` removes destroyed instances, the
-   debug overlay runs, and `FUN_004af130` advances the views afterwards;
-   `image_index += image_speed` and the Animation End event (7, 7) follow, then
-   a frame counter and `FUN_00513ec8` presents.
+6. then `FUN_004be7bc` prepares the draw, `FUN_004aefb0` removes destroyed
+   instances, and `FUN_004bf830` calls the camera follow `FUN_004beca4` after
+   the Draw events and before it presents each view. `FUN_004af130` afterwards
+   is the **animation advance** (`image_index += image_speed`), followed by the
+   Animation End event (7, 7), a frame counter, and `FUN_00513ec8`. Draw events
+   read the previous camera; the presented list uses the followed camera.
 
 The *sequence* above is read from the code and verified. The labels are too:
 `FUN_0053a8b4(n)` dispatches the n-th entry of the Step event slot (index 3 of
@@ -261,7 +262,7 @@ reads each variable (`tools/instance_fields.py`): `sprite_index` +0x08,
 `+0x108` the alive flag.
 
 Deriving that map corrected a real error in the engine notes: after the draw
-pass and the view advance, the step loop runs `image_index += image_speed` and an
+pass and the camera follow, the step loop runs `image_index += image_speed` and an
 animation wrap that runs the Animation End event (`def 7`, sub-event 8) — not
 `x += hspeed` with camera clamping. `x += hspeed` happens earlier, in
 `FUN_004ac034`'s motion loop after Step.

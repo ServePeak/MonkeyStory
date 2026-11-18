@@ -122,8 +122,15 @@ pub struct DrawList {
 impl DrawList {
     pub fn begin(&mut self) {
         self.ops.clear();
-        // The runner's draw state (color, alpha, font, alignment) persists
-        // across frames — only the op list resets.
+        // A frame starts opaque. `draw_set_alpha` is a global in the runner,
+        // and the game leaves SCOREKEEP's final `draw_set_alpha(0.75)` set; if
+        // that value survived into the next frame, every enemy, the Monkey and
+        // every sprite drawn before SCOREKEEP (depth > -10) came out at 75%
+        // alpha. The author's own scripts set alpha before any translucent
+        // draw, so alpha is the one draw setting that must not leak between
+        // frames. Colour/font/alignment still persist the way the runner's
+        // globals do.
+        self.state.alpha = 1.0;
     }
 
     pub fn push(&mut self, op: Op) {

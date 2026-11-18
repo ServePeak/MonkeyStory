@@ -195,6 +195,8 @@ pub fn world_with(
                         height: m.height as usize,
                         left: m.left as f64,
                         top: m.top as f64,
+                        right: m.right as f64,
+                        bottom: m.bottom as f64,
                         pixels: m.pixels.clone(),
                     })
                     .collect(),
@@ -290,6 +292,26 @@ fn empty_object() -> Object {
 /// without this step reads `lives = 0`, which opens the game's own anticheat
 /// gates (`draw.bars`: `if lives < 1` spawns Antihackr every step — the
 /// splash, the -9999999 score, and the game_save spam).
+/// The globals the game's own Game Start leaves behind, taken from the room
+/// order's head. A debug launch that starts directly in a later room must use
+/// these, not run Game Start against the later room's instances: `Prep` lives in
+/// the title room, so without it a direct launch reads `lives = 0` and opens
+/// `draw.bars`' anticheat gate (two Antihackr splashes every step, a -9999999
+/// score and a `game_save` per step).
+pub fn game_globals(
+    game: &Game,
+) -> Result<(f64, f64, f64, std::collections::HashMap<String, gmvm::value::Value>), Box<dyn std::error::Error>> {
+    let head = game.room_order.first().copied().unwrap_or(0) as usize;
+    let title = game
+        .rooms
+        .get(head)
+        .and_then(|r| r.as_ref())
+        .ok_or("the room order's head names no room")?;
+    let mut boot = world(game, title)?;
+    game_start(&mut boot)?;
+    Ok((boot.lives, boot.score, boot.health, boot.globals.clone()))
+}
+
 pub fn booted_world(game: &Game, room: &Room) -> Result<World, Box<dyn std::error::Error>> {
     let head = game
         .room_order
@@ -305,6 +327,11 @@ pub fn booted_world(game: &Game, room: &Room) -> Result<World, Box<dyn std::erro
     game_start(&mut boot)?;
     let (lives, score, health) = (boot.lives, boot.score, boot.health);
     let mut w = world(game, room)?;
+    // The head room's Game Start owns the game-wide globals (the title's
+    // load/sound/control setup writes them), not just the three HUD counters.
+    // Dropping them here made a booted non-title room run with half the title's
+    // state.
+    w.globals = boot.globals.clone();
     w.lives = lives;
     w.score = score;
     w.health = health;

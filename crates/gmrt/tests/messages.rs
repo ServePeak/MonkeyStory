@@ -53,6 +53,21 @@ fn a_question_takes_the_answer_the_host_gives() {
     }
 }
 
+/// The merchants confirm with `if show_question(...)=true`, not `=1`. `true`
+/// has to be the runner's numeric literal: as a variable it read 0, so Yes
+/// compared equal to 0 and every purchase was inverted.
+#[test]
+fn the_games_true_literal_compares_with_a_yes_answer() {
+    for (answer, expected) in [(1, 1.0), (2, 0.0)] {
+        let mut world = World::default();
+        world.messages = Box::new(ScriptedHost::new(vec![answer]));
+        let value = world
+            .eval_expression(r#"show_question("Buy?")=true"#)
+            .expect("the condition evaluates");
+        assert_eq!(value, r(expected), "answer {answer}");
+    }
+}
+
 #[test]
 fn a_prompt_returns_what_the_player_typed_or_the_games_default() {
     let mut world = World::default();

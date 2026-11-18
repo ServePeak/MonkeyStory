@@ -1,9 +1,9 @@
 //! The viewport: a camera rectangle over the room, and where it lands on screen.
 //!
 //! GameMaker's view is `[visible, xview, yview, wview, hview, xport, yport,
-//! wport, hport, object]`. This room's eight views are all zero-sized, so the game
-//! does not use them for its camera - recorded in the note rather than guessed
-//! at - but a port needs the concept anyway, and this is the honest shape of it.
+//! wport, hport, object]`. The game's rooms declare real scrolling cameras, so
+//! this is the projection rectangle the renderer uses; `gmrt::view` holds the
+//! runtime's follow state and `FUN_004beca4` is the follow rule.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct View {

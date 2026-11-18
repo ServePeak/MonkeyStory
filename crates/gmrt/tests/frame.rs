@@ -47,12 +47,13 @@ fn one_frame_runs_the_phases_in_the_runner_order() {
     assert_eq!(w.clock, 1);
 }
 
-/// Kills: advancing the view before the Draw events. `FUN_0053e53c` draws
-/// through `FUN_004be7bc` and only then calls `FUN_004af130`, so the first
-/// frame of a room is drawn at the room's view origin; a pre-draw update would
-/// hand the renderer the camera already centred on the player.
+/// Kills: presenting the draw list through the old camera. `FUN_004bf830`
+/// calls the follow routine `FUN_004beca4` after the Draw events and before
+/// it presents the list; the separate `FUN_004af130` call afterwards is the
+/// animation advance. The old port put the follow after presentation, so the
+/// rendered world lagged the camera by one frame.
 #[test]
-fn the_draw_pass_uses_the_previous_camera_and_the_view_advances_afterwards() {
+fn the_view_follows_after_the_draw_events_but_before_the_list_is_presented() {
     let mut w = world_with(vec![]);
     w.room_width = 1300;
     w.room_height = 550;
@@ -62,7 +63,7 @@ fn the_draw_pass_uses_the_previous_camera_and_the_view_advances_afterwards() {
         xview: 0, yview: 0,
         wview: 640, hview: 550,
         xport: 0, yport: 0, wport: 640, hport: 550,
-        hborder: 200, vborder: 200,
+        angle: 0.0, hborder: 200, vborder: 200,
         hspeed: -1, vspeed: -1,
         object: 0,
     }];
@@ -71,10 +72,33 @@ fn the_draw_pass_uses_the_previous_camera_and_the_view_advances_afterwards() {
     w.get(id).unwrap().y = 275.0;
     let mut r = Recording::default();
     frame(&mut w, &mut r, &Input::empty(), (640, 550)).unwrap();
-    assert_eq!(r.view.expect("a view was handed to the draw pass").xview, 0,
-        "the draw pass used the camera as it stood before this frame");
+    assert_eq!(r.view.expect("a view was handed to the renderer").xview, 360,
+        "the draw list was presented through the followed camera");
     assert_eq!(w.views.list[0].xview, 360,
-        "the camera followed the player only after the pass");
+        "the camera followed the player before presentation");
+
+    // A Draw event still reads the camera as it stood before this frame's
+    // follow. Put the expression move on a second object so moving it cannot
+    // change the followed target.
+    let mut move_to = action("action_move_to", vec![]);
+    move_to.str_params = vec!["view_xview[0]".into(), "0".into()];
+    w.objects.push(def(
+        "recorder",
+        vec![Event { group: 8, kind: 0, actions: vec![move_to] }],
+    ));
+    let recorder = w.create(1);
+    w.get(id).unwrap().x = 900.0; // next follow wants 460
+    frame(&mut w, &mut r, &Input::empty(), (640, 550)).unwrap();
+    assert_eq!(
+        w.get_ref(recorder).unwrap().x,
+        360.0,
+        "the Draw event read the camera from before the follow"
+    );
+    assert_eq!(
+        r.view.expect("a view was handed to the renderer").xview,
+        460,
+        "the same frame was presented through the followed camera"
+    );
 }
 
 #[test]
@@ -87,8 +111,8 @@ fn image_index_advances_after_the_draw_pass() {
     frame(&mut w, &mut r, &Input::empty(), (320, 240)).unwrap();
     assert_eq!(w.get_ref(id).unwrap().image_index, 0.25);
     // The animation advance, exactly as FUN_0053e53c does it: add the speed,
-    // then compare the ROUNDED index against the frame count and subtract one
-    // frame count when it is reached.
+    // then compare FUN_004238e8(image_index) — floor, not round — against the
+    // frame count and subtract one frame count when it is reached.
     let mut inst = Instance::new(1, 0);
     inst.image_speed = 0.6;
     advance_animation(&mut inst, 2.0);
@@ -96,12 +120,16 @@ fn image_index_advances_after_the_draw_pass() {
     advance_animation(&mut inst, 2.0);
     assert!((inst.image_index - 1.2).abs() < 1e-9);
     advance_animation(&mut inst, 2.0);
-    // 1.7999999999999998 rounds to 2, which reaches the frame count: the
-    // runner subtracts the count in the same call, leaving -0.2 (it does not
-    // take a modulus, so the index can go briefly negative).
-    assert!((inst.image_index + 0.2).abs() < 1e-9, "wrapped: 1.8 - 2, got {}", inst.image_index);
+    // 1.7999999999999998 floors to 1, so frame 2 is NOT reached and nothing
+    // wraps. Rust's round() would answer 2 here and wrap a quarter-cycle
+    // early — the exact regression this assertion kills.
+    assert!((inst.image_index - 1.8).abs() < 1e-9, "floor keeps 1.8 below the count");
     advance_animation(&mut inst, 2.0);
-    assert!((inst.image_index - 0.4).abs() < 1e-9, "recovers: -0.2 + 0.6");
+    // 2.4 floors to 2: the runner subtracts the count in the same call,
+    // leaving 0.4 (it does not take a modulus).
+    assert!((inst.image_index - 0.4).abs() < 1e-9, "wrapped at 2.4, got {}", inst.image_index);
+    advance_animation(&mut inst, 2.0);
+    assert!((inst.image_index - 1.0).abs() < 1e-9, "then advances normally");
     // A speed larger than the count wraps once per call and keeps firing.
     let mut fast = Instance::new(2, 0);
     fast.image_speed = 3.0;
@@ -218,7 +246,7 @@ fn collision_runs_before_the_draw_pass_and_before_end_step() {
     // a died in collision, before its Draw event could create a probe. End Step
     // ran after the collision and created b's probe. The draw pass then saw
     // only b and that probe.
-    assert!(w.get_ref(a).is_none(), "the collision killed a");
+    assert!(!w.get_ref(a).map(|i| i.alive).unwrap_or(false), "the collision killed a");
     assert_eq!(w.count(), 2, "b plus the End Step probe: {}", w.count());
     assert!(r.ops >= 1, "b was drawn");
 }
@@ -248,15 +276,18 @@ fn an_instance_outside_the_room_runs_its_outside_room_event() {
     w.invalidate_boxes();
     let mut r = Recording::default();
     frame(&mut w, &mut r, &Input::empty(), (320, 240)).unwrap();
-    assert!(w.get_ref(outside).is_none(), "the out-of-room instance killed itself");
-    assert!(w.get_ref(inside).is_some(), "the in-room instance is untouched: {:?}", w.live().map(|i| i.id).collect::<Vec<_>>());
+    assert!(!w.get_ref(outside).map(|i| i.alive).unwrap_or(false), "the out-of-room instance killed itself");
+    assert!(w.get_ref(inside).map(|i| i.alive).unwrap_or(false), "the in-room instance is untouched: {:?}", w.live().map(|i| i.id).collect::<Vec<_>>());
 }
 
-/// The draw state (colour, alpha, font, alignment) is the runner's globals: it
-/// survives across frames, so a Draw event that only sets alpha must not see a
-/// reset colour next frame.
+/// Kills: letting the draw alpha leak from one frame into the next. The game's
+/// SCOREKEEP Draw ends with `draw_set_alpha(0.75)`. If that survived into the
+/// next frame, every enemy, the Monkey and every sprite drawn before SCOREKEEP
+/// (depth > -10) came out at 75% opacity. The author sets alpha before any
+/// translucent draw, so a frame must start opaque; colour/font/alignment are
+/// still the runner's persistent globals.
 #[test]
-fn draw_state_persists_across_frames() {
+fn a_new_frame_starts_opaque_but_keeps_the_other_draw_settings() {
     let mut w = world_with(vec![]);
     w.create(0);
     w.draw.state.colour = 0x0012_3456;
@@ -264,8 +295,13 @@ fn draw_state_persists_across_frames() {
     let mut r = Recording::default();
     frame(&mut w, &mut r, &Input::empty(), (320, 240)).unwrap();
     assert_eq!(w.draw.state.colour, 0x0012_3456, "colour persisted");
-    assert_eq!(w.draw.state.alpha, 0.25, "alpha persisted");
-    assert_eq!(r.ops, 1, "only the op list reset");
+    assert_eq!(w.draw.state.alpha, 1.0, "alpha did not leak into the next frame");
+    assert_eq!(r.ops, 1, "the op list reset");
+    assert_eq!(
+        r.alphas,
+        vec![1.0],
+        "the instance was drawn opaque, not at last frame's 0.25"
+    );
 }
 
 /// Draw order is depth descending; at EQUAL depth an instance draws before a

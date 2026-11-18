@@ -143,6 +143,15 @@ fn typing_a_name_reaches_the_creation_room() {
     let writer = world.live().find(|i| i.vars.contains_key("amount")).expect("namewrite ran");
     assert_eq!(writer.vars.get("amount"), Some(&gmvm::value::Value::Str("Jia".into())),
         "the code copies keyboard_string into amount");
+    // `string(amount)` must copy the string through (table_00551338's string
+    // branch). The old numeric-only implementation turned this into "0", so the
+    // name was stored but the prompt still displayed zero.
+    assert_eq!(writer.vars.get("txt"), Some(&gmvm::value::Value::Str("Jia".into())),
+        "the Draw event's string(amount) keeps the typed name");
+    assert!(
+        world.draw.ops.iter().any(|op| matches!(op, gmrt::draw::Op::Text { text, .. } if text == "Jia")),
+        "and the name is in the draw list, not a placeholder zero"
+    );
 }
 
 /// Persistent instances cross a room change with their variables: `SCOREKEEP`
@@ -162,7 +171,7 @@ fn persistent_instances_cross_rooms() {
 
     let carried = world.take_persistent();
     assert!(carried.iter().any(|i| i.id == keeper_id), "SCOREKEEP is persistent");
-    assert!(world.get_ref(keeper_id).is_none(), "and it left the old room");
+    assert!(!world.get_ref(keeper_id).map(|i| i.alive).unwrap_or(false), "and it left the old room");
 
     let next = game.rooms.iter().flatten().find(|r| r.name == "MonkeyRoad").expect("road");
     let world = mkboot::world_with(&game, next, carried).expect("a world");

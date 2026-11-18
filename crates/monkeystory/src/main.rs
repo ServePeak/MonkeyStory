@@ -80,6 +80,24 @@ impl Scene {
             .and_then(|r| r.as_ref())
             .ok_or_else(|| format!("room slot {slot} is empty"))?;
         let mut world = mkboot::world_with(game, room, carried)?;
+        // Game Start belongs to the game's first room, not to whichever room a
+        // debug launch names. A direct launch into a play room used to dispatch
+        // Game Start only to that room's instances, so `Prep` never ran, lives
+        // stayed 0, and `draw.bars` flooded the room with the anticheat splash.
+        // Build the title's globals first, then enter the requested room with
+        // its Create/Room Start but without a second Game Start.
+        let mut fresh_boot = first_boot;
+        if first_boot {
+            let head = game.room_order.first().copied().unwrap_or(0) as usize;
+            if slot != head {
+                let (lives, score, health, globals) = mkboot::game_globals(game)?;
+                world.lives = lives;
+                world.score = score;
+                world.health = health;
+                world.globals = globals;
+                fresh_boot = false;
+            }
+        }
         // `room` is a game-wide variable: room_restart, room_goto_next and
         // room_previous all read it. Without this it stayed None (and read as
         // room 0), so a restart jumped to the title and `next` was always
@@ -109,7 +127,7 @@ impl Scene {
         // fresh boot, the room's own creation code, then Room Start. The
         // game's Game Start sets the runner's lives (Prep:
         // `action_set_life 1`), which the anticheat checks read.
-        mkboot::start_with(&mut world, room, first_boot)?;
+        mkboot::start_with(&mut world, room, fresh_boot)?;
         let views = gmrt::view::Views::from_room(room);
         let surface = views.surface(room.width, room.height);
         let mut renderer = FrameRenderer::capture(&world, surface.0, surface.1);
@@ -507,10 +525,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             break;
         }
 
-        // The frame advances the camera AFTER drawing (FUN_004af130), so the
-        // renderer's `view` was the view the previous pass used. Input belongs
-        // to the frame about to run, which draws through the already-advanced
-        // `world.views`; refresh the rect before mapping mouse coordinates.
+        // The frame follows the camera after the Draw events and presents the
+        // list through it. Keep the renderer's rect in sync for mouse mapping,
+        // including a frame that warped before presentation.
         scene.renderer.view = scene.world.views.draw_rect()
             .map(|_| ViewRect::of(&scene.world.views.list[0]));
 

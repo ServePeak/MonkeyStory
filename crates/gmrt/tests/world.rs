@@ -1,6 +1,6 @@
 //! Task 2: the world, ids and the GML host.
 
-use gmrt::world::{ObjectDef, World};
+use gmrt::world::{ObjectDef, SpriteInfo, World};
 use gmvm::error::Error;
 use gmvm::host::{Host, Who};
 use gmvm::value::Value;
@@ -34,6 +34,25 @@ fn ids_are_unique_and_start_at_100001() {
     let c = w.create(0);
     assert_eq!(c, 100_003, "the runner never reuses an id");
     assert_eq!(w.count(), 2);
+}
+
+#[test]
+fn a_gml_assignment_to_x_invalidates_the_collision_cache() {
+    let mut w = world();
+    w.sprites.insert(
+        0,
+        SpriteInfo { width: 10.0, height: 10.0, ..Default::default() },
+    );
+    w.objects[0].sprite = 0;
+    let id = w.create(0);
+    w.self_id = id;
+    assert_eq!(w.boxes()[0].1.left, 0.0, "the cache starts at the spawn position");
+    w.instance_set(Who::Self_, "x", None, r(50.0)).unwrap();
+    assert_eq!(
+        w.boxes()[0].1.left,
+        50.0,
+        "the assignment must drop the cached box, not reuse the old one"
+    );
 }
 
 #[test]
@@ -131,6 +150,21 @@ fn with_an_object_selects_descendants_too() {
 }
 
 #[test]
+fn with_accepts_the_special_object_selectors() {
+    let mut w = world();
+    let a = w.create(0);
+    let b = w.create(2);
+    let c = w.create(1);
+    w.self_id = a;
+    w.other_id = b;
+    assert_eq!(w.select(&r(-3.0)).unwrap(), vec![a, b, c], "all");
+    assert_eq!(w.select(&r(-1.0)).unwrap(), vec![a], "self");
+    assert_eq!(w.select(&r(-2.0)).unwrap(), vec![b], "other");
+    assert_eq!(w.select(&r(-4.0)).unwrap(), Vec::<i32>::new(), "noone");
+    assert_eq!(w.select(&r(c as f64)).unwrap(), vec![c], "a concrete instance id");
+}
+
+#[test]
 fn with_can_be_entered_and_left() {
     let mut w = world();
     let a = w.create(0);
@@ -195,6 +229,15 @@ fn the_bounding_box_variables_are_computed_from_position_and_sprite() {
         r(47.0),
         "20 - 12 + 40 - 1"
     );
+    // The broad-phase box rounds each edge with the runner's x87
+    // round-to-nearest-even: 10.5 rounds to 10, not 11.
+    w.self_id = id;
+    if let Ok(inst) = w.get(id) {
+        inst.x = 10.5;
+        inst.y = 10.5;
+    }
+    assert_eq!(w.instance_get(Who::Self_, "bbox_left", None).unwrap(), Some(r(0.0)), "10.5 - 10 = 0.5 rounds to even 0");
+    assert_eq!(w.instance_get(Who::Self_, "bbox_top", None).unwrap(), Some(r(-2.0)), "10.5 - 12 = -1.5 rounds to even -2");
     // A sprite-less instance has no box, and the variables read 0.
     let bare = w.create(2);
     w.self_id = bare;
@@ -310,6 +353,8 @@ fn sprite_index_starts_from_the_object_and_drives_the_draw() {
     w.self_id = child;
     assert_eq!(w.instance_get(Who::Self_, "sprite_index", None).unwrap(), Some(r(-1.0)), "its own value is -1");
     assert_eq!(w.sprite_of(w.get_ref(child).unwrap()), 5, "but the chain still draws the parent's sprite");
+    w.sprites.get_mut(&5).unwrap().frames = 3;
+    assert_eq!(w.sprite_frame_count(child), 3.0, "and its animation counts the parent sprite's frames");
 }
 
 /// `xstart`/`ystart` are readable, and `action_move_start` is what returns to
@@ -349,7 +394,7 @@ fn mouse_hit_testing_uses_the_mask_not_just_the_bbox() {
             height: 4.0,
             xorigin: 0.0,
             yorigin: 0.0,
-            masks: vec![MaskData { width: 4, height: 4, left: 0.0, top: 0.0, pixels }],
+            masks: vec![MaskData { width: 4, height: 4, left: 0.0, top: 0.0, right: 3.0, bottom: 3.0, pixels }],
             frames: 1,
         },
     );
@@ -376,4 +421,36 @@ fn carried_persistent_instances_keep_the_id_counter_ahead() {
     assert!(newborn > old, "newborn id {newborn} must not collide with carried {old}");
     assert_eq!(next.get_ref(old).map(|i| i.id), Some(old));
     assert_eq!(next.get_ref(newborn).map(|i| i.id), Some(newborn));
+}
+
+/// The runner clamps every view index outside 0..7 to view 0. `view_angle` is
+/// a double at CView+0x28, initialised to zero by the room loader; it is in the
+/// runner's variable table even though this game never reads it.
+#[test]
+fn view_accessors_clamp_to_view_zero_and_expose_angle() {
+    use gmrt::view::View;
+    let mut w = world();
+    w.views.enabled = true;
+    w.views.list = vec![View {
+        visible: true,
+        xview: 0, yview: 0,
+        wview: 640, hview: 550,
+        xport: 0, yport: 0, wport: 640, hport: 550,
+        angle: 0.0, hborder: 200, vborder: 200,
+        hspeed: -1, vspeed: -1, object: 0,
+    }];
+    w.instance_set(Who::Self_, "view_xview", Some(9), r(42.0)).unwrap();
+    assert_eq!(w.views.list[0].xview, 42, "an out-of-range setter writes view 0");
+    assert_eq!(
+        w.instance_get(Who::Self_, "view_xview", Some(9)).unwrap(),
+        Some(r(42.0)),
+        "an out-of-range getter reads view 0"
+    );
+    w.instance_set(Who::Self_, "view_angle", Some(9), r(12.5)).unwrap();
+    assert_eq!(w.views.list[0].angle, 12.5, "view_angle is a writable double");
+    assert_eq!(
+        w.instance_get(Who::Self_, "view_angle", Some(0)).unwrap(),
+        Some(r(12.5)),
+        "and reads back"
+    );
 }

@@ -117,7 +117,7 @@ fn change_object_carries_the_state() {
         inst.vars.insert("kept".into(), Value::Real(9.0));
     }
     call(&mut world, "action_change_object", &[real(508.0), real(0.0)]).expect("the action runs");
-    assert!(world.get_ref(id).is_none(), "the old instance is gone");
+    assert!(!world.get_ref(id).map(|i| i.alive).unwrap_or(false), "the old instance is gone");
     let new = world
         .live()
         .find(|i| i.object == 508)
@@ -126,6 +126,10 @@ fn change_object_carries_the_state() {
     assert_eq!(new.last_direction, 90.0, "and the facing direction");
     assert_eq!(new.alarms[2], 11, "and its alarms");
     assert_eq!(new.vars.get("kept"), Some(&Value::Real(9.0)), "and the variables");
+    let new_id = new.id;
+    // The event's next actions are still "self", and self is the replacement:
+    // Monkeypartnerstat changes into Monkeypartner and then sets alarm[0].
+    assert_eq!(world.self_id, new_id, "self follows the changed instance");
 }
 
 #[test]

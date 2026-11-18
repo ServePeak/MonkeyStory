@@ -112,14 +112,11 @@ e53c():
           && (FUN_0053a8b4(2), *0x58f604 == -1)): # ---- END OF DRAW (def 3, event 2)
         FUN_004be7bc()
         FUN_004aefb0(room)
-        if *0x58f984: FUN_004bf830()      // draw overlay/surface
-        FUN_004af130(room)
+        if *0x58f984: FUN_004bf830()      // FUN_004beca4 follows views, then presents them
+        FUN_004af130(room)                // image_index += image_speed (animation advance)
         for i in 0..<room->instance_count:
             inst = ad5e8(room, i)
-            *(double*)(inst+0x10) += *(double*)(inst+0x18)   // x += hspeed (draw-phase nudging)
-            if ad5e8/0x18 bound check ...:  // camera via FUN_004ab370
-                 *(double*)(inst+0x10) -= camera_delta
-                 FUN_004b20b0(inst, inst, 7, 8)
+            // the inline wrap check for the animation above, then Animation End (7,7)
         *(u32*)0x58f468 += 1                 // frame counter
         if *0x58f6fc: FUN_00538f10()         // deferred-create debug overlay
         FUN_00513ec8()                        // D3D present

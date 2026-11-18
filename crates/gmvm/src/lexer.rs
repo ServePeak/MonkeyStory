@@ -205,6 +205,19 @@ pub fn lex(src: &str) -> Result<Vec<Tok>, Error> {
                 lx.pos += 1;
             }
             let word = std::str::from_utf8(&lx.src[pos..lx.pos]).unwrap_or("").to_string();
+            // `true` and `false` are the runner's numeric literals, not
+            // identifiers: the game writes `if show_question(...)=true` and
+            // `draw_rectangle(..., true)`. Reading them as variables gave both
+            // the value 0, so a merchant's Yes answered No and an outlined
+            // rectangle was filled.
+            if word == "true" {
+                out.push(Tok { kind: TokKind::Num(1.0), pos });
+                continue;
+            }
+            if word == "false" {
+                out.push(Tok { kind: TokKind::Num(0.0), pos });
+                continue;
+            }
             if let Some((_, sym)) = WORD_OPS.iter().find(|(w, _)| *w == word) {
                 out.push(Tok { kind: TokKind::Op(sym), pos });
             } else if let Some((_, kw)) = KEYWORDS.iter().find(|(k, _)| *k == word) {

@@ -53,6 +53,24 @@ fn the_if_number_op_table_matches_the_runner() {
     // op 0 (and anything else): equality.
     assert_eq!(call(&mut w, "action_if_number", &[real(21.0), real(count), real(0.0)]), 1.0);
     assert_eq!(call(&mut w, "action_if_number", &[real(21.0), real(count + 1.0), real(0.0)]), 0.0);
+    // FUN_004e40f0 handles only -3 as "all". Any other negative is an empty
+    // object list, so it must not report the room's total.
+    let all = w.count() as f64;
+    assert_eq!(call(&mut w, "action_if_number", &[real(-3.0), real(all), real(0.0)]), 1.0);
+    assert_eq!(call(&mut w, "action_if_number", &[real(-1.0), real(all), real(0.0)]), 0.0);
+    assert_eq!(call(&mut w, "action_if_number", &[real(-2.0), real(0.0), real(0.0)]), 1.0);
+}
+
+#[test]
+fn the_score_setter_rounds_like_the_runner() {
+    let mut w = world();
+    w.score = 314.0;
+    w.action_relative = false;
+    assert_eq!(call(&mut w, "action_set_score", &[real(10.5)]), 0.0);
+    assert_eq!(w.score, 10.0, "round-to-even, not truncation");
+    w.action_relative = true;
+    call(&mut w, "action_set_score", &[real(2.5)]);
+    assert_eq!(w.score, 12.0, "the relative add rounds before it is added");
 }
 
 #[test]

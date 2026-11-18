@@ -101,7 +101,7 @@ fn a_block_runs_its_members_and_ends_at_the_marker() {
     w.objects.push(def("b", vec![], -1));
     let id = w.create(0);
     dispatch(&mut w, id, 0, 0).unwrap();
-    assert!(w.get_ref(id).is_none(), "the tail killed the caller");
+    assert!(!w.get_ref(id).map(|i| i.alive).unwrap_or(false), "the tail killed the caller");
     assert_eq!(w.count(), 1, "the block created one instance");
     assert!(w.live().all(|i| i.object == 1), "and it is the second object");
 }
@@ -244,7 +244,7 @@ fn kill_object_runs_the_destroy_event() {
     let id = w.create(0);
     w.self_id = id;
     gmrt::builtins::call(&mut w, "action_kill_object", &[]).unwrap();
-    assert!(w.get_ref(id).is_none(), "the caller is destroyed");
+    assert!(!w.get_ref(id).map(|i| i.alive).unwrap_or(false), "the caller is destroyed");
     assert_eq!(w.count(), 1, "the Destroy event's create ran");
     assert!(w.live().all(|i| i.object == 1), "and it is the b object");
 }
@@ -291,4 +291,43 @@ fn applies_to_a_parent_reaches_child_instances() {
     let exec = w.create(0);
     dispatch(&mut w, exec, 0, 0).unwrap();
     assert!(!w.get_ref(child).unwrap().visible, "the parent-applies-to action reached the child");
+}
+
+/// The same target rule for a Set Variable action: its body is GML, and the
+/// old target loop compared the object slot exactly, so parent/instance targets
+/// ran on nobody.
+#[test]
+fn set_variable_applies_to_reaches_a_parent_and_an_instance_id() {
+    let mut w = World::default();
+    let mut by_parent = action(6, "", vec![]);
+    by_parent.invert = true;
+    by_parent.field72 = 1;
+    by_parent.str_params = vec!["seen".into(), "7".into()];
+    w.objects.push(def(
+        "exec",
+        vec![Event { group: 0, kind: 0, actions: vec![by_parent] }],
+        -1,
+    ));
+    w.objects.push(def("parent", vec![], -1));
+    w.objects.push(def("child", vec![], 1));
+    let child = w.create(2);
+    let exec = w.create(0);
+    dispatch(&mut w, exec, 0, 0).unwrap();
+    assert_eq!(
+        w.get_ref(child).unwrap().vars.get("seen"),
+        Some(&Value::Real(7.0)),
+        "the parent query reached the child"
+    );
+
+    let mut by_id = action(6, "", vec![]);
+    by_id.invert = true;
+    by_id.field72 = child as u32;
+    by_id.str_params = vec!["idseen".into(), "9".into()];
+    w.objects[0].events[0].actions = vec![by_id];
+    dispatch(&mut w, exec, 0, 0).unwrap();
+    assert_eq!(
+        w.get_ref(child).unwrap().vars.get("idseen"),
+        Some(&Value::Real(9.0)),
+        "the concrete instance-id target ran on that instance"
+    );
 }

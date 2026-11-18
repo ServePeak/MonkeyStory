@@ -10,7 +10,8 @@
 //!     Intersect Boundary View (7,50+i)
 //!   collision (def 4)
 //!   End Step (def 3, event 2)
-//!   draw pass through the CURRENT view, then the view advances one step
+//!   Draw events (they read the CURRENT view), then the view follows
+//!   the draw list is presented through the NEW view
 //!   animation advance; Animation End (7,7) on wrap
 //!
 //! A room change in any phase clears the rest of the chain and the whole draw
@@ -91,6 +92,9 @@ impl Input {
 /// Run one frame.
 pub fn frame(world: &mut World, renderer: &mut dyn Renderer, input: &Input, room_size: (u32, u32)) -> Result<(), Error> {
     world.room_change = None;
+    // A previous frame's dead records are kept only while its action lists
+    // finish, never across a frame boundary.
+    world.purge_dead();
     // The key table is state the GML reads, so it moves into the world; the
     // keyboard phase below still dispatches the events as the runner does.
     world.set_input(input.clone());
@@ -220,13 +224,13 @@ pub fn frame(world: &mut World, renderer: &mut dyn Renderer, input: &Input, room
     // instances run object-grouped, not in numeric id order.
     let entering: Vec<i32> = now.difference(&previous).copied().collect();
     for id in object_grouped(world, entering) {
-        if world.get_ref(id).is_some() {
+        if world.get_ref(id).map(|i| i.alive).unwrap_or(false) {
             dispatch(world, id, 6, 10)?;
         }
     }
     let leaving: Vec<i32> = previous.difference(&now).copied().collect();
     for id in object_grouped(world, leaving) {
-        if world.get_ref(id).is_some() {
+        if world.get_ref(id).map(|i| i.alive).unwrap_or(false) {
             dispatch(world, id, 6, 11)?;
         }
     }
@@ -286,36 +290,43 @@ pub fn frame(world: &mut World, renderer: &mut dyn Renderer, input: &Input, room
         return Ok(());
     }
 
-    // ---- render pass (FUN_004be7bc): views move first (the game's own draw
-    // code reads view_xview to place the minimap and the HUD), then the
-    // depth-sorted merge dispatches each visible instance's Draw event inline.
-    // An object with a sprite and no Draw event has that sprite drawn in its
-    // place, which is GM's rule. The runner draws AFTER collision and End Step
-    // (FUN_0053e53c: ab34 -> 539bb4 -> a8b4(2) -> be7bc), so a Draw event sees
-    // the frame's collision results and a collision kill is not drawn.
-    // FUN_0053e53c draws through the view as it stands at the start of the
-    // draw pass; FUN_004af130 advances the view AFTER the pass. Advancing it
-    // before the Draw events would show a one-frame-newer camera (and make the
-    // room-enter frame jump straight to the player instead of starting at the
-    // room's view origin).
-    renderer.set_view(world.views.draw_rect().map(|_| &world.views.list[0]));
+    // ---- Draw events (FUN_0053ab34), then view follow, then presentation.
+    // The runner's Draw events read the view as it stood at the start of the
+    // frame. FUN_004bf830 then calls the follow routine FUN_004beca4 BEFORE it
+    // presents the draw list, so the world is presented through the camera that
+    // just followed the player. FUN_004af130 after that is the animation
+    // advance, not a view advance. Keeping the old port order (present, then
+    // follow) put both the world and the HUD one frame behind.
     // Draw order is depth descending; at equal depth an INSTANCE draws before
     // a tile (the runner's merge in FUN_004befb4 picks the instance branch on
     // the tie), instances in creation order, tiles in room order.
     world.draw.begin();
-    let mut ordered: Vec<(f64, u8, i32, DrawItem)> = world
+    let mut ordered: Vec<(f64, u32, u8, i32, DrawItem)> = world
         .live()
         .filter(|i| i.visible)
-        .map(|i| (i.depth, 0u8, i.id, DrawItem::Instance(i.id)))
+        .map(|i| (i.depth, i.ui_group, 0u8, i.id, DrawItem::Instance(i.id)))
         .collect();
     for (i, t) in world.tiles.iter().enumerate() {
-        ordered.push((t.7, 1u8, i as i32, DrawItem::Tile(i)));
+        ordered.push((t.7, 0, 1u8, i as i32, DrawItem::Tile(i)));
     }
+    // Depth descending, then creation order — except inside the window band
+    // (-15..=-9), where a window's whole UI plane is one layer. Windows are
+    // all depth -10 by data, their drawers -12/-14, so two open windows would
+    // otherwise weave their text through the other's background. Comparing
+    // planes only when both depths are in the band leaves the world, HUD
+    // (-21) and menus (-40) ordered by depth exactly as before.
+    let in_band = |d: f64| (-15.0..=-9.0).contains(&d);
     ordered.sort_by(|a, b| {
-        b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2))
+        if in_band(a.0) && in_band(b.0) {
+            a.1.cmp(&b.1).then(b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal))
+                .then(a.2.cmp(&b.2)).then(a.3.cmp(&b.3))
+        } else {
+            b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal)
+                .then(a.2.cmp(&b.2)).then(a.3.cmp(&b.3))
+        }
     });
     for item in &ordered {
-        match &item.3 {
+        match &item.4 {
             DrawItem::Tile(i) => {
                 let (x, y, bg, sx, sy, w, h, _) = world.tiles[*i];
                 world.draw.tile(x as f64, y as f64, bg, sx, sy, w, h);
@@ -323,15 +334,17 @@ pub fn frame(world: &mut World, renderer: &mut dyn Renderer, input: &Input, room
             DrawItem::Instance(id) => draw_instance(world, *id)?,
         }
     }
+    // FUN_004beca4 (called by FUN_004bf830) updates the camera after the Draw
+    // events and before the draw list is handed to the renderer.
+    world.update_views();
+    renderer.set_view(world.views.draw_rect().map(|_| &world.views.list[0]));
     renderer.begin(room_size.0, room_size.1);
     renderer.ops(&world.draw.ops);
     renderer.end();
 
-    // FUN_004af130 runs after the draw pass.
-    world.update_views();
-
-    // ---- animation advance: image_index += image_speed, wrapping at the
-    // sprite's sub-image count, and Animation End (7,7) fires on wrap ----
+    // ---- animation advance (FUN_004af130): image_index += image_speed,
+    // wrapping at the sprite's sub-image count, and Animation End (7,7) fires
+    // on wrap ----
     let ids: Vec<i32> = world.live().map(|i| i.id).collect();
     for id in ids {
         let frames = world.sprite_frame_count(id);
@@ -348,6 +361,10 @@ pub fn frame(world: &mut World, renderer: &mut dyn Renderer, input: &Input, room
             }
         }
     }
+    // image_index selects the mask frame (FUN_004a4d84 modulo), so a change
+    // can change an instance's collision box. The cache belongs to this frame.
+    world.invalidate_boxes();
+    world.purge_dead();
     world.clock += 1;
     Ok(())
 }
@@ -373,7 +390,7 @@ fn boundary_events(world: &mut World) -> Result<(), Error> {
         .map(|i| i.id)
         .collect();
     for id in object_grouped(world, outside) {
-        if world.get_ref(id).is_none() {
+        if !world.get_ref(id).map(|i| i.alive).unwrap_or(false) {
             continue;
         }
         dispatch(world, id, 7, 0)?;
@@ -400,7 +417,7 @@ fn boundary_events(world: &mut World) -> Result<(), Error> {
             .map(|inst| inst.id)
             .collect();
         for id in object_grouped(world, outside) {
-            if world.get_ref(id).is_none() {
+            if !world.get_ref(id).map(|i| i.alive).unwrap_or(false) {
                 continue;
             }
             dispatch(world, id, 7, 40 + i as u32)?;
@@ -421,7 +438,7 @@ fn boundary_events(world: &mut World) -> Result<(), Error> {
             .map(|inst| inst.id)
             .collect();
         for id in object_grouped(world, touching) {
-            if world.get_ref(id).is_none() {
+            if !world.get_ref(id).map(|i| i.alive).unwrap_or(false) {
                 continue;
             }
             dispatch(world, id, 7, 50 + i as u32)?;
@@ -459,7 +476,7 @@ fn object_grouped(world: &World, ids: Vec<i32>) -> Vec<i32> {
 /// Dispatch a family/sub-event pair to the given instances only.
 fn step_family_to(world: &mut World, group: u32, kind: u32, ids: &[i32]) -> Result<(), Error> {
     for id in object_grouped(world, ids.to_vec()) {
-        if world.get_ref(id).is_none() {
+        if !world.get_ref(id).map(|i| i.alive).unwrap_or(false) {
             continue;
         }
         dispatch(world, id, group, kind)?;
@@ -472,29 +489,45 @@ fn step_family_to(world: &mut World, group: u32, kind: u32, ids: &[i32]) -> Resu
 
 /// Dispatch a family/sub-event pair to every live instance.
 fn step_family(world: &mut World, group: u32, kind: u32) -> Result<(), Error> {
-    let ids: Vec<i32> = object_grouped(world, world.live().map(|i| i.id).collect());
-    for id in ids {
-        if world.get_ref(id).is_none() {
-            continue;
-        }
-        dispatch(world, id, group, kind)?;
-        if world.room_change.is_some() {
-            return Ok(());
-        }
-    }
-    Ok(())
+    object_phase(world, group, kind)
 }
 
 /// Dispatch a Step-family sub-event to every live instance.
 fn step_event(world: &mut World, event: u32) -> Result<(), Error> {
-    let ids: Vec<i32> = object_grouped(world, world.live().map(|i| i.id).collect());
-    for id in ids {
-        if world.get_ref(id).is_none() {
-            continue;
-        }
-        dispatch(world, id, 3, event)?;
-        if world.room_change.is_some() {
-            return Ok(());
+    object_phase(world, 3, event)
+}
+
+/// The runner's object-grouped phase (`FUN_0053a8b4` and the keyboard/mouse
+/// dispatcher): it walks the event table's objects in order, and for EACH
+/// object reads that object's live-instance list *at that moment*. An instance
+/// created by an earlier object's event is therefore visible when its own
+/// object's turn comes later in the same phase, and its event runs this frame.
+///
+/// A global snapshot of ids before the phase is wrong in a way the game
+/// notices: `Stats`'s Step creates the eight stat buttons, their Steps see
+/// `AP < 1` and kill themselves, and because the buttons' object ids sort after
+/// `Stats`, the runner reaches them in the same frame and they never draw. With
+/// the snapshot they survived to Draw on alternate frames and the buttons
+/// visibly flashed.
+fn object_phase(world: &mut World, group: u32, kind: u32) -> Result<(), Error> {
+    let object_count = world.objects.len();
+    for object in 0..object_count {
+        // The count is read now, not before the phase. Instances of THIS object
+        // created while it is being processed are past the count and wait for
+        // the next frame, exactly as the runner's count-bounded inner loop does.
+        let ids: Vec<i32> = world
+            .instances
+            .iter()
+            .filter(|i| i.alive && i.object == object)
+            .map(|i| i.id)
+            .collect();
+        for id in ids {
+            if world.get_ref(id).map(|i| i.alive).unwrap_or(false) {
+                dispatch(world, id, group, kind)?;
+                if world.room_change.is_some() {
+                    return Ok(());
+                }
+            }
         }
     }
     Ok(())
@@ -505,13 +538,17 @@ fn step_event(world: &mut World, event: u32) -> Result<(), Error> {
 /// runner dispatches the Animation End event (7,7) on that wrap.
 pub fn advance_animation(inst: &mut Instance, frames: f64) -> bool {
     inst.image_index += inst.image_speed;
-    // FUN_0053e53c: `t = ROUND(image_index); n = frame_count(inst);
-    // if n <= t { image_index -= n; dispatch(7, 7) }` — the comparison is on
-    // the ROUNDED index (FUN_004238e8), and the wrap subtracts ONE frame count
-    // rather than taking a modulus, so a speed larger than the frame count
-    // wraps by one per frame and keeps firing until it is back in range.
-    let rounded = inst.image_index.round();
-    if frames > 0.0 && frames <= rounded {
+    // FUN_0053e53c: `t = FUN_004238e8(image_index); n = frame_count(inst);
+    // if n <= t { image_index -= n; dispatch(7, 7) }`. FUN_004238e8 is NOT
+    // ROUND: 0x004034a4 switches the x87 control word to truncation and then
+    // FUN_004238e8 subtracts one when the input is below zero, so it is the
+    // floor-with-epsilon the collision pixel core also uses. The old port used
+    // Rust's `round()`, which wrapped at 1.5 for a two-frame sprite and made
+    // every animation run one quarter-cycle early. The wrap subtracts ONE
+    // frame count rather than taking a modulus, so a speed larger than the
+    // count wraps by one per frame and keeps firing until it is back in range.
+    let reached = inst.image_index.floor();
+    if frames > 0.0 && frames <= reached {
         inst.image_index -= frames;
         return true;
     }

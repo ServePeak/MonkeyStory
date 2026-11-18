@@ -18,7 +18,7 @@ fn m7_save_round_trip_bit_exact() {
 
     let save = Save {
         game_id: 0x05AC_E510, // a stand-in registration id
-        transition: 0,
+        transition: 3,
         room: 42,
         score: 12345678.0,
         lives: 3.0,
@@ -41,6 +41,8 @@ fn m7_save_round_trip_bit_exact() {
 
     assert_eq!(got.game_id, save.game_id);
     assert_eq!(got.room, save.room);
+    assert_eq!(got.transition, save.transition, "the transition kind survives");
+    assert_eq!(got.trailing, save.trailing, "the trailing dwords survive");
     assert_eq!(got.score, save.score);
     assert_eq!(got.lives, save.lives);
     assert_eq!(got.health, save.health);

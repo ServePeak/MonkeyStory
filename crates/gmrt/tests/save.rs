@@ -77,6 +77,26 @@ fn a_save_restores_the_stats_and_the_room() {
 }
 
 #[test]
+fn a_save_for_another_game_is_rejected() {
+    let (game, _stream) = load_game_data().expect("fixture present (G1: no vacuous skips)");
+    let dir = std::env::temp_dir().join("monkeystory-save-test-game-id");
+    let _ = std::fs::create_dir_all(&dir);
+    let mut world = cage_world(&game);
+    world.audio_dir = dir.clone();
+    world.score = 99.0;
+    gmrt::builtins::call(&mut world, "game_save", &[Value::Str("other.msav".into())])
+        .expect("saved");
+    // A save from a different registration id is not this game's save.
+    world.game_id = world.game_id.wrapping_add(1);
+    world.score = 1.0;
+    let answer = gmrt::builtins::call(&mut world, "game_load", &[Value::Str("other.msav".into())])
+        .expect("the load runs");
+    assert_eq!(answer, Value::Real(0.0), "the id mismatch rejects the save");
+    assert_eq!(world.score, 1.0, "and no counters were applied");
+    assert!(world.room_change.is_none(), "and no room change was requested");
+}
+
+#[test]
 fn an_empty_save_name_answers_zero_without_aborting_the_event() {
     let (game, _stream) = load_game_data().expect("fixture present (G1: no vacuous skips)");
     let dir = std::env::temp_dir().join("monkeystory-save-test-empty");

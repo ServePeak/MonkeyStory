@@ -60,6 +60,19 @@ fn numbers_take_the_forms_the_game_uses() {
     assert_eq!(kinds("100"), vec![TokKind::Num(100.0)]);
 }
 
+/// The game confirms merchant sales with `show_question(...)=true` and asks
+/// for an outline with `draw_rectangle(..., true)`. Both words are numeric
+/// literals in the runner; leaving them as identifiers makes every Yes read 0.
+#[test]
+fn true_and_false_are_the_numeric_literals_one_and_zero() {
+    assert_eq!(kinds("true"), vec![TokKind::Num(1.0)]);
+    assert_eq!(kinds("false"), vec![TokKind::Num(0.0)]);
+    assert_eq!(
+        kinds("a=true"),
+        vec![TokKind::Ident("a".into()), TokKind::Op("="), TokKind::Num(1.0)]
+    );
+}
+
 #[test]
 fn strings_keep_their_escapes_and_their_bytes() {
     assert_eq!(kinds(r#""a\"b""#), vec![TokKind::Str("a\"b".into())]);

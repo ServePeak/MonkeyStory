@@ -13,11 +13,11 @@
 
 ## Global Constraints
 
-- The frame order is the runner's, not a plausible one: pre-step motion, Begin Step (event 1 of def 3), timeline, alarm, keyboard, joystick, mouse, Step (event 0), motion and boundary events, then collision (def 4), End Step (event 2), the draw pass through the current view, the view advance, and animation advance.
+- The frame order is the runner's, not a plausible one: pre-step motion, Begin Step (event 1 of def 3), timeline, alarm, keyboard, joystick, mouse, Step (event 0), motion and boundary events, then collision (def 4), End Step (event 2), the Draw events through the current view, the view follow, presentation through the followed view, and animation advance.
 - A room change in any phase short-circuits the rest of the chain and the whole draw phase: that is the runner's instant-warp behaviour, and it is checked after every phase.
 - Alarms decay and fire on the runner's schedule, clamped to 0..11.
 - Collision uses the bounding box first and the sprite's mask only when the box overlaps, exactly as `FUN_004ad1a0` does; the bbox is inclusive.
-- `image_index += image_speed` happens after the draw and the view advance and wraps at the frame count, running the Animation End event.
+- `image_index += image_speed` happens after Draw events, camera follow and presentation, and wraps at the frame count, running the Animation End event.
 - Determinism: the same room, the same scripted inputs and the same seeds produce byte-identical state dumps.
 
 ## File Structure
@@ -78,7 +78,7 @@
 
 **Interfaces:** `fn frame(world: &mut World, renderer: &mut dyn Renderer) -> Result<(), Error>`; `trait Renderer { fn begin(&mut self, ...); fn draw(&mut self, ...); fn end(&mut self, ...); }`.
 
-- [ ] **Step 1: Write the failing tests** — with a recording renderer, one frame runs: pre-step snapshot, Begin Step, alarm/keyboard/mouse phases, Step, friction/gravity and motion, boundary events, collision, End Step, then the draw pass; the draw uses the camera from before this frame's view advance; the view advances after the draw; `image_index` advances by `image_speed` after the draw and view advance, not during the draw; a `room_goto` in Begin Step skips the remaining phases and the whole draw phase.
+- [ ] **Step 1: Write the failing tests** — with a recording renderer, one frame runs: pre-step snapshot, Begin Step, alarm/keyboard/mouse phases, Step, friction/gravity and motion, boundary events, collision, End Step, then the Draw events; they read the camera from before this frame's follow; the view follows after the Draw events and the list is presented through the followed camera; `image_index` advances by `image_speed` after presentation, not during the Draw events; a `room_goto` in Begin Step skips the remaining phases and the whole draw phase.
 - [ ] **Step 2: Run** — expect FAIL. **Step 3: Implement** as a literal transcription of `FUN_0053e53c`, with the `state == -1` short-circuit after every phase. **Step 4: Run.** **Step 5: Commit** — `gmrt: the frame loop`.
 
 ## Task 6: Alarms
@@ -105,7 +105,7 @@
 ## Review Focus
 
 - The `state == -1` check after every phase: one missing check makes a warp run a half-frame. Pinned in Task 5.
-- `image_index` advances after the draw and the view advance, not in Step: the wrong phase makes animation run at the wrong rate. Pinned in Task 5.
+- `image_index` advances after Draw events, camera follow and presentation, not in Step: the wrong phase makes animation run at the wrong rate. Pinned in Task 5.
 - Alarms fire on the decrement that reaches their value, not the next one. Pinned in Task 6.
 - Bounding boxes are inclusive at both edges. Pinned in Task 7.
 - An inherited event is the FIRST match up the parent chain; it does not run the child's and the parent's actions together. Pinned in Task 4.

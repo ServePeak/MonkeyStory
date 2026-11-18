@@ -57,6 +57,7 @@ pub fn dispatch(world: &mut World, id: i32, group: u32, kind: u32) -> Result<(),
     world.current_event = (group, kind as i32);
     let saved = world.self_id;
     world.self_id = id;
+    world.event_depth += 1;
     let mut lists = action_lists(world, object, group, kind);
     // A collision event can also name a PARENT of the other instance
     // (`FUN_004b1e34`'s second loop): when the self chain has no event for the
@@ -101,6 +102,7 @@ pub fn dispatch(world: &mut World, id: i32, group: u32, kind: u32) -> Result<(),
     }
     world.self_id = saved;
     world.current_event = saved_event;
+    world.event_depth -= 1;
     result
 }
 
@@ -114,11 +116,10 @@ pub fn dispatch(world: &mut World, id: i32, group: u32, kind: u32) -> Result<(),
 pub fn run_actions(world: &mut World, actions: &[Action]) -> Result<(), Error> {
     let mut i = 0;
     while i < actions.len() {
-        // An action that destroyed its own instance ends the list: the runner
-        // stops running an event whose owner is gone instead of reading it.
-        if world.self_id != 0 && world.get_ref(world.self_id).is_none() {
-            return Ok(());
-        }
+        // A destroy action does NOT end the list. The game's death chains rely
+        // on this: NUB!!!!!'s collision event kills itself and then creates
+        // Nubhit, whose Alarm 9 is what adds the experience. `World::destroy`
+        // keeps the record readable until the frame ends for exactly this.
         i = dispatch_one(world, actions, i)?;
     }
     Ok(())
@@ -452,7 +453,7 @@ fn run_for_targets(world: &mut World, a: &Action) -> Result<(), Error> {
             let targets = world.of_object(object as usize);
             let saved = world.self_id;
             for id in targets {
-                if world.get_ref(id).is_none() {
+                if !world.get_ref(id).map(|i| i.alive).unwrap_or(false) {
                     continue;
                 }
                 world.self_id = id;
@@ -503,11 +504,12 @@ fn run_gml_for_targets(world
             r
         }
         object => {
-            let targets: Vec<i32> = world
-                .live()
-                .filter(|i| i.object == object as usize)
-                .map(|i| i.id)
-                .collect();
+            // The object table files an instance under every ancestor
+            // (FUN_004ad930), and a concrete instance id is a selector too.
+            // This branch used to compare the object slot exactly, so a
+            // parent or id applies-to on a Set Variable/code action silently
+            // ran on no instance.
+            let targets = world.of_object(object as usize);
             let saved = world.self_id;
             for id in targets {
                 world.self_id = id;

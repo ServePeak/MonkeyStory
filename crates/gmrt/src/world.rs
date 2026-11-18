@@ -76,8 +76,14 @@ pub struct SpriteInfo {
 pub struct MaskData {
     pub width: usize,
     pub height: usize,
+    /// The mask's bounding box, in sprite coordinates. These are the runner's
+    /// mask/sprite bbox offsets (`FUN_004aa958` copies mask+0x10..+0x1c), not
+    /// the origin of the pixel array: the pixel grid always starts at the
+    /// sprite's top-left corner and every mask pixel is indexed from there.
     pub left: f64,
     pub top: f64,
+    pub right: f64,
+    pub bottom: f64,
     pub pixels: Vec<u8>,
 }
 
@@ -86,6 +92,10 @@ pub struct World {
     pub instances: Vec<Instance>,
     pub objects: Vec<ObjectDef>,
     pub next_id: i32,
+    /// The next UI plane for a window and the components it creates. Windows
+    /// share depth -10 by data, so without a plane their backgrounds and their
+    /// -12/-14 drawers weave through each other when two are open.
+    pub next_ui_group: u32,
     /// Frame counter (`PTR_DAT_0058f468`).
     pub clock: u64,
     /// Set when a phase asked for a room change; the frame loop checks it after
@@ -94,6 +104,11 @@ pub struct World {
     /// The instance currently bound to `self` (0 when none).
     pub self_id: i32,
     pub other_id: i32,
+    /// Non-zero while an event's action list is running. A destroyed caller
+    /// stays readable through `get`/`get_ref` only for the rest of that list
+    /// (the runner keeps the instance memory alive); outside it the instance is
+    /// gone even before the end-of-frame purge.
+    pub(crate) event_depth: u32,
     /// Scripts, installed once at boot. `Rc` so a call can clone the table
     /// cheaply while the interpreter borrows the world.
     pub scripts: std::rc::Rc<HashMap<String, std::rc::Rc<Vec<gmvm::ast::Stmt>>>>,
@@ -213,10 +228,12 @@ impl Default for World {
             // The runner's counter starts at 100000 and PRE-increments
             // (FUN_004aed84), so the first id is 100001.
             next_id: 100_001,
+            next_ui_group: 1,
             clock: 0,
             room_change: None,
             self_id: 0,
             other_id: 0,
+            event_depth: 0,
             scripts: std::rc::Rc::new(HashMap::new()),
             sprites: BTreeMap::new(),
             current_room: None,
@@ -270,7 +287,11 @@ impl World {
     /// never wraps (the runner skips the advance).
     pub fn sprite_frame_count(&self, id: i32) -> f64 {
         let Some(inst) = self.get_ref(id) else { return 0.0 };
-        let sprite = if inst.sprite_index >= 0 { inst.sprite_index } else { return 0.0 };
+        // An instance whose own `sprite_index` is -1 draws its parent's
+        // sprite (`sprite_of`). Reading the raw field here returned 0 frames,
+        // so an inherited-sprite child never advanced its image or fired
+        // Animation End, even though it was visibly animating.
+        let sprite = self.sprite_of(inst);
         self.frames_of_sprite(sprite)
     }
 
@@ -303,29 +324,78 @@ impl World {
         id
     }
 
+    /// Create an instance and give it the creator's UI plane. A window root
+    /// (a negative-depth instance created from outside a window) starts a new
+    /// plane; every component it creates inherits that plane, including the
+    /// buttons a later alarm adds. This is the draw-order grouping for windows:
+    /// the whole newer window is above the whole older one, not interleaved by
+    /// the children's individual -12/-14 depths.
+    pub fn create_from(&mut self, object: usize, parent: i32) -> i32 {
+        let parent_group = self.get_ref(parent).map(|p| p.ui_group).unwrap_or(0);
+        let depth = self.objects.get(object).map(|d| d.depth).unwrap_or(0.0);
+        let root = parent_group == 0 && (-15.0..=-9.0).contains(&depth);
+        let group = if root {
+            let g = self.next_ui_group;
+            self.next_ui_group += 1;
+            g
+        } else {
+            parent_group
+        };
+        let id = self.create(object);
+        if group != 0 {
+            if let Ok(inst) = self.get(id) {
+                inst.ui_group = group;
+            }
+        }
+        id
+    }
+
     pub fn get(&mut self, id: i32) -> Result<&mut Instance, Error> {
         // A mutable instance is about to change (position, sprite, scale), and
         // the bbox cache is keyed on exactly those fields. Dropping it here
         // covers every caller that moves an instance through `get`; the frame's
         // direct motion loop invalidates separately.
         self.boxes_cache.borrow_mut().take();
+        let dead_self = self.event_depth > 0 && id == self.self_id;
         self.instances
             .iter_mut()
-            .find(|i| i.id == id)
+            .find(|i| i.id == id && (i.alive || dead_self))
             .ok_or(Error::Message("no such instance"))
     }
 
     pub fn get_ref(&self, id: i32) -> Option<&Instance> {
-        self.instances.iter().find(|i| i.id == id)
+        let dead_self = self.event_depth > 0 && id == self.self_id;
+        self.instances
+            .iter()
+            .find(|i| i.id == id && (i.alive || dead_self))
     }
 
-    /// Destroy: the runner marks it dead and drops it from the list.
+    /// Is this the record of an instance destroyed earlier in the current
+    /// event, kept readable because the rest of its action list still runs?
+    pub fn is_dead_self(&self, id: i32) -> bool {
+        self.event_depth > 0
+            && id == self.self_id
+            && self.instances.iter().any(|i| i.id == id && !i.alive)
+    }
+
+    /// Destroy: the runner marks the instance dead. The memory (and therefore
+    /// its position/variables) stays valid until the frame's action list has
+    /// finished, which is what lets a death chain create its loot relative to
+    /// the corpse even after `action_kill_object`. `purge_dead` drops those
+    /// records at the end of the frame, so lookups and draws never see them.
     pub fn destroy(&mut self, id: i32) {
         self.boxes_cache.borrow_mut().take();
         if let Some(inst) = self.instances.iter_mut().find(|i| i.id == id) {
             inst.alive = false;
         }
-        self.instances.retain(|i| i.id != id);
+    }
+
+    /// Drop the dead records `destroy` kept for the rest of the current frame.
+    pub fn purge_dead(&mut self) {
+        if self.instances.iter().any(|i| !i.alive) {
+            self.boxes_cache.borrow_mut().take();
+            self.instances.retain(|i| i.alive);
+        }
     }
 
     /// Live instances in creation order (the runner's slot order).
@@ -335,6 +405,7 @@ impl World {
             .instances
             .drain(..)
             .partition(|i| i.persistent && i.alive);
+        self.boxes_cache.borrow_mut().take();
         self.instances = rest;
         persistent
     }
@@ -501,12 +572,7 @@ impl World {
     /// clinging to platform corners instead of walking off them.
     pub fn collides_at(&self, id: i32, x: f64, y: f64, against_all: bool) -> bool {
         let Some(me) = self.get_ref(id) else { return false };
-        let sprite = self.sprite_of(me);
-        let Some(info) = self.sprites.get(&sprite) else { return false };
-        let (xs, ys) = (me.image_xscale, me.image_yscale);
-        let w = info.width * xs;
-        let h = info.height * ys;
-        let probe = crate::collision::bbox(x, y, w, h, info.xorigin * xs, info.yorigin * ys);
+        let Some(probe) = self.mask_box_at(me, x, y) else { return false };
         for other in self.live() {
             if other.id == id {
                 continue;
@@ -542,18 +608,7 @@ impl World {
     /// `0x4ad1a0` / `0x4ac734` cores use.
     pub fn meeting_at(&self, caller: i32, x: f64, y: f64, object: i32) -> bool {
         let Some(inst) = self.get_ref(caller) else { return false };
-        let sprite = self.sprite_of(inst);
-        let Some(info) = self.sprites.get(&sprite) else { return false };
-        let xs = inst.image_xscale;
-        let ys = inst.image_yscale;
-        let mine = crate::collision::bbox(
-            x,
-            y,
-            info.width * xs,
-            info.height * ys,
-            info.xorigin * xs,
-            info.yorigin * ys,
-        );
+        let Some(mine) = self.mask_box_at(inst, x, y) else { return false };
         for other in self.live() {
             if other.id == caller {
                 continue;
@@ -576,13 +631,17 @@ impl World {
     }
 
     /// The mask record an instance uses for its current sub-image. A sprite
-    /// with `transparent` masks has one per frame; the runner indexes it with
-    /// the rounded `image_index`, not always frame zero.
+    /// with `transparent` masks has one per frame; `FUN_004a4d84` converts the
+    /// frame index with `% frame_count`, and the value it receives comes from
+    /// `FUN_004238e8` — floor, not round (0x004034a4 switches x87 to
+    /// truncation, then negative values decrement). The renderer also picks
+    /// `subimg.floor()`, so rounding here tested a different frame's mask than
+    /// the one drawn.
     fn mask_for<'a>(&self, inst: &Instance, info: &'a SpriteInfo) -> Option<&'a MaskData> {
         if info.masks.len() <= 1 {
             return info.masks.first();
         }
-        let frame = inst.image_index.round() as i64;
+        let frame = inst.image_index.floor() as i64;
         let index = frame.rem_euclid(info.masks.len() as i64) as usize;
         info.masks.get(index).or_else(|| info.masks.first())
     }
@@ -610,8 +669,12 @@ impl World {
         if xs == 0.0 || ys == 0.0 {
             return false;
         }
-        let px = (x - inst.x) / xs + info.xorigin - mask.left;
-        let py = (y - inst.y) / ys + info.yorigin - mask.top;
+        // The pixel grid is indexed from the sprite's top-left corner. The
+        // mask bbox (left/top/right/bottom) is only the broad-phase rectangle;
+        // subtracting it here shifted the ink of sprites whose mask starts
+        // below/right of their origin (the teleporter's plate) out of reach.
+        let px = (x - inst.x) / xs + info.xorigin;
+        let py = (y - inst.y) / ys + info.yorigin;
         if px < 0.0 || py < 0.0 || px >= mask.width as f64 || py >= mask.height as f64 {
             return false;
         }
@@ -642,26 +705,51 @@ impl World {
         if ka.pixels.len() != ka.width * ka.height || kb.pixels.len() != kb.width * kb.height {
             return true;
         }
-        // Mask pixels are relative to the instance position plus their own
-        // bbox origin; shift the second mask into the first's space.
-        let ax = ax - ma.xorigin + ka.left;
-        let ay = ay - ma.yorigin + ka.top;
-        let bx = bx - mb.xorigin + kb.left;
-        let by = by - mb.yorigin + kb.top;
-        let x0 = ax.max(bx);
-        let y0 = ay.max(by);
-        let x1 = (ax + ka.width as f64).min(bx + kb.width as f64);
-        let y1 = (ay + ka.height as f64).min(by + kb.height as f64);
-        if x1 <= x0 || y1 <= y0 {
+        let (axs, ays) = (a.image_xscale, a.image_yscale);
+        let (bxs, bys) = (b.image_xscale, b.image_yscale);
+        if axs == 0.0 || ays == 0.0 || bxs == 0.0 || bys == 0.0 {
+            return false;
+        }
+        // World-space mask boxes. The pixel arrays are in sprite coordinates,
+        // indexed from the sprite's top-left corner, so the overlap is walked
+        // in world space and each coordinate is mapped back through the
+        // instance's own position/scale/origin. Mask bbox offsets are NOT a
+        // pixel-array origin: teleshaper's bbox starts at (7,122) inside a
+        // 65x136 pixel grid.
+        let abox = crate::collision::Box2 {
+            left: ax + ka.left * axs,
+            top: ay + ka.top * ays,
+            right: ax + (ka.right + 1.0) * axs,
+            bottom: ay + (ka.bottom + 1.0) * ays,
+        };
+        let bbox = crate::collision::Box2 {
+            left: bx + kb.left * bxs,
+            top: by + kb.top * bys,
+            right: bx + (kb.right + 1.0) * bxs,
+            bottom: by + (kb.bottom + 1.0) * bys,
+        };
+        let x0 = abox.left.max(bbox.left).ceil();
+        let y0 = abox.top.max(bbox.top).ceil();
+        let x1 = abox.right.min(bbox.right).floor();
+        let y1 = abox.bottom.min(bbox.bottom).floor();
+        if x1 < x0 || y1 < y0 {
             return false;
         }
         let mut y = y0;
-        while y < y1 {
+        while y <= y1 {
             let mut x = x0;
-            while x < x1 {
-                let ia = ((y - ay) as usize) * ka.width + (x - ax) as usize;
-                let ib = ((y - by) as usize) * kb.width + (x - bx) as usize;
-                if ka.pixels[ia] != 0 && kb.pixels[ib] != 0 {
+            while x <= x1 {
+                let ia = (((y - ay) / ays + ma.yorigin).floor() as i64 * ka.width as i64
+                    + ((x - ax) / axs + ma.xorigin).floor() as i64) as isize;
+                let ib = (((y - by) / bys + mb.yorigin).floor() as i64 * kb.width as i64
+                    + ((x - bx) / bxs + mb.xorigin).floor() as i64) as isize;
+                if ia >= 0
+                    && ib >= 0
+                    && (ia as usize) < ka.pixels.len()
+                    && (ib as usize) < kb.pixels.len()
+                    && ka.pixels[ia as usize] != 0
+                    && kb.pixels[ib as usize] != 0
+                {
                     return true;
                 }
                 x += 1.0;
@@ -703,7 +791,10 @@ impl World {
     /// lists exactly these names; `room_set_view` at 0x0057045c is what fixes
     /// the field each one maps to.
     fn view_var(&self, name: &str, index: Option<u32>) -> Option<Value> {
+        // The runner's accessors clamp every index outside 0..7 to view 0, not
+        // to a zero answer. The same clamp is used by the setters below.
         let i = index.unwrap_or(0) as usize;
+        let i = if i < self.views.list.len() { i } else { 0 };
         let v = self.views.list.get(i);
         Some(match name {
             "view_enabled" => Value::Real(if self.views.enabled { 1.0 } else { 0.0 }),
@@ -717,6 +808,7 @@ impl World {
             "view_yport" => Value::Real(v.map(|v| v.yport).unwrap_or(0) as f64),
             "view_wport" => Value::Real(v.map(|v| v.wport).unwrap_or(0) as f64),
             "view_hport" => Value::Real(v.map(|v| v.hport).unwrap_or(0) as f64),
+            "view_angle" => Value::Real(v.map(|v| v.angle).unwrap_or(0.0)),
             "view_hborder" => Value::Real(v.map(|v| v.hborder).unwrap_or(0) as f64),
             "view_vborder" => Value::Real(v.map(|v| v.vborder).unwrap_or(0) as f64),
             "view_hspeed" => Value::Real(v.map(|v| v.hspeed).unwrap_or(0) as f64),
@@ -738,15 +830,9 @@ impl World {
             return true;
         }
         let i = index.unwrap_or(0) as usize;
-        if i >= self.views.list.len() {
-            if !matches!(name, "view_xview" | "view_yview" | "view_wview" | "view_hview"
-                | "view_xport" | "view_yport" | "view_wport" | "view_hport"
-                | "view_hborder" | "view_vborder" | "view_hspeed" | "view_vspeed"
-                | "view_object" | "view_visible") {
-                return false;
-            }
-            // The runner only ever has the record's eight views.
-            return true;
+        let i = if i < self.views.list.len() { i } else { 0 };
+        if self.views.list.is_empty() {
+            return false;
         }
         let v = &mut self.views.list[i];
         let n = value as i32;
@@ -760,6 +846,7 @@ impl World {
             "view_yport" => v.yport = n,
             "view_wport" => v.wport = n,
             "view_hport" => v.hport = n,
+            "view_angle" => v.angle = value,
             "view_hborder" => v.hborder = n,
             "view_vborder" => v.vborder = n,
             "view_hspeed" => v.hspeed = n,
@@ -771,17 +858,42 @@ impl World {
     }
 
     /// Advance the room's views by one step, following the object each names.
-    /// Called after the draw pass (`FUN_004af130` runs after `FUN_004be7bc`), so
-    /// the next frame's Step and Draw events read the advanced camera.
+    /// `FUN_004beca4` is called by `FUN_004bf830` after the Draw events and
+    /// before the draw list is presented. The object lookup is parent-inclusive
+    /// for an object index, and exact for a concrete instance id (>= 100000),
+    /// which is what the runner's two branches do.
     pub fn update_views(&mut self) {
         let (w, h) = (self.room_width as i32, self.room_height as i32);
-        let instances = &self.instances;
+        let targets: std::collections::BTreeMap<i32, Option<(f64, f64)>> = self
+            .views
+            .list
+            .iter()
+            .map(|v| (v.object, self.view_target(v.object)))
+            .collect();
         crate::view::update(&mut self.views, w, h, &|object| {
-            crate::view::follower(instances.iter(), object)
+            targets.get(&object).copied().flatten()
         });
     }
 
+    fn view_target(&self, object: i32) -> Option<(f64, f64)> {
+        if object < 0 {
+            return None;
+        }
+        let found = if object >= 100_000 {
+            self.live().find(|i| i.id == object)
+        } else {
+            self.live().find(|i| self.object_matches(i.object, object))
+        };
+        found.map(|i| (i.x, i.y))
+    }
+
     pub fn of_object(&self, object: usize) -> Vec<i32> {
+        // FUN_004e40f0's >= 100000 branch counts the one instance with that
+        // id; object_matches works on object slots, so this branch belongs
+        // here, not in a comparison of the slot with the id.
+        if object >= 100_000 {
+            return self.live().filter(|i| i.id == object as i32).map(|i| i.id).collect();
+        }
         let mut out = Vec::new();
         for inst in self.live() {
             if self.object_matches(inst.object, object as i32) {
@@ -803,8 +915,10 @@ impl World {
         if wanted < 0 {
             return false;
         }
+        // Concrete instance ids are handled by `of_object`/the callers that
+        // accept an id; this predicate only knows object slots.
         if wanted >= 100_000 {
-            return actual as i32 == wanted;
+            return false;
         }
         let mut o = actual as i32;
         let mut guard = 0;
@@ -880,7 +994,11 @@ impl World {
     }
 
     pub fn bbox_of(&self, id: i32) -> Option<crate::collision::Box2> {
-        self.bbox_of_inst(self.get_ref(id)?)
+        let inst = self.get_ref(id)?;
+        if !inst.alive {
+            return None;
+        }
+        self.bbox_of_inst(inst)
     }
 
     /// The same box for an instance already in hand. The collision probes walk
@@ -888,13 +1006,53 @@ impl World {
     /// made that loop quadratic in the cage's 600+ instances and was a large
     /// part of the frame time once the precise mask tests replaced the boxes.
     fn bbox_of_inst(&self, inst: &Instance) -> Option<crate::collision::Box2> {
-        let sprite = self.sprite_of(inst);
+        self.mask_box_at(inst, inst.x, inst.y)
+    }
+
+    /// The instance's mask box when its origin is at `(x, y)`. The broad phase
+    /// is the MASK's bbox, not the sprite's full rectangle: a teleporter's
+    /// trigger is a 14-pixel strip at the bottom of a 136-pixel sprite, and the
+    /// runner's `FUN_004aa958` builds +0xb8..+0xc4 from mask+0x10..+0x1c. Using
+    /// the sprite rectangle here made every masked trigger (teleporters, hit
+    /// boxes, some enemies) collide in the wrong place.
+    fn mask_box_at(&self, inst: &Instance, x: f64, y: f64) -> Option<crate::collision::Box2> {
+        let sprite = self.mask_of(inst);
         let info = self.sprites.get(&sprite)?;
         let xs = inst.image_xscale;
         let ys = inst.image_yscale;
-        let w = info.width * xs;
-        let h = info.height * ys;
-        Some(crate::collision::bbox(inst.x, inst.y, w, h, info.xorigin * xs, info.yorigin * ys))
+        if xs == 0.0 || ys == 0.0 {
+            return None;
+        }
+        // FUN_004aa958 rounds every edge through FUN_00403498 (x87
+        // round-to-nearest-even) after adding the +1 on right/bottom. The box
+        // is the broad phase, so a fractional speed (gravity, a 0.5 step)
+        // must not leave it half a pixel off.
+        let edge = |v: f64| v.round_ties_even();
+        let Some(mask) = self.mask_for(inst, info) else {
+            let w = info.width * xs.abs();
+            let h = info.height * ys.abs();
+            let b = crate::collision::bbox(x, y, w, h, info.xorigin * xs, info.yorigin * ys);
+            return Some(crate::collision::Box2 {
+                left: edge(b.left),
+                top: edge(b.top),
+                right: edge(b.right),
+                bottom: edge(b.bottom),
+            });
+        };
+        let (mut left, mut right) = (mask.left * xs, (mask.right + 1.0) * xs);
+        let (mut top, mut bottom) = (mask.top * ys, (mask.bottom + 1.0) * ys);
+        if left > right {
+            std::mem::swap(&mut left, &mut right);
+        }
+        if top > bottom {
+            std::mem::swap(&mut top, &mut bottom);
+        }
+        Some(crate::collision::Box2 {
+            left: edge(x + left),
+            top: edge(y + top),
+            right: edge(x + right),
+            bottom: edge(y + bottom),
+        })
     }
 
     /// Every live instance that has a bounding box, in slot order.
@@ -1282,6 +1440,12 @@ impl Host for World {
     }
 
     fn instance_set(&mut self, who: Who, name: &str, index: Option<u32>, value: Value) -> Result<bool, Error> {
+        // A GML assignment can move an instance or change its sprite/scale.
+        // This path writes the instance record directly (it does not go through
+        // `get`), so it must drop the cached collision boxes itself; otherwise
+        // the collision phase after a Step that did `x += ...` tests last
+        // frame's box and lets the mover sink into a solid.
+        self.boxes_cache.borrow_mut().take();
         if who == Who::Global {
             if index.is_none() && self.set_world_variable(name, &value) {
                 return Ok(true);
@@ -1337,6 +1501,15 @@ impl Host for World {
 
     fn select(&mut self, target: &Value) -> Result<Vec<i32>, Error> {
         match target {
+            // GM's special object selectors, which `with` accepts directly:
+            // all = every live instance, self = the caller, other = the
+            // current other, noone = none. They are not object slots; treating
+            // -3 as an object index selected nothing.
+            Value::Real(-3.0) => Ok(self.live().map(|i| i.id).collect()),
+            Value::Real(-1.0) => Ok(self.live().filter(|i| i.id == self.self_id).map(|i| i.id).collect()),
+            Value::Real(-2.0) => Ok(self.live().filter(|i| i.id == self.other_id).map(|i| i.id).collect()),
+            Value::Real(-4.0) => Ok(Vec::new()),
+            Value::Real(o) if *o < 0.0 => Ok(Vec::new()),
             Value::Real(o) => Ok(self.of_object(*o as usize)),
             Value::Str(s) => {
                 let idx = self.objects.iter().position(|d| d.name == **s);
@@ -1390,6 +1563,8 @@ impl Host for World {
     }
 
     fn object_set(&mut self, object: &str, field: &str, index: Option<u32>, value: Value) -> Result<(), Error> {
+        // Same as instance_set: `Monkey.x = ...` bypasses `get`.
+        self.boxes_cache.borrow_mut().take();
         if index.is_none() && self.set_world_variable(field, &value) {
             return Ok(());
         }

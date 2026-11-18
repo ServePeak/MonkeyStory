@@ -27,9 +27,10 @@ fn place(inst: &mut Instance, x: f64, y: f64) {
 /// old instance to its replacement, following `FUN_004ab670`.
 ///
 /// The runner copies the whole CInstance and then sets the new object (and its
-/// sprite and object-defined flags) over it. So position, motion, animation
-/// phase, alarms, depth and user variables move across, while `sprite_index`,
-/// `visible`, `solid` and `persistent` come from the new object's definition.
+/// sprite, depth and object-defined flags) over it. So position, motion,
+/// animation phase, alarms and user variables move across, while
+/// `sprite_index`, `depth`, `visible`, `solid` and `persistent` come from the
+/// new object's definition.
 fn carry_instance_state(old: &Instance, fresh: &mut Instance) {
     fresh.x = old.x;
     fresh.y = old.y;
@@ -48,7 +49,10 @@ fn carry_instance_state(old: &Instance, fresh: &mut Instance) {
     fresh.image_xscale = old.image_xscale;
     fresh.image_yscale = old.image_yscale;
     fresh.angle = old.angle;
-    fresh.depth = old.depth;
+    // Depth is NOT carried: FUN_004ab670 copies the old fields, then
+    // FUN_004ab144 overwrites the depth (and sprite/visible/solid) from the
+    // NEW object. create() already seeded those; carrying the old depth
+    // would leave a changed object at the old object's layer.
     fresh.alarms = old.alarms;
     fresh.vars = old.vars.clone();
 }
@@ -102,7 +106,7 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
                 .map(|p| (p.x, p.y))
                 .unwrap_or((0.0, 0.0));
             let relative = world.action_relative;
-            let id = world.create(object);
+            let id = world.create_from(object, parent);
             let inst = world.get(id)?;
             inst.x = match x {
                 Some(v) if relative => px + v,
@@ -171,8 +175,15 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             let object = num_arg(args, 0) as i32;
             let value = num_arg(args, 1);
             let op = num_arg(args, 2) as i64;
-            let count = if object < 0 {
+            // FUN_004e40f0 handles -3 ("all") as every live instance; any
+            // other negative value is not an object and its object list is
+            // empty. Only `instance_number` gives -1/-2 their self/other
+            // meaning. The old branch counted every instance for every
+            // negative, so a query for -1 or -2 answered the room total.
+            let count = if object == -3 {
                 world.count() as f64
+            } else if object < 0 {
+                0.0
             } else {
                 world.of_object(object as usize).len() as f64
             };
@@ -216,8 +227,21 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             return Ok(Value::Real(if compare(current, op, value) { 1.0 } else { 0.0 }));
         }
         "action_set_life" | "action_set_lives" => {
-            let value = num_arg(args, 0);
-            world.lives = if world.action_relative { world.lives + value } else { value };
+            // FUN_0054d198: round the argument, add it when the action is
+            // relative, then — only on the crossing from a positive life count
+            // down to zero or less — dispatch No More Lives (7,6) to every live
+            // instance. Without that dispatch a dead player stayed in the room
+            // with `lives = 0`, which is exactly the condition `draw.bars` uses
+            // to spawn the anticheat splash.
+            let value = gm_round(num_arg(args, 0));
+            let old = world.lives;
+            world.lives = if world.action_relative { old + value } else { value };
+            if old > 0.0 && world.lives < 1.0 {
+                let ids: Vec<i32> = world.live().map(|i| i.id).collect();
+                for id in ids {
+                    crate::events::dispatch(world, id, 7, 6)?;
+                }
+            }
             Ok(Value::Real(0.0))
         }
         "action_restart_game" | "game_restart" => {
@@ -385,12 +409,28 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
         // `action_set_health("1000", relative)` — which reads as "add 1000", and
         // is how the runner's own handler does it (`0054cf28`).
         "action_set_health" => {
+            // table_0054d460: apply absolute/relative health, then, only when
+            // a positive health crosses to zero or below, dispatch No More
+            // Health (7,9) to every live instance. Monkey's own 7/9 is what
+            // moves him to the death room and runs the death chain; without
+            // it the player stayed in the room at 0 HP forever.
             let value = num_arg(args, 0);
-            world.health = if world.action_relative { world.health + value } else { value };
+            let old = world.health;
+            world.health = if world.action_relative { old + value } else { value };
+            if old > 0.0 && world.health <= 0.0 {
+                let ids: Vec<i32> = world.live().map(|i| i.id).collect();
+                for id in ids {
+                    crate::events::dispatch(world, id, 7, 9)?;
+                }
+            }
             Ok(Value::Real(0.0))
         }
         "action_set_score" => {
-            let value = num_arg(args, 0);
+            // table_0054cf28 rounds the argument through FUN_00403498 before
+            // writing the runner's integer score. An unrounded score then made
+            // `action_if_score`'s int cast disagree with the port's double
+            // compare, so a fractional add could satisfy the wrong branch.
+            let value = gm_round(num_arg(args, 0));
             world.score = if world.action_relative { world.score + value } else { value };
             Ok(Value::Real(0.0))
         }
@@ -638,7 +678,7 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             if performs_events {
                 world.dispatch_event(id, 1, 0)?;
             }
-            let new = world.create(object as usize);
+            let new = world.create_from(object as usize, id);
             if let (Some(old), Ok(fresh)) = (world.get_ref(id).cloned(), world.get(new)) {
                 carry_instance_state(&old, fresh);
             }
@@ -646,6 +686,11 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             if performs_events {
                 world.dispatch_event(new, 0, 0)?;
             }
+            // The old instance is gone, so the rest of this action list belongs
+            // to the replacement. Monkeypartnerstat's Create changes into
+            // Monkeypartner and then sets alarm[0]/time/slot on "self"; leaving
+            // self on the destroyed id made every one of those actions fail.
+            world.self_id = new;
             Ok(Value::Real(0.0))
         }
         // `action_create_object_motion` (0x0054b684): object, x, y, speed,
@@ -664,7 +709,7 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             let (ox, oy) = world.get_ref(id).map(|i| (i.x, i.y)).unwrap_or((0.0, 0.0));
             let (x, y) = (num_arg(args, 1), num_arg(args, 2));
             let (x, y) = if relative { (ox + x, oy + y) } else { (x, y) };
-            let new = world.create(object as usize);
+            let new = world.create_from(object as usize, id);
             if let Ok(inst) = world.get(new) {
                 place(inst, x, y);
                 inst.set_speed_direction(num_arg(args, 3), num_arg(args, 4));
@@ -760,7 +805,14 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             let range = num_arg(args, 0).max(0.0) as u32;
             Ok(Value::Real(if range == 0 { 0.0 } else { world.random(range + 1) as f64 }))
         }
-        "string" => Ok(Value::Str(format_gm_number(num_arg(args, 0)).as_str().into())),
+        // `string` (`FUN_0052939c` registering `table_00551338`): an argument
+        // already tagged as a string is copied through unchanged. The old
+        // implementation always coerced to a number, so `string(amount)`
+        // turned a typed name into "0" — the name was stored but never drawn.
+        "string" => match args.first() {
+            Some(Value::Str(s)) => Ok(Value::Str(s.clone())),
+            _ => Ok(Value::Str(format_gm_number(num_arg(args, 0)).as_str().into())),
+        },
         "string_length" => Ok(Value::Real(str_arg(args, 0).chars().count() as f64)),
         "string_copy" => {
             let text = str_arg(args, 0);
@@ -799,7 +851,7 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             // GML's instance_create takes ABSOLUTE room coordinates; only the
             // DnD create actions have a relative checkbox.
             let (x, y) = (num_arg(args, 0), num_arg(args, 1));
-            let id = world.create(object);
+            let id = world.create_from(object, world.self_id);
             if let Ok(inst) = world.get(id) {
                 place(inst, x, y);
             }
@@ -852,7 +904,7 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
                 dispatch(world, old, 1, 0)?;
                 world.self_id = old;
             }
-            let new = world.create(object);
+            let new = world.create_from(object, old);
             if let Some(prev) = world.get_ref(old).cloned() {
                 if let Ok(inst) = world.get(new) {
                     carry_instance_state(&prev, inst);
@@ -963,6 +1015,12 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             // event; the Load object already guards with file_exists.
             let save = crate::save::read(&path).unwrap_or(None);
             if let Some(save) = save {
+                // FUN_004e58c5 rejects a save whose registration id differs
+                // from the running game's ("This is a save file for a
+                // different game!"); it must not load its counters.
+                if save.game_id != world.game_id {
+                    return Ok(Value::Real(0.0));
+                }
                 world.score = save.score;
                 world.lives = save.lives;
                 world.health = save.health;
@@ -1541,6 +1599,9 @@ fn start_sound(world: &mut World, name: &str, looping: bool) -> bool {
         world.audio.play_effect(name, &entry.bytes, looping);
         return true;
     }
+    // The runner's music device is single: a new track closes the old one
+    // (`FUN_004859bc` -> `FUN_00483f28`), it does not mix two BGMs.
+    world.audio.stop_music();
     let _ = std::fs::create_dir_all(&world.audio_dir);
     let dir = world.audio_dir.clone();
     let sounds = world.sounds.clone();
@@ -1576,7 +1637,11 @@ fn round_key(v: f64) -> u32 {
 fn str_arg(args: &[Value], i: usize) -> String {
     match args.get(i) {
         Some(Value::Str(s)) => s.to_string(),
-        Some(Value::Real(n)) => format!("{n}"),
+        // GM converts a real through the same real-to-string formatter as
+        // `string()`: 12.5 becomes "12.50", not Rust's "12.5". draw_text's
+        // third argument is often a numeric expression (`global.atkrand/4`,
+        // `Monkey.coconum/2`), so this is on screen, not just in messages.
+        Some(Value::Real(n)) => format_gm_number(*n),
         None => String::new(),
     }
 }
