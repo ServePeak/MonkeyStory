@@ -37,6 +37,14 @@ enum DrawItem {
 /// Draw one instance: its Draw event when the object has one, otherwise its
 /// current sprite — the runner's own rule for objects without a Draw event.
 fn draw_instance(world: &mut World, id: i32) -> Result<(), Error> {
+    // `draw_set_alpha` is runner-global, but the game treats it as an event
+    // local: every Draw event starts opaque and sets the alpha it wants. The
+    // status keeper leaves 0.7 behind, and the NPC shop (depth -11, drawn just
+    // after it) inherited that value, making its panel translucent. Resetting
+    // once per Draw event keeps deliberate alpha sequences inside an event
+    // (set alpha, draw, set alpha, draw) intact while stopping the leak into
+    // the next object.
+    world.draw.state.alpha = 1.0;
     let Some(inst) = world.get_ref(id) else { return Ok(()) };
     let object = inst.object;
     // The lookup walks the object's parent chain (FUN_004b1e34), so a child
@@ -312,7 +320,7 @@ pub fn frame(world: &mut World, renderer: &mut dyn Renderer, input: &Input, room
     // Carry the whole window now, before Draw, or its numbers appear at the
     // mouse-spawn point for one frame.
     world.settle_window_children(&windows_before);
-    face_walk_sprites(world);
+    face_sprites(world);
 
     // ---- Draw events (FUN_0053ab34), then view follow, then presentation.
     // The runner's Draw events read the view as it stood at the start of the
@@ -392,6 +400,12 @@ pub fn frame(world: &mut World, renderer: &mut dyn Renderer, input: &Input, room
     // under a window/status bar/menu. Keep its ops last, after every other
     // layer (including the modal key configuration).
     let mut cursor_ranges: Vec<(usize, usize)> = Vec::new();
+    // Windows, menus, the cursor and the shop are screen overlays. Their Step
+    // events rebuild x/y from `view_xview`/`view_yview` during the frame, but
+    // the Draw events read the OLD view; the renderer then presents through the
+    // NEW view. Without this shift they slide by the camera delta for one
+    // frame and snap back next frame (the reported "slight tug").
+    let mut screen_ranges: Vec<(usize, usize)> = Vec::new();
     for item in &ordered {
         let start = world.draw.ops.len();
         match &item.4 {
@@ -440,6 +454,29 @@ pub fn frame(world: &mut World, renderer: &mut dyn Renderer, input: &Input, room
             if is_cursor {
                 cursor_ranges.push((start, world.draw.ops.len()));
             }
+            let overlay = world
+                .get_ref(id)
+                .map(|i| {
+                    let name = world
+                        .objects
+                        .get(i.object)
+                        .map(|o| o.name.as_str())
+                        .unwrap_or("");
+                    // SCOREKEEP is partly world-space (the overhead name) and
+                    // its bottom strip is shifted separately. draw.bars is
+                    // entirely HUD and already in hud_ranges; shifting either
+                    // here too would double the delta.
+                    if matches!(name, "SCOREKEEP" | "draw.bars") {
+                        return false;
+                    }
+                    i.ui_group != 0
+                        || i.depth <= -16.0
+                        || (-15.0..=-9.0).contains(&i.depth)
+                })
+                .unwrap_or(false);
+            if overlay {
+                screen_ranges.push((start, world.draw.ops.len()));
+            }
         }
     }
     // FUN_004beca4 (called by FUN_004bf830) updates the camera after the Draw
@@ -461,7 +498,13 @@ pub fn frame(world: &mut World, renderer: &mut dyn Renderer, input: &Input, room
                     }
                 }
             }
-            for &(start, end) in &menu_ranges {
+            // The MENU button is in the same UI depths as the other
+            // overlays, so the screen-space pass carries it; shifting it here
+            // as well would apply the camera delta twice. This pass keeps the
+            // Stats/Inventory/shop windows, the menus, the key configuration
+            // and the game cursor on the physical screen while the world
+            // scrolls under them.
+            for &(start, end) in &screen_ranges {
                 for op in &mut world.draw.ops[start..end] {
                     op.shift(dx, dy);
                 }
@@ -573,24 +616,26 @@ fn keep_player_inside_the_room_top(world: &mut World) {
     }
 }
 
-/// Keep a walking monster's sprite on the side it is actually moving.
+/// Keep an animated actor's sprite on the side it is actually moving.
 ///
-/// The game swaps its walk animations by hand. NUB's facing/movement code is
-/// Alarm 2, which nothing ever arms (Create does not set alarm[2]), and the
-/// collision handler chooses sprite 16 or 19 from `hspeed = 0` rather than
-/// from the sign. A bounce off the left wall therefore reverses hspeed to
-/// positive while the handler still paints the left-facing sprite. The
-/// collision handler cannot name the right sprite because its `if` has only
-/// two branches. Pairing the data's own walk sprites and choosing by the sign
-/// of hspeed restores the direction the monster is visibly moving.
-fn face_walk_sprites(world: &mut World) {
+/// The game swaps its directional animations by hand. NUB's facing/movement
+/// code is Alarm 2, which nothing ever arms (Create does not set alarm[2]),
+/// and the collision handler chooses sprite 16 or 19 from `hspeed = 0` rather
+/// than from the sign. A bounce off the left wall therefore reverses hspeed to
+/// positive while the handler still paints the left-facing sprite. NPCs have
+/// the same problem with their own stems (for example `MoopL`/`MoopR`) and no
+/// per-frame code at all. The pairing table is built from every L/R sprite
+/// name, so this is not an enemy list: any object whose current sprite has a
+/// direction pair follows its horizontal motion. The player is skipped because
+/// its own attack/stand animations are chosen by its state machine.
+fn face_sprites(world: &mut World) {
     let ids: Vec<i32> = world.live().filter(|i| i.object != 0).map(|i| i.id).collect();
     for id in ids {
         let Some(inst) = world.instances.iter().find(|i| i.id == id) else { continue };
         if inst.hspeed == 0.0 {
             continue;
         }
-        let Some(&(left, right)) = world.walk_pairs.get(&inst.sprite_index) else { continue };
+        let Some(&(left, right)) = world.facing_pairs.get(&inst.sprite_index) else { continue };
         let wanted = if inst.hspeed < 0.0 { left } else { right };
         if wanted != inst.sprite_index {
             if let Some(inst) = world.instances.iter_mut().find(|i| i.id == id) {

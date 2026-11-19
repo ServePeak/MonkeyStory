@@ -276,7 +276,7 @@ pub fn world_with(
             .map_err(|e| format!("script {:?}: {e}", script.name))?;
         std::rc::Rc::make_mut(&mut w.scripts).insert(script.name.clone(), std::rc::Rc::new(program));
     }
-    w.index_walk_sprites();
+    w.index_facing_sprites();
     Ok(w)
 }
 
@@ -402,6 +402,11 @@ pub fn start_with(
             world.dispatch_event(id, 7, 4)?;
         }
     }
+    // A room's monster records are authored a few pixels into the platform
+    // (the 68px enemy at the marker's top-64). Settlement must happen after
+    // Create/Room Start because NUB only gets its hspeed there; before that it
+    // is indistinguishable from a static prop.
+    world.settle_spawned_actors();
     Ok(())
 }
 

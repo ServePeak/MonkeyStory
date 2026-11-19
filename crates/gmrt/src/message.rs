@@ -72,6 +72,12 @@ impl Answer {
 /// would.
 pub trait MessageHost: std::fmt::Debug {
     fn ask(&mut self, message: &Message) -> Answer;
+
+    /// The look the world's `message_background`/`message_size`/font calls
+    /// selected. The host owns the drawing, but the style belongs to the
+    /// running world; without this handoff every box used the host default
+    /// (the death panel lost `background85`, and NPC dialogue lost Dialoger).
+    fn set_style(&mut self, _style: &Style) {}
 }
 
 /// The host for a run with no player: the first button, or the game's own

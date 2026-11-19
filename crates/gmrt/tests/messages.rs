@@ -6,7 +6,7 @@
 //! same way. `AutoHost` is the player-less host and `ScriptedHost` drives a
 //! branch, which is how the two answers to a question are both checked.
 
-use gmrt::message::{AutoHost, Message, ScriptedHost};
+use gmrt::message::{Answer, AutoHost, Message, MessageHost, ScriptedHost, Style};
 use gmrt::world::World;
 use gmvm::value::Value;
 
@@ -148,4 +148,34 @@ fn the_load_objects_prompt_reaches_the_host() {
     // it styles the box and says so with an empty message. That second message is
     // the proof the branch ran, and it used to be a no-op that said nothing.
     assert!(seen.len() >= 2, "and then said the save was not there: {seen:?}");
+}
+
+
+/// Kills: keeping `message_background`/`message_size` in the world while the
+/// host draws with its own untouched default. The death panel lost
+/// `background85` and every NPC scroll lost Dialoger; the box was a plain
+/// white rectangle.
+#[test]
+fn the_world_hands_its_message_style_to_the_host() {
+    #[derive(Debug)]
+    struct SharedStyle(std::sync::Arc<parking_lot::Mutex<Style>>);
+    impl MessageHost for SharedStyle {
+        fn ask(&mut self, message: &Message) -> Answer {
+            Answer { button: 1, text: message.default.clone() }
+        }
+        fn set_style(&mut self, style: &Style) {
+            *self.0.lock() = style.clone();
+        }
+    }
+
+    let mut world = World::default();
+    world.resources.insert("Dialoger".into(), 86.0);
+    let seen = std::sync::Arc::new(parking_lot::Mutex::new(Style::default()));
+    world.messages = Box::new(SharedStyle(seen.clone()));
+    call(&mut world, "message_background", &[s("Dialoger")]);
+    call(&mut world, "message_size", &[r(308.0), r(121.0)]);
+    call(&mut world, "show_message", &[s("Hello")]);
+    let style = seen.lock().clone();
+    assert_eq!(style.background, Some(86), "the named background reached the host");
+    assert_eq!((style.width, style.height), (308, 121), "the box size reached the host");
 }

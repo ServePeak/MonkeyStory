@@ -934,3 +934,100 @@ fn the_cursor_is_drawn_above_every_other_layer() {
     assert!(cursor_at > at(21.0), "cursor above the near object");
     assert_eq!(cursor_at, w.draw.ops.len() - 1, "cursor is the last op");
 }
+
+fn code(source: &str) -> Action {
+    let mut a = action("", vec![]);
+    a.f0c = 7;
+    a.str_params = vec![source.into()];
+    a
+}
+
+fn sprite_info(width: f64, height: f64) -> SpriteInfo {
+    SpriteInfo { width, height, xorigin: 0.0, yorigin: 0.0, masks: vec![], frames: 1 }
+}
+
+/// Kills: letting `draw_set_alpha` leak from one object's Draw event into the
+/// next. The status keeper leaves 0.7 behind; the NPC shop is drawn after it
+/// at depth -11 and became translucent. The reset belongs at the start of each
+/// Draw event, not at every draw call: an event may set alpha for one layer and
+/// change it for the next.
+#[test]
+fn every_draw_event_starts_opaque() {
+    let mut w = World::default();
+    w.objects.push(def(
+        "setter",
+        vec![Event { group: 8, kind: 0, actions: vec![code("draw_set_alpha(0.25)")] }],
+    ));
+    w.objects.push(def(
+        "drawer",
+        vec![Event {
+            group: 8,
+            kind: 0,
+            actions: vec![code("draw_sprite(sprite_index,0,x,y)")],
+        }],
+    ));
+    w.sprites.insert(0, sprite_info(16.0, 16.0));
+    w.sprites.insert(1, sprite_info(16.0, 16.0));
+    w.current_room = Some(0);
+    let _setter = w.create(0);
+    let drawer = w.create(1);
+    w.get(drawer).unwrap().sprite_index = 1;
+
+    let mut r = Recording::default();
+    frame(&mut w, &mut r, &Input::empty(), (320, 240)).unwrap();
+    assert_eq!(r.alphas, vec![1.0], "the second Draw event started opaque");
+}
+
+/// Kills: drawing screen-space windows/cursor in room coordinates. The Draw
+/// events read the old camera, the camera follows, and the renderer presents
+/// through the new one; without the delta the window slides for one frame and
+/// snaps back. The world-space object must NOT move with that shift.
+#[test]
+fn screen_overlays_are_carried_across_the_camera_follow() {
+    let mut w = World::default();
+    for name in ["player", "ui", "world"] {
+        w.objects.push(def(name, vec![]));
+    }
+    w.objects[1].depth = -10.0;
+    w.sprites.insert(0, sprite_info(16.0, 16.0));
+    w.sprites.insert(1, sprite_info(16.0, 16.0));
+    w.sprites.insert(2, sprite_info(16.0, 16.0));
+    w.room_width = 1300;
+    w.room_height = 550;
+    w.views.enabled = true;
+    w.views.list = vec![View {
+        visible: true,
+        xview: 0, yview: 0,
+        wview: 640, hview: 550,
+        xport: 0, yport: 0, wport: 640, hport: 550,
+        angle: 0.0, hborder: 200, vborder: 200,
+        hspeed: -1, vspeed: -1,
+        object: 0,
+    }];
+    w.current_room = Some(0);
+    let player = w.create(0);
+    w.get(player).unwrap().x = 800.0;
+    w.get(player).unwrap().y = 275.0;
+    w.get(player).unwrap().sprite_index = 0;
+    let ui = w.create(1);
+    w.get(ui).unwrap().x = 100.0;
+    w.get(ui).unwrap().y = 100.0;
+    w.get(ui).unwrap().sprite_index = 1;
+    let world = w.create(2);
+    w.get(world).unwrap().x = 50.0;
+    w.get(world).unwrap().y = 100.0;
+    w.get(world).unwrap().sprite_index = 2;
+
+    let mut r = Recording::default();
+    frame(&mut w, &mut r, &Input::empty(), (640, 550)).unwrap();
+    let followed = w.views.list[0].xview as f64;
+    assert!(followed > 0.0, "the camera followed the player");
+    let x_of = |sprite: i32| {
+        w.draw.ops.iter().find_map(|op| match op {
+            gmrt::draw::Op::Sprite { sprite: s, x, .. } if *s == sprite => Some(*x),
+            _ => None,
+        })
+    };
+    assert_eq!(x_of(1), Some(100.0 + followed), "the UI op moved with the camera delta");
+    assert_eq!(x_of(2), Some(50.0), "the world op stayed in room coordinates");
+}

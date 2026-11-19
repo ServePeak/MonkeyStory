@@ -12,15 +12,17 @@
 //!         sound_play(Attack); cooltime=...; alarm[3]=cooltime; anim=1 } } } } }
 //! ```
 //!
-//! Note what that branch does *not* do: it spends no mana. The mana cost lives
-//! in the `else` branch, the one that swings the pet when a `PetMonkey` exists.
-//! So the basic swing is free, and the test asserts that rather than a cost the
-//! game's own code does not charge.
+//! The key event itself only gates the swing on `MP`; the charge is a
+//! `Set Variable` in the created `Banana`'s Create event, with its "applies
+//! to" target set to Monkey (not self). The runner therefore takes the cost
+//! off the player, while a port that ignored the target wrote it onto the
+//! Banana and left the visible MP unchanged.
 //!
 //! `dacontrol` is `vk_control` by default (the room's creation code sets it),
 //! so the attack is Ctrl. The test drives that key through the frame loop and
 //! asserts the outcome the game's own code produces: the attack instance, the
-//! sound, the mana cost and the cooldown.
+//! sound, the mana charge and the cooldown. It uses the real starting pool
+//! (30/30) so SCOREKEEP's `if MP > MAXMP` clamp cannot hide a missing charge.
 
 use gmdata::fixtures::executable;
 use gmrt::frame::{frame, Input};
@@ -838,4 +840,59 @@ fn a_monster_that_bounces_off_the_left_wall_turns_to_face_right() {
         inst.sprite_index, 19,
         "the right-facing EnemywalkR after bouncing right, not the left sprite"
     );
+}
+
+/// Kills: building the facing table only from sprite names containing "walk".
+/// NPCs and idle animations use their own stems (`MonkeyStandL`/`MonkeyStandR`,
+/// `MoopL`/`MoopR`), so an enemy-only/walk-only table left them facing the
+/// direction they spawned in.
+#[test]
+fn every_directional_sprite_pair_is_indexed_not_only_walk_names() {
+    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
+    let cage = game
+        .rooms
+        .iter()
+        .position(|r| r.as_ref().map(|r| r.name == "Monkey Cage").unwrap_or(false))
+        .expect("the cage");
+    let room = game.rooms[cage].as_ref().unwrap();
+    let world = mkboot::booted_world(&game, room).expect("a world");
+    let left = slot_of(&game, "MonkeyStandL") as i32;
+    let right = slot_of(&game, "MonkeyStandR") as i32;
+    assert_ne!(left, right, "the two standing sprites are distinct");
+    assert_eq!(world.facing_pairs.get(&left), Some(&(left, right)));
+    assert_eq!(world.facing_pairs.get(&right), Some(&(left, right)));
+}
+
+/// Kills: leaving room-authored enemies embedded in their platform. The cage's
+/// NUB records sit at `platform_top - 64`, but their mask is 68px tall, so the
+/// bottom four rows start inside the solid. The collision event then reverses
+/// hspeed every frame, which the facing pass turns into a visible left/right
+/// spin. `mkboot::start` settles moving spawns onto the first free row.
+#[test]
+fn enemies_start_on_top_of_the_platform_not_inside_it() {
+    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
+    let cage = game
+        .rooms
+        .iter()
+        .position(|r| r.as_ref().map(|r| r.name == "Monkey Cage").unwrap_or(false))
+        .expect("the cage");
+    let room = game.rooms[cage].as_ref().unwrap();
+    let mut world = mkboot::booted_world(&game, room).expect("a world");
+    world.current_room = Some(cage as i32);
+    mkboot::start(&mut world, room).expect("the room starts");
+    let nubs: Vec<i32> = world
+        .live()
+        .filter(|i| world.objects[i.object].name.starts_with("NUB"))
+        .map(|i| i.id)
+        .collect();
+    assert!(!nubs.is_empty(), "the cage has NUB enemies");
+    for id in nubs {
+        let inst = world.get_ref(id).expect("the NUB is alive");
+        assert!(
+            !world.collides_at(id, inst.x, inst.y, false),
+            "NUB {id} at ({}, {}) still overlaps a solid",
+            inst.x,
+            inst.y
+        );
+    }
 }

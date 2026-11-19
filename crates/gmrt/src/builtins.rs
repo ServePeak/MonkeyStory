@@ -160,6 +160,11 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
                     }
                 }
             }
+            // Some spawner markers sit a few pixels inside the platform. The
+            // actor they create inherits that overlap and its collision event
+            // reverses hspeed every frame (the reported "stuck, spinning"
+            // enemy). Correct only the spawn, not later movement.
+            world.settle_spawned_actor(id);
             if crate::debug::flags().trace_create {
                 let after = world.get_ref(id).map(|p| (p.x, p.y)).unwrap_or((f64::NAN, f64::NAN));
                 eprintln!("  create AFTER event: ({}, {})", after.0, after.1);
@@ -751,6 +756,7 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
                 inst.set_speed_direction(num_arg(args, 3), num_arg(args, 4));
             }
             world.dispatch_event(new, 0, 0)?;
+            world.settle_spawned_actor(new);
             Ok(Value::Real(0.0))
         }
         // `action_move_contact` (0x0054b2e8 -> 0x004e4cb8): step one pixel at a
@@ -893,6 +899,7 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             }
             // GM runs the Create event (group 0) before instance_create returns.
             world.dispatch_event(id, 0, 0)?;
+            world.settle_spawned_actor(id);
             Ok(Value::Real(id as f64))
         }
         "instance_destroy" => {
@@ -1064,6 +1071,14 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
                 if save.game_id != world.game_id {
                     return Ok(Value::Real(0.0));
                 }
+                // A save whose room is not in this game's room order (a
+                // truncated/foreign file) used to take the whole process down
+                // when the room-change path tried to build an empty slot.
+                // `file_exists` only checks that something is there, so the
+                // loader must validate the target itself and answer failure.
+                if save.room < 0 || !world.room_order.contains(&save.room) {
+                    return Ok(Value::Real(0.0));
+                }
                 world.score = save.score;
                 world.lives = save.lives;
                 world.health = save.health;
@@ -1096,17 +1111,20 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
         // (or the game's own default for a prompt) and records it.
         "show_message" => {
             let text = str_arg(args, 0);
+            world.messages.set_style(&world.message_style.clone());
             let answer = world.messages.ask(&crate::message::Message::message(text));
             Ok(Value::Real(answer.button as f64))
         }
         "show_message_ext" => {
             let text = str_arg(args, 0);
             let buttons: Vec<String> = (1..=3).map(|i| str_arg(args, i)).filter(|b| !b.is_empty()).collect();
+            world.messages.set_style(&world.message_style.clone());
             let answer = world.messages.ask(&crate::message::Message::extended(text, buttons));
             Ok(Value::Real(answer.button as f64))
         }
         "show_question" => {
             let text = str_arg(args, 0);
+            world.messages.set_style(&world.message_style.clone());
             let answer = world.messages.ask(&crate::message::Message::question(text));
             // The runner's form returns the button, and GML sees 1 for the first.
             Ok(Value::Real(if answer.button == 1 { 1.0 } else { 0.0 }))
@@ -1114,6 +1132,7 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
         "get_string" => {
             let prompt = str_arg(args, 0);
             let default = str_arg(args, 1);
+            world.messages.set_style(&world.message_style.clone());
             let answer = world
                 .messages
                 .ask(&crate::message::Message::input(prompt, default, crate::message::Input::Text));
@@ -1122,6 +1141,7 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
         "get_integer" => {
             let prompt = str_arg(args, 0);
             let default = str_arg(args, 1);
+            world.messages.set_style(&world.message_style.clone());
             let answer = world
                 .messages
                 .ask(&crate::message::Message::input(prompt, default.clone(), crate::message::Input::Number));
@@ -1130,7 +1150,16 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
         }
         // The look of the box, which the game sets before showing one.
         "message_background" => {
-            world.message_style.background = Some(num_arg(args, 0) as i32);
+            // The editor sometimes records the background as a numeric asset
+            // (`background85`) and sometimes as a bare resource name
+            // (`Dialoger`). A name reaches here as Value::Str; treating it as
+            // zero selected background 0 for every NPC scroll.
+            let slot = match args.first() {
+                Some(Value::Real(n)) => *n,
+                Some(Value::Str(s)) => world.resources.get(s.as_ref()).copied().unwrap_or(0.0),
+                None => 0.0,
+            };
+            world.message_style.background = Some(slot as i32);
             Ok(Value::Real(0.0))
         }
         "message_size" => {
@@ -1528,6 +1557,7 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
         // The DnD "show a message" action: the first parameter is the text.
         "action_message" => {
             let text = str_arg(args, 0);
+            world.messages.set_style(&world.message_style.clone());
             let answer = world.messages.ask(&crate::message::Message::message(text));
             Ok(Value::Real(answer.button as f64))
         }

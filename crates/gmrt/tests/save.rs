@@ -220,3 +220,28 @@ fn the_load_object_checks_the_file_before_loading_it() {
         .expect("the call runs");
     assert_eq!(there, Value::Real(1.0), "a file that is");
 }
+
+/// Kills: trusting the room field of a file that passed `file_exists`. A save
+/// whose room is not in this game's room order used to ask the runner to build
+/// an empty slot, which took the process down in the window-resize/room-change
+/// path. `game_load` now answers 0 and leaves the game where it was.
+#[test]
+fn a_save_naming_a_room_that_does_not_exist_is_rejected() {
+    let (game, _stream) = load_game_data().expect("fixture present (G1: no vacuous skips)");
+    let dir = std::env::temp_dir().join("monkeystory-save-test-bad-room");
+    let _ = std::fs::create_dir_all(&dir);
+    let mut world = cage_world(&game);
+    world.audio_dir = dir.clone();
+    gmrt::builtins::call(&mut world, "game_save", &[Value::Str("bad.msav".into())])
+        .expect("saved");
+    let path = dir.join("bad.msav");
+    let mut save = gmrt::save::read(&path).expect("readable").expect("a save");
+    save.room = 9_999;
+    gmrt::save::write(&path, &save).expect("rewritten");
+    let before = world.current_room;
+    let answer = gmrt::builtins::call(&mut world, "game_load", &[Value::Str("bad.msav".into())])
+        .expect("the load runs");
+    assert_eq!(answer, Value::Real(0.0), "the room is rejected");
+    assert!(world.room_change.is_none(), "no room change was requested");
+    assert_eq!(world.current_room, before, "the player stayed put");
+}

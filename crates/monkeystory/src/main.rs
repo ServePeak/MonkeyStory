@@ -193,11 +193,26 @@ fn window_title(caption: &str) -> String {
     format!("MonkeyStory - {caption}")
 }
 
+/// Apply a freshly entered scene to the window: resize it to the room's port
+/// and give it that room's caption. Every room change (including the death
+/// room and a loaded save) goes through this one path, so a title cannot be
+/// left naming the previous map.
+fn apply_scene_window(
+    window: &std::sync::Arc<parking_lot::Mutex<Option<Window>>>,
+    caption: &str,
+    surface: (u32, u32),
+) -> Result<(), Box<dyn std::error::Error>> {
+    resize_window(window, caption, surface)?;
+    if let Some(win) = window.lock().as_mut() {
+        win.set_title(&window_title(caption));
+    }
+    Ok(())
+}
+
 /// Re-create the window when a room change gives the game a different
-/// viewport. minifb has no `set_size`, and presenting a buffer whose dimensions
-/// do not match the window is an error, so the old window is dropped and a new
-/// one opened at the new surface size. A headless run has no window and is left
-/// alone.
+/// viewport. minifb has no `set_size`, so a new window is built at the new
+/// surface size and then swapped in. A headless run has no window and is left
+/// alone; a failed rebuild keeps the old window instead of ending the game.
 fn resize_window(
     window: &std::sync::Arc<parking_lot::Mutex<Option<Window>>>,
     title: &str,
@@ -205,16 +220,29 @@ fn resize_window(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let current = window.lock().as_ref().map(|w| w.get_size());
     let wanted = (surface.0 as usize, surface.1 as usize);
+    // No window is a headless run; the same size needs no rebuild. In both
+    // cases the caller still sets the title.
     if current.is_none() || current == Some(wanted) {
         return Ok(());
     }
-    let mut guard = window.lock();
-    *guard = None;
-    let mut win = Window::new(&window_title(title), wanted.0, wanted.1, window_options())?;
+    // Build the replacement BEFORE dropping the old window. minifb's X11
+    // backend closes its display connection with the last window; dropping
+    // first made the new `Window::new` fail with "XOpenDisplay failed", which
+    // exited the process on any room-size change (leaving the death screen was
+    // the reliable one). If creation still fails, keep the old window rather
+    // than aborting the game: the next frame's buffer may be a different size,
+    // and minifb scales it, but the player keeps playing.
+    let mut win = match Window::new(&window_title(title), wanted.0, wanted.1, window_options()) {
+        Ok(win) => win,
+        Err(e) => {
+            eprintln!("could not resize the window to {wanted:?}: {e}; keeping the old one");
+            return Ok(());
+        }
+    };
     win.set_target_fps(60);
     // The game draws its own cursor (object 125); show only that one.
     win.set_cursor_visibility(false);
-    *guard = Some(win);
+    *window.lock() = Some(win);
     Ok(())
 }
 
@@ -535,10 +563,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         .resize((scene.surface.0 * scene.surface.1) as usize, 0);
                     message_host = take_host(&mut scene.world);
                     scene.world.messages = message_host;
-                    resize_window(window, &scene.caption, scene.surface)?;
-                    if let Some(win) = window.lock().as_mut() {
-                        win.set_title(&window_title(&scene.caption));
-                    }
+                    apply_scene_window(window, &scene.caption, scene.surface)?;
                 }
                 Err(e) => eprintln!("room change to {slot} failed: {e}"),
             }
@@ -569,10 +594,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     scene.world.messages = message_host;
                     // Keep the physical mouse state: clearing it made a Restart
                     // click look like a fresh press in the title room.
-                    resize_window(window, &scene.caption, scene.surface)?;
-                    if let Some(win) = window.lock().as_mut() {
-                        win.set_title(&window_title(&scene.caption));
-                    }
+                    apply_scene_window(window, &scene.caption, scene.surface)?;
                 }
                 Err(e) => eprintln!("game restart to room {first} failed: {e}"),
             }

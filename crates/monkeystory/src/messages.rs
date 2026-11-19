@@ -81,10 +81,18 @@ fn draw_box(
             }
             let ink = style.text_font.2 & 0x00FF_FFFF;
             let rgba = [(ink >> 16) as u8, (ink >> 8) as u8, ink as u8, 255];
+            // The original message control wraps at its box width. Drawing
+            // the whole line clipped NPC dialogue mid-word ("...wish to be
+            // he"), which looked like the chat was broken even after the
+            // modal loop started working.
             let mut y = 10.0;
-            for line in message.text.lines() {
-                gmgfx::text::draw_text(&mut canvas, font, line, 10.0, y, rgba);
-                y += 14.0;
+            let step = gmgfx::text::line_height(font).max(12.0) + 2.0;
+            for line in wrap_text(font, &message.text, box_w.saturating_sub(20) as f64) {
+                if y + step > box_h as f64 - 34.0 {
+                    break;
+                }
+                gmgfx::text::draw_text(&mut canvas, font, &line, 10.0, y, rgba);
+                y += step;
             }
             for (i, caption) in message.buttons.iter().enumerate() {
                 let at = (box_h - 26) as f64;
@@ -154,6 +162,39 @@ fn button_at(box_rect: (u32, u32, u32, u32), count: u32, x: f64, y: f64) -> i32 
     1
 }
 
+/// Break a message into lines that fit `max_width` in the game's font,
+/// preserving the game's explicit line breaks and words. The measure pass is
+/// the same glyph-advance walk `draw_text` uses, so the wrap and the ink agree.
+fn wrap_text(font: &gmdata::font::Font, text: &str, max_width: f64) -> Vec<String> {
+    let mut measure = gmgfx::canvas::Canvas::new(1, 1);
+    let mut width = |s: &str| {
+        gmgfx::text::draw_text_opt(&mut measure, font, s, 0.0, 0.0, [0, 0, 0, 0], false)
+    };
+    let mut out = Vec::new();
+    for paragraph in text.split('\n') {
+        if paragraph.is_empty() {
+            out.push(String::new());
+            continue;
+        }
+        let mut line = String::new();
+        for word in paragraph.split(' ') {
+            let candidate = if line.is_empty() {
+                word.to_string()
+            } else {
+                format!("{line} {word}")
+            };
+            if line.is_empty() || width(&candidate) <= max_width {
+                line = candidate;
+            } else {
+                out.push(std::mem::take(&mut line));
+                line = word.to_string();
+            }
+        }
+        out.push(line);
+    }
+    out
+}
+
 /// The name the game's font table gives a slot, for matching `message_text_font`.
 fn font_name(slot: i32, shared: &Shared) -> String {
     shared
@@ -198,6 +239,33 @@ pub struct Shared {
     /// The panel and the fonts the game set, as `message_background`,
     /// `message_size` and `message_text_font` last left them.
     pub style: Arc<Mutex<gmrt::message::Style>>,
+}
+
+/// Accept a click only after the button that opened a message has been
+/// released. `get_mouse_down` is level-triggered, not an edge, so the NPC click
+/// that called `show_message` would otherwise answer its own box on the first
+/// poll and the chat/death notice would never be seen.
+#[derive(Debug)]
+struct ClickGate {
+    armed: bool,
+}
+
+impl ClickGate {
+    fn new(opening_down: bool) -> Self {
+        ClickGate { armed: !opening_down }
+    }
+
+    /// Feed the current button state; true only for a fresh click after the
+    /// opening press has come back up.
+    fn update(&mut self, down: bool) -> bool {
+        if !self.armed {
+            if !down {
+                self.armed = true;
+            }
+            return false;
+        }
+        down
+    }
 }
 
 #[derive(Debug)]
@@ -256,12 +324,24 @@ impl WindowHost {
         let box_rect = (x0, y0, box_w, box_h);
         let count = message.buttons.len().max(1) as u32;
         let mut typed = message.default.clone();
+        // The click that opened this box is still physically down when the
+        // modal loop starts. Without this gate the host treated it as the
+        // answer to its own message, so NPC chat/death notices flashed and
+        // vanished. Do not accept a click until the opening button is released.
+        let mut click_gate = ClickGate::new(window.get_mouse_down(MouseButton::Left));
         loop {
             if !window.is_open() {
                 return Some(Answer::button(0));
             }
+            // minifb only processes X11/Win32/Cocoa events inside update; the
+            // old loop polled keys without pumping, so a prompt (Load's
+            // username, get_string) never saw a keystroke at all.
+            {
+                let buffer = self.shared.buffer.lock();
+                let _ = window.update_with_buffer(&buffer, w as usize, h as usize);
+            }
             let keys = window.get_keys_pressed(minifb::KeyRepeat::No);
-            let clicked = window.get_mouse_down(MouseButton::Left);
+            let clicked = click_gate.update(window.get_mouse_down(MouseButton::Left));
             let enter = keys
                 .iter()
                 .any(|k| matches!(k, Key::Enter | Key::NumPadEnter));
@@ -343,6 +423,10 @@ impl WindowHost {
 }
 
 impl MessageHost for WindowHost {
+    fn set_style(&mut self, style: &gmrt::message::Style) {
+        *self.shared.style.lock() = style.clone();
+    }
+
     fn ask(&mut self, message: &Message) -> Answer {
         self.seen.push(message.text.clone());
         match self.run(message) {
@@ -402,5 +486,21 @@ mod tests {
             last_end = bx + bw;
         }
         assert!(last_end <= x0 + w, "and the last one ends inside");
+    }
+
+    /// Kills: treating the level-triggered button that opened the box as its
+    /// answer. That made NPC chat and the death notice disappear instantly.
+    #[test]
+    fn the_click_that_opens_a_message_does_not_answer_it() {
+        let mut gate = ClickGate::new(true);
+        assert!(!gate.update(true), "the opening press is ignored");
+        assert!(!gate.update(false), "release only arms the gate");
+        assert!(gate.update(true), "a later click answers");
+    }
+
+    #[test]
+    fn a_message_opened_with_the_button_up_accepts_the_next_click() {
+        let mut gate = ClickGate::new(false);
+        assert!(gate.update(true));
     }
 }

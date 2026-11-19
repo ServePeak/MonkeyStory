@@ -199,11 +199,13 @@ pub struct World {
     pub mouse_lastbutton: Option<u32>,
     /// Sprite slot to name, for `sprite_get_name`.
     pub sprite_names: BTreeMap<i32, String>,
-    /// Walking sprite pairs, filled by `index_walk_sprites`: sprite slot ->
-    /// (left-facing, right-facing). The game swaps sprites by hand; its
-    /// per-frame facing code lives in Alarm 2 for NUBs and is never armed, so
-    /// a wall bounce can leave a monster walking right with its left sprite.
-    pub walk_pairs: BTreeMap<i32, (i32, i32)>,
+    /// Directional sprite pairs, filled by `index_facing_sprites`: sprite slot
+    /// -> (left-facing, right-facing). The game swaps facing by hand, and its
+    /// per-frame facing code lives in Alarm 2 for NUBs (never armed), so a
+    /// wall bounce can leave a monster walking right with its left sprite.
+    /// The table is built from every `*L`/`*R` name pair, not only names that
+    /// contain "walk": NPCs and idle animations use their own stems.
+    pub facing_pairs: BTreeMap<i32, (i32, i32)>,
     /// Sound slot to name: the DnD actions address sounds by index, the audio
     /// seam by name.
     pub sound_names: BTreeMap<i32, String>,
@@ -300,7 +302,7 @@ impl Default for World {
             code_cache: std::cell::RefCell::new(HashMap::new()),
             mouse_lastbutton: None,
             sprite_names: BTreeMap::new(),
-            walk_pairs: BTreeMap::new(),
+            facing_pairs: BTreeMap::new(),
             sound_names: BTreeMap::new(),
             constants: crate::constants::table(),
             draw: crate::draw::DrawList::default(),
@@ -327,16 +329,16 @@ impl Default for World {
 }
 
 impl World {
-    /// Pair the game's walk animations by name (`Enemywalk`/`EnemywalkR`,
-    /// `WalkL`/`WalkR`, `walkl`/`walkr`). Only names containing "walk" are
-    /// paired, so attack, hit and death sprites are never rewritten.
-    pub fn index_walk_sprites(&mut self) {
+    /// Pair every directional animation by name (`Enemywalk`/`EnemywalkR`,
+    /// `MonkeyStandL`/`MonkeyStandR`, `MoopL`/`MoopR`, `walkl`/`walkr`). The
+    /// old version only paired names containing "walk", which is why NPCs and
+    /// other animated actors kept the sprite they were born with. The pairing
+    /// is data-driven: no object list is involved, so a new NPC only needs the
+    /// game's usual L/R suffix to be handled.
+    pub fn index_facing_sprites(&mut self) {
         let by_name: BTreeMap<String, i32> =
             self.sprite_names.iter().map(|(slot, name)| (name.clone(), *slot)).collect();
         for (slot, name) in &self.sprite_names {
-            if !name.to_ascii_lowercase().contains("walk") {
-                continue;
-            }
             let (left, right) = if let Some(stem) = name.strip_suffix('R') {
                 let left_name = format!("{stem}L");
                 let left = by_name.get(&left_name).or_else(|| by_name.get(stem));
@@ -369,9 +371,65 @@ impl World {
                     None => continue,
                 }
             };
-            self.walk_pairs.insert(*slot, (left, right));
+            self.facing_pairs.insert(*slot, (left, right));
         }
     }
+    /// Lift a freshly spawned moving actor out of a solid if the room/data
+    /// placed its mask a pixel or two into the platform. Several spawners put
+    /// a 68px-tall enemy marker at the platform's top minus 64, so the enemy's
+    /// feet start four pixels inside the ground. The collision phase then
+    /// reverses its horizontal speed every frame and the automatic facing
+    /// makes it visibly flip left/right while standing still. Nudging the
+    /// spawn to the first free row above the overlap is the same landing the
+    /// game's own `move_contact` produces, without changing enemies that are
+    /// already free.
+    ///
+    /// Only actors that already have motion (NUB's Create sets hspeed=3) are
+    /// moved. Walls, the stationary player and arbitrary props are untouched.
+    pub fn settle_spawned_actor(&mut self, id: i32) {
+        let Some(inst) = self.get_ref(id) else { return };
+        if inst.solid
+            || (inst.hspeed == 0.0 && inst.vspeed == 0.0 && inst.gravity == 0.0)
+        {
+            return;
+        }
+        let (x, y) = (inst.x, inst.y);
+        if !self.collides_at(id, x, y, false) {
+            return;
+        }
+        // A spawn is shallow by construction; a large search would only move
+        // an actor that is genuinely trapped between two solids, which is not
+        // a spawn-correction. If no free row exists, leave the data alone.
+        for lift in 1..=96 {
+            let ny = y - lift as f64;
+            if self.place_free_at(id, x, ny) {
+                if let Ok(inst) = self.get(id) {
+                    inst.y = ny;
+                    inst.yprevious = ny;
+                    inst.ystart = ny;
+                }
+                return;
+            }
+        }
+    }
+
+    /// Settle every moving instance in a room after its Create/Room Start
+    /// events. Called once per room entry, so static room placements get the
+    /// same correction as enemies made later by an alarm/spawner.
+    pub fn settle_spawned_actors(&mut self) {
+        let ids: Vec<i32> = self
+            .live()
+            .filter(|i| {
+                !i.solid
+                    && (i.hspeed != 0.0 || i.vspeed != 0.0 || i.gravity != 0.0)
+            })
+            .map(|i| i.id)
+            .collect();
+        for id in ids {
+            self.settle_spawned_actor(id);
+        }
+    }
+
     /// The sub-image count of the sprite an INSTANCE draws (its own
     /// `sprite_index`, or the nearest ancestor's when it has none). Used by the
     /// animation advance, which is per instance. An instance with no sprite
