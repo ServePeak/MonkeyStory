@@ -856,3 +856,47 @@ fn the_overhead_name_is_covered_by_what_covers_the_player() {
         .collect();
     assert_eq!(rects, vec![20.0, 10.0], "name first, foreground covers it");
 }
+
+
+/// The MENU button sits inside the status bar's screen rectangle. The bar is
+/// opaque and lifted above the menu band; the button must be lifted after it.
+/// Kills the old order that put the opaque bar over the button, leaving only
+/// its click target alive at the bottom right.
+#[test]
+fn the_menu_button_is_drawn_above_the_opaque_status_bar() {
+    let mut w = world_with(vec![]);
+    let mut bar = action("", vec![]);
+    bar.f0c = 7;
+    bar.str_params = vec!["draw_rectangle(600,512,640,550,0)".into()];
+    w.objects.push(def(
+        "draw.bars",
+        vec![Event { group: 8, kind: 0, actions: vec![bar] }],
+    ));
+    let mut button = action("", vec![]);
+    button.f0c = 7;
+    button.str_params = vec!["draw_rectangle(610,520,630,540,0)".into()];
+    w.objects.push(def(
+        "Menubutton",
+        vec![Event { group: 8, kind: 0, actions: vec![button] }],
+    ));
+    let bars = w.create(1);
+    let menu = w.create(2);
+    w.get(bars).unwrap().depth = -21.0;
+    w.get(menu).unwrap().depth = -5.0;
+
+    let mut r = Recording::default();
+    frame(&mut w, &mut r, &Input::empty(), (640, 550)).unwrap();
+    let bar_at = w
+        .draw
+        .ops
+        .iter()
+        .position(|op| matches!(op, gmrt::draw::Op::Rectangle { x1, .. } if *x1 == 600.0))
+        .expect("the status bar");
+    let menu_at = w
+        .draw
+        .ops
+        .iter()
+        .position(|op| matches!(op, gmrt::draw::Op::Rectangle { x1, .. } if *x1 == 610.0))
+        .expect("the menu button");
+    assert!(menu_at > bar_at, "the menu button is above the opaque status bar");
+}

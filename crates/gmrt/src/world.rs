@@ -224,10 +224,6 @@ pub struct World {
     /// type's own: "relative" for motion, "Filled" for draw-rectangle. Set per
     /// action by the dispatcher, like `action_relative`.
     pub action_checkbox: bool,
-    /// The numeric parameter record of the action being run. The DnD save
-    /// stores a numeric flag (draw-rectangle's Filled/Outline) both here and
-    /// as a text placeholder ("0"); the text is not authoritative.
-    pub action_int_params: Vec<f64>,
     /// True when an argument of the current action is a qualified instance
     /// reference (`Monkey.x`, `mp recov.x`) rather than an expression. Such a
     /// reference already names an absolute position; adding the caller again
@@ -312,7 +308,6 @@ impl Default for World {
             quit: false,
             action_relative: false,
             action_checkbox: false,
-            action_int_params: Vec::new(),
             action_param_resource: false,
             score: 0.0,
             lives: 0.0,
@@ -1381,9 +1376,12 @@ impl World {
     /// Instances whose bounding box contains `(x, y)`, topmost first (the draw
     /// order reversed). Mouse events are delivered to these; GM's own hit test.
     pub fn instances_at(&self, x: f64, y: f64) -> Vec<i32> {
+        // `visible` is a drawing flag, not a hit-test flag: the Stats window's
+        // drag handle (object 873, `statsbarthi`) is deliberately invisible and
+        // receives the mouse events that move the window. Filtering it out
+        // left the window locked at its initial view position.
         let mut hits: Vec<(f64, i32)> = self
             .live()
-            .filter(|i| i.visible)
             .filter(|i| self.point_in_instance(i, x, y))
             .map(|i| (i.depth, i.id))
             .collect();

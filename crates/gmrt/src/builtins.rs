@@ -1388,16 +1388,11 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             // filled rectangle and 1 for an outline. FUN_0054e57c reads the
             // fifth parameter at CAction+0x68 and passes
             // `!(value < 0.5)` to FUN_0049d270, the same predicate the GML
-            // builtin table_00553908 uses. The action's text parameter is a
-            // placeholder ("0") for this numeric flag, so the numeric record
-            // field is authoritative; reading the placeholder made every DnD
-            // panel filled and hid the outline-only rectangles.
-            let outline = if name == "action_draw_rectangle" {
-                world.action_int_params.get(4).copied().unwrap_or_else(|| num_arg(args, 4))
-            } else {
-                num_arg(args, 4)
-            };
-            let filled = !(args.len() > 4 && outline >= 0.5);
+            // builtin table_00553908 uses. The text parameter is the value the
+            // action passes; the record's extra integer fields are not the
+            // flag (using field 4 turned the name bar and pet panel into
+            // outlines and removed their translucent fill).
+            let filled = !(args.len() > 4 && num_arg(args, 4) >= 0.5);
             let (colour, alpha) = (world.draw.state.colour, world.draw.state.alpha);
             world.draw.push(crate::draw::Op::Rectangle { x1, y1, x2, y2, filled, colour, alpha });
             Ok(Value::Real(0.0))
@@ -1411,15 +1406,9 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             x2 += ox;
             y2 += oy;
             // FUN_0054e7c0 follows the same fifth-parameter outline rule as
-            // the rectangle handler (CAction+0x68, compared with 0.5), and the
-            // DnD record's real flag is its numeric field, not the "0" text
-            // placeholder.
-            let outline = if name == "action_draw_ellipse" {
-                world.action_int_params.get(4).copied().unwrap_or_else(|| num_arg(args, 4))
-            } else {
-                num_arg(args, 4)
-            };
-            let filled = !(args.len() > 4 && outline >= 0.5);
+            // the rectangle handler (CAction+0x68, compared with 0.5). The
+            // action's text parameter carries the value.
+            let filled = !(args.len() > 4 && num_arg(args, 4) >= 0.5);
             let (colour, alpha) = (world.draw.state.colour, world.draw.state.alpha);
             world.draw.push(crate::draw::Op::Ellipse { x1, y1, x2, y2, filled, colour, alpha });
             Ok(Value::Real(0.0))

@@ -122,3 +122,63 @@ fn the_stat_numbers_are_on_the_window_on_its_first_frame() {
     }
     assert!(checked.is_some(), "Stats appeared");
 }
+
+/// The Stats window follows its invisible drag handle (object 873,
+/// `statsbarthi`). `visible` is a drawing flag in the runner, not a hit-test
+/// flag; filtering invisible instances out of the mouse hit list left the
+/// window locked at its initial view position.
+#[test]
+fn dragging_the_stats_handle_moves_the_window() {
+    let path = gmdata::fixtures::executable().expect("G1: set MONKEYSTORY_EXE");
+    let (game, _stream) = mkboot::load(std::path::Path::new(&path)).expect("game data");
+    let cage = game
+        .rooms
+        .iter()
+        .position(|r| r.as_ref().map(|r| r.name == "Monkey Cage").unwrap_or(false))
+        .expect("Monkey Cage");
+    let room = game.rooms[cage].as_ref().unwrap();
+    let mut world = mkboot::booted_world(&game, room).expect("world");
+    world.current_room = Some(cage as i32);
+    mkboot::start(&mut world, room).expect("start");
+    let mut rec = Recording::default();
+    let size = (world.room_width, world.room_height);
+    frame(&mut world, &mut rec, &Input { pressed: vec![83], ..Input::empty() }, size).expect("open stats");
+    for _ in 0..5 {
+        frame(&mut world, &mut rec, &Input::empty(), size).expect("Stats' alarm");
+    }
+    let handle = world
+        .live()
+        .find(|i| world.objects[i.object].name == "statsbarthi")
+        .map(|i| (i.x, i.y))
+        .expect("the invisible drag handle");
+    let start = world
+        .live()
+        .find(|i| world.objects[i.object].name == "Stats")
+        .map(|i| (i.x, i.y))
+        .expect("Stats opened");
+    let (bx, by) = (handle.0 + 20.0, handle.1 + 10.0);
+    let press = Input {
+        mouse_x: bx,
+        mouse_y: by,
+        mouse: vec![0],
+        mouse_pressed: vec![0],
+        ..Input::empty()
+    };
+    frame(&mut world, &mut rec, &press, size).expect("press the handle");
+    for k in 1..=5 {
+        let input = Input {
+            mouse_x: bx + 10.0 * k as f64,
+            mouse_y: by + 4.0 * k as f64,
+            mouse: vec![0],
+            ..Input::empty()
+        };
+        frame(&mut world, &mut rec, &input, size).expect("drag");
+    }
+    let moved = world
+        .live()
+        .find(|i| world.objects[i.object].name == "Stats")
+        .map(|i| (i.x, i.y))
+        .expect("Stats still open");
+    assert_eq!(moved, (bx + 50.0, by + 20.0), "Stats follows the mouse pointer");
+    assert_ne!(moved, start, "it moved away from its initial position");
+}

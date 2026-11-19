@@ -54,6 +54,11 @@ fn exe_path() -> std::path::PathBuf {
 struct Scene {
     slot: usize,
     name: String,
+    /// The room's display caption (`CRoom`'s caption field), which is what the
+    /// game shows on screen. `name` is the resource name and can differ:
+    /// "Monkey Cage" is the resource, "Monkey Cage: Nub Hunting Ground" is the
+    /// map the player is on.
+    caption: String,
     world: World,
     renderer: FrameRenderer,
     room_width: u32,
@@ -146,6 +151,7 @@ impl Scene {
         Ok(Scene {
             slot,
             name: room.name.clone(),
+            caption: room.caption.clone(),
             world,
             renderer,
             room_width: room.width,
@@ -167,8 +173,8 @@ fn window_options() -> WindowOptions {
 /// The title bar names both the game and the map, so the map is visible even
 /// when the window is not focused. The room name comes from the data, not a
 /// hard-coded table.
-fn window_title(room: &str) -> String {
-    format!("MonkeyStory - {room}")
+fn window_title(caption: &str) -> String {
+    format!("MonkeyStory - {caption}")
 }
 
 /// Re-create the window when a room change gives the game a different
@@ -400,7 +406,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some(_) => None,
         None => {
             let mut win = Window::new(
-                &window_title(&scene.name),
+                &window_title(&scene.caption),
                 scene.surface.0 as usize,
                 scene.surface.1 as usize,
                 window_options(),
@@ -506,9 +512,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         .resize((scene.surface.0 * scene.surface.1) as usize, 0);
                     message_host = take_host(&mut scene.world);
                     scene.world.messages = message_host;
-                    resize_window(window, &scene.name, scene.surface)?;
+                    resize_window(window, &scene.caption, scene.surface)?;
                     if let Some(win) = window.lock().as_mut() {
-                        win.set_title(&window_title(&scene.name));
+                        win.set_title(&window_title(&scene.caption));
                     }
                 }
                 Err(e) => eprintln!("room change to {slot} failed: {e}"),
@@ -537,9 +543,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     message_host = take_host(&mut scene.world);
                     scene.world.messages = message_host;
                     prev_mouse_down = [false; 3];
-                    resize_window(window, &scene.name, scene.surface)?;
+                    resize_window(window, &scene.caption, scene.surface)?;
                     if let Some(win) = window.lock().as_mut() {
-                        win.set_title(&window_title(&scene.name));
+                        win.set_title(&window_title(&scene.caption));
                     }
                 }
                 Err(e) => eprintln!("game restart to room {first} failed: {e}"),
@@ -823,7 +829,10 @@ mod tests {
     /// Kills: a title that names only the game, or only the map.
     #[test]
     fn the_title_names_the_game_and_the_map() {
-        assert_eq!(window_title("Monkey Cage"), "MonkeyStory - Monkey Cage");
+        assert_eq!(
+            window_title("Monkey Cage: Nub Hunting Ground"),
+            "MonkeyStory - Monkey Cage: Nub Hunting Ground"
+        );
     }
 
     /// Kills: accepting both minifb's delayed `get_keys_pressed` edge and the

@@ -380,6 +380,11 @@ pub fn frame(world: &mut World, renderer: &mut dyn Renderer, input: &Input, room
     // bottom instead of sliding with the player. Ranges are recorded here
     // because the Draw event itself appends the ops.
     let mut hud_ranges: Vec<(usize, usize, bool)> = Vec::new();
+    // The bottom-right MENU button lives inside the status bar's screen area.
+    // The bar is opaque and lifted above the menus, so the button has to come
+    // after the lifted strip or it disappears under the bar (its click still
+    // works, which is exactly the reported "menu button gone").
+    let mut menu_ranges: Vec<(usize, usize)> = Vec::new();
     // The key configuration is a modal layer. Its ops are kept separately and
     // appended after the lifted status strip, so the strip cannot cut it.
     let mut key_ranges: Vec<(usize, usize)> = Vec::new();
@@ -415,6 +420,14 @@ pub fn frame(world: &mut World, renderer: &mut dyn Renderer, input: &Input, room
             if is_keyconfig {
                 key_ranges.push((start, world.draw.ops.len()));
             }
+            let is_menu_button = world
+                .get_ref(id)
+                .and_then(|i| world.objects.get(i.object))
+                .map(|o| o.name == "Menubutton")
+                .unwrap_or(false);
+            if is_menu_button {
+                menu_ranges.push((start, world.draw.ops.len()));
+            }
         }
     }
     // FUN_004beca4 (called by FUN_004bf830) updates the camera after the Draw
@@ -436,6 +449,11 @@ pub fn frame(world: &mut World, renderer: &mut dyn Renderer, input: &Input, room
                     }
                 }
             }
+            for &(start, end) in &menu_ranges {
+                for op in &mut world.draw.ops[start..end] {
+                    op.shift(dx, dy);
+                }
+            }
         }
     }
     // Lift only the bottom strip of SCOREKEEP/draw.bars above menus. The rest
@@ -447,12 +465,16 @@ pub fn frame(world: &mut World, renderer: &mut dyn Renderer, input: &Input, room
         ranges.iter().any(|&(start, end, _)| index >= start && index < end && op.top() >= bottom)
     };
     let keyed = |index: usize| key_ranges.iter().any(|&(start, end)| index >= start && index < end);
+    let menu = |index: usize| menu_ranges.iter().any(|&(start, end)| index >= start && index < end);
     let mut kept = Vec::with_capacity(world.draw.ops.len());
     let mut strip = Vec::new();
+    let mut menu_ops = Vec::new();
     let mut keys = Vec::new();
     for (index, op) in std::mem::take(&mut world.draw.ops).into_iter().enumerate() {
         if keyed(index) {
             keys.push(op);
+        } else if menu(index) {
+            menu_ops.push(op);
         } else if lifted(index, &hud_ranges, &op) {
             strip.push(op);
         } else {
@@ -460,6 +482,7 @@ pub fn frame(world: &mut World, renderer: &mut dyn Renderer, input: &Input, room
         }
     }
     kept.extend(strip);
+    kept.extend(menu_ops);
     kept.extend(keys);
     world.draw.ops = kept;
     renderer.set_view(world.views.draw_rect().map(|_| &world.views.list[0]));
