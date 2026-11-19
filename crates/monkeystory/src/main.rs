@@ -550,11 +550,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         input.keys.push(code);
                     }
                 }
-                // The window knows the edges itself, and passes them on.
+                // The window knows the edges itself, and passes them on. A
+                // key that is already in the held list is not a new edge even
+                // when minifb reports it as pressed: on macOS `get_keys()`
+                // starts reporting the key one update before its
+                // `get_keys_pressed` edge, and the frame loop ALSO derives an
+                // edge from the held list. Passing both fired every key press
+                // twice; on Escape that toggled the menu open and straight
+                // shut again. A genuinely tapped key that is already released
+                // is not in `held`, so it still gets its edge.
+                let held = input.keys.clone();
                 let shift = win.is_key_down(Key::LeftShift) || win.is_key_down(Key::RightShift);
                 for key in win.get_keys_pressed(minifb::KeyRepeat::No) {
                     if let Some(code) = keys::vk_code(key) {
-                        input.pressed.push(code);
+                        if is_new_press(&held, code) {
+                            input.pressed.push(code);
+                        }
                     }
                     if let Some(ch) = keys::typed_char(key, shift) {
                         input.chars.push(ch as u32);
@@ -761,4 +772,30 @@ fn room_colour(game: &mkboot::Game, slot: usize) -> u32 {
 
 fn room_speed(game: &mkboot::Game, slot: usize) -> u32 {
     room_ref(game, slot).speed
+}
+
+/// Is this reported key press a new edge? A key that is already in the held
+/// list is not: `frame::set_input` derives that edge from the held list itself.
+/// minifb reports `get_keys()` a frame before `get_keys_pressed()` on macOS, so
+/// accepting both fired every keystroke twice; on Escape that ran the menu
+/// toggle open and straight shut again. A tapped key that is already released
+/// is absent from the held list, so its edge survives.
+fn is_new_press(held: &[u32], code: u32) -> bool {
+    !held.contains(&code)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_new_press;
+
+    /// Kills: accepting both minifb's delayed `get_keys_pressed` edge and the
+    /// edge the runtime derives from the held list, which opened the menu and
+    /// immediately closed it on a single Escape press.
+    #[test]
+    fn a_held_key_does_not_get_a_second_press_edge() {
+        assert!(!is_new_press(&[27], 27), "held Escape is not a second press");
+        assert!(!is_new_press(&[39], 39), "held Right is not a second press");
+        assert!(is_new_press(&[], 27), "a tapped Escape still gets its edge");
+        assert!(is_new_press(&[39], 27), "another held key does not mask Escape");
+    }
 }
