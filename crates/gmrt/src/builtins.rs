@@ -195,12 +195,17 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             Ok(Value::Real(if truth { 1.0 } else { 0.0 }))
         }
         "action_if" => {
-            // `0x54c7c8`: the parameter is an expression and the action hands its
-            // value straight on; the runner tests a condition as non-zero. The
-            // game's own use is `action_if(hspeed)` on its monsters, whose speed
-            // is negative half the time.
+            // `0x54c7c8`: the DnD "if variable" record carries the variable
+            // and the value it is compared with. Its every use in the game is
+            // `if hspeed = 0` (the collision handlers choose a standing sprite
+            // when a reverse left the monster stopped). Reading the first
+            // parameter alone as a truthiness test made every moving monster
+            // take the standing branch, so a monster that reversed to walk
+            // left kept its right-facing sprite. A one-argument record still
+            // means "non-zero", which keeps the action's expression form.
             let v = num_arg(args, 0);
-            Ok(Value::Real(if v != 0.0 { 1.0 } else { 0.0 }))
+            let truth = if args.len() > 1 { v == num_arg(args, 1) } else { v != 0.0 };
+            Ok(Value::Real(if truth { 1.0 } else { 0.0 }))
         }
         "action_if_dice" => {
             // `table_0054c9bc`: the parameter is a "one in N" divisor, not a
@@ -999,6 +1004,13 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
                 trailing: [777, 888],
                 room_count: 1,
                 instances,
+                named_globals: world.globals.iter().map(|(k, v)| {
+                    let (value, text) = match v {
+                        Value::Real(n) => (*n, String::new()),
+                        Value::Str(s) => (0.0, s.to_string()),
+                    };
+                    (k.clone(), value, text)
+                }).collect(),
             };
             Ok(Value::Real(if crate::save::write(&path, &save).is_ok() { 1.0 } else { 0.0 }))
         }
@@ -1025,7 +1037,13 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
                 world.lives = save.lives;
                 world.health = save.health;
                 world.clock = save.frame;
+                // The room cannot be rebuilt from inside this event. The
+                // binary carries the save across the handover and applies it
+                // after the target room's Create/Room Start events; otherwise
+                // loading restored the counters but not the player's
+                // position, stats or the room's monsters.
                 world.room_change = Some(save.room);
+                world.pending_load = Some(save);
                 Ok(Value::Real(1.0))
             } else {
                 Ok(Value::Real(0.0))

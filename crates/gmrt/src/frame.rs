@@ -279,6 +279,12 @@ pub fn frame(world: &mut World, renderer: &mut dyn Renderer, input: &Input, room
     // The motion moved instances behind the bbox cache's back; the boundary
     // checks and the collision phase must see post-motion positions.
     world.invalidate_boxes();
+    // The player is bounded at the room's top edge like the side walls bound
+    // it horizontally. Some maps have a one-tile ceiling with a wider mask or
+    // a gap at its seam; without this the Monkey's origin crossed y=0 and the
+    // game's Outside Room event (7,0) ran `x=xdrop; y=ydrop`, teleporting the
+    // player back to the room-start position. Clamp before that event sees it.
+    keep_player_inside_the_room_top(world);
 
     // ---- Outside Room / Outside View boundary events (FUN_0053ab34) ----
     // The runner's boundary pass dispatches (7,0) for an instance whose position
@@ -322,7 +328,23 @@ pub fn frame(world: &mut World, renderer: &mut dyn Renderer, input: &Input, room
     let mut ordered: Vec<(f64, u32, u8, i32, DrawItem)> = world
         .live()
         .filter(|i| i.visible)
-        .map(|i| (i.depth, i.ui_group, 0u8, i.id, DrawItem::Instance(i.id)))
+        .map(|i| {
+            let depth = match world.objects.get(i.object).map(|o| o.name.as_str()) {
+                // The HUD is a screen overlay, not part of the map or of an
+                // ordinary window: pin it in front of the window band and the
+                // menus. `draw.bars` owns the HP/MP/EXP bars; SCOREKEEP owns
+                // the score/lives text and the hover bar. Both are drawn with
+                // view coordinates and must stay readable with a menu open.
+                Some("draw.bars" | "SCOREKEEP") => -60.0,
+                // The key configuration is the one modal layer above the HUD:
+                // it covers the whole screen and must not be cut by the status
+                // bar. This is what the game's own -42/-33/-30 depths express,
+                // made explicit so the HUD band above cannot overtake it.
+                Some("Keyconfiggg" | "Configobject" | "Closekeyconfig") => -70.0,
+                _ => i.depth,
+            };
+            (depth, i.ui_group, 0u8, i.id, DrawItem::Instance(i.id))
+        })
         .collect();
     for (i, t) in world.tiles.iter().enumerate() {
         ordered.push((t.7, 0, 1u8, i as i32, DrawItem::Tile(i)));
@@ -430,6 +452,41 @@ pub fn frame(world: &mut World, renderer: &mut dyn Renderer, input: &Input, room
 
 fn warped(world: &World) -> bool {
     world.room_change.is_some()
+}
+
+/// Keep the player's origin and mask inside the room's top edge. The side
+/// walls already do this horizontally; the top edge is where a ceiling seam or
+/// a mask that starts above the sprite can let the origin leave the room and
+/// trigger Outside Room's "return to the room-start position" handler.
+fn keep_player_inside_the_room_top(world: &mut World) {
+    let players: Vec<i32> = world
+        .live()
+        .filter(|i| {
+            world
+                .objects
+                .get(i.object)
+                .map(|o| o.name == "Monkey")
+                .unwrap_or(false)
+        })
+        .map(|i| i.id)
+        .collect();
+    for id in players {
+        let top = world.bbox_of(id).map(|b| b.top);
+        let y = world.get_ref(id).map(|i| i.y).unwrap_or(0.0);
+        let lift = match top {
+            Some(top) if top < 0.0 => -top,
+            _ if y < 0.0 => -y,
+            _ => 0.0,
+        };
+        if lift > 0.0 {
+            if let Ok(inst) = world.get(id) {
+                inst.y += lift;
+                if inst.vspeed < 0.0 {
+                    inst.vspeed = 0.0;
+                }
+            }
+        }
+    }
 }
 
 /// The runner's boundary events, from `FUN_0053ab34` (before collision and draw):

@@ -189,6 +189,42 @@ fn an_unknown_builtin_names_itself_in_the_error() {
     let _: Option<Value> = None;
 }
 
+/// `action_if`'s record carries two parameters: the variable and the value.
+/// Every use in the game is `if hspeed = 0`, and the collision handlers depend
+/// on it: after reversing a right-walking monster, `hspeed` is -3, so the
+/// equality is false and the left-facing sprite is chosen.
+#[test]
+fn action_if_compares_the_variable_with_its_second_parameter() {
+    for (value, expected) in [(-3.0, false), (0.0, true)] {
+        let mut w = World::default();
+        w.objects.push(def(
+            "a",
+            vec![Event {
+                group: 0,
+                kind: 0,
+                actions: vec![
+                    {
+                        let mut a = action(0, "action_if", vec![]);
+                        a.str_params = vec!["hspeed".into(), "0".into()];
+                        a.bool20 = true;
+                        a
+                    },
+                    action(0, "action_create_object", vec![1]),
+                ],
+            }],
+            -1,
+        ));
+        w.objects.push(def("b", vec![], -1));
+        let id = w.create(0);
+        if let Ok(inst) = w.get(id) {
+            inst.hspeed = value;
+        }
+        w.self_id = id;
+        dispatch(&mut w, id, 0, 0).expect("the event runs");
+        assert_eq!(w.count(), if expected { 2 } else { 1 }, "hspeed {value} is {expected}");
+    }
+}
+
 /// A condition's result is true when it is not zero, not when it is at least a
 /// half. The game's monsters are the reason: `action_if(hspeed)` on a monster
 /// walking left has hspeed = -3, and that is true.

@@ -645,3 +645,81 @@ fn the_status_bar_stays_on_the_screen_bottom_after_the_camera_follows() {
         "the HUD object's world-space rectangle was not shifted"
     );
 }
+
+
+/// Kills: letting the Monkey's origin cross the room's top edge. Outside Room
+/// (7,0) is the game's "return to the room-start position" handler, so touching
+/// the top teleported the player back to the spawn; the side walls only bound
+/// the other three edges. The player must be clamped before that pass.
+#[test]
+fn the_player_is_bounded_at_the_top_of_the_room() {
+    let mut w = world_with(vec![]);
+    w.room_width = 320;
+    w.room_height = 240;
+    let mut reset = action("", vec![]);
+    reset.f0c = 7;
+    reset.str_params = vec!["x=100\r\ny=200".into()];
+    w.objects.push(def(
+        "Monkey",
+        vec![Event { group: 7, kind: 0, actions: vec![reset] }],
+    ));
+    let player = w.create(1);
+    w.get(player).unwrap().x = 250.0;
+    w.get(player).unwrap().y = -1.0;
+    w.get(player).unwrap().vspeed = -10.0;
+
+    let mut r = Recording::default();
+    frame(&mut w, &mut r, &Input::empty(), (320, 240)).unwrap();
+    let inst = w.get(player).unwrap();
+    assert!(inst.y >= 0.0, "the player stays inside the room: y={}", inst.y);
+    assert_eq!(inst.x, 250.0, "Outside Room did not reset the player to xdrop");
+    assert_eq!(inst.y, 8.0, "the mask's top edge sits on y=0");
+    assert_eq!(inst.vspeed, 0.0, "the upward speed is stopped at the ceiling");
+}
+
+
+/// Kills: leaving the HUD at its data depth under the menus. `draw.bars` and
+/// SCOREKEEP draw the status bar with view coordinates; at depth -21 a menu at
+/// -40 was drawn after them and covered the bar. The key configuration is the
+/// one modal layer above the HUD, so it is drawn after the status bar.
+#[test]
+fn the_status_bar_is_above_menus_and_the_key_config_is_above_the_status_bar() {
+    let mut w = world_with(vec![]);
+    let rect = |x: &str| {
+        let mut a = action("", vec![]);
+        a.f0c = 7;
+        a.str_params = vec![format!("draw_rectangle({x},0,{x},10,0)")];
+        a
+    };
+    w.objects.push(def(
+        "Menuchoices",
+        vec![Event { group: 8, kind: 0, actions: vec![rect("10")] }],
+    ));
+    w.objects.push(def(
+        "draw.bars",
+        vec![Event { group: 8, kind: 0, actions: vec![rect("20")] }],
+    ));
+    w.objects.push(def(
+        "Keyconfiggg",
+        vec![Event { group: 8, kind: 0, actions: vec![rect("30")] }],
+    ));
+    let menu = w.create(1);
+    let hud = w.create(2);
+    let keys = w.create(3);
+    w.get(menu).unwrap().depth = -41.0;
+    w.get(hud).unwrap().depth = -21.0;
+    w.get(keys).unwrap().depth = -42.0;
+
+    let mut r = Recording::default();
+    frame(&mut w, &mut r, &Input::empty(), (320, 240)).unwrap();
+    let xs: Vec<f64> = w
+        .draw
+        .ops
+        .iter()
+        .filter_map(|op| match op {
+            gmrt::draw::Op::Rectangle { x1, .. } => Some(*x1),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(xs, vec![10.0, 20.0, 30.0], "menu, then HUD, then key config");
+}

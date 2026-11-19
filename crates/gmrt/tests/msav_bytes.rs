@@ -24,6 +24,7 @@ fn m7_port_bytes_match_the_twins_msav() {
         globals: Vec::new(),   // the twin harness's globals block is empty
         trailing: [777, 888],
         room_count: 0,  // the runner's trailing dwords
+        named_globals: Vec::new(),
     };
 
     let dir = std::env::temp_dir().join("monkeystory-m7-bytes");

@@ -76,6 +76,69 @@ fn a_save_restores_the_stats_and_the_room() {
     );
 }
 
+/// Kills: a loader that restores only score/lives/health and the room index.
+/// The player's position, its own variables and the game's globals live in the
+/// instance/global dumps, so a load that ignores them looks like a new game.
+#[test]
+fn a_load_restores_the_player_and_the_globals_after_the_room_is_rebuilt() {
+    let (game, _stream) = load_game_data().expect("fixture present (G1: no vacuous skips)");
+    let dir = std::env::temp_dir().join("monkeystory-save-test-instances");
+    let _ = std::fs::create_dir_all(&dir);
+    let mut saved_world = cage_world(&game);
+    saved_world.audio_dir = dir.clone();
+    let monkey = saved_world
+        .live()
+        .find(|i| i.object == 0)
+        .expect("the cage has the Monkey")
+        .id;
+    {
+        let inst = saved_world.get(monkey).unwrap();
+        inst.x = 777.0;
+        inst.y = 321.0;
+        inst.vars.insert("petlevel".into(), Value::Real(9.0));
+        inst.vars.insert("name".into(), Value::Str("monkey".into()));
+    }
+    saved_world.globals.insert("hprand".into(), Value::Real(42.5));
+    saved_world.globals.insert("caption".into(), Value::Str("hero".into()));
+    let saved_count = saved_world.count();
+    assert_eq!(
+        gmrt::builtins::call(&mut saved_world, "game_save", &[Value::Str("resume.msav".into())])
+            .expect("the save runs"),
+        Value::Real(1.0)
+    );
+
+    // A fresh Cage as the Load button builds it: room defaults, no save
+    // applied yet.
+    let mut loaded = cage_world(&game);
+    loaded.audio_dir = dir;
+    loaded.score = 0.0;
+    loaded.lives = 0.0;
+    loaded.health = 0.0;
+    assert_eq!(
+        gmrt::builtins::call(&mut loaded, "game_load", &[Value::Str("resume.msav".into())])
+            .expect("the load runs"),
+        Value::Real(1.0)
+    );
+    assert!(loaded.apply_pending_load(), "the save applies to its room");
+
+    let monkey = loaded
+        .live()
+        .find(|i| i.object == 0)
+        .expect("the Monkey survived the restore")
+        .id;
+    {
+        let inst = loaded.get(monkey).unwrap();
+        assert_eq!(inst.x, 777.0, "the player's saved x");
+        assert_eq!(inst.y, 321.0, "the player's saved y");
+        assert_eq!(inst.vars.get("petlevel"), Some(&Value::Real(9.0)));
+        assert_eq!(inst.vars.get("name"), Some(&Value::Str("monkey".into())));
+    }
+    assert_eq!(loaded.globals.get("hprand"), Some(&Value::Real(42.5)));
+    assert_eq!(loaded.globals.get("caption"), Some(&Value::Str("hero".into())));
+    assert_eq!(loaded.count(), saved_count, "the room instance dump came back");
+    assert!(loaded.pending_load.is_none(), "the pending save is consumed");
+}
+
 #[test]
 fn a_save_for_another_game_is_rejected() {
     let (game, _stream) = load_game_data().expect("fixture present (G1: no vacuous skips)");

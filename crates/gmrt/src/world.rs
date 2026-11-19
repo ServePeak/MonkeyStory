@@ -101,6 +101,10 @@ pub struct World {
     /// Set when a phase asked for a room change; the frame loop checks it after
     /// every phase, which is what makes a warp instant.
     pub room_change: Option<i32>,
+    /// A `game_load` whose target room still has to be entered. The binary
+    /// carries this across the room change and applies it after the room's
+    /// Create/Room Start events, so the save wins over the room's defaults.
+    pub pending_load: Option<crate::save::Save>,
     /// The instance currently bound to `self` (0 when none).
     pub self_id: i32,
     pub other_id: i32,
@@ -238,6 +242,7 @@ impl Default for World {
             next_ui_group: 1,
             clock: 0,
             room_change: None,
+            pending_load: None,
             self_id: 0,
             other_id: 0,
             event_depth: 0,
@@ -417,6 +422,105 @@ impl World {
                 inst.y += dy;
             }
         }
+    }
+
+    /// Finish a `game_load` once the target room exists. `game_load` can only
+    /// ask for the room; the binary rebuilds it and then calls this before the
+    /// next frame. Restoring here, after Room Start, is what makes a save
+    /// actually resume the game: the old loader restored the three counters and
+    /// the room index but left every instance at its room-start default.
+    ///
+    /// Instances are matched by object slot and creation order, so the ids of
+    /// the room's own instances survive and variables that point at them remain
+    /// valid. Extra saved instances are created; extra live ones are destroyed.
+    pub fn apply_pending_load(&mut self) -> bool {
+        let Some(save) = self.pending_load.clone() else { return false };
+        if self.current_room != Some(save.room) {
+            // The caller changed its mind about the room; keep the save for the
+            // room it names.
+            self.pending_load = Some(save);
+            return false;
+        }
+        self.pending_load = None;
+        self.score = save.score;
+        self.lives = save.lives;
+        self.health = save.health;
+        self.clock = save.frame;
+
+        // Named globals first: they are the port extension and carry the real
+        // variable names. The numeric list is the original layout; map its
+        // resource ids back to names where it can, without overwriting a named
+        // value.
+        for (name, value, text) in &save.named_globals {
+            let v = if text.is_empty() {
+                Value::Real(*value)
+            } else {
+                Value::Str(text.as_str().into())
+            };
+            self.globals.insert(name.clone(), v);
+        }
+        let by_slot: std::collections::HashMap<u32, String> = self
+            .resources
+            .iter()
+            .filter(|(_, slot)| **slot >= 0.0)
+            .map(|(name, slot)| (*slot as u32, name.clone()))
+            .collect();
+        for (id, value) in &save.globals {
+            if *id == 0 {
+                continue;
+            }
+            if let Some(name) = by_slot.get(id) {
+                self.globals.entry(name.clone()).or_insert(Value::Real(*value));
+            }
+        }
+
+        let mut available: std::collections::BTreeMap<usize, std::collections::VecDeque<i32>> =
+            std::collections::BTreeMap::new();
+        for inst in self.instances.iter().filter(|i| i.alive) {
+            available.entry(inst.object).or_default().push_back(inst.id);
+        }
+        for (object, x, y, vars) in &save.instances {
+            if *object >= self.objects.len() {
+                continue;
+            }
+            let reused = available.get_mut(object).and_then(|q| q.pop_front());
+            let id = match reused {
+                Some(id) => id,
+                None => self.create(*object),
+            };
+            let default_sprite = self.objects.get(*object).map(|o| o.sprite).unwrap_or(-1);
+            let Ok(inst) = self.get(id) else { continue };
+            inst.x = *x;
+            inst.y = *y;
+            inst.xstart = *x;
+            inst.ystart = *y;
+            inst.xprevious = *x;
+            inst.yprevious = *y;
+            inst.hspeed = 0.0;
+            inst.vspeed = 0.0;
+            inst.last_direction = 0.0;
+            inst.sprite_index = default_sprite;
+            inst.image_index = 0.0;
+            inst.image_speed = 1.0;
+            inst.alarms = [-1; crate::instance::ALARM_COUNT];
+            inst.alive = true;
+            inst.vars.clear();
+            for (name, value, text) in vars {
+                let v = if text.is_empty() {
+                    Value::Real(*value)
+                } else {
+                    Value::Str(text.as_str().into())
+                };
+                inst.vars.insert(name.clone(), v);
+            }
+        }
+        let leftovers: Vec<i32> = available.into_values().flatten().collect();
+        for id in leftovers {
+            self.destroy(id);
+        }
+        self.purge_dead();
+        self.boxes_cache.borrow_mut().take();
+        true
     }
 
     pub fn get(&mut self, id: i32) -> Result<&mut Instance, Error> {

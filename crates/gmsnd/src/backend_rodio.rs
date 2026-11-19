@@ -4,16 +4,24 @@
 //! Music is decoded from the extracted file (which is what MCI was handed) and
 //! effects from bytes, which is the runner's split.
 
-use crate::backend::Backend;
+use crate::backend::{Backend, Voice, VoicePool};
 use rodio::Source;
-use std::collections::BTreeMap;
 use std::io::Cursor;
+
+impl Voice for rodio::Sink {
+    fn is_empty(&self) -> bool {
+        rodio::Sink::empty(self)
+    }
+    fn stop(&self) {
+        rodio::Sink::stop(self)
+    }
+}
 
 pub struct RodioBackend {
     _stream: rodio::OutputStream,
     handle: rodio::OutputStreamHandle,
-    sinks: BTreeMap<String, rodio::Sink>,
-    /// MCI has one music channel; remember which sink owns it.
+    voices: VoicePool<rodio::Sink>,
+    /// MCI has one music channel; remember which name owns it.
     music: Option<String>,
 }
 
@@ -25,17 +33,9 @@ impl RodioBackend {
         Some(RodioBackend {
             _stream: stream,
             handle,
-            sinks: BTreeMap::new(),
+            voices: VoicePool::default(),
             music: None,
         })
-    }
-
-    fn sink(&mut self, name: &str) -> Option<&mut rodio::Sink> {
-        if !self.sinks.contains_key(name) {
-            let sink = rodio::Sink::try_new(&self.handle).ok()?;
-            self.sinks.insert(name.to_string(), sink);
-        }
-        self.sinks.get_mut(name)
     }
 }
 
@@ -44,7 +44,7 @@ impl Backend for RodioBackend {
         let Ok(file) = std::fs::File::open(path) else { return false };
         let Ok(source) = rodio::Decoder::new(std::io::BufReader::new(file)) else { return false };
         self.stop_music();
-        let Some(sink) = self.sink(name) else { return false };
+        let Ok(sink) = rodio::Sink::try_new(&self.handle) else { return false };
         // Looping music repeats the decoded source; the loop flag is the
         // MCI play parameter the runner passes.
         if looping {
@@ -53,6 +53,7 @@ impl Backend for RodioBackend {
             sink.append(source.buffered());
         }
         sink.play();
+        self.voices.add(name.to_string(), sink);
         self.music = Some(name.to_string());
         true
     }
@@ -65,7 +66,7 @@ impl Backend for RodioBackend {
 
     fn play_effect(&mut self, name: &str, bytes: &[u8], looping: bool) {
         let Ok(source) = rodio::Decoder::new(Cursor::new(bytes.to_vec())) else { return };
-        let Some(sink) = self.sink(name) else { return };
+        let Ok(sink) = rodio::Sink::try_new(&self.handle) else { return };
         // `sound_loop` on a memory sound is `sndPlaySound` with the loop flag.
         if looping {
             sink.append(source.repeat_infinite());
@@ -73,25 +74,23 @@ impl Backend for RodioBackend {
             sink.append(source.buffered());
         }
         sink.play();
+        self.voices.add(name.to_string(), sink);
     }
 
     fn stop(&mut self, name: &str) {
-        if let Some(sink) = self.sinks.get(name) {
-            sink.stop();
+        self.voices.stop(name);
+        if self.music.as_deref() == Some(name) {
+            self.music = None;
         }
-        self.sinks.remove(name);
     }
 
     fn stop_all(&mut self) {
-        for (_, sink) in self.sinks.iter() {
-            sink.stop();
-        }
-        self.sinks.clear();
+        self.voices.stop_all();
         self.music = None;
     }
 
     fn is_playing(&self, name: &str) -> bool {
-        self.sinks.get(name).map(|s| !s.empty()).unwrap_or(false)
+        self.voices.is_playing(name)
     }
 }
 

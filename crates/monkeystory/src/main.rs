@@ -156,6 +156,21 @@ impl Scene {
     }
 }
 
+/// The window options every window (including the one a room change builds)
+/// shares. `topmost` is the user's "always on top": minifb implements it on
+/// macOS through `mfb_topmost`, so it must be set in both creation paths, not
+/// only the first one.
+fn window_options() -> WindowOptions {
+    WindowOptions { topmost: true, ..WindowOptions::default() }
+}
+
+/// The title bar names both the game and the map, so the map is visible even
+/// when the window is not focused. The room name comes from the data, not a
+/// hard-coded table.
+fn window_title(room: &str) -> String {
+    format!("MonkeyStory - {room}")
+}
+
 /// Re-create the window when a room change gives the game a different
 /// viewport. minifb has no `set_size`, and presenting a buffer whose dimensions
 /// do not match the window is an error, so the old window is dropped and a new
@@ -173,7 +188,7 @@ fn resize_window(
     }
     let mut guard = window.lock();
     *guard = None;
-    let mut win = Window::new(title, wanted.0, wanted.1, WindowOptions::default())?;
+    let mut win = Window::new(&window_title(title), wanted.0, wanted.1, window_options())?;
     win.set_target_fps(60);
     *guard = Some(win);
     Ok(())
@@ -385,10 +400,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some(_) => None,
         None => {
             let mut win = Window::new(
-                &scene.name,
+                &window_title(&scene.name),
                 scene.surface.0 as usize,
                 scene.surface.1 as usize,
-                WindowOptions::default(),
+                window_options(),
             )?;
             win.set_target_fps(60);
             Some(win)
@@ -453,6 +468,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             } else {
                 target as usize
             };
+            // A loaded save travels with the handover. `game_load` could only
+            // set the target room; its instance dump is applied after the new
+            // room's own Create/Room Start, so the save wins over the room's
+            // defaults.
+            let pending_load = scene.world.pending_load.take();
             // The runner tears the room down (Room End, then every Destroy
             // event) and carries the persistent instances into the new room.
             let _ = mkboot::end_room(&mut scene.world, false);
@@ -473,6 +493,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     next.world.lives = lives;
                     next.world.score = score;
                     next.world.health = health;
+                    if let Some(save) = pending_load {
+                        next.world.pending_load = Some(save);
+                        next.world.apply_pending_load();
+                    }
                     scene = next;
                     *shared.size.lock() = scene.surface;
                     shared.buffer.lock().clear();
@@ -484,7 +508,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     scene.world.messages = message_host;
                     resize_window(window, &scene.name, scene.surface)?;
                     if let Some(win) = window.lock().as_mut() {
-                        win.set_title(&scene.name);
+                        win.set_title(&window_title(&scene.name));
                     }
                 }
                 Err(e) => eprintln!("room change to {slot} failed: {e}"),
@@ -515,7 +539,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     prev_mouse_down = [false; 3];
                     resize_window(window, &scene.name, scene.surface)?;
                     if let Some(win) = window.lock().as_mut() {
-                        win.set_title(&scene.name);
+                        win.set_title(&window_title(&scene.name));
                     }
                 }
                 Err(e) => eprintln!("game restart to room {first} failed: {e}"),
@@ -786,7 +810,21 @@ fn is_new_press(held: &[u32], code: u32) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::is_new_press;
+    use super::{is_new_press, window_options, window_title};
+
+    /// Kills: setting `topmost` only on the first window. A room change and a
+    /// restart both rebuild the window, and either path losing the flag made
+    /// the game drop behind other apps after the first map change.
+    #[test]
+    fn every_window_is_created_always_on_top() {
+        assert!(window_options().topmost);
+    }
+
+    /// Kills: a title that names only the game, or only the map.
+    #[test]
+    fn the_title_names_the_game_and_the_map() {
+        assert_eq!(window_title("Monkey Cage"), "MonkeyStory - Monkey Cage");
+    }
 
     /// Kills: accepting both minifb's delayed `get_keys_pressed` edge and the
     /// edge the runtime derives from the held list, which opened the menu and

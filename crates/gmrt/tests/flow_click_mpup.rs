@@ -30,6 +30,7 @@ fn click_button_load_save_and_reach_stat_screen() {
         trailing: [777, 888],
         room_count: 1,
         instances: vec![(57, 320.0, 240.0, Vec::new())],
+        named_globals: Vec::new(),
     };
     gmrt::save::write(&dir.join("0"), &save).expect("write save");
     // The round-trip check: what does the reader see?

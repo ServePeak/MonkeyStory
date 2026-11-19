@@ -34,6 +34,7 @@ fn m7_save_round_trip_bit_exact() {
         globals: vec![(1, 100.0), (2, 3.5)],
         trailing: [777, 888],
         room_count: 0,
+        named_globals: Vec::new(),
     };
 
     write(&path, &save).expect("write");

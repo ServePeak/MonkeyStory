@@ -28,6 +28,65 @@ pub trait Backend: std::fmt::Debug {
     fn is_playing(&self, name: &str) -> bool;
 }
 
+/// One playing instance. `rodio::Sink` is one in the real backend; tests use
+/// an inert voice so the overlay policy can be exercised without a device.
+pub trait Voice {
+    fn is_empty(&self) -> bool;
+    fn stop(&self);
+}
+
+/// Every live voice for a sound name. GameMaker's `sound_play` starts a new
+/// instance each time, so a repeated hit overlays itself; a single sink per
+/// name made the second hit wait for the first to finish. `stop(name)` stops
+/// all of that name's voices, which is what `sound_stop` does.
+#[derive(Debug)]
+pub struct VoicePool<S> {
+    by_name: BTreeMap<String, Vec<S>>,
+}
+
+impl<S: Voice> Default for VoicePool<S> {
+    fn default() -> Self {
+        Self { by_name: BTreeMap::new() }
+    }
+}
+
+impl<S: Voice> VoicePool<S> {
+    pub fn add(&mut self, name: String, voice: S) {
+        let voices = self.by_name.entry(name).or_default();
+        voices.retain(|v| !v.is_empty());
+        voices.push(voice);
+    }
+
+    pub fn stop(&mut self, name: &str) {
+        if let Some(voices) = self.by_name.remove(name) {
+            for voice in &voices {
+                voice.stop();
+            }
+        }
+    }
+
+    pub fn stop_all(&mut self) {
+        for voices in self.by_name.values() {
+            for voice in voices {
+                voice.stop();
+            }
+        }
+        self.by_name.clear();
+    }
+
+    pub fn is_playing(&self, name: &str) -> bool {
+        self.by_name
+            .get(name)
+            .map(|voices| voices.iter().any(|v| !v.is_empty()))
+            .unwrap_or(false)
+    }
+
+    #[cfg(test)]
+    fn len(&self, name: &str) -> usize {
+        self.by_name.get(name).map(Vec::len).unwrap_or(0)
+    }
+}
+
 /// A backend that records what it was asked and never makes a sound. It is the
 /// test double, and it refuses music whose file it has not been given, so the
 /// unplayable-track behaviour can be exercised.
@@ -100,5 +159,47 @@ impl Backend for NullBackend {
 
     fn is_playing(&self, name: &str) -> bool {
         *self.playing.lock().unwrap().get(name).unwrap_or(&false)
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::{Voice, VoicePool};
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    struct FakeVoice(Rc<Cell<bool>>);
+    impl Voice for FakeVoice {
+        fn is_empty(&self) -> bool {
+            self.0.get()
+        }
+        fn stop(&self) {
+            self.0.set(true);
+        }
+    }
+
+    /// Kills: a map with one sink per name and `append`, where a second hit of
+    /// the same sound waited in that sound's queue instead of starting
+    /// alongside the first. The pool must hold two voices for two plays.
+    #[test]
+    fn a_repeated_effect_overlays_instead_of_queueing() {
+        let mut pool = VoicePool::default();
+        let first = Rc::new(Cell::new(false));
+        let second = Rc::new(Cell::new(false));
+        pool.add("Hit".into(), FakeVoice(first.clone()));
+        pool.add("Hit".into(), FakeVoice(second.clone()));
+        assert_eq!(pool.len("Hit"), 2, "two live voices");
+        assert!(pool.is_playing("Hit"));
+
+        // Finishing the first does not make the second start later: it was
+        // already its own voice. A new hit prunes the finished one.
+        first.set(true);
+        assert!(pool.is_playing("Hit"), "the second voice is still audible");
+        pool.add("Hit".into(), FakeVoice(Rc::new(Cell::new(false))));
+        assert_eq!(pool.len("Hit"), 2, "finished voices are pruned");
+
+        pool.stop("Hit");
+        assert!(!pool.is_playing("Hit"));
     }
 }

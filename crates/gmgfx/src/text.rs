@@ -93,8 +93,23 @@ pub fn draw_text_opt(
                         continue;
                     }
                     let i = (sy * aw + sx) as usize;
-                    if atlas.pixels.get(i).copied().unwrap_or(0) != 0 {
-                        canvas.blend_pixel(pen.round() as i64 + px as i64, y.round() as i64 + py as i64, colour);
+                    let coverage = atlas.pixels.get(i).copied().unwrap_or(0);
+                    if coverage != 0 {
+                        // The atlas stores the glyph's coverage, not a yes/no
+                        // mask: GDI's antialiased edge pixels carry 15, 29,
+                        // 58, ... 255. Drawing every non-zero byte at full
+                        // alpha made the 12-pixel Arial look like its bold
+                        // face. Scale the requested colour's alpha by the
+                        // coverage byte, exactly as the runner's glyph blit
+                        // does.
+                        let alpha = (colour[3] as u32 * coverage as u32 / 255) as u8;
+                        if alpha != 0 {
+                            canvas.blend_pixel(
+                                pen.round() as i64 + px as i64,
+                                y.round() as i64 + py as i64,
+                                [colour[0], colour[1], colour[2], alpha],
+                            );
+                        }
                     }
                 }
             }
@@ -112,7 +127,7 @@ mod tests {
 
     fn toy() -> Font {
         // A 4x4 atlas where the cell at (0,0) is solid, and a one-glyph table.
-        let pixels = vec![1u8; 16];
+        let pixels = vec![255u8; 16];
         let mut tables = vec![vec![0u32; 256]; 6];
         for ch in b'A'..=b'Z' {
             tables[Table::X as usize][ch as usize] = 0;
@@ -150,6 +165,20 @@ mod tests {
         draw_text(&mut c, &f, "A", 0.0, 0.0, [255, 255, 255, 128]);
         // 128/255 of white over black is 128, not the raw 255 the old
         // canvas.set path stored.
+        assert_eq!(c.get(0, 0), [128, 128, 128, 255]);
+    }
+
+    #[test]
+    fn a_partial_coverage_glyph_keeps_its_partial_alpha() {
+        let mut f = toy();
+        // The atlas's bytes are coverage, not a boolean: a 128 edge pixel
+        // must blend halfway, not become as solid as the glyph's interior.
+        for byte in f.atlas.pixels.iter_mut() {
+            *byte = 128;
+        }
+        let mut c = Canvas::new(4, 4);
+        c.fill_gm_colour(0x000000);
+        draw_text(&mut c, &f, "A", 0.0, 0.0, [255, 255, 255, 255]);
         assert_eq!(c.get(0, 0), [128, 128, 128, 255]);
     }
 

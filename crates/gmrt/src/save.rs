@@ -22,6 +22,12 @@
 use std::path::Path;
 
 pub const MAGIC: u32 = 0x21c;
+/// The port's named-globals extension. The original MSAV globals block stores
+/// compiler variable ids, which this runtime does not assign; the extension
+/// after the original trailing dwords carries the names so a save made here
+/// restores the game's globals too. A save with none stays byte-identical to
+/// the twin fixture.
+pub const NAMED_GLOBALS_MAGIC: u32 = 0x4D53_474C; // "MSGL"
 
 /// What a save holds.
 #[derive(Debug, Clone, PartialEq)]
@@ -49,6 +55,11 @@ pub struct Save {
     pub room_count: u32,
     /// The current room's instances: object slot, x, y, and user variables.
     pub instances: Vec<(usize, f64, f64, Vec<(String, f64, String)>)>,
+    /// Globals by name, in the port's extension after the original trailing
+    /// dwords. The numeric `globals` list above cannot name a variable that is
+    /// not a resource slot; this one can. Empty saves omit the extension, so
+    /// the twin's byte comparison still holds.
+    pub named_globals: Vec<(String, f64, String)>,
 }
 
 /// Write a save. The format is little-endian and length-prefixed, which is what
@@ -95,6 +106,18 @@ pub fn write(path: &Path, save: &Save) -> std::io::Result<()> {
     // The trailing dwords (FUN_004e5c9a/0058f4b8).
     out.extend_from_slice(&save.trailing[0].to_le_bytes());
     out.extend_from_slice(&save.trailing[1].to_le_bytes());
+    // Port extension: named globals after the original file's end. The
+    // original reader stops at the trailing dwords, so this is invisible to
+    // it; this reader uses it to restore `global.hprand` and friends.
+    if !save.named_globals.is_empty() {
+        out.extend_from_slice(&NAMED_GLOBALS_MAGIC.to_le_bytes());
+        out.extend_from_slice(&(save.named_globals.len() as u32).to_le_bytes());
+        for (name, value, text) in &save.named_globals {
+            put_str(&mut out, name);
+            out.extend_from_slice(&value.to_le_bytes());
+            put_str(&mut out, text);
+        }
+    }
     std::fs::write(path, out)
 }
 
@@ -171,6 +194,17 @@ pub fn read(path: &Path) -> std::io::Result<Option<Save>> {
         u32_at(&mut at).unwrap_or(777),
         u32_at(&mut at).unwrap_or(888),
     ];
+    let mut named_globals = Vec::new();
+    if bytes.get(at..at + 4).and_then(|b| b.try_into().ok()).map(u32::from_le_bytes)
+        == Some(NAMED_GLOBALS_MAGIC)
+    {
+        at += 4;
+        let count = u32_at(&mut at).unwrap_or(0) as usize;
+        for _ in 0..count.min(1_000_000) {
+            let (Some(name), Some(value), Some(text)) = (str_at(&mut at), f64_at(&mut at), str_at(&mut at)) else { break };
+            named_globals.push((name, value, text));
+        }
+    }
     Ok(Some(Save {
         game_id,
         room,
@@ -183,6 +217,7 @@ pub fn read(path: &Path) -> std::io::Result<Option<Save>> {
         room_count,
         transition,
         instances,
+        named_globals,
     }))
 }
 
