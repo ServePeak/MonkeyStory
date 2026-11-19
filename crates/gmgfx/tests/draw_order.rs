@@ -33,9 +33,10 @@ fn tex(w: u32, h: u32, px: [u8; 4]) -> Texture {
     }
 }
 
-/// GM colours pack as 0xRRGGBB: the low byte is blue, the high byte is red.
-/// fill_gm_colour(0x0000FF) is pure blue → canvas BGRA [255, 0, 0, 255].
-const ROOM_BLUE: u32 = 0x0000_FF;
+/// GM stores colours as 0x00BBGGRR: the low byte is red, the high byte is
+/// blue. `c_red` is 0x0000FF → canvas BGRA [0, 0, 255, 255]. Getting this
+/// backwards painted the HP bar blue and every primitive's red/blue swapped.
+const ROOM_RED: u32 = 0x0000_FF;
 
 /// A behind (non-foreground) background layer at (0,0) with no tiling.
 fn behind_layer(bg: u32) -> BackgroundLayer {
@@ -53,9 +54,9 @@ fn behind_layer(bg: u32) -> BackgroundLayer {
     }
 }
 
-/// Textures for the tests: index 0 is green, index 1 is red.
+/// Textures for the tests: index 0 is green, index 1 is red (BGRA bytes).
 fn textures() -> BTreeMap<u32, Texture> {
-    BTreeMap::from([(0, tex(8, 8, [0, 255, 0, 255])), (1, tex(8, 8, [255, 0, 0, 255]))])
+    BTreeMap::from([(0, tex(8, 8, [0, 255, 0, 255])), (1, tex(8, 8, [0, 0, 255, 255]))])
 }
 
 #[test]
@@ -63,10 +64,10 @@ fn behind_layers_survive_room_fill() {
     // The GM8 order: room() first, then the behind layers. The layer pixels
     // must still be on the canvas afterwards — the fill must not come last.
     let mut r = FrameRenderer::new(32, 32);
-    r.room(ROOM_BLUE, &textures());
+    r.room(ROOM_RED, &textures());
     r.layers(true, &[behind_layer(0)], &textures(), (32, 32));
     assert_eq!(r.canvas.get(0, 0), [0, 255, 0, 255], "behind layer pixel");
-    assert_eq!(r.canvas.get(31, 31), [255, 0, 0, 255], "fill shows past the layer's 8x8 extent");
+    assert_eq!(r.canvas.get(31, 31), [0, 0, 255, 255], "fill shows past the layer's 8x8 extent");
 }
 
 #[test]
@@ -76,8 +77,8 @@ fn room_fill_wipes_everything_before_it() {
     // regression to that order fails here.
     let mut r = FrameRenderer::new(32, 32);
     r.layers(true, &[behind_layer(0)], &textures(), (32, 32));
-    r.room(ROOM_BLUE, &textures());
-    assert_eq!(r.canvas.get(0, 0), [255, 0, 0, 255], "fill erased the layer — the bug");
+    r.room(ROOM_RED, &textures());
+    assert_eq!(r.canvas.get(0, 0), [0, 0, 255, 255], "fill erased the layer — the bug");
 }
 
 #[test]
@@ -89,7 +90,7 @@ fn background_layer_speed_advances_its_scroll_each_frame() {
     let mut layer = behind_layer(0);
     layer.hspeed = 1;
     layer.vspeed = -2;
-    r.room(ROOM_BLUE, &textures());
+    r.room(ROOM_RED, &textures());
     r.layers(true, &[layer.clone()], &textures(), (32, 32));
     assert_eq!(r.background_offsets[0], (1.0, -2.0), "one frame of hspeed/vspeed");
     r.layers(true, &[layer], &textures(), (32, 32));
@@ -101,7 +102,7 @@ fn sprite_draws_on_top_of_behind_layers() {
     // Instances draw after the behind layers: a sprite op must overwrite the
     // layer pixel beneath it.
     let mut r = FrameRenderer::new(32, 32);
-    r.room(ROOM_BLUE, &textures());
+    r.room(ROOM_RED, &textures());
     r.layers(true, &[behind_layer(0)], &textures(), (32, 32));
     r.textures = BTreeMap::from([(7, vec![tex(4, 4, [0, 0, 255, 255])])]);
     r.origins = BTreeMap::from([(7, (0.0, 0.0))]);
@@ -125,7 +126,7 @@ fn foreground_layers_draw_after_sprites() {
     // A foreground layer at the sprite's pixel wins: the runner draws it in
     // the end-of-frame pass, after every instance.
     let mut r = FrameRenderer::new(32, 32);
-    r.room(ROOM_BLUE, &textures());
+    r.room(ROOM_RED, &textures());
     r.layers(true, &[behind_layer(0)], &textures(), (32, 32));
     r.textures = BTreeMap::from([(7, vec![tex(4, 4, [0, 0, 255, 255])])]);
     r.origins = BTreeMap::from([(7, (0.0, 0.0))]);
@@ -147,12 +148,14 @@ fn foreground_layers_draw_after_sprites() {
 }
 
 #[test]
-fn canvas_pixel_is_bgra() {
-    // The pixel layout everything above relies on: GM's 0xRRGGBB packs blue in
-    // the low byte, and the canvas stores BGRA.
+fn canvas_pixel_is_bgra_and_gm_colours_are_bgr() {
+    // The pixel layout everything above relies on: GM packs red in the low
+    // byte (0x00BBGGRR), and the canvas stores BGRA.
     let mut c = Canvas::new(2, 2);
-    c.fill_gm_colour(ROOM_BLUE);
-    assert_eq!(c.get(0, 0), [255, 0, 0, 255]);
+    c.fill_gm_colour(ROOM_RED);
+    assert_eq!(c.get(0, 0), [0, 0, 255, 255], "c_red fills the red BGRA slot");
+    c.fill_gm_colour(0xFF_0000);
+    assert_eq!(c.get(0, 0), [255, 0, 0, 255], "c_blue fills the blue BGRA slot");
     let t = tex(1, 1, [10, 20, 30, 255]);
     blit(&mut c, &t, 0.0, 0.0, 1.0, 1.0, Blend::Normal);
     assert_eq!(c.get(0, 0), [10, 20, 30, 255]);

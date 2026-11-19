@@ -580,3 +580,68 @@ fn room_instances_start_with_xprevious_at_their_spawn_positions() {
     }
     assert!(checked > 10, "the cage has instances to check: {checked}");
 }
+
+/// The status bar is a screen overlay: its Draw event reads the camera as it
+/// stood at the start of the frame, but the list is presented through the camera
+/// that just followed the player. Without carrying the bar's ops to the new
+/// origin it slides by the camera delta every frame — the reported "status bar
+/// follows the map/player". World-space draws from the same HUD object must NOT
+/// move.
+///
+/// Kills: presenting view-anchored HUD ops through a different camera origin.
+#[test]
+fn the_status_bar_stays_on_the_screen_bottom_after_the_camera_follows() {
+    let mut w = world_with(vec![]);
+    w.room_width = 1300;
+    w.room_height = 550;
+    w.views.enabled = true;
+    w.views.list = vec![View {
+        visible: true,
+        xview: 0, yview: 0,
+        wview: 640, hview: 550,
+        xport: 0, yport: 0, wport: 640, hport: 550,
+        angle: 0.0, hborder: 200, vborder: 200,
+        hspeed: -1, vspeed: -1,
+        object: 0,
+    }];
+    let player = w.create(0);
+    w.get(player).unwrap().x = 800.0;
+    w.get(player).unwrap().y = 275.0;
+
+    let mut draw_bar = action("", vec![]);
+    draw_bar.f0c = 7;
+    draw_bar.str_params = vec![
+        "draw_rectangle(view_xview[0]+10,view_yview[0]+500,view_xview[0]+100,view_yview[0]+540,0)\r\ndraw_rectangle(300,40,340,60,0)".into(),
+    ];
+    w.objects.push(def(
+        "SCOREKEEP",
+        vec![Event { group: 8, kind: 0, actions: vec![draw_bar] }],
+    ));
+    w.create(1);
+
+    let mut r = Recording::default();
+    frame(&mut w, &mut r, &Input::empty(), (640, 550)).unwrap();
+    let view = r.view.expect("a view").xview;
+    assert_eq!(view, 360, "the camera followed the player");
+
+    let rects: Vec<&gmrt::draw::Op> = w
+        .draw
+        .ops
+        .iter()
+        .filter(|op| matches!(op, gmrt::draw::Op::Rectangle { .. }))
+        .collect();
+    let status = rects
+        .iter()
+        .find(|op| matches!(op, gmrt::draw::Op::Rectangle { x1, .. } if (*x1 - 370.0).abs() < 0.01))
+        .expect("the status-bar rectangle was carried to the followed camera");
+    match status {
+        gmrt::draw::Op::Rectangle { x1, y1, .. } => {
+            assert_eq!((*x1, *y1), (370.0, 500.0), "the bar stays at screen (10,500)");
+        }
+        _ => unreachable!(),
+    }
+    assert!(
+        rects.iter().any(|op| matches!(op, gmrt::draw::Op::Rectangle { x1, .. } if (*x1 - 300.0).abs() < 0.01)),
+        "the HUD object's world-space rectangle was not shifted"
+    );
+}

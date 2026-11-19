@@ -358,6 +358,67 @@ impl World {
         id
     }
 
+    /// The root of every open UI window: its group's lowest instance id (the
+    /// window object is created before its components). Used to carry the whole
+    /// window along when the root moves in End Step.
+    pub fn window_roots(&self) -> Vec<(u32, i32, f64, f64)> {
+        let mut roots: BTreeMap<u32, (i32, f64, f64)> = BTreeMap::new();
+        for i in self.instances.iter().filter(|i| i.alive && i.ui_group != 0) {
+            roots
+                .entry(i.ui_group)
+                .and_modify(|r| {
+                    if i.id < r.0 {
+                        *r = (i.id, i.x, i.y);
+                    }
+                })
+                .or_insert((i.id, i.x, i.y));
+        }
+        roots.into_iter().map(|(g, (id, x, y))| (g, id, x, y)).collect()
+    }
+
+    /// Carry a window's components with its root when the root moves during
+    /// End Step. `Stats` (object 53) positions itself from `statsbarthi` in
+    /// 3/2, after every child's 3/0 has already copied the previous root
+    /// position. Without this pass the stat drawer and buttons are drawn at
+    /// the mouse-spawn position for one frame and snap to the window on the
+    /// next — the reported "stat numbers flash in from another spot". The
+    /// instance already at the new root (the drag handle that moved it) is not
+    /// shifted again; its own Step puts it back at the root next frame anyway.
+    pub fn settle_window_children(&mut self, before: &[(u32, i32, f64, f64)]) {
+        let current: BTreeMap<u32, (i32, f64, f64)> =
+            self.window_roots().into_iter().map(|(g, id, x, y)| (g, (id, x, y))).collect();
+        let mut shifts: Vec<(u32, i32, f64, f64, f64, f64)> = Vec::new();
+        for &(group, root, old_x, old_y) in before {
+            let Some(&(id, new_x, new_y)) = current.get(&group) else {
+                continue;
+            };
+            if id != root {
+                continue;
+            }
+            let (dx, dy) = (new_x - old_x, new_y - old_y);
+            if dx != 0.0 || dy != 0.0 {
+                shifts.push((group, root, new_x, new_y, dx, dy));
+            }
+        }
+        if shifts.is_empty() {
+            return;
+        }
+        self.boxes_cache.borrow_mut().take();
+        for inst in self.instances.iter_mut().filter(|i| i.alive && i.ui_group != 0) {
+            for &(group, root, new_x, new_y, dx, dy) in &shifts {
+                if inst.ui_group != group || inst.id == root {
+                    continue;
+                }
+                // The driver that the root follows is already at the new root.
+                if inst.x == new_x && inst.y == new_y {
+                    continue;
+                }
+                inst.x += dx;
+                inst.y += dy;
+            }
+        }
+    }
+
     pub fn get(&mut self, id: i32) -> Result<&mut Instance, Error> {
         // A mutable instance is about to change (position, sprite, scale), and
         // the bbox cache is keyed on exactly those fields. Dropping it here

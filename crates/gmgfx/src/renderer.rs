@@ -325,7 +325,7 @@ impl FrameRenderer {
             Op::Text { font, text, x, y, colour, alpha, halign, valign } => {
                 let Some(f) = self.fonts.get(font) else { return };
                 let (dx, dy) = self.map(*x, *y);
-                let rgba = bgr_to_rgba(*colour, *alpha);
+                let rgba = bgr_to_bgra(*colour, *alpha);
                 // The runner's draw_text (FUN_00549908): split into lines,
                 // shift y by the TOTAL height for the alignment (center:
                 // count*height/2, bottom: count*height), then per line measure
@@ -378,11 +378,13 @@ fn crop(tex: &Texture, left: u32, top: u32, w: u32, h: u32) -> Vec<u8> {
     out
 }
 
-fn bgr_to_rgba(colour: u32, alpha: f64) -> [u8; 4] {
+/// GM stores colours as 0x00BBGGRR (`c_red` is 255). The canvas and every
+/// texture are BGRA byte order, so the red byte must stay in slot 2.
+fn bgr_to_bgra(colour: u32, alpha: f64) -> [u8; 4] {
     let r = (colour & 0xFF) as u8;
     let g = ((colour >> 8) & 0xFF) as u8;
     let b = ((colour >> 16) & 0xFF) as u8;
-    [r, g, b, (alpha.clamp(0.0, 1.0) * 255.0) as u8]
+    [b, g, r, (alpha.clamp(0.0, 1.0) * 255.0) as u8]
 }
 
 fn blit_tinted(dst: &mut Canvas, tex: &Texture, x: f64, y: f64, xs: f64, ys: f64, colour: u32, alpha: f64) {
@@ -403,7 +405,7 @@ fn blit_rotated(dst: &mut Canvas, tex: &Texture, x: f64, y: f64, xs: f64, ys: f6
         if !(x.is_finite() && y.is_finite() && xs.is_finite() && ys.is_finite()) {
             return;
         }
-        let tint = bgr_to_rgba(colour, alpha);
+        let tint = bgr_to_bgra(colour, alpha);
         let w = (tex.width as f64 * xs.abs()).round().max(1.0) as i64;
         let h = (tex.height as f64 * ys.abs()).round().max(1.0) as i64;
         let x0 = x.round() as i64;
@@ -433,7 +435,7 @@ fn blit_rotated(dst: &mut Canvas, tex: &Texture, x: f64, y: f64, xs: f64, ys: f6
     if !(x.is_finite() && y.is_finite() && xs.is_finite() && ys.is_finite()) {
         return;
     }
-    let tint = bgr_to_rgba(colour, alpha);
+    let tint = bgr_to_bgra(colour, alpha);
     // GM8's transform: the sprite's ORIGIN is the pivot — destination =
     // (x,y) + R(rot) * (source - origin) * scale. Inverse: source = origin +
     // R(-rot) * (dest - (x,y)) / scale. GM rotates counter-clockwise in a
@@ -488,7 +490,7 @@ fn blit_rotated(dst: &mut Canvas, tex: &Texture, x: f64, y: f64, xs: f64, ys: f6
 /// loop for a single pixel (the tint multiply, then the private
 /// `blend`), exposed for the M3 differential suite. The twin's
 /// `twin_px_blend` is the oracle this must match bit-exactly.
-/// `src` is RGBA.
+/// `src` and `tint` are BGRA, like the canvas.
 pub fn tint_blend_pixel(dst: &mut Canvas, x: i64, y: i64, src: [u8; 4],
                         tint: [u8; 4]) {
     if src[3] == 0 {
@@ -513,7 +515,7 @@ pub fn tint_blend_pixel(dst: &mut Canvas, x: i64, y: i64, src: [u8; 4],
 }
 
 fn draw_rect(dst: &mut Canvas, x1: f64, y1: f64, x2: f64, y2: f64, filled: bool, colour: u32, alpha: f64, _scale: f64) {
-    let rgba = bgr_to_rgba(colour, alpha);
+    let rgba = bgr_to_bgra(colour, alpha);
     // A rectangle the game computed by dividing by an unset variable is an
     // infinity, which Direct3D clips away and a loop would chase for ever.
     let Some((lx, rx, ty, by)) = crate::clip::clip_rect(dst.width, dst.height, x1, y1, x2, y2) else {
@@ -542,7 +544,7 @@ fn draw_rect(dst: &mut Canvas, x1: f64, y1: f64, x2: f64, y2: f64, filled: bool,
 fn draw_line(dst: &mut Canvas, x1: f64, y1: f64, x2: f64, y2: f64, colour: u32, alpha: f64) {
     // Bresenham, which is what the runner's line drawing reduces to — on the
     // part of the segment that is on the canvas.
-    let rgba = bgr_to_rgba(colour, alpha);
+    let rgba = bgr_to_bgra(colour, alpha);
     let Some(((sx0, sy0), (sx1, sy1))) = crate::clip::clip_line(dst.width, dst.height, x1, y1, x2, y2) else {
         return;
     };
@@ -571,7 +573,7 @@ fn draw_line(dst: &mut Canvas, x1: f64, y1: f64, x2: f64, y2: f64, colour: u32, 
 }
 
 fn draw_ellipse(dst: &mut Canvas, x1: f64, y1: f64, x2: f64, y2: f64, filled: bool, colour: u32, alpha: f64) {
-    let rgba = bgr_to_rgba(colour, alpha);
+    let rgba = bgr_to_bgra(colour, alpha);
     let (cx, cy) = ((x1 + x2) / 2.0, (y1 + y2) / 2.0);
     let (rx, ry) = ((x2 - x1).abs() / 2.0, (y2 - y1).abs() / 2.0);
     if !(cx.is_finite() && cy.is_finite() && rx.is_finite() && ry.is_finite()) || rx <= 0.0 || ry <= 0.0 {

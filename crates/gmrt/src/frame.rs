@@ -296,10 +296,16 @@ pub fn frame(world: &mut World, renderer: &mut dyn Renderer, input: &Input, room
         return Ok(());
     }
     // ---- End Step (FUN_0053a8b4(2)) ----
+    let windows_before = world.window_roots();
     step_event(world, 2)?;
     if warped(world) {
         return Ok(());
     }
+    // A window root can reposition itself in End Step (Stats does, from its
+    // drag handle) after the children's Step already read the old position.
+    // Carry the whole window now, before Draw, or its numbers appear at the
+    // mouse-spawn point for one frame.
+    world.settle_window_children(&windows_before);
 
     // ---- Draw events (FUN_0053ab34), then view follow, then presentation.
     // The runner's Draw events read the view as it stood at the start of the
@@ -312,6 +318,7 @@ pub fn frame(world: &mut World, renderer: &mut dyn Renderer, input: &Input, room
     // a tile (the runner's merge in FUN_004befb4 picks the instance branch on
     // the tie), instances in creation order, tiles in room order.
     world.draw.begin();
+    let draw_view = world.views.list.first().map(|v| (v.xview, v.yview, v.hview));
     let mut ordered: Vec<(f64, u32, u8, i32, DrawItem)> = world
         .live()
         .filter(|i| i.visible)
@@ -336,7 +343,14 @@ pub fn frame(world: &mut World, renderer: &mut dyn Renderer, input: &Input, room
                 .then(a.2.cmp(&b.2)).then(a.3.cmp(&b.3))
         }
     });
+    // The op ranges of the HUD instances. Their status-bar draw calls use
+    // `view_xview`/`view_yview` offsets, so after the camera follows they have
+    // to be carried to the new origin; that keeps the bar pinned to the screen
+    // bottom instead of sliding with the player. Ranges are recorded here
+    // because the Draw event itself appends the ops.
+    let mut hud_ranges: Vec<(usize, usize, bool)> = Vec::new();
     for item in &ordered {
+        let start = world.draw.ops.len();
         match &item.4 {
             DrawItem::Tile(i) => {
                 let (x, y, bg, sx, sy, w, h, _) = world.tiles[*i];
@@ -344,10 +358,44 @@ pub fn frame(world: &mut World, renderer: &mut dyn Renderer, input: &Input, room
             }
             DrawItem::Instance(id) => draw_instance(world, *id)?,
         }
+        if let DrawItem::Instance(id) = item.4 {
+            let hud = world
+                .get_ref(id)
+                .and_then(|i| world.objects.get(i.object))
+                .map(|o| match o.name.as_str() {
+                    "SCOREKEEP" => Some(false),
+                    // `draw.bars` is entirely HUD: the bottom bars and the
+                    // top-right pet panel, all anchored to view coordinates.
+                    "draw.bars" => Some(true),
+                    _ => None,
+                })
+                .flatten();
+            if let Some(all_ops) = hud {
+                hud_ranges.push((start, world.draw.ops.len(), all_ops));
+            }
+        }
     }
     // FUN_004beca4 (called by FUN_004bf830) updates the camera after the Draw
     // events and before the draw list is handed to the renderer.
     world.update_views();
+    // Keep the status bar an overlay. Its own y band separates it from the
+    // world-space hover bar `SCOREKEEP` also draws: only the bottom strip moves
+    // with the camera delta, so the bar stays on the physical screen bottom.
+    if let (Some((old_x, old_y, old_h)), Some(new_view)) =
+        (draw_view, world.views.list.first())
+    {
+        let (dx, dy) = ((new_view.xview - old_x) as f64, (new_view.yview - old_y) as f64);
+        if dx != 0.0 || dy != 0.0 {
+            let bottom = old_y as f64 + old_h as f64 - 60.0;
+            for &(start, end, all_ops) in &hud_ranges {
+                for op in &mut world.draw.ops[start..end] {
+                    if all_ops || op.top() >= bottom {
+                        op.shift(dx, dy);
+                    }
+                }
+            }
+        }
+    }
     renderer.set_view(world.views.draw_rect().map(|_| &world.views.list[0]));
     renderer.begin(room_size.0, room_size.1);
     renderer.ops(&world.draw.ops);

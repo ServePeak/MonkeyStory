@@ -23,7 +23,7 @@ use gmgfx::canvas::Canvas;
 use gmgfx::renderer::{FrameRenderer, ViewRect};
 use gmrt::frame::{frame, Input};
 
-/// Read a BMP (32-bit, bottom-up as written) into an RGBA canvas.
+/// Read a BMP (32-bit, bottom-up as written) into the BGRA canvas.
 fn read_bmp(path: &str) -> Option<Canvas> {
     let d = std::fs::read(path).ok()?;
     if &d[0..2] != b"BM" {

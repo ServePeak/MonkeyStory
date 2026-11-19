@@ -112,6 +112,44 @@ impl Default for State {
     }
 }
 
+impl Op {
+    /// Move every coordinate in the op. Used to carry a HUD op from the view
+    /// origin its Draw event read to the origin the frame is presented through.
+    pub fn shift(&mut self, dx: f64, dy: f64) {
+        match self {
+            Op::Sprite { x, y, .. }
+            | Op::SpriteStretched { x, y, .. }
+            | Op::SpritePart { x, y, .. }
+            | Op::Text { x, y, .. }
+            | Op::Tile { x, y, .. } => {
+                *x += dx;
+                *y += dy;
+            }
+            Op::Rectangle { x1, y1, x2, y2, .. }
+            | Op::Ellipse { x1, y1, x2, y2, .. }
+            | Op::Line { x1, y1, x2, y2, .. } => {
+                *x1 += dx;
+                *y1 += dy;
+                *x2 += dx;
+                *y2 += dy;
+            }
+        }
+    }
+
+    /// The op's top edge in world coordinates. The status bar is recognised by
+    /// its bottom-of-view band; this is what puts an op in that band.
+    pub fn top(&self) -> f64 {
+        match self {
+            Op::Sprite { y, .. }
+            | Op::SpriteStretched { y, .. }
+            | Op::SpritePart { y, .. }
+            | Op::Text { y, .. }
+            | Op::Tile { y, .. } => *y,
+            Op::Rectangle { y1, y2, .. } | Op::Ellipse { y1, y2, .. } | Op::Line { y1, y2, .. } => y1.min(*y2),
+        }
+    }
+}
+
 /// The frame's drawing: state plus the ordered calls.
 #[derive(Debug, Default, Clone)]
 pub struct DrawList {

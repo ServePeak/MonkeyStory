@@ -22,11 +22,11 @@ impl Canvas {
     }
 
     /// Fill the whole canvas with a colour given as GM's BGR integer
-    /// (0xC0C0C0 is silver).
+    /// (0x00BBGGRR; `c_red` is 0x0000FF, `c_blue` is 0xFF0000).
     pub fn fill_gm_colour(&mut self, bgr: u32) {
-        let b = (bgr & 0xFF) as u8;
+        let r = (bgr & 0xFF) as u8;
         let g = ((bgr >> 8) & 0xFF) as u8;
-        let r = ((bgr >> 16) & 0xFF) as u8;
+        let b = ((bgr >> 16) & 0xFF) as u8;
         for px in self.pixels.chunks_exact_mut(4) {
             px[0] = b;
             px[1] = g;

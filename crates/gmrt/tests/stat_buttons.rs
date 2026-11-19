@@ -66,3 +66,59 @@ fn stat_buttons_do_not_flash_when_ability_points_are_zero() {
         }
     }
 }
+
+/// The stat drawer must already be on the window the first frame the window is
+/// visible. `Stats` moves itself in End Step from its drag handle, after the
+/// drawer's Step copied the old root position; without a settle pass the
+/// numbers are drawn for one frame at the mouse-spawn point, then snap to the
+/// window — the reported "stat numbers flash in from another spot".
+///
+/// Kills: running the children's Step before the root's End Step and then
+/// drawing immediately, with no carry for the root's move.
+#[test]
+fn the_stat_numbers_are_on_the_window_on_its_first_frame() {
+    let path = gmdata::fixtures::executable().expect("G1: set MONKEYSTORY_EXE");
+    let (game, _stream) = mkboot::load(std::path::Path::new(&path)).expect("game data");
+    let cage = game
+        .rooms
+        .iter()
+        .position(|r| r.as_ref().map(|r| r.name == "Monkey Cage").unwrap_or(false))
+        .expect("Monkey Cage");
+    let room = game.rooms[cage].as_ref().unwrap();
+    let mut world = mkboot::booted_world(&game, room).expect("world");
+    world.current_room = Some(cage as i32);
+    mkboot::start(&mut world, room).expect("start");
+    let mut rec = Recording::default();
+    let size = (world.room_width, world.room_height);
+
+    // Open Stats at a point other than its fixed view position, so a one-frame
+    // lag is visible rather than hidden by the two positions coinciding.
+    frame(
+        &mut world,
+        &mut rec,
+        &Input { pressed: vec![83], mouse_x: 230.0, mouse_y: 170.0, ..Input::empty() },
+        size,
+    )
+    .expect("open stats");
+    let mut checked = None;
+    for f in 0..8 {
+        frame(&mut world, &mut rec, &Input::empty(), size).expect("a frame");
+        let stats = world.live().find(|i| world.objects[i.object].name == "Stats").map(|i| (i.id, i.x, i.y));
+        let Some((sid, sx, sy)) = stats else { continue };
+        let drawer = world
+            .live()
+            .find(|i| world.objects[i.object].name == "stat drawer")
+            .map(|i| (i.x, i.y))
+            .expect("the stat drawer was created with Stats");
+        assert_eq!(drawer, (sx, sy), "frame {f}: the drawer is on Stats #{sid} from its first drawn frame");
+        let close = world
+            .live()
+            .find(|i| world.objects[i.object].name == "closestats")
+            .map(|i| (i.x, i.y))
+            .expect("the close button was created with Stats");
+        assert_eq!(close, (sx + 156.0, sy + 6.0), "frame {f}: the close button is on Stats too");
+        checked = Some(f);
+        break;
+    }
+    assert!(checked.is_some(), "Stats appeared");
+}
