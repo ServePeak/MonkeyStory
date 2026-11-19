@@ -170,6 +170,22 @@ fn window_options() -> WindowOptions {
     WindowOptions { topmost: false, ..WindowOptions::default() }
 }
 
+/// Carry the keys/buttons that are still physically down into the next room's
+/// world. The new room must not see them as fresh presses: the Up that enters a
+/// portal is still held on the first frame of the destination, and treating it
+/// as a new edge there fires the destination's return portal and sends the
+/// player straight back (leaving the persistent player beside the room's own
+/// copy). Only the held state crosses; the edge lists start empty.
+fn held_input(input: &Input) -> Input {
+    Input {
+        keys: input.keys.clone(),
+        mouse: input.mouse.clone(),
+        mouse_x: input.mouse_x,
+        mouse_y: input.mouse_y,
+        ..Input::empty()
+    }
+}
+
 /// The title bar names both the game and the map, so the map is visible even
 /// when the window is not focused. The room name comes from the data, not a
 /// hard-coded table.
@@ -196,6 +212,8 @@ fn resize_window(
     *guard = None;
     let mut win = Window::new(&window_title(title), wanted.0, wanted.1, window_options())?;
     win.set_target_fps(60);
+    // The game draws its own cursor (object 125); show only that one.
+    win.set_cursor_visibility(false);
     *guard = Some(win);
     Ok(())
 }
@@ -412,6 +430,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 window_options(),
             )?;
             win.set_target_fps(60);
+            // The game draws its own cursor (object 125); the OS pointer would
+            // otherwise sit on top of it.
+            win.set_cursor_visibility(false);
             Some(win)
         }
     };
@@ -479,6 +500,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // room's own Create/Room Start, so the save wins over the room's
             // defaults.
             let pending_load = scene.world.pending_load.take();
+            let carried_input = held_input(&scene.world.input);
             // The runner tears the room down (Room End, then every Destroy
             // event) and carries the persistent instances into the new room.
             let _ = mkboot::end_room(&mut scene.world, false);
@@ -504,6 +526,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         next.world.apply_pending_load();
                     }
                     scene = next;
+                    scene.world.input = carried_input;
                     *shared.size.lock() = scene.surface;
                     shared.buffer.lock().clear();
                     shared
@@ -527,6 +550,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // nothing.
         if scene.world.restart {
             scene.world.restart = false;
+            let carried_input = held_input(&scene.world.input);
             let _ = mkboot::end_room(&mut scene.world, false);
             let _ = scene.world.take_persistent();
             audio = Some(scene.world.audio_for_handover());
@@ -534,6 +558,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             match Scene::enter(&game, first, &textures, &backgrounds, Vec::new(), true, &mut audio, None) {
                 Ok(next) => {
                     scene = next;
+                    scene.world.input = carried_input;
                     *shared.size.lock() = scene.surface;
                     shared.buffer.lock().clear();
                     shared
@@ -542,7 +567,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         .resize((scene.surface.0 * scene.surface.1) as usize, 0);
                     message_host = take_host(&mut scene.world);
                     scene.world.messages = message_host;
-                    prev_mouse_down = [false; 3];
+                    // Keep the physical mouse state: clearing it made a Restart
+                    // click look like a fresh press in the title room.
                     resize_window(window, &scene.caption, scene.surface)?;
                     if let Some(win) = window.lock().as_mut() {
                         win.set_title(&window_title(&scene.caption));
@@ -816,7 +842,8 @@ fn is_new_press(held: &[u32], code: u32) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_new_press, window_options, window_title};
+    use super::{held_input, is_new_press, window_options, window_title};
+    use gmrt::frame::Input;
 
     /// Kills: a room change or restart rebuilding the window with a different
     /// z-order policy. This build is a normal window, not an always-on-top
@@ -833,6 +860,32 @@ mod tests {
             window_title("Monkey Cage: Nub Hunting Ground"),
             "MonkeyStory - Monkey Cage: Nub Hunting Ground"
         );
+    }
+
+    /// Kills: rebuilding the next room with an empty input state, so the Up
+    /// key that is still physically held on the portal frame became a fresh
+    /// press in the destination and fired its return portal.
+    #[test]
+    fn a_held_key_crosses_a_room_without_its_press_edge() {
+        let held = Input {
+            keys: vec![38],
+            pressed: vec![38],
+            released: vec![39],
+            mouse: vec![0],
+            mouse_pressed: vec![0],
+            mouse_released: vec![1],
+            mouse_x: 320.0,
+            mouse_y: 240.0,
+            ..Input::empty()
+        };
+        let carried = held_input(&held);
+        assert_eq!(carried.keys, vec![38], "the held key survives");
+        assert_eq!(carried.mouse, vec![0], "the held button survives");
+        assert_eq!((carried.mouse_x, carried.mouse_y), (320.0, 240.0));
+        assert!(carried.pressed.is_empty(), "but it is not a new press");
+        assert!(carried.released.is_empty(), "nor a release");
+        assert!(carried.mouse_pressed.is_empty());
+        assert!(carried.mouse_released.is_empty());
     }
 
     /// Kills: accepting both minifb's delayed `get_keys_pressed` edge and the

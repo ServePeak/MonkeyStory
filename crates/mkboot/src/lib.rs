@@ -212,9 +212,19 @@ pub fn world_with(
     if let Some(next) = carried.iter().map(|i| i.id.saturating_add(1)).max() {
         w.next_id = w.next_id.max(next);
     }
+    // A persistent instance replaces the destination room's own record of the
+    // same object. The runner marks those room instances (+0x108) and skips
+    // their Create when a carried instance of the object exists
+    // (FUN_0053dcf8), so returning to a room that lists the player does not
+    // leave the old player and the room's new player side by side.
+    let carried_objects: std::collections::BTreeSet<usize> =
+        carried.iter().map(|i| i.object).collect();
     for inst in &room.instances {
         let obj = inst.fields[2] as usize;
         if obj >= w.objects.len() {
+            continue;
+        }
+        if carried_objects.contains(&obj) {
             continue;
         }
         // A gap slot is not an object: the record says so by having no events

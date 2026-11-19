@@ -73,11 +73,13 @@ fn the_attack_key_swings_and_starts_its_cooldown() {
     };
     world.self_id = player;
     for (name, value) in [
-        ("MP", 300.0),
+        // The character's real starting pool: at the maximum, so SCOREKEEP's
+        // own `if MP > MAXMP` clamp cannot hide a missing charge.
+        ("MP", 30.0),
         ("cooldown", 0.0),
         ("onrope", 0.0),
         ("Lowercost", 0.0),
-        ("MAXMP", 300.0),
+        ("MAXMP", 30.0),
         ("petlevel", 1.0),
     ] {
         if let Ok(inst) = world.get(player) {

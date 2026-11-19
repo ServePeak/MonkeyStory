@@ -135,3 +135,93 @@ fn the_portal_enters_the_next_room_not_the_same_one() {
     assert_eq!(next.current_room, Some(target as i32), "still in the destination room");
     assert!(next.room_change.is_none(), "and no warp was requested");
 }
+
+/// The Up that enters the portal is still held on the destination's first
+/// frame. The destination must not receive it as a fresh press: its return
+/// portal sits where the player arrives, so a fresh edge sends the player
+/// straight back to the source (and the persistent player is then beside the
+/// source room's own copy).
+#[test]
+fn the_key_that_entered_the_portal_does_not_press_the_return_portal() {
+    let path = gmdata::fixtures::executable().expect("G1: set MONKEYSTORY_EXE");
+    let (game, _stream) = mkboot::load(std::path::Path::new(&path)).expect("game data");
+    let cage = game
+        .rooms
+        .iter()
+        .position(|r| r.as_ref().map(|r| r.name == "Monkey Cage").unwrap_or(false))
+        .expect("Monkey Cage");
+    let room = game.rooms[cage].as_ref().unwrap();
+    let mut w = mkboot::booted_world(&game, room).expect("world");
+    w.current_room = Some(cage as i32);
+    mkboot::start(&mut w, room).expect("start");
+    let player = w.live().find(|i| i.object == 0).map(|i| i.id).expect("Monkey");
+    let tele = w
+        .live()
+        .find(|i| w.objects[i.object].name == "TeleportNEXT")
+        .map(|i| i.id)
+        .expect("TeleportNEXT");
+    let (tx, ty) = w.get_ref(tele).map(|i| (i.x, i.y)).expect("teleporter");
+    {
+        let p = w.get(player).unwrap();
+        p.x = tx;
+        p.y = ty + 110.0;
+        p.vspeed = 0.0;
+    }
+    let mut rec = Recording::default();
+    let size = (w.room_width, w.room_height);
+    let enter = Input { keys: vec![38], pressed: vec![38], ..Input::empty() };
+    frame(&mut w, &mut rec, &enter, size).expect("enter the portal");
+    let target = w.room_change.expect("a destination") as usize;
+    let _ = mkboot::end_room(&mut w, false);
+    let carried = w.take_persistent();
+    let target_room = game.rooms[target].as_ref().expect("the target room");
+    let mut next = mkboot::world_with(&game, target_room, carried).expect("destination");
+    next.current_room = Some(target as i32);
+    mkboot::start_with(&mut next, target_room, false).expect("destination start");
+
+    // What the app carries across the room change: the key is still down, but
+    // the edge was consumed in the source room.
+    let held = Input { keys: vec![38], ..Input::empty() };
+    next.input = held.clone();
+    let next_size = (next.room_width, next.room_height);
+    for _ in 0..8 {
+        frame(&mut next, &mut rec, &held, next_size).expect("destination frame");
+    }
+    assert!(next.room_change.is_none(), "the held Up did not press the return portal");
+
+    // One more entry by the player, after releasing and pressing Up again, is a
+    // real edge and must still return: the input carry must not swallow it.
+    next.input = Input::empty();
+    frame(&mut next, &mut rec, &Input::empty(), next_size).expect("key released");
+    frame(&mut next, &mut rec, &enter, next_size).expect("a real new Up press");
+    assert!(next.room_change.is_some(), "a fresh Up press still uses the portal");
+}
+
+/// A carried persistent instance replaces the room's own record of the same
+/// object. Returning to the cage must leave one Monkey, not the carried one
+/// plus the room's fresh copy.
+#[test]
+fn a_carried_player_does_not_duplicate_the_rooms_own_monkey() {
+    let path = gmdata::fixtures::executable().expect("G1: set MONKEYSTORY_EXE");
+    let (game, _stream) = mkboot::load(std::path::Path::new(&path)).expect("game data");
+    let cage = game
+        .rooms
+        .iter()
+        .position(|r| r.as_ref().map(|r| r.name == "Monkey Cage").unwrap_or(false))
+        .expect("Monkey Cage");
+    let room = game.rooms[cage].as_ref().unwrap();
+    let mut source = mkboot::booted_world(&game, room).expect("world");
+    source.current_room = Some(cage as i32);
+    mkboot::start(&mut source, room).expect("start");
+    let player = source.live().find(|i| i.object == 0).map(|i| i.id).expect("Monkey");
+    let carried = source
+        .live()
+        .find(|i| i.id == player)
+        .cloned()
+        .expect("the carried instance");
+
+    let next = mkboot::world_with(&game, room, vec![carried]).expect("the room again");
+    let monkeys: Vec<_> = next.live().filter(|i| i.object == 0).collect();
+    assert_eq!(monkeys.len(), 1, "one persistent player, not a duplicate");
+    assert_eq!(monkeys[0].id, player, "and it is the carried instance");
+}
