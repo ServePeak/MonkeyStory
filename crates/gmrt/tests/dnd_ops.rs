@@ -11,7 +11,9 @@
 //! - `action_if_variable` — the compare used by its 3-arg record, op table
 //!   0 =, 1 <, 2 >.
 
+use gmrt::draw::Op;
 use gmrt::world::World;
+use gmvm::host::Host;
 use gmvm::value::Value;
 
 fn real(n: f64) -> Value {
@@ -106,4 +108,38 @@ fn the_if_score_op_table_matches_the_runner() {
     // The handler's `=` is a plain double compare, not an epsilon: a score one
     // ten-billionth away is not equal.
     assert_eq!(call(&mut w, "action_if_score", &[real(314.0000000001), real(0.0)]), 0.0);
+}
+
+
+/// The DnD rectangle/ellipse record stores Filled/Outline in its numeric
+/// fifth parameter; its text parameter is the placeholder "0". Kills reading
+/// the placeholder, which made every panel filled and turned the top-right
+/// pet panel into a solid slab instead of the outline the data asks for.
+#[test]
+fn dnd_rectangles_read_the_numeric_outline_flag_not_the_text_placeholder() {
+    let mut w = World::default();
+    w.action_int_params = vec![0.0, 0.0, 0.0, 0.0, 1.0];
+    w.call(
+        "action_draw_rectangle",
+        &[real(10.0), real(20.0), real(30.0), real(40.0), real(0.0)],
+    )
+    .unwrap();
+    match w.draw.ops.last().expect("a rectangle") {
+        Op::Rectangle { filled, .. } => assert!(!*filled, "outline, not a filled slab"),
+        other => panic!("expected a rectangle, got {other:?}"),
+    }
+    // The pet panel's record uses 4. FUN_0054e57c's predicate is
+    // `!(value < 0.5)`, so any value at or above 0.5 is the outline path.
+    // The old port read the text placeholder "0" and filled this panel,
+    // painting a dark slab over the mini monkey.
+    w.action_int_params = vec![0.0, 0.0, 0.0, 0.0, 4.0];
+    w.call(
+        "action_draw_rectangle",
+        &[real(10.0), real(20.0), real(30.0), real(40.0), real(0.0)],
+    )
+    .unwrap();
+    match w.draw.ops.last().expect("a rectangle") {
+        Op::Rectangle { filled, .. } => assert!(!*filled, "4 is the outline path"),
+        other => panic!("expected a rectangle, got {other:?}"),
+    }
 }

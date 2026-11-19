@@ -314,14 +314,18 @@ fn draw_sprite_uses_white_blend_and_resolves_subimg_minus_one() {
     // The game leaves the draw colour black around text; a silhouette bug
     // shows exactly here.
     w.draw.state.colour = 0x000000;
+    // The DnD action's runner handler passes a hard-coded alpha of 1.0; the
+    // state alpha around the status bar must not tint it.
+    w.draw.state.alpha = 0.5;
     call(&mut w, "action_draw_sprite", &[real(0.0), real(120.0), real(64.0), real(-1.0)]);
     let last = w.draw.ops.last().expect("a draw was recorded");
     match last {
-        Op::Sprite { sprite, subimg, x, y, colour, .. } => {
+        Op::Sprite { sprite, subimg, x, y, colour, alpha, .. } => {
             assert_eq!(*sprite, 0);
             assert_eq!((*x, *y), (120.0, 64.0), "at the asked position");
             assert!((*subimg - 2.0).abs() < 1e-9, "subimg -1 is the instance's: {subimg}");
             assert_eq!(*colour, 0x00FF_FFFF, "white, not the draw colour");
+            assert_eq!(*alpha, 1.0, "action_draw_sprite ignores draw_set_alpha");
         }
         other => panic!("a sprite op was recorded, got {other:?}"),
     }

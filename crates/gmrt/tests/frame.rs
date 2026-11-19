@@ -678,17 +678,18 @@ fn the_player_is_bounded_at_the_top_of_the_room() {
 }
 
 
-/// Kills: leaving the HUD at its data depth under the menus. `draw.bars` and
-/// SCOREKEEP draw the status bar with view coordinates; at depth -21 a menu at
-/// -40 was drawn after them and covered the bar. The key configuration is the
-/// one modal layer above the HUD, so it is drawn after the status bar.
+/// Kills: leaving the bottom HUD strip at its data depth under the menus.
+/// `draw.bars` and SCOREKEEP draw the status bar with view coordinates; at
+/// depth -21 a menu at -40 was drawn after them and covered the bar. Only the
+/// bottom strip is lifted; the key configuration is the one modal layer above
+/// it, so it is drawn after the status bar.
 #[test]
 fn the_status_bar_is_above_menus_and_the_key_config_is_above_the_status_bar() {
     let mut w = world_with(vec![]);
     let rect = |x: &str| {
         let mut a = action("", vec![]);
         a.f0c = 7;
-        a.str_params = vec![format!("draw_rectangle({x},0,{x},10,0)")];
+        a.str_params = vec![format!("draw_rectangle({x},500,{x},510,0)")];
         a
     };
     w.objects.push(def(
@@ -722,4 +723,94 @@ fn the_status_bar_is_above_menus_and_the_key_config_is_above_the_status_bar() {
         })
         .collect();
     assert_eq!(xs, vec![10.0, 20.0, 30.0], "menu, then HUD, then key config");
+}
+
+
+/// The overhead player name is drawn by SCOREKEEP at its data depth -10. It
+/// must follow the world: a menu at -41 covers it, exactly as it covers the
+/// Monkey. Kills the old blanket "-60 for SCOREKEEP" pin, which lifted the
+/// forehead name above every menu while trying to lift the bottom strip.
+#[test]
+fn the_players_overhead_name_stays_in_the_world_layer() {
+    let mut w = world_with(vec![]);
+    let mut name = action("", vec![]);
+    name.f0c = 7;
+    name.str_params = vec![
+        "draw_rectangle(20,0,30,10,0)\r\ndraw_rectangle(20,500,30,510,0)".into(),
+    ];
+    w.objects.push(def(
+        "SCOREKEEP",
+        vec![Event { group: 8, kind: 0, actions: vec![name] }],
+    ));
+    let mut menu = action("", vec![]);
+    menu.f0c = 7;
+    menu.str_params = vec!["draw_rectangle(10,0,15,10,0)".into()];
+    w.objects.push(def(
+        "Menuchoices",
+        vec![Event { group: 8, kind: 0, actions: vec![menu] }],
+    ));
+    let keeper = w.create(1);
+    let choices = w.create(2);
+    w.get(keeper).unwrap().depth = -10.0;
+    w.get(choices).unwrap().depth = -41.0;
+
+    let mut r = Recording::default();
+    frame(&mut w, &mut r, &Input::empty(), (320, 240)).unwrap();
+    let rects: Vec<(f64, f64)> = w
+        .draw
+        .ops
+        .iter()
+        .filter_map(|op| match op {
+            gmrt::draw::Op::Rectangle { x1, y1, .. } => Some((*x1, *y1)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        rects,
+        vec![(20.0, 0.0), (10.0, 0.0), (20.0, 500.0)],
+        "overhead name under the menu, bottom strip above it"
+    );
+}
+
+/// The mini monkey at the top right is a normal instance at depth -49; its
+/// panel is draw.bars' -21 rectangle. The monkey must be drawn after (above)
+/// the panel. Kills the old blanket draw.bars pin at -60, which put the panel
+/// over the monkey and made only the monkey look translucent.
+#[test]
+fn the_mini_monkey_is_drawn_above_its_panel() {
+    let mut w = world_with(vec![]);
+    let mut panel = action("", vec![]);
+    panel.f0c = 7;
+    panel.str_params = vec!["draw_rectangle(600,0,640,40,0)".into()];
+    w.objects.push(def(
+        "draw.bars",
+        vec![Event { group: 8, kind: 0, actions: vec![panel] }],
+    ));
+    let mut pet = action("", vec![]);
+    pet.f0c = 7;
+    pet.str_params = vec!["draw_sprite(0,0,600,0)".into()];
+    w.objects.push(def(
+        "Getmonkyout",
+        vec![Event { group: 8, kind: 0, actions: vec![pet] }],
+    ));
+    let bars = w.create(1);
+    let monkey = w.create(2);
+    w.get(bars).unwrap().depth = -21.0;
+    w.get(monkey).unwrap().depth = -49.0;
+
+    let mut r = Recording::default();
+    frame(&mut w, &mut r, &Input::empty(), (640, 550)).unwrap();
+    let panel_at = w
+        .draw
+        .ops
+        .iter()
+        .position(|op| matches!(op, gmrt::draw::Op::Rectangle { x1, .. } if *x1 == 600.0))
+        .expect("the pet panel");
+    let monkey_at = w
+        .draw
+        .ops
+        .iter()
+        .position(|op| matches!(op, gmrt::draw::Op::Sprite { x, .. } if *x == 600.0))
+        .expect("the mini monkey");
+    assert!(monkey_at > panel_at, "the mini monkey is above its panel");
 }

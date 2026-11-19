@@ -266,6 +266,7 @@ pub fn world_with(
             .map_err(|e| format!("script {:?}: {e}", script.name))?;
         std::rc::Rc::make_mut(&mut w.scripts).insert(script.name.clone(), std::rc::Rc::new(program));
     }
+    w.index_walk_sprites();
     Ok(w)
 }
 

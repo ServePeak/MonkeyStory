@@ -1238,11 +1238,17 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             // GM8's `draw_sprite` blends with the instance's `image_blend`
             // (white; this game never writes it), not with `draw_set_colour`
             // — the game leaves that black around text, and multiplying by it
-            // rendered every explicitly drawn sprite as a silhouette. It DOES
-            // take `draw_set_alpha`; the status-bar event sets 0.7 before its
-            // explicit Statbar sprite, and the old hardcoded 1.0 made that
-            // bar opaque.
-            let (colour, alpha) = (0x00FF_FFFF, world.draw.state.alpha);
+            // rendered every explicitly drawn sprite as a silhouette.
+            //
+            // The DnD action `action_draw_sprite` is NOT the GML function: its
+            // runner handler (table_0054e1b8) calls FUN_004a5aa4 with a
+            // hard-coded alpha of 1.0. It ignores draw_set_alpha. The status
+            // bar's `draw_set_alpha(0.7)` immediately before its Statbar sprite
+            // therefore does not make the bar translucent; reading the state
+            // here made it 70% and the mini monkey/top panel showed through.
+            // GML's `draw_sprite` (a separate name) keeps the state alpha.
+            let alpha = if name == "action_draw_sprite" { 1.0 } else { world.draw.state.alpha };
+            let (colour, alpha) = (0x00FF_FFFF, alpha);
             world.draw.push(gmrt_op_sprite(sprite, subimg, x, y, 1.0, 1.0, colour, alpha));
             Ok(Value::Real(0.0))
         }
@@ -1382,10 +1388,16 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             // filled rectangle and 1 for an outline. FUN_0054e57c reads the
             // fifth parameter at CAction+0x68 and passes
             // `!(value < 0.5)` to FUN_0049d270, the same predicate the GML
-            // builtin table_00553908 uses. Reading the record's bool16
-            // instead made every DnD rectangle with the outline box ticked
-            // draw as a filled slab, which is the wrong-opacity UI overlay.
-            let filled = !(args.len() > 4 && num_arg(args, 4) >= 0.5);
+            // builtin table_00553908 uses. The action's text parameter is a
+            // placeholder ("0") for this numeric flag, so the numeric record
+            // field is authoritative; reading the placeholder made every DnD
+            // panel filled and hid the outline-only rectangles.
+            let outline = if name == "action_draw_rectangle" {
+                world.action_int_params.get(4).copied().unwrap_or_else(|| num_arg(args, 4))
+            } else {
+                num_arg(args, 4)
+            };
+            let filled = !(args.len() > 4 && outline >= 0.5);
             let (colour, alpha) = (world.draw.state.colour, world.draw.state.alpha);
             world.draw.push(crate::draw::Op::Rectangle { x1, y1, x2, y2, filled, colour, alpha });
             Ok(Value::Real(0.0))
@@ -1399,10 +1411,15 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             x2 += ox;
             y2 += oy;
             // FUN_0054e7c0 follows the same fifth-parameter outline rule as
-            // the rectangle handler (CAction+0x68, compared with 0.5). The
-            // old build hard-coded outline and the later one read bool16,
-            // which is the relative gate, not the Filled checkbox.
-            let filled = !(args.len() > 4 && num_arg(args, 4) >= 0.5);
+            // the rectangle handler (CAction+0x68, compared with 0.5), and the
+            // DnD record's real flag is its numeric field, not the "0" text
+            // placeholder.
+            let outline = if name == "action_draw_ellipse" {
+                world.action_int_params.get(4).copied().unwrap_or_else(|| num_arg(args, 4))
+            } else {
+                num_arg(args, 4)
+            };
+            let filled = !(args.len() > 4 && outline >= 0.5);
             let (colour, alpha) = (world.draw.state.colour, world.draw.state.alpha);
             world.draw.push(crate::draw::Op::Ellipse { x1, y1, x2, y2, filled, colour, alpha });
             Ok(Value::Real(0.0))

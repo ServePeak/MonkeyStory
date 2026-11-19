@@ -789,3 +789,51 @@ fn a_monster_that_reverses_at_a_block_faces_its_new_direction() {
         "the left-facing EnemyStand after reversing, not the right-facing sprite"
     );
 }
+
+/// Kills: taking the collision handler's sprite-16 branch as a permanent
+/// answer. The DnD event has only "hspeed = 0" and "otherwise", and both the
+/// zero and non-zero branches name the left sprite in this record. A monster
+/// that bounces off the *left* wall turns to positive hspeed but keeps the
+/// left-facing sprite. The game's per-frame facing code is in Alarm 2, which
+/// nothing arms, so the port pairs the walk sprites and follows hspeed's sign.
+#[test]
+fn a_monster_that_bounces_off_the_left_wall_turns_to_face_right() {
+    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
+    let cage = game
+        .rooms
+        .iter()
+        .position(|r| r.as_ref().map(|r| r.name == "Monkey Cage").unwrap_or(false))
+        .expect("the cage");
+    let room = game.rooms[cage].as_ref().unwrap();
+    let mut world = mkboot::booted_world(&game, room).expect("a world");
+    world.current_room = Some(cage as i32);
+    mkboot::start(&mut world, room).expect("the room starts");
+
+    let block = world
+        .live()
+        .find(|i| {
+            world.objects.get(i.object).map(|o| o.name == "Monsterblock").unwrap_or(false)
+                && i.x < 100.0 && i.y > 280.0
+        })
+        .expect("the left-hand Monsterblock");
+    let (bx, by) = (block.x, block.y);
+    let nub_slot = slot_of(&game, "NUB!!!!!");
+    let nub = world.create(nub_slot);
+    {
+        let inst = world.get(nub).unwrap();
+        // Walking left, left-facing, just inside the block.
+        inst.x = bx + 17.0;
+        inst.y = by;
+        inst.hspeed = -3.0;
+        inst.sprite_index = 16; // Enemywalk (left)
+    }
+
+    let mut r = Recording::default();
+    frame(&mut world, &mut r, &Input::empty(), (640, 550)).unwrap();
+    let inst = world.get(nub).unwrap();
+    assert!(inst.hspeed > 0.0, "the block reversed the monster: hspeed={}", inst.hspeed);
+    assert_eq!(
+        inst.sprite_index, 19,
+        "the right-facing EnemywalkR after bouncing right, not the left sprite"
+    );
+}

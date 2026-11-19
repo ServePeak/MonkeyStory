@@ -199,6 +199,11 @@ pub struct World {
     pub mouse_lastbutton: Option<u32>,
     /// Sprite slot to name, for `sprite_get_name`.
     pub sprite_names: BTreeMap<i32, String>,
+    /// Walking sprite pairs, filled by `index_walk_sprites`: sprite slot ->
+    /// (left-facing, right-facing). The game swaps sprites by hand; its
+    /// per-frame facing code lives in Alarm 2 for NUBs and is never armed, so
+    /// a wall bounce can leave a monster walking right with its left sprite.
+    pub walk_pairs: BTreeMap<i32, (i32, i32)>,
     /// Sound slot to name: the DnD actions address sounds by index, the audio
     /// seam by name.
     pub sound_names: BTreeMap<i32, String>,
@@ -219,6 +224,10 @@ pub struct World {
     /// type's own: "relative" for motion, "Filled" for draw-rectangle. Set per
     /// action by the dispatcher, like `action_relative`.
     pub action_checkbox: bool,
+    /// The numeric parameter record of the action being run. The DnD save
+    /// stores a numeric flag (draw-rectangle's Filled/Outline) both here and
+    /// as a text placeholder ("0"); the text is not authoritative.
+    pub action_int_params: Vec<f64>,
     /// True when an argument of the current action is a qualified instance
     /// reference (`Monkey.x`, `mp recov.x`) rather than an expression. Such a
     /// reference already names an absolute position; adding the caller again
@@ -295,6 +304,7 @@ impl Default for World {
             code_cache: std::cell::RefCell::new(HashMap::new()),
             mouse_lastbutton: None,
             sprite_names: BTreeMap::new(),
+            walk_pairs: BTreeMap::new(),
             sound_names: BTreeMap::new(),
             constants: crate::constants::table(),
             draw: crate::draw::DrawList::default(),
@@ -302,6 +312,7 @@ impl Default for World {
             quit: false,
             action_relative: false,
             action_checkbox: false,
+            action_int_params: Vec::new(),
             action_param_resource: false,
             score: 0.0,
             lives: 0.0,
@@ -321,6 +332,51 @@ impl Default for World {
 }
 
 impl World {
+    /// Pair the game's walk animations by name (`Enemywalk`/`EnemywalkR`,
+    /// `WalkL`/`WalkR`, `walkl`/`walkr`). Only names containing "walk" are
+    /// paired, so attack, hit and death sprites are never rewritten.
+    pub fn index_walk_sprites(&mut self) {
+        let by_name: BTreeMap<String, i32> =
+            self.sprite_names.iter().map(|(slot, name)| (name.clone(), *slot)).collect();
+        for (slot, name) in &self.sprite_names {
+            if !name.to_ascii_lowercase().contains("walk") {
+                continue;
+            }
+            let (left, right) = if let Some(stem) = name.strip_suffix('R') {
+                let left_name = format!("{stem}L");
+                let left = by_name.get(&left_name).or_else(|| by_name.get(stem));
+                match left {
+                    Some(left) => (*left, *slot),
+                    None => continue,
+                }
+            } else if let Some(stem) = name.strip_suffix('r') {
+                let left_name = format!("{stem}l");
+                match by_name.get(&left_name) {
+                    Some(left) => (*left, *slot),
+                    None => continue,
+                }
+            } else if let Some(stem) = name.strip_suffix('L') {
+                let right_name = format!("{stem}R");
+                match by_name.get(&right_name) {
+                    Some(right) => (*slot, *right),
+                    None => continue,
+                }
+            } else if let Some(stem) = name.strip_suffix('l') {
+                let right_name = format!("{stem}r");
+                match by_name.get(&right_name) {
+                    Some(right) => (*slot, *right),
+                    None => continue,
+                }
+            } else {
+                let right_name = format!("{name}R");
+                match by_name.get(&right_name) {
+                    Some(right) => (*slot, *right),
+                    None => continue,
+                }
+            };
+            self.walk_pairs.insert(*slot, (left, right));
+        }
+    }
     /// The sub-image count of the sprite an INSTANCE draws (its own
     /// `sprite_index`, or the nearest ancestor's when it has none). Used by the
     /// animation advance, which is per instance. An instance with no sprite

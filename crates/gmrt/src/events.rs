@@ -448,11 +448,14 @@ fn call_action(world: &mut World, a: &Action) -> Result<(), Error> {
     let args = action_args(world, a);
     let saved = world.action_relative;
     let saved_box = world.action_checkbox;
+    let saved_ints = std::mem::take(&mut world.action_int_params);
     world.action_relative = a.relative;
     world.action_checkbox = a.bool16;
+    world.action_int_params = a.int_params.iter().map(|n| *n as f64).collect();
     let result = world.call(&a.name, &args);
     world.action_relative = saved;
     world.action_checkbox = saved_box;
+    world.action_int_params = saved_ints;
     result.map(|_| ())
 }
 

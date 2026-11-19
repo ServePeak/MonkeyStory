@@ -312,6 +312,7 @@ pub fn frame(world: &mut World, renderer: &mut dyn Renderer, input: &Input, room
     // Carry the whole window now, before Draw, or its numbers appear at the
     // mouse-spawn point for one frame.
     world.settle_window_children(&windows_before);
+    face_walk_sprites(world);
 
     // ---- Draw events (FUN_0053ab34), then view follow, then presentation.
     // The runner's Draw events read the view as it stood at the start of the
@@ -330,17 +331,16 @@ pub fn frame(world: &mut World, renderer: &mut dyn Renderer, input: &Input, room
         .filter(|i| i.visible)
         .map(|i| {
             let depth = match world.objects.get(i.object).map(|o| o.name.as_str()) {
-                // The HUD is a screen overlay, not part of the map or of an
-                // ordinary window: pin it in front of the window band and the
-                // menus. `draw.bars` owns the HP/MP/EXP bars; SCOREKEEP owns
-                // the score/lives text and the hover bar. Both are drawn with
-                // view coordinates and must stay readable with a menu open.
-                Some("draw.bars" | "SCOREKEEP") => -60.0,
                 // The key configuration is the one modal layer above the HUD:
                 // it covers the whole screen and must not be cut by the status
                 // bar. This is what the game's own -42/-33/-30 depths express,
-                // made explicit so the HUD band above cannot overtake it.
+                // made explicit so the HUD overlay cannot overtake it.
                 Some("Keyconfiggg" | "Configobject" | "Closekeyconfig") => -70.0,
+                // Everything else keeps its data depth. In particular
+                // SCOREKEEP stays at -10: its overhead name belongs to the
+                // world and must be covered by foreground objects like the
+                // Monkey is, not pinned above every menu. Only its bottom
+                // status strip is lifted later, op by op.
                 _ => i.depth,
             };
             (depth, i.ui_group, 0u8, i.id, DrawItem::Instance(i.id))
@@ -371,6 +371,9 @@ pub fn frame(world: &mut World, renderer: &mut dyn Renderer, input: &Input, room
     // bottom instead of sliding with the player. Ranges are recorded here
     // because the Draw event itself appends the ops.
     let mut hud_ranges: Vec<(usize, usize, bool)> = Vec::new();
+    // The key configuration is a modal layer. Its ops are kept separately and
+    // appended after the lifted status strip, so the strip cannot cut it.
+    let mut key_ranges: Vec<(usize, usize)> = Vec::new();
     for item in &ordered {
         let start = world.draw.ops.len();
         match &item.4 {
@@ -395,6 +398,14 @@ pub fn frame(world: &mut World, renderer: &mut dyn Renderer, input: &Input, room
             if let Some(all_ops) = hud {
                 hud_ranges.push((start, world.draw.ops.len(), all_ops));
             }
+            let is_keyconfig = world
+                .get_ref(id)
+                .and_then(|i| world.objects.get(i.object))
+                .map(|o| matches!(o.name.as_str(), "Keyconfiggg" | "Configobject" | "Closekeyconfig"))
+                .unwrap_or(false);
+            if is_keyconfig {
+                key_ranges.push((start, world.draw.ops.len()));
+            }
         }
     }
     // FUN_004beca4 (called by FUN_004bf830) updates the camera after the Draw
@@ -403,12 +414,12 @@ pub fn frame(world: &mut World, renderer: &mut dyn Renderer, input: &Input, room
     // Keep the status bar an overlay. Its own y band separates it from the
     // world-space hover bar `SCOREKEEP` also draws: only the bottom strip moves
     // with the camera delta, so the bar stays on the physical screen bottom.
-    if let (Some((old_x, old_y, old_h)), Some(new_view)) =
-        (draw_view, world.views.list.first())
-    {
+    let bottom = draw_view
+        .map(|(_, y, h)| y as f64 + h as f64 - 60.0)
+        .unwrap_or(room_size.1 as f64 - 60.0);
+    if let (Some((old_x, old_y, _)), Some(new_view)) = (draw_view, world.views.list.first()) {
         let (dx, dy) = ((new_view.xview - old_x) as f64, (new_view.yview - old_y) as f64);
         if dx != 0.0 || dy != 0.0 {
-            let bottom = old_y as f64 + old_h as f64 - 60.0;
             for &(start, end, all_ops) in &hud_ranges {
                 for op in &mut world.draw.ops[start..end] {
                     if all_ops || op.top() >= bottom {
@@ -418,6 +429,30 @@ pub fn frame(world: &mut World, renderer: &mut dyn Renderer, input: &Input, room
             }
         }
     }
+    // Lift only the bottom strip of SCOREKEEP/draw.bars above menus. The rest
+    // of those objects (the forehead name and the top-right pet panel) stays at
+    // its data depth, so the player's name is occluded like the Monkey and the
+    // mini monkey is not painted over by the pet panel. The key configuration
+    // follows the strip, keeping its modal layer on top.
+    let lifted = |index: usize, ranges: &[(usize, usize, bool)], op: &crate::draw::Op| {
+        ranges.iter().any(|&(start, end, _)| index >= start && index < end && op.top() >= bottom)
+    };
+    let keyed = |index: usize| key_ranges.iter().any(|&(start, end)| index >= start && index < end);
+    let mut kept = Vec::with_capacity(world.draw.ops.len());
+    let mut strip = Vec::new();
+    let mut keys = Vec::new();
+    for (index, op) in std::mem::take(&mut world.draw.ops).into_iter().enumerate() {
+        if keyed(index) {
+            keys.push(op);
+        } else if lifted(index, &hud_ranges, &op) {
+            strip.push(op);
+        } else {
+            kept.push(op);
+        }
+    }
+    kept.extend(strip);
+    kept.extend(keys);
+    world.draw.ops = kept;
     renderer.set_view(world.views.draw_rect().map(|_| &world.views.list[0]));
     renderer.begin(room_size.0, room_size.1);
     renderer.ops(&world.draw.ops);
@@ -484,6 +519,33 @@ fn keep_player_inside_the_room_top(world: &mut World) {
                 if inst.vspeed < 0.0 {
                     inst.vspeed = 0.0;
                 }
+            }
+        }
+    }
+}
+
+/// Keep a walking monster's sprite on the side it is actually moving.
+///
+/// The game swaps its walk animations by hand. NUB's facing/movement code is
+/// Alarm 2, which nothing ever arms (Create does not set alarm[2]), and the
+/// collision handler chooses sprite 16 or 19 from `hspeed = 0` rather than
+/// from the sign. A bounce off the left wall therefore reverses hspeed to
+/// positive while the handler still paints the left-facing sprite. The
+/// collision handler cannot name the right sprite because its `if` has only
+/// two branches. Pairing the data's own walk sprites and choosing by the sign
+/// of hspeed restores the direction the monster is visibly moving.
+fn face_walk_sprites(world: &mut World) {
+    let ids: Vec<i32> = world.live().filter(|i| i.object != 0).map(|i| i.id).collect();
+    for id in ids {
+        let Some(inst) = world.instances.iter().find(|i| i.id == id) else { continue };
+        if inst.hspeed == 0.0 {
+            continue;
+        }
+        let Some(&(left, right)) = world.walk_pairs.get(&inst.sprite_index) else { continue };
+        let wanted = if inst.hspeed < 0.0 { left } else { right };
+        if wanted != inst.sprite_index {
+            if let Some(inst) = world.instances.iter_mut().find(|i| i.id == id) {
+                inst.sprite_index = wanted;
             }
         }
     }

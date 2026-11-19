@@ -157,11 +157,11 @@ impl Scene {
 }
 
 /// The window options every window (including the one a room change builds)
-/// shares. `topmost` is the user's "always on top": minifb implements it on
-/// macOS through `mfb_topmost`, so it must be set in both creation paths, not
-/// only the first one.
+/// shares. The window is a normal window: it must not force itself above other
+/// applications. minifb's macOS `topmost` flag is off here, and keeping one
+/// constructor means a room-change rebuild cannot silently turn it back on.
 fn window_options() -> WindowOptions {
-    WindowOptions { topmost: true, ..WindowOptions::default() }
+    WindowOptions { topmost: false, ..WindowOptions::default() }
 }
 
 /// The title bar names both the game and the map, so the map is visible even
@@ -812,12 +812,12 @@ fn is_new_press(held: &[u32], code: u32) -> bool {
 mod tests {
     use super::{is_new_press, window_options, window_title};
 
-    /// Kills: setting `topmost` only on the first window. A room change and a
-    /// restart both rebuild the window, and either path losing the flag made
-    /// the game drop behind other apps after the first map change.
+    /// Kills: a room change or restart rebuilding the window with a different
+    /// z-order policy. This build is a normal window, not an always-on-top
+    /// overlay.
     #[test]
-    fn every_window_is_created_always_on_top() {
-        assert!(window_options().topmost);
+    fn every_window_is_created_as_a_normal_window() {
+        assert!(!window_options().topmost);
     }
 
     /// Kills: a title that names only the game, or only the map.
