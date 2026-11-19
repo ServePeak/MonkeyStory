@@ -336,11 +336,20 @@ pub fn frame(world: &mut World, renderer: &mut dyn Renderer, input: &Input, room
                 // bar. This is what the game's own -42/-33/-30 depths express,
                 // made explicit so the HUD overlay cannot overtake it.
                 Some("Keyconfiggg" | "Configobject" | "Closekeyconfig") => -70.0,
-                // Everything else keeps its data depth. In particular
-                // SCOREKEEP stays at -10: its overhead name belongs to the
-                // world and must be covered by foreground objects like the
-                // Monkey is, not pinned above every menu. Only its bottom
-                // status strip is lifted later, op by op.
+                // SCOREKEEP draws the player's overhead name and nameplate at
+                // the player's own depth, so a foreground object that covers
+                // the Monkey covers the name too. Its data depth is -10, which
+                // still floats it over foreground objects between -9 and -3;
+                // the reported symptom was exactly that. Its bottom status
+                // strip is lifted later, op by op, so this does not move the
+                // HUD. If there is no player (tests, menus), keep the data
+                // depth.
+                Some("SCOREKEEP") => world
+                    .live()
+                    .find(|p| p.object == 0)
+                    .map(|p| p.depth)
+                    .unwrap_or(i.depth),
+                // Everything else keeps its data depth.
                 _ => i.depth,
             };
             (depth, i.ui_group, 0u8, i.id, DrawItem::Instance(i.id))

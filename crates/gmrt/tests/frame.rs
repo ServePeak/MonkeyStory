@@ -814,3 +814,45 @@ fn the_mini_monkey_is_drawn_above_its_panel() {
         .expect("the mini monkey");
     assert!(monkey_at > panel_at, "the mini monkey is above its panel");
 }
+
+
+/// The overhead name is drawn at the player's depth, not at SCOREKEEP's data
+/// depth -10. Kills leaving it at -10: a foreground object at -5 covers the
+/// Monkey but not the name, so the name still floats above the scene.
+#[test]
+fn the_overhead_name_is_covered_by_what_covers_the_player() {
+    let mut w = world_with(vec![]);
+    let mut name = action("", vec![]);
+    name.f0c = 7;
+    name.str_params = vec!["draw_rectangle(20,0,30,10,0)".into()];
+    w.objects.push(def(
+        "SCOREKEEP",
+        vec![Event { group: 8, kind: 0, actions: vec![name] }],
+    ));
+    let mut foreground = action("", vec![]);
+    foreground.f0c = 7;
+    foreground.str_params = vec!["draw_rectangle(10,0,15,10,0)".into()];
+    w.objects.push(def(
+        "Foreground",
+        vec![Event { group: 8, kind: 0, actions: vec![foreground] }],
+    ));
+    let player = w.create(0);
+    let keeper = w.create(1);
+    let front = w.create(2);
+    w.get(player).unwrap().depth = -2.0;
+    w.get(keeper).unwrap().depth = -10.0;
+    w.get(front).unwrap().depth = -5.0;
+
+    let mut r = Recording::default();
+    frame(&mut w, &mut r, &Input::empty(), (320, 240)).unwrap();
+    let rects: Vec<f64> = w
+        .draw
+        .ops
+        .iter()
+        .filter_map(|op| match op {
+            gmrt::draw::Op::Rectangle { x1, .. } => Some(*x1),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(rects, vec![20.0, 10.0], "name first, foreground covers it");
+}
