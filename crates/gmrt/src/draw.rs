@@ -113,8 +113,8 @@ impl Default for State {
 }
 
 impl Op {
-    /// Move every coordinate in the op. Used to carry a HUD op from the view
-    /// origin its Draw event read to the origin the frame is presented through.
+    /// Move every coordinate in the op. Used to convert the overlay's old-view
+    /// room coordinates into physical screen coordinates once per frame.
     pub fn shift(&mut self, dx: f64, dy: f64) {
         match self {
             Op::Sprite { x, y, .. }
@@ -154,12 +154,20 @@ impl Op {
 #[derive(Debug, Default, Clone)]
 pub struct DrawList {
     pub state: State,
+    /// World-space draw calls: player, monsters, tiles, overhead name and any
+    /// other object that lives in the room. The renderer applies the camera to
+    /// this layer.
     pub ops: Vec<Op>,
+    /// Screen-space draw calls: windows, menus, HUD, shop and the game cursor.
+    /// These coordinates already include `view_xview`/`view_yview`; the
+    /// renderer draws this layer without the camera, so it never moves.
+    pub overlay: Vec<Op>,
 }
 
 impl DrawList {
     pub fn begin(&mut self) {
         self.ops.clear();
+        self.overlay.clear();
         // A frame starts opaque. `draw_set_alpha` is a global in the runner,
         // and the game leaves SCOREKEEP's final `draw_set_alpha(0.75)` set; if
         // that value survived into the next frame, every enemy, the Monkey and

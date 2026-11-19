@@ -333,7 +333,7 @@ pub fn frame(world: &mut World, renderer: &mut dyn Renderer, input: &Input, room
     // a tile (the runner's merge in FUN_004befb4 picks the instance branch on
     // the tie), instances in creation order, tiles in room order.
     world.draw.begin();
-    let draw_view = world.views.list.first().map(|v| (v.xview, v.yview, v.hview));
+    let draw_view = world.views.list.first().copied();
     let mut ordered: Vec<(f64, u32, u8, i32, DrawItem)> = world
         .live()
         .filter(|i| i.visible)
@@ -382,12 +382,11 @@ pub fn frame(world: &mut World, renderer: &mut dyn Renderer, input: &Input, room
                 .then(a.2.cmp(&b.2)).then(a.3.cmp(&b.3))
         }
     });
-    // The op ranges of the HUD instances. Their status-bar draw calls use
-    // `view_xview`/`view_yview` offsets, so after the camera follows they have
-    // to be carried to the new origin; that keeps the bar pinned to the screen
-    // bottom instead of sliding with the player. Ranges are recorded here
-    // because the Draw event itself appends the ops.
-    let mut hud_ranges: Vec<(usize, usize, bool)> = Vec::new();
+    // The op ranges of the HUD instances. Only the bottom strip of SCOREKEEP
+    // and draw.bars is promoted above the menu/key layers; the rest of those
+    // objects is ordinary screen-space content (the pet panel) or world-space
+    // content (SCOREKEEP's overhead name).
+    let mut hud_ranges: Vec<(usize, usize)> = Vec::new();
     // The bottom-right MENU button lives inside the status bar's screen area.
     // The bar is opaque and lifted above the menus, so the button has to come
     // after the lifted strip or it disappears under the bar (its click still
@@ -400,11 +399,9 @@ pub fn frame(world: &mut World, renderer: &mut dyn Renderer, input: &Input, room
     // under a window/status bar/menu. Keep its ops last, after every other
     // layer (including the modal key configuration).
     let mut cursor_ranges: Vec<(usize, usize)> = Vec::new();
-    // Windows, menus, the cursor and the shop are screen overlays. Their Step
-    // events rebuild x/y from `view_xview`/`view_yview` during the frame, but
-    // the Draw events read the OLD view; the renderer then presents through the
-    // NEW view. Without this shift they slide by the camera delta for one
-    // frame and snap back next frame (the reported "slight tug").
+    // Windows, menus, the shop, the cursor and HUD objects draw with
+    // `view_xview`/`view_yview` already added. They form the overlay layer,
+    // which is presented without the camera at all.
     let mut screen_ranges: Vec<(usize, usize)> = Vec::new();
     for item in &ordered {
         let start = world.draw.ops.len();
@@ -419,16 +416,10 @@ pub fn frame(world: &mut World, renderer: &mut dyn Renderer, input: &Input, room
             let hud = world
                 .get_ref(id)
                 .and_then(|i| world.objects.get(i.object))
-                .map(|o| match o.name.as_str() {
-                    "SCOREKEEP" => Some(false),
-                    // `draw.bars` is entirely HUD: the bottom bars and the
-                    // top-right pet panel, all anchored to view coordinates.
-                    "draw.bars" => Some(true),
-                    _ => None,
-                })
-                .flatten();
-            if let Some(all_ops) = hud {
-                hud_ranges.push((start, world.draw.ops.len(), all_ops));
+                .map(|o| matches!(o.name.as_str(), "SCOREKEEP" | "draw.bars"))
+                .unwrap_or(false);
+            if hud {
+                hud_ranges.push((start, world.draw.ops.len()));
             }
             let is_keyconfig = world
                 .get_ref(id)
@@ -462,11 +453,11 @@ pub fn frame(world: &mut World, renderer: &mut dyn Renderer, input: &Input, room
                         .get(i.object)
                         .map(|o| o.name.as_str())
                         .unwrap_or("");
-                    // SCOREKEEP is partly world-space (the overhead name) and
-                    // its bottom strip is shifted separately. draw.bars is
-                    // entirely HUD and already in hud_ranges; shifting either
-                    // here too would double the delta.
-                    if matches!(name, "SCOREKEEP" | "draw.bars") {
+                    // SCOREKEEP draws both an overhead world name and the
+                    // bottom screen strip; its ops are split by `lifted`
+                    // below, so the whole instance is not an overlay. Every
+                    // other window-band/UI-depth instance is.
+                    if name == "SCOREKEEP" {
                         return false;
                     }
                     i.ui_group != 0
@@ -482,47 +473,23 @@ pub fn frame(world: &mut World, renderer: &mut dyn Renderer, input: &Input, room
     // FUN_004beca4 (called by FUN_004bf830) updates the camera after the Draw
     // events and before the draw list is handed to the renderer.
     world.update_views();
-    // Keep the status bar an overlay. Its own y band separates it from the
-    // world-space hover bar `SCOREKEEP` also draws: only the bottom strip moves
-    // with the camera delta, so the bar stays on the physical screen bottom.
+    // The status bar is the bottom band of the view the Draw events read. This
+    // is a classification, not a coordinate shift: the bar is drawn from the
+    // overlay layer with no camera transform.
     let bottom = draw_view
-        .map(|(_, y, h)| y as f64 + h as f64 - 60.0)
+        .map(|v| v.yview as f64 + v.hview as f64 - 60.0)
         .unwrap_or(room_size.1 as f64 - 60.0);
-    if let (Some((old_x, old_y, _)), Some(new_view)) = (draw_view, world.views.list.first()) {
-        let (dx, dy) = ((new_view.xview - old_x) as f64, (new_view.yview - old_y) as f64);
-        if dx != 0.0 || dy != 0.0 {
-            for &(start, end, all_ops) in &hud_ranges {
-                for op in &mut world.draw.ops[start..end] {
-                    if all_ops || op.top() >= bottom {
-                        op.shift(dx, dy);
-                    }
-                }
-            }
-            // The MENU button is in the same UI depths as the other
-            // overlays, so the screen-space pass carries it; shifting it here
-            // as well would apply the camera delta twice. This pass keeps the
-            // Stats/Inventory/shop windows, the menus, the key configuration
-            // and the game cursor on the physical screen while the world
-            // scrolls under them.
-            for &(start, end) in &screen_ranges {
-                for op in &mut world.draw.ops[start..end] {
-                    op.shift(dx, dy);
-                }
-            }
-        }
-    }
-    // Lift only the bottom strip of SCOREKEEP/draw.bars above menus. The rest
-    // of those objects (the forehead name and the top-right pet panel) stays at
-    // its data depth, so the player's name is occluded like the Monkey and the
-    // mini monkey is not painted over by the pet panel. The key configuration
-    // follows the strip, keeping its modal layer on top.
-    let lifted = |index: usize, ranges: &[(usize, usize, bool)], op: &crate::draw::Op| {
-        ranges.iter().any(|&(start, end, _)| index >= start && index < end && op.top() >= bottom)
+    let lifted = |index: usize, op: &crate::draw::Op| {
+        hud_ranges
+            .iter()
+            .any(|&(start, end)| index >= start && index < end && op.top() >= bottom)
     };
     let keyed = |index: usize| key_ranges.iter().any(|&(start, end)| index >= start && index < end);
     let menu = |index: usize| menu_ranges.iter().any(|&(start, end)| index >= start && index < end);
     let cursor = |index: usize| cursor_ranges.iter().any(|&(start, end)| index >= start && index < end);
-    let mut kept = Vec::with_capacity(world.draw.ops.len());
+    let screen = |index: usize| screen_ranges.iter().any(|&(start, end)| index >= start && index < end);
+    let mut world_ops = Vec::new();
+    let mut screen_ops = Vec::new();
     let mut strip = Vec::new();
     let mut menu_ops = Vec::new();
     let mut keys = Vec::new();
@@ -534,20 +501,46 @@ pub fn frame(world: &mut World, renderer: &mut dyn Renderer, input: &Input, room
             keys.push(op);
         } else if menu(index) {
             menu_ops.push(op);
-        } else if lifted(index, &hud_ranges, &op) {
+        } else if lifted(index, &op) {
             strip.push(op);
+        } else if screen(index) {
+            screen_ops.push(op);
         } else {
-            kept.push(op);
+            world_ops.push(op);
         }
     }
-    kept.extend(strip);
-    kept.extend(menu_ops);
-    kept.extend(keys);
-    kept.extend(cursor_ops);
-    world.draw.ops = kept;
-    renderer.set_view(world.views.draw_rect().map(|_| &world.views.list[0]));
+    // The overlay is a separate layer: screen windows/shop first, then the
+    // opaque HUD strip, the menu, the modal key configuration and finally the
+    // cursor. It is drawn after the world layer without a view, so no camera
+    // delta can ever move it.
+    let mut overlay = screen_ops;
+    overlay.extend(strip);
+    overlay.extend(menu_ops);
+    overlay.extend(keys);
+    overlay.extend(cursor_ops);
+    // The game draws overlays in room coordinates too: their Draw/Step code
+    // adds `view_xview`/`view_yview` (or uses `mouse_x`, which is a room
+    // coordinate). Convert that old-view space to physical screen space once;
+    // this is what pins them while the camera follows. It is not the one-frame
+    // `new - old` correction that used to be applied after presentation.
+    if let Some(view) = draw_view {
+        if view.xview != 0 || view.yview != 0 {
+            for op in &mut overlay {
+                op.shift(-(view.xview as f64), -(view.yview as f64));
+            }
+        }
+    }
+    world.draw.ops = world_ops;
+    world.draw.overlay = overlay;
+    let view = world.views.draw_rect().map(|_| &world.views.list[0]);
+    renderer.set_view(view);
     renderer.begin(room_size.0, room_size.1);
     renderer.ops(&world.draw.ops);
+    renderer.set_view(None);
+    renderer.ops(&world.draw.overlay);
+    // Foreground room layers are drawn by the caller after `frame`; restore
+    // the camera so they still move with the world.
+    renderer.set_view(view);
     renderer.end();
 
     // ---- animation advance (FUN_004af130): image_index += image_speed,

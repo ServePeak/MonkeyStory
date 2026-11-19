@@ -33,6 +33,12 @@ fn world_with(events: Vec<Event>) -> World {
     w
 }
 
+/// The renderer draws the world layer and then the overlay layer. Tests that
+/// care about the final visible order read both.
+fn all_ops(w: &World) -> impl Iterator<Item = &gmrt::draw::Op> {
+    w.draw.ops.iter().chain(w.draw.overlay.iter())
+}
+
 #[test]
 fn one_frame_runs_the_phases_in_the_runner_order() {
     let mut w = world_with(vec![]);
@@ -60,7 +66,7 @@ fn the_view_follows_after_the_draw_events_but_before_the_list_is_presented() {
     w.views.enabled = true;
     w.views.list = vec![View {
         visible: true,
-        xview: 0, yview: 0,
+        xview: 200, yview: 0,
         wview: 640, hview: 550,
         xport: 0, yport: 0, wport: 640, hport: 550,
         angle: 0.0, hborder: 200, vborder: 200,
@@ -582,13 +588,12 @@ fn room_instances_start_with_xprevious_at_their_spawn_positions() {
 }
 
 /// The status bar is a screen overlay: its Draw event reads the camera as it
-/// stood at the start of the frame, but the list is presented through the camera
-/// that just followed the player. Without carrying the bar's ops to the new
-/// origin it slides by the camera delta every frame — the reported "status bar
-/// follows the map/player". World-space draws from the same HUD object must NOT
-/// move.
+/// stood at the start of the frame, and it must be presented with no camera at
+/// all. Presenting it through the camera that just followed the player — or
+/// patching it with a one-frame coordinate shift — makes it slide with the map.
+/// World-space draws from the same HUD object stay in the camera layer.
 ///
-/// Kills: presenting view-anchored HUD ops through a different camera origin.
+/// Kills: drawing view-anchored HUD ops through the camera transform.
 #[test]
 fn the_status_bar_stays_on_the_screen_bottom_after_the_camera_follows() {
     let mut w = world_with(vec![]);
@@ -597,7 +602,7 @@ fn the_status_bar_stays_on_the_screen_bottom_after_the_camera_follows() {
     w.views.enabled = true;
     w.views.list = vec![View {
         visible: true,
-        xview: 0, yview: 0,
+        xview: 200, yview: 0,
         wview: 640, hview: 550,
         xport: 0, yport: 0, wport: 640, hport: 550,
         angle: 0.0, hborder: 200, vborder: 200,
@@ -605,7 +610,7 @@ fn the_status_bar_stays_on_the_screen_bottom_after_the_camera_follows() {
         object: 0,
     }];
     let player = w.create(0);
-    w.get(player).unwrap().x = 800.0;
+    w.get(player).unwrap().x = 1000.0;
     w.get(player).unwrap().y = 275.0;
 
     let mut draw_bar = action("", vec![]);
@@ -624,25 +629,22 @@ fn the_status_bar_stays_on_the_screen_bottom_after_the_camera_follows() {
     let view = r.view.expect("a view").xview;
     assert_eq!(view, 360, "the camera followed the player");
 
-    let rects: Vec<&gmrt::draw::Op> = w
-        .draw
-        .ops
-        .iter()
+    let rects: Vec<&gmrt::draw::Op> = all_ops(&w)
         .filter(|op| matches!(op, gmrt::draw::Op::Rectangle { .. }))
         .collect();
     let status = rects
         .iter()
-        .find(|op| matches!(op, gmrt::draw::Op::Rectangle { x1, .. } if (*x1 - 370.0).abs() < 0.01))
-        .expect("the status-bar rectangle was carried to the followed camera");
+        .find(|op| matches!(op, gmrt::draw::Op::Rectangle { x1, .. } if (*x1 - 10.0).abs() < 0.01))
+        .expect("the status-bar rectangle is in the screen overlay");
     match status {
         gmrt::draw::Op::Rectangle { x1, y1, .. } => {
-            assert_eq!((*x1, *y1), (370.0, 500.0), "the bar stays at screen (10,500)");
+            assert_eq!((*x1, *y1), (10.0, 500.0), "the bar stays at screen (10,500)");
         }
         _ => unreachable!(),
     }
     assert!(
         rects.iter().any(|op| matches!(op, gmrt::draw::Op::Rectangle { x1, .. } if (*x1 - 300.0).abs() < 0.01)),
-        "the HUD object's world-space rectangle was not shifted"
+        "the HUD object's world-space rectangle stays in the world layer"
     );
 }
 
@@ -713,10 +715,7 @@ fn the_status_bar_is_above_menus_and_the_key_config_is_above_the_status_bar() {
 
     let mut r = Recording::default();
     frame(&mut w, &mut r, &Input::empty(), (320, 240)).unwrap();
-    let xs: Vec<f64> = w
-        .draw
-        .ops
-        .iter()
+    let xs: Vec<f64> = all_ops(&w)
         .filter_map(|op| match op {
             gmrt::draw::Op::Rectangle { x1, .. } => Some(*x1),
             _ => None,
@@ -756,10 +755,7 @@ fn the_players_overhead_name_stays_in_the_world_layer() {
 
     let mut r = Recording::default();
     frame(&mut w, &mut r, &Input::empty(), (320, 240)).unwrap();
-    let rects: Vec<(f64, f64)> = w
-        .draw
-        .ops
-        .iter()
+    let rects: Vec<(f64, f64)> = all_ops(&w)
         .filter_map(|op| match op {
             gmrt::draw::Op::Rectangle { x1, y1, .. } => Some((*x1, *y1)),
             _ => None,
@@ -800,16 +796,10 @@ fn the_mini_monkey_is_drawn_above_its_panel() {
 
     let mut r = Recording::default();
     frame(&mut w, &mut r, &Input::empty(), (640, 550)).unwrap();
-    let panel_at = w
-        .draw
-        .ops
-        .iter()
+    let panel_at = all_ops(&w)
         .position(|op| matches!(op, gmrt::draw::Op::Rectangle { x1, .. } if *x1 == 600.0))
         .expect("the pet panel");
-    let monkey_at = w
-        .draw
-        .ops
-        .iter()
+    let monkey_at = all_ops(&w)
         .position(|op| matches!(op, gmrt::draw::Op::Sprite { x, .. } if *x == 600.0))
         .expect("the mini monkey");
     assert!(monkey_at > panel_at, "the mini monkey is above its panel");
@@ -886,16 +876,10 @@ fn the_menu_button_is_drawn_above_the_opaque_status_bar() {
 
     let mut r = Recording::default();
     frame(&mut w, &mut r, &Input::empty(), (640, 550)).unwrap();
-    let bar_at = w
-        .draw
-        .ops
-        .iter()
+    let bar_at = all_ops(&w)
         .position(|op| matches!(op, gmrt::draw::Op::Rectangle { x1, .. } if *x1 == 600.0))
         .expect("the status bar");
-    let menu_at = w
-        .draw
-        .ops
-        .iter()
+    let menu_at = all_ops(&w)
         .position(|op| matches!(op, gmrt::draw::Op::Rectangle { x1, .. } if *x1 == 610.0))
         .expect("the menu button");
     assert!(menu_at > bar_at, "the menu button is above the opaque status bar");
@@ -924,7 +908,7 @@ fn the_cursor_is_drawn_above_every_other_layer() {
     frame(&mut w, &mut r, &Input::empty(), (640, 550)).unwrap();
     let at = |x1: f64| {
         w.draw
-            .ops
+            .overlay
             .iter()
             .position(|op| matches!(op, gmrt::draw::Op::Rectangle { x1: got, .. } if *got == x1))
             .unwrap_or_else(|| panic!("rectangle at {x1}"))
@@ -932,7 +916,7 @@ fn the_cursor_is_drawn_above_every_other_layer() {
     let cursor_at = at(41.0);
     assert!(cursor_at > at(1.0), "cursor above the far object");
     assert!(cursor_at > at(21.0), "cursor above the near object");
-    assert_eq!(cursor_at, w.draw.ops.len() - 1, "cursor is the last op");
+    assert_eq!(cursor_at, w.draw.overlay.len() - 1, "cursor is the last op");
 }
 
 fn code(source: &str) -> Action {
@@ -978,17 +962,25 @@ fn every_draw_event_starts_opaque() {
     assert_eq!(r.alphas, vec![1.0], "the second Draw event started opaque");
 }
 
-/// Kills: drawing screen-space windows/cursor in room coordinates. The Draw
-/// events read the old camera, the camera follows, and the renderer presents
-/// through the new one; without the delta the window slides for one frame and
-/// snaps back. The world-space object must NOT move with that shift.
+/// Kills: drawing the overlay through the world camera (or compensating with a
+/// one-frame coordinate shift). The Draw events read the old camera and the
+/// camera then follows, but the overlay must be presented with no view at all,
+/// so it is never transformed. The world object stays in the camera layer.
 #[test]
-fn screen_overlays_are_carried_across_the_camera_follow() {
+fn screen_overlays_are_their_own_uncameraed_layer() {
     let mut w = World::default();
     for name in ["player", "ui", "world"] {
         w.objects.push(def(name, vec![]));
     }
     w.objects[1].depth = -10.0;
+    // The UI draw really is view-relative, exactly like the game's windows and
+    // HUD. The overlay conversion must subtract the OLD view, not the new one.
+    let mut ui_draw = action("", vec![]);
+    ui_draw.f0c = 7;
+    ui_draw.str_params = vec![
+        "draw_sprite(1,0,view_xview[0]+100,view_yview[0]+100)".into(),
+    ];
+    w.objects[1].events.push(Event { group: 8, kind: 0, actions: vec![ui_draw] });
     w.sprites.insert(0, sprite_info(16.0, 16.0));
     w.sprites.insert(1, sprite_info(16.0, 16.0));
     w.sprites.insert(2, sprite_info(16.0, 16.0));
@@ -997,7 +989,7 @@ fn screen_overlays_are_carried_across_the_camera_follow() {
     w.views.enabled = true;
     w.views.list = vec![View {
         visible: true,
-        xview: 0, yview: 0,
+        xview: 200, yview: 0,
         wview: 640, hview: 550,
         xport: 0, yport: 0, wport: 640, hport: 550,
         angle: 0.0, hborder: 200, vborder: 200,
@@ -1006,7 +998,7 @@ fn screen_overlays_are_carried_across_the_camera_follow() {
     }];
     w.current_room = Some(0);
     let player = w.create(0);
-    w.get(player).unwrap().x = 800.0;
+    w.get(player).unwrap().x = 1000.0;
     w.get(player).unwrap().y = 275.0;
     w.get(player).unwrap().sprite_index = 0;
     let ui = w.create(1);
@@ -1021,13 +1013,22 @@ fn screen_overlays_are_carried_across_the_camera_follow() {
     let mut r = Recording::default();
     frame(&mut w, &mut r, &Input::empty(), (640, 550)).unwrap();
     let followed = w.views.list[0].xview as f64;
-    assert!(followed > 0.0, "the camera followed the player");
-    let x_of = |sprite: i32| {
-        w.draw.ops.iter().find_map(|op| match op {
+    assert!(followed > 200.0, "the camera followed the player");
+    assert!(
+        r.views.len() >= 2 && r.views[1].is_none(),
+        "the overlay was presented without a camera: {:?}",
+        r.views.len()
+    );
+    let x_of = |ops: &[gmrt::draw::Op], sprite: i32| {
+        ops.iter().find_map(|op| match op {
             gmrt::draw::Op::Sprite { sprite: s, x, .. } if *s == sprite => Some(*x),
             _ => None,
         })
     };
-    assert_eq!(x_of(1), Some(100.0 + followed), "the UI op moved with the camera delta");
-    assert_eq!(x_of(2), Some(50.0), "the world op stayed in room coordinates");
+    assert_eq!(
+        x_of(&w.draw.overlay, 1),
+        Some(100.0),
+        "the old-view UI coordinate became a physical screen coordinate"
+    );
+    assert_eq!(x_of(&w.draw.ops, 2), Some(50.0), "the world op stayed in room coordinates");
 }

@@ -50,7 +50,9 @@ pub struct FrameRenderer {
     pub canvas: Canvas,
     /// Sprites by index; missing entries draw nothing.
     pub textures: BTreeMap<i32, Vec<Texture>>,
-    /// The room's view, when it has one: everything is drawn through it.
+    /// The room's view, when it has one: the world layer is drawn through it.
+    /// The overlay layer is presented with this cleared, because its
+    /// coordinates are already physical screen coordinates.
     pub view: Option<ViewRect>,
     /// Sprite origins, so a drawn sprite lands where the runner puts it.
     pub origins: BTreeMap<i32, (f64, f64)>,

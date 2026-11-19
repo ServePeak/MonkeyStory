@@ -67,13 +67,13 @@ fn a_new_window_draws_above_the_whole_older_window() {
         .expect("a Stats child with its own label sprite");
     let stats_child = world
         .draw
-        .ops
+        .overlay
         .iter()
         .rposition(|op| matches!(op, Op::Sprite { sprite, .. } if *sprite == stats_child_sprite))
         .expect("the Stats child is drawn");
     let skill_panel = world
         .draw
-        .ops
+        .overlay
         .iter()
         .position(|op| matches!(op, Op::Sprite { sprite, .. } if *sprite == skill_sprite))
         .expect("the Skill window draws its panel");
