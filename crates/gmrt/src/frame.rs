@@ -126,6 +126,17 @@ pub fn frame(world: &mut World, renderer: &mut dyn Renderer, input: &Input, room
     // The event families and their sub-events, from the runner's event table:
     // 5 Keyboard (a held key, every frame), 6 Key Press (the frame it goes
     // down), 7 Key Release. The sub-event is the key code, not an offset.
+    // Escape closes the newest in-game window instead of the process. The
+    // runner's Escape key is a quit key and the game data only binds it to the
+    // menu toggle; a host that quits on Escape makes the game's windows
+    // unclosable with the key every player reaches for. Close through the
+    // window's own close button, then consume the key so the menu does not
+    // toggle underneath the window that just closed. With no window open the
+    // key still reaches the game (Menubutton toggles the menu).
+    if world.input.pressed.contains(&27) && world.close_top_window()? {
+        world.input.pressed.retain(|key| *key != 27);
+        world.input.keys.retain(|key| *key != 27);
+    }
     let held = world.input.keys.clone();
     let pressed_keys = world.input.pressed.clone();
     let released_keys = world.input.released.clone();

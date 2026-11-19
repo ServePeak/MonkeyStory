@@ -82,3 +82,56 @@ fn a_new_window_draws_above_the_whole_older_window() {
         "the whole older window (Stats child at {stats_child}) must be under the newer Skill panel ({skill_panel})"
     );
 }
+
+/// Escape is the key players use to dismiss the window they are looking at.
+/// It must close the newest window through that window's own close button and
+/// leave the process running. With no window open it is the game's key again
+/// (the menu toggle), not a quit.
+///
+/// Kills: the old host check `is_open() || is_key_down(Escape)`, which ended
+/// the run before the game ever saw the key; and a hypothetical "destroy the
+/// top depth" shortcut that skips the close handler's state restoration.
+#[test]
+fn escape_closes_the_newest_window_not_the_game() {
+    let path = gmdata::fixtures::executable().expect("G1: set MONKEYSTORY_EXE");
+    let (game, _stream) = mkboot::load(std::path::Path::new(&path)).expect("game data");
+    let cage = game
+        .rooms
+        .iter()
+        .position(|r| r.as_ref().map(|r| r.name == "Monkey Cage").unwrap_or(false))
+        .expect("Monkey Cage");
+    let room = game.rooms[cage].as_ref().unwrap();
+    let mut world = mkboot::booted_world(&game, room).expect("world");
+    world.current_room = Some(cage as i32);
+    mkboot::start(&mut world, room).expect("start");
+    let mut rec = Recording::default();
+    let size = (world.room_width, world.room_height);
+
+    let has = |world: &gmrt::world::World, name: &str| {
+        world
+            .live()
+            .any(|i| world.objects.get(i.object).map(|o| o.name == name).unwrap_or(false))
+    };
+
+    frame(&mut world, &mut rec, &Input { pressed: vec![83], ..Input::empty() }, size).expect("S");
+    for _ in 0..4 {
+        frame(&mut world, &mut rec, &Input::empty(), size).expect("Stats alarm");
+    }
+    frame(&mut world, &mut rec, &Input { pressed: vec![75], mouse_x: 230.0, mouse_y: 170.0, ..Input::empty() }, size).expect("K");
+    for _ in 0..6 {
+        frame(&mut world, &mut rec, &Input { mouse_x: 230.0, mouse_y: 170.0, ..Input::empty() }, size).expect("Skill alarm");
+    }
+    assert!(has(&world, "Stats") && has(&world, "Skilltable"), "both windows open");
+
+    frame(&mut world, &mut rec, &Input { pressed: vec![27], ..Input::empty() }, size).expect("Escape");
+    assert!(!has(&world, "Skilltable"), "Escape closed the newest window");
+    assert!(has(&world, "Stats"), "and left the older window open");
+    assert!(!world.quit, "Escape did not quit the game");
+
+    frame(&mut world, &mut rec, &Input { pressed: vec![27], ..Input::empty() }, size).expect("Escape");
+    assert!(!has(&world, "Stats"), "the second Escape closed Stats");
+    assert!(!world.quit, "Escape still did not quit the game");
+
+    frame(&mut world, &mut rec, &Input { pressed: vec![27], ..Input::empty() }, size).expect("Escape");
+    assert!(!world.quit, "Escape with no window open never quits");
+}

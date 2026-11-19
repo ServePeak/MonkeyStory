@@ -429,7 +429,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         {
             let window = window.lock();
             if let Some(win) = window.as_ref() {
-                if !win.is_open() || win.is_key_down(Key::Escape) {
+                // Escape belongs to the game: it closes an open window, or
+                // reaches the game's own Escape binding when none is open. It
+                // must not end the process; the window's own close control does
+                // that.
+                if !win.is_open() {
                     break;
                 }
             }

@@ -1087,6 +1087,49 @@ impl World {
         self.boxes_cache.borrow_mut().take();
     }
 
+    /// Close the newest open in-game window by running its own close button's
+    /// Mouse Left Released event. Returns whether a window was open.
+    ///
+    /// The runner has no Escape-to-close rule: Escape is the runner's quit
+    /// key, and the only Escape binding in the game data is `Menubutton`, which
+    /// toggles the menu. The host must not let Escape end the process, so the
+    /// frame loop maps it to this method instead: the topmost UI plane (the
+    /// `ui_group` the windows already use for draw order) is closed through its
+    /// `...close...` button, not by destroying instances behind the game's
+    /// back. `closestats`, `Close Skill table`, `Inventorycloser`,
+    /// `Shopcloser`, `Closepetskill`, `Closekeyconfig`, `Creditsclose` and
+    /// `Equipclose` all carry that event.
+    pub fn close_top_window(&mut self) -> Result<bool, Error> {
+        let ids: Vec<i32> = self.live().map(|i| i.id).collect();
+        let Some(group) = ids
+            .iter()
+            .filter_map(|id| self.get_ref(*id))
+            .filter(|i| i.ui_group != 0)
+            .map(|i| i.ui_group)
+            .max()
+        else {
+            return Ok(false);
+        };
+        let closer = ids.iter().copied().find(|id| {
+            let Some(inst) = self.get_ref(*id).filter(|i| i.ui_group == group) else {
+                return false;
+            };
+            let Some(def) = self.objects.get(inst.object) else {
+                return false;
+            };
+            def.name.to_ascii_lowercase().contains("close")
+                && !crate::events::action_lists(self, inst.object, 6, 4).is_empty()
+        });
+        let Some(id) = closer else {
+            return Ok(false);
+        };
+        // Mouse Left Released is event (6, 4). Dispatching it directly is the
+        // same handler a click on the close button would run; the button's own
+        // actions restore the window's state and kill its contents.
+        self.dispatch_event(id, 6, 4)?;
+        Ok(true)
+    }
+
     /// Instances whose bounding box contains `(x, y)`, topmost first (the draw
     /// order reversed). Mouse events are delivered to these; GM's own hit test.
     pub fn instances_at(&self, x: f64, y: f64) -> Vec<i32> {
