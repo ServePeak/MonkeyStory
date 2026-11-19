@@ -741,3 +741,51 @@ fn a_monsters_contact_step_damages_a_vulnerable_player_once() {
     world.dispatch_event(monster, 3, 0).expect("the monster's step runs");
     assert_eq!(world.health, 100.0, "invincibility suppresses the contact hit");
 }
+
+/// Kills: reading `action_if`'s first parameter as a bare truthiness test.
+/// A monster that reverses at a `Monsterblock` has hspeed = -3, so
+/// `if hspeed = 0` is false and the game's collision handler selects the
+/// left-facing sprite. The old nonzero reading took the other branch and left
+/// the monster walking left while still facing right.
+#[test]
+fn a_monster_that_reverses_at_a_block_faces_its_new_direction() {
+    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
+    let cage = game
+        .rooms
+        .iter()
+        .position(|r| r.as_ref().map(|r| r.name == "Monkey Cage").unwrap_or(false))
+        .expect("the cage");
+    let room = game.rooms[cage].as_ref().unwrap();
+    let mut world = mkboot::booted_world(&game, room).expect("a world");
+    world.current_room = Some(cage as i32);
+    mkboot::start(&mut world, room).expect("the room starts");
+
+    let block = world
+        .live()
+        .find(|i| {
+            world.objects.get(i.object).map(|o| o.name == "Monsterblock").unwrap_or(false)
+                && i.x > 1200.0 && i.y > 280.0
+        })
+        .expect("the right-hand Monsterblock");
+    let (bx, by) = (block.x, block.y);
+    let nub_slot = slot_of(&game, "NUB!!!!!");
+    let nub = world.create(nub_slot);
+    {
+        let inst = world.get(nub).unwrap();
+        // Its mask's right edge is just inside the block, and it is walking
+        // into it.
+        inst.x = bx - 39.0;
+        inst.y = by + 4.5;
+        inst.hspeed = 3.0;
+        inst.sprite_index = 19; // EnemywalkR
+    }
+
+    let mut r = Recording::default();
+    frame(&mut world, &mut r, &Input::empty(), (640, 550)).unwrap();
+    let inst = world.get(nub).unwrap();
+    assert!(inst.hspeed < 0.0, "the block reversed the monster: hspeed={}", inst.hspeed);
+    assert_eq!(
+        inst.sprite_index, 16,
+        "the left-facing EnemyStand after reversing, not the right-facing sprite"
+    );
+}
