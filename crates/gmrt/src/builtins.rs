@@ -105,7 +105,7 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
                 .get_ref(parent)
                 .map(|p| (p.x, p.y))
                 .unwrap_or((0.0, 0.0));
-            let relative = world.action_relative;
+            let relative = world.action_relative && !world.action_param_resource;
             let id = world.create_from(object, parent);
             let inst = world.get(id)?;
             inst.x = match x {
@@ -439,7 +439,7 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             // CAction+0x4c: relative moves are offsets from the caller's
             // position. The walking events use ("4+(spdb/5)", "0") with the
             // flag set.
-            let relative = world.action_relative;
+            let relative = world.action_relative && !world.action_param_resource;
             let id = world.self_id;
             if let Ok(inst) = world.get(id) {
                 let (x, y) = (num_arg(args, 0), num_arg(args, 1));
@@ -1359,15 +1359,15 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             y1 += oy;
             x2 += ox;
             y2 += oy;
-            // GML's fifth argument is `outline` (false = fill: the healthbar
-            // draws its fill with `draw_rectangle(..., false)`); the DnD
-            // action's Filled checkbox is the record's bool16, plumbed as
-            // world.action_checkbox.
-            let filled = if name == "draw_rectangle" {
-                !(args.len() > 4 && num_arg(args, 4) >= 0.5)
-            } else {
-                world.action_checkbox
-            };
+            // The fifth parameter is `outline` for both spellings: GML's
+            // draw_rectangle(..., outline) and the DnD action store 0 for a
+            // filled rectangle and 1 for an outline. FUN_0054e57c reads the
+            // fifth parameter at CAction+0x68 and passes
+            // `!(value < 0.5)` to FUN_0049d270, the same predicate the GML
+            // builtin table_00553908 uses. Reading the record's bool16
+            // instead made every DnD rectangle with the outline box ticked
+            // draw as a filled slab, which is the wrong-opacity UI overlay.
+            let filled = !(args.len() > 4 && num_arg(args, 4) >= 0.5);
             let (colour, alpha) = (world.draw.state.colour, world.draw.state.alpha);
             world.draw.push(crate::draw::Op::Rectangle { x1, y1, x2, y2, filled, colour, alpha });
             Ok(Value::Real(0.0))
@@ -1380,13 +1380,11 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             y1 += oy;
             x2 += ox;
             y2 += oy;
-            // The DnD action's Filled checkbox is `bool16`, exactly like
-            // action_draw_rectangle; the older build hard-coded outline.
-            let filled = if name == "action_draw_ellipse" {
-                world.action_checkbox
-            } else {
-                !(args.len() > 4 && num_arg(args, 4) >= 0.5)
-            };
+            // FUN_0054e7c0 follows the same fifth-parameter outline rule as
+            // the rectangle handler (CAction+0x68, compared with 0.5). The
+            // old build hard-coded outline and the later one read bool16,
+            // which is the relative gate, not the Filled checkbox.
+            let filled = !(args.len() > 4 && num_arg(args, 4) >= 0.5);
             let (colour, alpha) = (world.draw.state.colour, world.draw.state.alpha);
             world.draw.push(crate::draw::Op::Ellipse { x1, y1, x2, y2, filled, colour, alpha });
             Ok(Value::Real(0.0))

@@ -188,6 +188,13 @@ pub struct World {
     /// type's own: "relative" for motion, "Filled" for draw-rectangle. Set per
     /// action by the dispatcher, like `action_relative`.
     pub action_checkbox: bool,
+    /// True when an argument of the current action is a qualified instance
+    /// reference (`Monkey.x`, `mp recov.x`) rather than an expression. Such a
+    /// reference already names an absolute position; adding the caller again
+    /// makes `precdraw`'s `action_move_to(mp recov.x, mp recov.y, relative)`
+    /// walk off its panel and put the pet icon's `Monkey.x/y` create at the
+    /// far edge of the view.
+    pub action_param_resource: bool,
     /// The runner's score/lives/health globals.
     pub score: f64,
     pub lives: f64,
@@ -263,6 +270,7 @@ impl Default for World {
             quit: false,
             action_relative: false,
             action_checkbox: false,
+            action_param_resource: false,
             score: 0.0,
             lives: 0.0,
             health: 0.0,

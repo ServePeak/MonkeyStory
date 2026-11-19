@@ -267,11 +267,13 @@ impl WindowHost {
                 .any(|k| matches!(k, Key::Enter | Key::NumPadEnter));
             let escape = keys.iter().any(|k| matches!(k, Key::Escape));
             if message.input.is_some() {
-                // A prompt: digits, letters, backspace, then Enter.
+                // A prompt: digits, letters, backspace, then Enter. Shift
+                // decides the letter's case, as WM_CHAR does in the runner.
+                let shift = window.is_key_down(Key::LeftShift) || window.is_key_down(Key::RightShift);
                 for key in &keys {
                     if *key == Key::Backspace {
                         typed.pop();
-                    } else if let Some(ch) = keys::typed_char(*key) {
+                    } else if let Some(ch) = keys::typed_char(*key, shift) {
                         if message.input == Some(gmrt::message::Input::Number)
                             && !ch.is_ascii_digit()
                             && ch != '-'

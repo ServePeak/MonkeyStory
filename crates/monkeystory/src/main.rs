@@ -547,11 +547,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
                 // The window knows the edges itself, and passes them on.
+                let shift = win.is_key_down(Key::LeftShift) || win.is_key_down(Key::RightShift);
                 for key in win.get_keys_pressed(minifb::KeyRepeat::No) {
                     if let Some(code) = keys::vk_code(key) {
                         input.pressed.push(code);
                     }
-                    if let Some(ch) = keys::typed_char(key) {
+                    if let Some(ch) = keys::typed_char(key, shift) {
                         input.chars.push(ch as u32);
                     }
                 }

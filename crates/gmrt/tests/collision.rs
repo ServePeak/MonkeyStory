@@ -210,3 +210,68 @@ fn a_mask_box_is_the_bbox_and_its_pixels_start_at_the_sprite_origin() {
     w.get(player_id).unwrap().x = 1.0;
     assert!(!w.collides(trigger_id, player_id));
 }
+
+/// `FUN_00539bb4` tests and dispatches one collision pair before it moves on
+/// to the next pair. A monster touching two adjacent wall tiles therefore
+/// runs its 4/<wall> event at the first tile, which reverts the solid pair to
+/// its previous position; the second tile is then tested at that reverted
+/// position and no longer collides. The port used to collect every overlapping
+/// pair first and dispatch them afterwards, so both tiles ran
+/// `action_reverse_xdir` in the same frame: +3 became -3 and then +3 again,
+/// leaving the monster wedged on the platform corner.
+///
+/// Kills: precomputing the pair list and dispatching all of it after the
+/// collision walk.
+#[test]
+fn a_pair_is_retested_after_the_previous_pairs_event_reverts_the_mover() {
+    let mut w = World::default();
+    let mut monster = obj("monster", 0, -1);
+    monster.events = vec![gmdata::object::Event {
+        group: 4,
+        kind: 1,
+        actions: vec![gmdata::object::Action {
+            f04: 1,
+            f0c: 0,
+            f08: 0,
+            bool16: false,
+            bool20: false,
+            bool24: false,
+            invert: false,
+            field28: 0,
+            name: "action_reverse_xdir".into(),
+            code: String::new(),
+            field36: 0,
+            int_params: vec![],
+            field72: u32::MAX,
+            relative: false,
+            negate: false,
+            str_params: vec![],
+        }],
+    }];
+    w.objects.push(monster);
+    let mut wall = obj("wall", 0, -1);
+    wall.solid = true;
+    w.objects.push(wall);
+    w.sprites.insert(0, sprite(8.0, 8.0, 0.0, 0.0));
+    let a = w.create(0);
+    let b1 = w.create(1);
+    let b2 = w.create(1);
+    // The mover is at x=2, overlapping both wall tiles. Its previous position
+    // is outside both, like a monster that walked into the corner this frame.
+    for (id, x, y) in [(a, 2.0, 0.0), (b1, 6.0, 0.0), (b2, 6.0, 4.0)] {
+        let inst = w.get(id).unwrap();
+        inst.x = x;
+        inst.y = y;
+        inst.xprevious = if id == a { -10.0 } else { x };
+        inst.yprevious = y;
+    }
+    w.get(a).unwrap().hspeed = 3.0;
+    assert!(w.collides(a, b1) && w.collides(a, b2), "both tiles start overlapping");
+    phase(&mut w).unwrap();
+    assert_eq!(
+        w.get(a).unwrap().hspeed,
+        -3.0,
+        "the first wall flips hspeed exactly once; the reverted mover cannot hit the second tile"
+    );
+    assert_eq!((w.get(a).unwrap().x, w.get(a).unwrap().y), (-10.0, 0.0), "the solid pair reverted the mover");
+}

@@ -324,6 +324,22 @@ fn body_after(actions: &[Action], from: usize) -> usize {
     after
 }
 
+/// Is this text exactly `<object>.<field>`? Object names in this game may
+/// contain spaces (`mp recov.x`), and the reference is an absolute position,
+/// not an expression. Keeping the test syntactic avoids a name lookup for
+/// every dotted GML expression the game evaluates.
+fn is_qualified_reference(text: &str) -> bool {
+    let mut parts = text.split('.');
+    let (Some(object), Some(field), None) = (parts.next(), parts.next(), parts.next()) else {
+        return false;
+    };
+    if object.is_empty() || field.is_empty() {
+        return false;
+    }
+    object.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == ' ')
+        && field.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
 /// One parameter of an action, evaluated the way the runner evaluates it.
 ///
 /// The record stores every parameter as text. The loader keeps a constant as a
@@ -354,6 +370,20 @@ fn eval_param(world: &mut World, text: &str, kind: u32) -> Value {
     if t.len() >= 2 && t.starts_with('"') && t.ends_with('"') {
         return Value::Str(t[1..t.len() - 1].into());
     }
+    // A qualified instance reference (`Monkey.x`, `mp recov.x`) is already an
+    // absolute value, even when the action's relative checkbox is set. The
+    // editor wrote the target's position, not an offset: `Getmonkyout` creates
+    // the pet at `Monkey.x, Monkey.y` and `precdraw` moves to `mp recov.x,
+    // mp recov.y`. Adding the caller's position again put the pet at the far
+    // edge of the view and walked the MP-recovery preview off its panel.
+    // Resolving the reference before the general expression parser also marks
+    // it as absolute for the action handlers.
+    if is_qualified_reference(t) {
+        if let Some(v) = world.resource_reference(t) {
+            world.action_param_resource = true;
+            return v;
+        }
+    }
     match world.eval_expression(t) {
         Ok(v) => v,
         // A parameter can also be a resource reference written by the editor:
@@ -361,7 +391,10 @@ fn eval_param(world: &mut World, text: &str, kind: u32) -> Value {
         // a space in it. It is not an expression, and the runner resolves it by
         // name.
         Err(_) => match world.resource_reference(t) {
-            Some(v) => v,
+            Some(v) => {
+                world.action_param_resource = true;
+                v
+            }
             // Otherwise it is text the action wants verbatim (a variable name,
             // a message).
             None => Value::Str(t.into()),
@@ -384,6 +417,7 @@ fn action_args(world: &mut World, a: &Action) -> Vec<Value> {
 
 /// Evaluate a condition action: ask the runtime, then treat 1 as true.
 fn condition_holds(world: &mut World, a: &Action) -> Result<bool, Error> {
+    world.action_param_resource = false;
     let args = action_args(world, a);
     let saved = world.action_relative;
     let saved_box = world.action_checkbox;
@@ -410,6 +444,7 @@ fn call_action(world: &mut World, a: &Action) -> Result<(), Error> {
         // An action with no function is a parameter-only placeholder.
         return Ok(());
     }
+    world.action_param_resource = false;
     let args = action_args(world, a);
     let saved = world.action_relative;
     let saved_box = world.action_checkbox;

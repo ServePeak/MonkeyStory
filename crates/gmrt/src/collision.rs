@@ -120,6 +120,18 @@ pub fn phase(world: &mut World) -> Result<Vec<(i32, i32)>, Error> {
         if !world.get_ref(*a).map(|i| i.alive).unwrap_or(false) || !world.get_ref(*b).map(|i| i.alive).unwrap_or(false) {
             continue;
         }
+        // Re-test immediately before the event. The runner interleaves its
+        // collision test and its dispatch pair by pair: after the first pair's
+        // event reverts a solid mover to its previous position, the next pair
+        // is tested at the reverted position. Collecting every pair up front
+        // and dispatching them afterwards made a monster that touched two
+        // adjacent wall tiles run its 4/<wall> event twice in one frame, so
+        // `action_reverse_xdir` flipped its speed right, then left again, and
+        // it stayed wedged on the platform corner. A pair that no longer
+        // collides must be skipped.
+        if !world.collides(*a, *b) {
+            continue;
+        }
         // The runner's `9bb4` reverts both instances to their pre-collision
         // positions before the events when the pair is solid (the note's
         // "reset motion before"), which is what turns the event's own

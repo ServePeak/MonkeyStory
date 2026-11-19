@@ -242,25 +242,41 @@ fn relative_draw_actions_add_the_callers_position() {
     }
 }
 
-/// `action_draw_ellipse` carries its Filled checkbox in the record's
-/// `bool16`, exactly like `action_draw_rectangle`. The old build hard-coded
-/// outline, so the game's teleport-ring action drew nothing where the
-/// original filled the ring.
+/// `FUN_0054e7c0`/`FUN_0054e57c` take the OUTLINE flag from their fifth
+/// parameter (CAction+0x68), not from the record's `bool16` (which is the
+/// relative gate). The game's DnD UI actions store 0 for a filled slab and 1
+/// for an outline. Reading `bool16` made every such rectangle/ellipse filled,
+/// so translucent window backdrops turned opaque.
+///
+/// Kills: using the record checkbox for the shape mode, and reading the fifth
+/// parameter as `filled` instead of `outline`.
 #[test]
-fn draw_ellipse_uses_the_filled_checkbox() {
+fn dnd_rectangles_and_ellipses_take_the_outline_flag_from_parameter_five() {
     let mut w = world();
+    // bool16 is set on nearly every DnD action; it must not decide the fill.
     w.action_checkbox = true;
     let before = w.draw.ops.len();
-    call(&mut w, "action_draw_ellipse", &[real(5.0), real(6.0), real(25.0), real(46.0)]);
+    call(&mut w, "action_draw_rectangle", &[real(5.0), real(6.0), real(25.0), real(46.0), real(0.0)]);
     match &w.draw.ops[before] {
-        Op::Ellipse { filled, .. } => assert!(*filled, "the Filled checkbox is set"),
+        Op::Rectangle { filled, .. } => assert!(*filled, "parameter 0 means filled"),
+        other => panic!("a rectangle op, got {other:?}"),
+    }
+    let before = w.draw.ops.len();
+    call(&mut w, "action_draw_rectangle", &[real(5.0), real(6.0), real(25.0), real(46.0), real(1.0)]);
+    match &w.draw.ops[before] {
+        Op::Rectangle { filled, .. } => assert!(!*filled, "parameter 1 means outline"),
+        other => panic!("a rectangle op, got {other:?}"),
+    }
+    let before = w.draw.ops.len();
+    call(&mut w, "action_draw_ellipse", &[real(5.0), real(6.0), real(25.0), real(46.0), real(0.0)]);
+    match &w.draw.ops[before] {
+        Op::Ellipse { filled, .. } => assert!(*filled, "parameter 0 means filled"),
         other => panic!("an ellipse op, got {other:?}"),
     }
-    w.action_checkbox = false;
     let before = w.draw.ops.len();
-    call(&mut w, "action_draw_ellipse", &[real(5.0), real(6.0), real(25.0), real(46.0)]);
+    call(&mut w, "action_draw_ellipse", &[real(5.0), real(6.0), real(25.0), real(46.0), real(1.0)]);
     match &w.draw.ops[before] {
-        Op::Ellipse { filled, .. } => assert!(!*filled, "unchecked means outline"),
+        Op::Ellipse { filled, .. } => assert!(!*filled, "parameter 1 means outline"),
         other => panic!("an ellipse op, got {other:?}"),
     }
 }

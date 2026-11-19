@@ -114,12 +114,38 @@ pub fn vk_code(key: Key) -> Option<u32> {
 
 /// The character a key types, for `keyboard_string`: GM's name entry reads the
 /// typed characters, and its `keyboard_lastkey` reads the code above.
-pub fn typed_char(key: Key) -> Option<char> {
+///
+/// Windows delivers a lowercase `WM_CHAR` unless Shift is held; the virtual key
+/// code is always the capital ASCII letter. The old table returned the VK code
+/// directly, so every letter typed into the name prompt came out in caps.
+pub fn typed_char(key: Key, shift: bool) -> Option<char> {
     let code = vk_code(key)?;
     match code {
         48..=57 => Some(code as u8 as char),
-        65..=90 => Some(code as u8 as char),
+        65..=90 => {
+            let c = code as u8 as char;
+            Some(if shift { c } else { c.to_ascii_lowercase() })
+        }
         32 => Some(' '),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Kills: returning the virtual-key letter unconditionally, which made the
+    /// name prompt ignore Shift and turn every typed name into capitals.
+    #[test]
+    fn letters_follow_shift_but_digits_do_not() {
+        assert_eq!(typed_char(Key::J, false), Some('j'));
+        assert_eq!(typed_char(Key::J, true), Some('J'));
+        assert_eq!(typed_char(Key::A, false), Some('a'));
+        assert_eq!(typed_char(Key::A, true), Some('A'));
+        assert_eq!(typed_char(Key::Key7, false), Some('7'));
+        assert_eq!(typed_char(Key::Key7, true), Some('7'));
+        assert_eq!(typed_char(Key::Space, false), Some(' '));
+        assert_eq!(typed_char(Key::Up, true), None);
     }
 }
