@@ -12,12 +12,18 @@
 //! version dword, the registration id dword, the room index, the
 //! transition kind, score and lives as dwords, health as a double, the
 //! uninterpreted dword, the frame counter as a dword, and the draw
-//! flag as a dword bool. The globals block is written, but the loader
-//! still restores only the player's room and counters: it does not apply
-//! the globals block or the instance dump, and only the current room's
-//! instances are written rather than every loaded room's
-//! (`FUN_004aea0c` per room, behind a slot-occupied bool). A save made
-//! here restores the player's room and stats, not the off-room state.
+//! flag as a dword bool, the globals block, then the room count and this
+//! room's instances. The current room's instances are written rather than every
+//! loaded room's (`FUN_004aea0c` per room, behind a slot-occupied bool), which
+//! is the same scope this runtime keeps live.
+//!
+//! The original globals block stores compiler variable ids, which this runtime
+//! does not assign. Saves made here therefore append a named-globals extension
+//! after the original trailing dwords; `World::apply_pending_load` uses it
+//! together with the instance dump after the target room's Create/Room Start
+//! events, so loading resumes the player's position, variables and globals
+//! rather than only its room and three counters. Empty extension → the file is
+//! still byte-identical to the twin fixture.
 
 use std::path::Path;
 
