@@ -454,3 +454,17 @@ fn view_accessors_clamp_to_view_zero_and_expose_angle() {
         "and reads back"
     );
 }
+
+/// Kills: the default save/audio directory being the system temp directory.
+/// A save the player made has to survive a relaunch; macOS and cleanup tools
+/// empty temp, which made a save look like it never worked.
+#[test]
+fn saves_live_in_a_persistent_app_data_directory() {
+    let w = World::default();
+    let dir = w.audio_dir.to_string_lossy().to_lowercase();
+    assert!(
+        dir.contains("monkeystory") && !dir.starts_with(&std::env::temp_dir().to_string_lossy().to_lowercase()),
+        "default data directory is app-owned, not temp: {}",
+        w.audio_dir.display()
+    );
+}

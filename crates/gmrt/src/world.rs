@@ -87,6 +87,33 @@ pub struct MaskData {
     pub pixels: Vec<u8>,
 }
 
+/// Where extracted music and the game's own MSAV saves live. This must survive
+/// a relaunch: the first port used the system temp directory, which macOS and
+/// cleanup tools may empty, so a save the player made could be gone before they
+/// next opened the game. The game's own `game_save`/`game_load` name files
+/// relative to this directory.
+fn persistent_data_dir() -> std::path::PathBuf {
+    let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) else {
+        return std::env::temp_dir().join("monkeystory");
+    };
+    let home = std::path::PathBuf::from(home);
+    #[cfg(target_os = "macos")]
+    {
+        home.join("Library/Application Support/MonkeyStory")
+    }
+    #[cfg(target_os = "windows")]
+    {
+        std::env::var_os("APPDATA")
+            .map(std::path::PathBuf::from)
+            .unwrap_or(home)
+            .join("MonkeyStory")
+    }
+    #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
+    {
+        home.join(".local/share/monkeystory")
+    }
+}
+
 #[derive(Debug)]
 pub struct World {
     pub instances: Vec<Instance>,
@@ -286,7 +313,7 @@ impl Default for World {
             audio: Box::new(gmsnd::backend::NullBackend::new()),
             sounds: gmsnd::table::Table::default(),
             music: gmsnd::music::MusicPlayer::default(),
-            audio_dir: std::env::temp_dir().join("monkeystory-audio"),
+            audio_dir: persistent_data_dir(),
             input: crate::frame::Input::empty(),
             released: Vec::new(),
         }
