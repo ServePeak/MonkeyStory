@@ -129,6 +129,37 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
                 eprintln!("  create pos: rel={relative} px=({px},{py}) x={x:?} y={y:?} -> inst=({},{})", inst.x, inst.y);
             }
             world.dispatch_event(id, 0, 0)?;
+            // The alarm that opens Stats creates it at `mouse_x, mouse_y`
+            // (object 0's Alarm 6). Its drag handle, however, starts at the
+            // room's fixed `Monkey.xper/yper` default and overwrites that
+            // position on its first Step, so the window always jumped back to
+            // 200,200. Seed the handle's remembered view position from the
+            // place the data actually created the window, so it opens under
+            // the cursor like Inventory and the skill tables do.
+            let is_stats = world
+                .objects
+                .get(object)
+                .map(|o| o.name == "Stats")
+                .unwrap_or(false);
+            if is_stats {
+                let (sx, sy) = world
+                    .get_ref(id)
+                    .map(|i| (i.x, i.y))
+                    .unwrap_or((nx, ny));
+                let (vx, vy) = world
+                    .views
+                    .list
+                    .first()
+                    .map(|v| (v.xview as f64, v.yview as f64))
+                    .unwrap_or((0.0, 0.0));
+                let monkey = world.live().find(|i| i.object == 0).map(|i| i.id);
+                if let Some(monkey) = monkey {
+                    if let Ok(m) = world.get(monkey) {
+                        m.vars.insert("xper".into(), Value::Real(sx - vx));
+                        m.vars.insert("yper".into(), Value::Real(sy - vy));
+                    }
+                }
+            }
             if crate::debug::flags().trace_create {
                 let after = world.get_ref(id).map(|p| (p.x, p.y)).unwrap_or((f64::NAN, f64::NAN));
                 eprintln!("  create AFTER event: ({}, {})", after.0, after.1);

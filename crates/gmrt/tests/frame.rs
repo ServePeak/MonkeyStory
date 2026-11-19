@@ -900,3 +900,37 @@ fn the_menu_button_is_drawn_above_the_opaque_status_bar() {
         .expect("the menu button");
     assert!(menu_at > bar_at, "the menu button is above the opaque status bar");
 }
+
+/// The game's own cursor must be the last thing drawn, even above the menu
+/// layer, the lifted status bar and the modal key configuration.
+#[test]
+fn the_cursor_is_drawn_above_every_other_layer() {
+    let mut w = world_with(vec![]);
+    for (i, name) in ["far", "near", "cursorobject"].iter().enumerate() {
+        let mut a = action("", vec![]);
+        a.f0c = 7;
+        // Give each object a distinct rectangle so the op order is visible.
+        a.str_params = vec![format!("draw_rectangle({},0,{},10,0)", i * 20 + 1, i * 20 + 10)];
+        w.objects.push(def(name, vec![Event { group: 8, kind: 0, actions: vec![a] }]));
+    }
+    let far = w.create(1);
+    let near = w.create(2);
+    let cursor = w.create(3);
+    w.get(far).unwrap().depth = -80.0;
+    w.get(near).unwrap().depth = -30.0;
+    w.get(cursor).unwrap().depth = -90.0;
+
+    let mut r = Recording::default();
+    frame(&mut w, &mut r, &Input::empty(), (640, 550)).unwrap();
+    let at = |x1: f64| {
+        w.draw
+            .ops
+            .iter()
+            .position(|op| matches!(op, gmrt::draw::Op::Rectangle { x1: got, .. } if *got == x1))
+            .unwrap_or_else(|| panic!("rectangle at {x1}"))
+    };
+    let cursor_at = at(41.0);
+    assert!(cursor_at > at(1.0), "cursor above the far object");
+    assert!(cursor_at > at(21.0), "cursor above the near object");
+    assert_eq!(cursor_at, w.draw.ops.len() - 1, "cursor is the last op");
+}

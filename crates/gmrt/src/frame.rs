@@ -388,6 +388,10 @@ pub fn frame(world: &mut World, renderer: &mut dyn Renderer, input: &Input, room
     // The key configuration is a modal layer. Its ops are kept separately and
     // appended after the lifted status strip, so the strip cannot cut it.
     let mut key_ranges: Vec<(usize, usize)> = Vec::new();
+    // The game's own cursor is a normal instance, but it must never disappear
+    // under a window/status bar/menu. Keep its ops last, after every other
+    // layer (including the modal key configuration).
+    let mut cursor_ranges: Vec<(usize, usize)> = Vec::new();
     for item in &ordered {
         let start = world.draw.ops.len();
         match &item.4 {
@@ -428,6 +432,14 @@ pub fn frame(world: &mut World, renderer: &mut dyn Renderer, input: &Input, room
             if is_menu_button {
                 menu_ranges.push((start, world.draw.ops.len()));
             }
+            let is_cursor = world
+                .get_ref(id)
+                .and_then(|i| world.objects.get(i.object))
+                .map(|o| o.name == "cursorobject")
+                .unwrap_or(false);
+            if is_cursor {
+                cursor_ranges.push((start, world.draw.ops.len()));
+            }
         }
     }
     // FUN_004beca4 (called by FUN_004bf830) updates the camera after the Draw
@@ -466,12 +478,16 @@ pub fn frame(world: &mut World, renderer: &mut dyn Renderer, input: &Input, room
     };
     let keyed = |index: usize| key_ranges.iter().any(|&(start, end)| index >= start && index < end);
     let menu = |index: usize| menu_ranges.iter().any(|&(start, end)| index >= start && index < end);
+    let cursor = |index: usize| cursor_ranges.iter().any(|&(start, end)| index >= start && index < end);
     let mut kept = Vec::with_capacity(world.draw.ops.len());
     let mut strip = Vec::new();
     let mut menu_ops = Vec::new();
     let mut keys = Vec::new();
+    let mut cursor_ops = Vec::new();
     for (index, op) in std::mem::take(&mut world.draw.ops).into_iter().enumerate() {
-        if keyed(index) {
+        if cursor(index) {
+            cursor_ops.push(op);
+        } else if keyed(index) {
             keys.push(op);
         } else if menu(index) {
             menu_ops.push(op);
@@ -484,6 +500,7 @@ pub fn frame(world: &mut World, renderer: &mut dyn Renderer, input: &Input, room
     kept.extend(strip);
     kept.extend(menu_ops);
     kept.extend(keys);
+    kept.extend(cursor_ops);
     world.draw.ops = kept;
     renderer.set_view(world.views.draw_rect().map(|_| &world.views.list[0]));
     renderer.begin(room_size.0, room_size.1);

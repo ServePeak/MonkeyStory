@@ -182,3 +182,44 @@ fn dragging_the_stats_handle_moves_the_window() {
     assert_eq!(moved, (bx + 50.0, by + 20.0), "Stats follows the mouse pointer");
     assert_ne!(moved, start, "it moved away from its initial position");
 }
+
+/// Stats is created by Monkey's Alarm 6 at `mouse_x, mouse_y`, like the
+/// Inventory and skill tables. Its handle used to jump it back to the fixed
+/// 200,200 default on the next Step, so it always appeared in the same place.
+#[test]
+fn the_stats_window_opens_where_the_mouse_is() {
+    let path = gmdata::fixtures::executable().expect("G1: set MONKEYSTORY_EXE");
+    let (game, _stream) = mkboot::load(std::path::Path::new(&path)).expect("game data");
+    let cage = game
+        .rooms
+        .iter()
+        .position(|r| r.as_ref().map(|r| r.name == "Monkey Cage").unwrap_or(false))
+        .expect("Monkey Cage");
+    let room = game.rooms[cage].as_ref().unwrap();
+    let mut world = mkboot::booted_world(&game, room).expect("world");
+    world.current_room = Some(cage as i32);
+    mkboot::start(&mut world, room).expect("start");
+    let size = (world.room_width, world.room_height);
+    let mouse = |pressed: Vec<u32>| Input {
+        mouse_x: 320.0,
+        mouse_y: 240.0,
+        pressed,
+        ..Input::empty()
+    };
+    let mut rec = Recording::default();
+    frame(&mut world, &mut rec, &mouse(vec![83]), size).expect("open stats");
+    for _ in 0..4 {
+        frame(&mut world, &mut rec, &mouse(vec![]), size).expect("Stats' alarm");
+    }
+    let stats = world
+        .live()
+        .find(|i| world.objects[i.object].name == "Stats")
+        .map(|i| (i.x, i.y))
+        .expect("Stats opened");
+    let view = world.views.list.first().map(|v| (v.xview as f64, v.yview as f64)).unwrap_or((0.0, 0.0));
+    assert_eq!(stats, (320.0, 240.0), "Stats opens under the mouse");
+    // The handle remembers the view-relative spawn, not the old 200,200.
+    let monkey = world.live().find(|i| i.object == 0).expect("Monkey");
+    assert_eq!(monkey.vars.get("xper"), Some(&gmvm::value::Value::Real(320.0 - view.0)));
+    assert_eq!(monkey.vars.get("yper"), Some(&gmvm::value::Value::Real(240.0 - view.1)));
+}
