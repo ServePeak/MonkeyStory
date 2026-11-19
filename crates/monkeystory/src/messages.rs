@@ -12,7 +12,6 @@ use gmrt::message::{Answer, Message, MessageHost};
 use minifb::{Key, MouseButton, Window};
 use parking_lot::Mutex;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 /// Draw the game's box over whatever the frame last put in the buffer: the
 /// panel it asked for (`message_background`), its text in the game's own font,
@@ -320,7 +319,6 @@ impl WindowHost {
 
         // Wait for the player, as the runner's modal loop does: a click answers
         // the button it landed on, and a prompt takes what is typed.
-        let started = Instant::now();
         let box_rect = (x0, y0, box_w, box_h);
         let count = message.buttons.len().max(1) as u32;
         let mut typed = message.default.clone();
@@ -411,13 +409,10 @@ impl WindowHost {
             if escape {
                 return Some(Answer::button(0));
             }
-            // Nobody has answered in half a minute: the window is up but the
-            // player is not there, so the box gives its first button rather than
-            // holding the game for ever.
-            if started.elapsed() > Duration::from_secs(30) {
-                return Some(Answer::button(1));
-            }
-            std::thread::sleep(Duration::from_millis(10));
+            // The runner's message pump waits for the player; it has no
+            // timeout. A death notice that answered itself after 30 seconds
+            // respawned the player without the click the game requires.
+            std::thread::sleep(std::time::Duration::from_millis(10));
         }
     }
 }

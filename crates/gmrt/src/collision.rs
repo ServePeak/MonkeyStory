@@ -139,9 +139,14 @@ pub fn phase(world: &mut World) -> Result<Vec<(i32, i32)>, Error> {
         // it was, and `move_contact(direction, n)` snaps it onto the surface.
         let solid = world.get_ref(*a).map(|i| i.solid).unwrap_or(false)
             || world.get_ref(*b).map(|i| i.solid).unwrap_or(false);
+        let axes = if solid {
+            world.collision_axis(*a, *b)
+        } else {
+            (false, false)
+        };
         if solid {
-            world.revert_to_previous(*a);
-            world.revert_to_previous(*b);
+            world.revert_collision_axis(*a, axes);
+            world.revert_collision_axis(*b, axes);
         }
         let ob = world.get_ref(*b).map(|i| i.object as u32).unwrap_or(u32::MAX);
         world.other_id = *b;
@@ -158,8 +163,8 @@ pub fn phase(world: &mut World) -> Result<Vec<(i32, i32)>, Error> {
         if solid && world.get_ref(*a).map(|i| i.alive).unwrap_or(false) && world.get_ref(*b).map(|i| i.alive).unwrap_or(false)
             && world.collides(*a, *b)
         {
-            world.revert_to_previous(*a);
-            world.revert_to_previous(*b);
+            world.revert_collision_axis(*a, axes);
+            world.revert_collision_axis(*b, axes);
         }
     }
     Ok(pairs)

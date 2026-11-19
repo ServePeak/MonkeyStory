@@ -627,7 +627,7 @@ fn the_status_bar_stays_on_the_screen_bottom_after_the_camera_follows() {
     let mut r = Recording::default();
     frame(&mut w, &mut r, &Input::empty(), (640, 550)).unwrap();
     let view = r.view.expect("a view").xview;
-    assert_eq!(view, 360, "the camera followed the player");
+    assert_eq!(view, 560, "the camera followed the player (right border 200)");
 
     let rects: Vec<&gmrt::draw::Op> = all_ops(&w)
         .filter(|op| matches!(op, gmrt::draw::Op::Rectangle { .. }))
@@ -1031,4 +1031,113 @@ fn screen_overlays_are_their_own_uncameraed_layer() {
         "the old-view UI coordinate became a physical screen coordinate"
     );
     assert_eq!(x_of(&w.draw.ops, 2), Some(50.0), "the world op stayed in room coordinates");
+}
+
+/// Background layers are drawn by the frame after the camera follows, not by
+/// the caller before the frame. Drawing them first used the view from the
+/// previous frame; the instances then used the new one, so the scenery and the
+/// platforms slid at different times (the reported background jump).
+#[test]
+fn the_backgrounds_use_the_same_followed_camera_as_the_instances() {
+    let mut w = world_with(vec![]);
+    w.room_width = 1300;
+    w.room_height = 550;
+    w.views.enabled = true;
+    w.views.list = vec![View {
+        visible: true,
+        xview: 200, yview: 0,
+        wview: 640, hview: 550,
+        xport: 0, yport: 0, wport: 640, hport: 550,
+        angle: 0.0, hborder: 200, vborder: 200,
+        hspeed: -1, vspeed: -1,
+        object: 0,
+    }];
+    let player = w.create(0);
+    w.get(player).unwrap().x = 1000.0;
+    w.get(player).unwrap().y = 275.0;
+    let layers: Vec<gmdata::room::BackgroundLayer> = Vec::new();
+    let mut r = Recording::default();
+    gmrt::frame::frame_with_background(
+        &mut w,
+        &mut r,
+        &Input::empty(),
+        (640, 550),
+        Some(gmrt::frame::FrameBackground {
+            colour: 0,
+            layers: &layers,
+            room: (640, 550),
+        }),
+    )
+    .unwrap();
+    assert_eq!(r.views.last().and_then(|v| *v).map(|v| v.xview), Some(560));
+    assert_eq!(
+        r.background_views.last().and_then(|v| *v).map(|v| v.xview),
+        Some(560),
+        "the background pass got the followed camera, not the old 200 view"
+    );
+}
+
+/// Every window is screen-space UI, not a world prop. Stats and the shop add
+/// `view_xview` themselves; the skill table and inventory do not, so the common
+/// carry is what keeps them pinned. Kills leaving their room coordinates alone
+/// (they slide away by the camera delta) and moving them twice for the windows
+/// that already follow the view.
+#[test]
+fn every_open_window_keeps_its_screen_position_when_the_camera_moves() {
+    let mut w = world_with(vec![]);
+    w.room_width = 1300;
+    w.room_height = 550;
+    w.views.enabled = true;
+    w.views.list = vec![View {
+        visible: true,
+        xview: 200, yview: 0,
+        wview: 640, hview: 550,
+        xport: 0, yport: 0, wport: 640, hport: 550,
+        angle: 0.0, hborder: 200, vborder: 200,
+        hspeed: -1, vspeed: -1,
+        object: 0,
+    }];
+    let player = w.create(0);
+    w.get(player).unwrap().x = 1000.0;
+    w.get(player).unwrap().y = 275.0;
+    // A window root at depth -10 and one child at -11, both created through
+    // create_from so they share a UI plane (the skill/inventory shape).
+    let root_def = ObjectDef::from_record(
+        "Skilltable".into(),
+        &Object {
+            name: "Skilltable".into(), f04: 0, f08: false, f09: true, f0c: -10,
+            f10: false, f14: u32::MAX, f18: u32::MAX, events: vec![],
+        },
+        -10.0,
+    );
+    let child_def = ObjectDef::from_record(
+        "max mp".into(),
+        &Object {
+            name: "max mp".into(), f04: 0, f08: false, f09: true, f0c: -11,
+            f10: false, f14: u32::MAX, f18: u32::MAX, events: vec![],
+        },
+        -11.0,
+    );
+    w.objects.push(root_def);
+    w.objects.push(child_def);
+    let root = w.create_from(1, player);
+    w.get(root).unwrap().x = 250.0; // 50 px from the left of the old view
+    w.get(root).unwrap().y = 100.0;
+    let child = w.create_from(2, root);
+    w.get(child).unwrap().x = 260.0;
+    w.get(child).unwrap().y = 110.0;
+    let mut r = Recording::default();
+    frame(&mut w, &mut r, &Input::empty(), (640, 550)).unwrap();
+    let view = w.views.list[0].xview;
+    assert_eq!(view, 560, "the camera followed the player (right border 200)");
+    assert_eq!(w.get_ref(root).unwrap().x - view as f64, 50.0, "the root stayed put");
+    assert_eq!(w.get_ref(child).unwrap().x - view as f64, 60.0, "the child stayed with it");
+
+    // A second move must carry it again, not leave it at the first view.
+    w.get(player).unwrap().x = 1200.0;
+    frame(&mut w, &mut r, &Input::empty(), (640, 550)).unwrap();
+    let view = w.views.list[0].xview;
+    assert!(view > 560, "the camera moved again: {view}");
+    assert_eq!(w.get_ref(root).unwrap().x - view as f64, 50.0, "still on the same screen pixel");
+    assert_eq!(w.get_ref(child).unwrap().x - view as f64, 60.0);
 }

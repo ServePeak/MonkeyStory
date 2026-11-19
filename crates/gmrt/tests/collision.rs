@@ -1,5 +1,6 @@
 //! Task 7: collision.
 
+use gmdata::object::Event;
 use gmrt::collision::{bbox, phase};
 use gmrt::world::{MaskData, ObjectDef, SpriteInfo, World};
 
@@ -274,4 +275,40 @@ fn a_pair_is_retested_after_the_previous_pairs_event_reverts_the_mover() {
         "the first wall flips hspeed exactly once; the reverted mover cannot hit the second tile"
     );
     assert_eq!((w.get(a).unwrap().x, w.get(a).unwrap().y), (-10.0, 0.0), "the solid pair reverted the mover");
+}
+
+/// Kills: undoing both axes for every solid collision. An actor that lands on
+/// a platform overlaps it by one pixel vertically but by its whole width
+/// horizontally, so the vertical axis is the penetration. Its horizontal step
+/// must survive; reverting x too made every enemy that stood on a platform
+/// freeze in place after its first step.
+#[test]
+fn landing_on_a_platform_reverts_only_the_vertical_axis() {
+    let mut w = World::default();
+    let mut lander = obj("nub", 0, -1);
+    lander.events = vec![Event {
+        group: 4,
+        kind: 1,
+        actions: vec![],
+    }];
+    w.objects.push(lander);
+    let mut wall = obj("wall", 0, -1);
+    wall.solid = true;
+    w.objects.push(wall);
+    w.sprites.insert(0, sprite(8.0, 8.0, 0.0, 0.0));
+    let a = w.create(0);
+    let b = w.create(1);
+    // The walker was one pixel higher last step and moved right and down onto
+    // the top of the wall this step.
+    for (id, x, y, px, py) in [(a, 10.0, 1.0, 5.0, 0.0), (b, 10.0, 8.0, 10.0, 8.0)] {
+        let inst = w.get(id).unwrap();
+        inst.x = x;
+        inst.y = y;
+        inst.xprevious = px;
+        inst.yprevious = py;
+    }
+    assert!(w.collides(a, b), "the boxes touch on the platform's top row");
+    phase(&mut w).unwrap();
+    assert_eq!(w.get(a).unwrap().x, 10.0, "the horizontal step is preserved");
+    assert_eq!(w.get(a).unwrap().y, 0.0, "only the vertical penetration is undone");
 }

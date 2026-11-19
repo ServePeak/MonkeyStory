@@ -12,7 +12,7 @@ mod messages;
 mod sweep;
 
 use gmgfx::renderer::{FrameRenderer, ViewRect};
-use gmrt::frame::{frame, Input};
+use gmrt::frame::{frame_with_background, FrameBackground, Input};
 use gmrt::world::World;
 use minifb::{Key, MouseButton, MouseMode, Window, WindowOptions};
 use std::time::{Duration, Instant};
@@ -757,22 +757,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
 
         // GM8 draw order: clear colour, behind layers, then the frame's draw
-        // ops (tiles ride inside the frame's draw pass, depth-sorted).
-        scene.renderer.room(
-            room_colour(&game, scene.slot),
-            &scene.backgrounds,
-        );
-        scene.renderer.layers(
-            true,
-            &room_layers(&game, scene.slot),
-            &scene.backgrounds,
-            (scene.room_width, scene.room_height),
-        );
-        frame(
+        // ops (tiles ride inside the frame's draw pass, depth-sorted). The
+        // behind layers are handed to the frame instead of drawn here: they
+        // must use the camera the frame follows, not the one left over from
+        // the previous frame.
+        let colour = room_colour(&game, scene.slot);
+        let layers = room_layers(&game, scene.slot);
+        scene.renderer.room(colour, &scene.backgrounds);
+        let background = FrameBackground {
+            colour,
+            layers: &layers,
+            room: (scene.room_width, scene.room_height),
+        };
+        frame_with_background(
             &mut scene.world,
             &mut scene.renderer,
             &input,
             (scene.room_width, scene.room_height),
+            Some(background),
         )?;
         scene.renderer.layers(
             false,

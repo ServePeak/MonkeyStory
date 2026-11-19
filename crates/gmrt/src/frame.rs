@@ -97,8 +97,31 @@ impl Input {
     }
 }
 
-/// Run one frame.
+/// The room layers a frame should draw behind the instances.
+pub struct FrameBackground<'a> {
+    pub colour: u32,
+    pub layers: &'a [gmdata::room::BackgroundLayer],
+    pub room: (u32, u32),
+}
+
+/// Run one frame without room background layers (tests and headless helpers
+/// that supply their own renderer).
 pub fn frame(world: &mut World, renderer: &mut dyn Renderer, input: &Input, room_size: (u32, u32)) -> Result<(), Error> {
+    frame_with_background(world, renderer, input, room_size, None)
+}
+
+/// Run one frame and draw the room's behind background layers after the camera
+/// follows, before the world instances. The front end passes its layers here
+/// rather than drawing them before `frame`: doing it before meant the
+/// backgrounds used the previous frame's view while every instance used the
+/// new one, which is the reported background jump when the camera panned.
+pub fn frame_with_background(
+    world: &mut World,
+    renderer: &mut dyn Renderer,
+    input: &Input,
+    room_size: (u32, u32),
+    background: Option<FrameBackground<'_>>,
+) -> Result<(), Error> {
     world.room_change = None;
     // A previous frame's dead records are kept only while its action lists
     // finish, never across a frame boundary.
@@ -473,6 +496,25 @@ pub fn frame(world: &mut World, renderer: &mut dyn Renderer, input: &Input, room
     // FUN_004beca4 (called by FUN_004bf830) updates the camera after the Draw
     // events and before the draw list is handed to the renderer.
     world.update_views();
+    // Windows are screen-space UI: after the camera follows, carry every open
+    // window by the same delta so its next Draw still lands on the same screen
+    // pixel. Stats and the shop also write `view_xview + ...` in their Step, so
+    // the carry is overwritten by the same value for them; the skill table and
+    // inventory have no such Step and used to slide away with the old view.
+    if let (Some(old), Some(new)) = (draw_view, world.views.list.first().copied()) {
+        world.carry_windows_across_camera(
+            (old.xview as f64, old.yview as f64),
+            (new.xview as f64, new.yview as f64),
+        );
+    }
+    // Backgrounds are drawn after the follow for the same reason the instances
+    // are: `FUN_004bf830` calls `FUN_004beca4` before its draw pass. Drawing
+    // them from the caller before this function used the old view and made the
+    // scenery one frame behind the platforms.
+    let view = world.views.draw_rect().map(|_| &world.views.list[0]);
+    if let Some(background) = background.as_ref() {
+        renderer.background_layers(view, background.colour, background.layers, background.room);
+    }
     // The status bar is the bottom band of the view the Draw events read. This
     // is a classification, not a coordinate shift: the bar is drawn from the
     // overlay layer with no camera transform.
@@ -532,7 +574,6 @@ pub fn frame(world: &mut World, renderer: &mut dyn Renderer, input: &Input, room
     }
     world.draw.ops = world_ops;
     world.draw.overlay = overlay;
-    let view = world.views.draw_rect().map(|_| &world.views.list[0]);
     renderer.set_view(view);
     renderer.begin(room_size.0, room_size.1);
     renderer.ops(&world.draw.ops);

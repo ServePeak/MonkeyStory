@@ -499,6 +499,27 @@ impl World {
         id
     }
 
+    /// Carry every open window with the camera after a follow. Window
+    /// coordinates are room coordinates with `view_xview`/`view_yview` added;
+    /// adding the same delta the camera moved keeps their screen position. The
+    /// skill table and inventory do not have a Step that re-adds the view, so
+    /// without this common pass they slid away as soon as the player walked.
+    pub fn carry_windows_across_camera(&mut self, old: (f64, f64), new: (f64, f64)) {
+        let (dx, dy) = (new.0 - old.0, new.1 - old.1);
+        if dx == 0.0 && dy == 0.0 {
+            return;
+        }
+        self.boxes_cache.borrow_mut().take();
+        for inst in self.instances.iter_mut().filter(|i| i.alive && i.ui_group != 0) {
+            inst.x += dx;
+            inst.y += dy;
+            inst.xprevious += dx;
+            inst.yprevious += dy;
+            inst.xstart += dx;
+            inst.ystart += dy;
+        }
+    }
+
     /// The root of every open UI window: its group's lowest instance id (the
     /// window object is created before its components). Used to carry the whole
     /// window along when the root moves in End Step.
@@ -1286,10 +1307,48 @@ impl World {
         self.sprite_of(inst)
     }
 
-    /// The bounding box of a live instance, when it has a sprite.
+    /// The penetration axis of a solid collision: the smaller bbox overlap.
+    /// Restoring both axes turned every enemy standing on a platform into a
+    /// frozen sprite: its horizontal step was undone every frame because its
+    /// one-pixel vertical overlap with the platform triggered the solid reset.
+    /// Keep the other axis so landing still lets the actor walk along the top.
+    pub fn collision_axis(&self, a: i32, b: i32) -> (bool, bool) {
+        let (Some(ba), Some(bb)) = (self.bbox_of(a), self.bbox_of(b)) else {
+            return (true, true);
+        };
+        let ox = (ba.right.min(bb.right) - ba.left.max(bb.left)).max(0.0);
+        let oy = (ba.bottom.min(bb.bottom) - ba.top.max(bb.top)).max(0.0);
+        if ox < oy {
+            (true, false)
+        } else if oy < ox {
+            (false, true)
+        } else {
+            (true, true)
+        }
+    }
+
+    /// The collision-axis version of `revert_to_previous`: restore x, y, or
+    /// both from the pre-step position.
+    pub fn revert_collision_axis(&mut self, id: i32, axes: (bool, bool)) {
+        let (revert_x, revert_y) = axes;
+        if !revert_x && !revert_y {
+            return;
+        }
+        if let Ok(inst) = self.get(id) {
+            if revert_x {
+                inst.x = inst.xprevious;
+            }
+            if revert_y {
+                inst.y = inst.yprevious;
+            }
+        }
+        self.boxes_cache.borrow_mut().take();
+    }
+
     /// The runner's `FUN_004abf7c`: put the instance back where it was before
-    /// this frame's motion (the collision phase's solid reset), then refresh
-    /// the box cache the way the runner refreshes its bbox at +0xb8.
+    /// this frame's motion, then refresh the box cache the way the runner
+    /// refreshes its bbox at +0xb8. Callers that know the penetration axis use
+    /// `revert_collision_axis` instead.
     pub fn revert_to_previous(&mut self, id: i32) {
         let (x, y) = match self.get_ref(id) {
             Some(inst) => (inst.xprevious, inst.yprevious),
@@ -1302,6 +1361,7 @@ impl World {
         self.boxes_cache.borrow_mut().take();
     }
 
+    /// The bounding box of a live instance, when it has a sprite.
     pub fn bbox_of(&self, id: i32) -> Option<crate::collision::Box2> {
         let inst = self.get_ref(id)?;
         if !inst.alive {

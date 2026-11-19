@@ -179,3 +179,53 @@ fn the_world_hands_its_message_style_to_the_host() {
     assert_eq!(style.background, Some(86), "the named background reached the host");
     assert_eq!((style.width, style.height), (308, 121), "the box size reached the host");
 }
+
+/// Kills: a click on an NPC that never reaches its Mouse Released event. The
+/// healer's whole dialogue is in 6/4, so if the click path does not dispatch it
+/// the NPC silently does nothing (the reported "NPC chat still isn't working").
+/// The click is aimed at the middle of the sprite's mask, not its origin: the
+/// origin can sit exactly one pixel outside the bbox.
+#[test]
+fn clicking_an_npc_opens_its_chat() {
+    use gmrt::frame::{frame, Input};
+    use gmrt::render::Recording;
+
+    let path = gmdata::fixtures::executable().expect("fixture present (G1: no vacuous skips)");
+    let (game, _stream) = mkboot::load(std::path::Path::new(&path)).expect("the game");
+    let slot = game
+        .rooms
+        .iter()
+        .position(|r| r.as_ref().map(|r| r.name == "MonkeyWood").unwrap_or(false))
+        .expect("the room with the healer");
+    let room = game.rooms[slot].as_ref().unwrap();
+    let mut world = mkboot::booted_world(&game, room).expect("a world");
+    world.current_room = Some(slot as i32);
+    mkboot::start(&mut world, room).expect("the room starts");
+    let host = AutoHost::new();
+    world.messages = Box::new(host.clone());
+    let npc = world
+        .live()
+        .find(|i| world.objects.get(i.object).map(|o| o.name == "Hupinhealer").unwrap_or(false))
+        .map(|i| i.id)
+        .expect("the healer is in MonkeyWood");
+    let (cx, cy) = world
+        .bbox_of(npc)
+        .map(|b| ((b.left + b.right) / 2.0, (b.top + b.bottom) / 2.0))
+        .expect("the healer has a mask");
+    let mut rec = Recording::default();
+    let size = (world.room_width, world.room_height);
+    for f in 0..5 {
+        let mut input = Input { mouse_x: cx, mouse_y: cy, ..Input::empty() };
+        if f == 0 {
+            input.mouse.push(0);
+            input.mouse_pressed.push(0);
+        } else if f == 2 {
+            input.mouse_released.push(0);
+        }
+        frame(&mut world, &mut rec, &input, size).expect("the frame runs");
+    }
+    let seen = host.seen();
+    assert_eq!(seen.len(), 1, "the healer asked one question: {seen:?}");
+    assert!(seen[0].text.starts_with("Hello. Good day"), "the chat text: {:?}", seen[0].text);
+    assert_eq!(seen[0].buttons, vec!["HP", "MP", "None"]);
+}

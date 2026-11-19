@@ -225,6 +225,22 @@ impl FrameRenderer {
 }
 
 impl Renderer for FrameRenderer {
+    fn background_layers(
+        &mut self,
+        view: Option<&gmrt::view::View>,
+        colour: u32,
+        layers: &[gmdata::room::BackgroundLayer],
+        room: (u32, u32),
+    ) {
+        self.view = view.map(ViewRect::of);
+        self.canvas.fill_gm_colour(colour);
+        // `layers` borrows the texture map too. Move it out for the call so the
+        // renderer is not borrowed both mutably (canvas/offsets) and
+        // immutably (textures); a BTreeMap move is constant time.
+        let backgrounds = std::mem::take(&mut self.backgrounds);
+        self.layers(true, layers, &backgrounds, room);
+        self.backgrounds = backgrounds;
+    }
     fn begin(&mut self, _w: u32, _h: u32) {
         // The room's colour is the caller's job (it knows the room record).
     }
