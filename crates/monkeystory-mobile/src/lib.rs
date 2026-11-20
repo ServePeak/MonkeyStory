@@ -33,7 +33,11 @@ struct Scene {
 }
 
 fn room_ref(game: &mkboot::Game, slot: usize) -> &gmdata::room::Room {
-    game.rooms[slot].as_ref().expect("a live slot")
+    game.rooms
+        .get(slot)
+        .and_then(|r| r.as_ref())
+        .or_else(|| game.rooms.iter().flatten().next())
+        .expect("the game has no rooms")
 }
 
 /// The game's resource maps, loaded once at boot and shared by every

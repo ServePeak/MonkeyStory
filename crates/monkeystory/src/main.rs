@@ -521,52 +521,60 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 // room_restart: the same room again.
                 scene.slot
             } else {
-                target as usize
-            };
-            // A loaded save travels with the handover. `game_load` could only
-            // set the target room; its instance dump is applied after the new
-            // room's own Create/Room Start, so the save wins over the room's
-            // defaults.
-            let pending_load = scene.world.pending_load.take();
-            let carried_input = held_input(&scene.world.input);
-            // The runner tears the room down (Room End, then every Destroy
-            // event) and carries the persistent instances into the new room.
-            let _ = mkboot::end_room(&mut scene.world, false);
-            let carried = scene.world.take_persistent();
-            // The runner's globals persist across room changes: lives, score
-            // and health belong to the game, not the room. Losing them reset
-            // lives to 0, which opened the game's own anticheat gates (a
-            // fresh `lives` reads 0, and `if lives < 1` is its hacked-lives
-            // check) and rickrolled the room.
-            let (lives, score, health) = (scene.world.lives, scene.world.score, scene.world.health);
-            let globals = scene.world.globals.clone();
-            audio = Some(scene.world.audio_for_handover());
-            match Scene::enter(&game, slot, &textures, &backgrounds, carried, false, &mut audio, Some((lives, score, health, globals))) {
-                Ok(mut next) => {
-                    // `enter` already seeded these before Create/Room Start;
-                    // keep the assignment for clarity and for callers that
-                    // change globals while the scene is being built.
-                    next.world.lives = lives;
-                    next.world.score = score;
-                    next.world.health = health;
-                    if let Some(save) = pending_load {
-                        next.world.pending_load = Some(save);
-                        next.world.apply_pending_load();
+                    target as usize
+                };
+                // Do not tear the current room down for a target the room table
+                // does not contain. The table is sparse; a bad `room_goto` must be
+                // reported, not turned into a half-destroyed scene whose next
+                // draw asks for a room that is not there.
+                if !room_is_live(&game, slot) {
+                    eprintln!("room change to {slot} skipped: that room slot is empty");
+                } else {
+                    // A loaded save travels with the handover. `game_load` could only
+                    // set the target room; its instance dump is applied after the new
+                    // room's own Create/Room Start, so the save wins over the room's
+                    // defaults.
+                    let pending_load = scene.world.pending_load.take();
+                    let carried_input = held_input(&scene.world.input);
+                    // The runner tears the room down (Room End, then every Destroy
+                    // event) and carries the persistent instances into the new room.
+                    let _ = mkboot::end_room(&mut scene.world, false);
+                    let carried = scene.world.take_persistent();
+                    // The runner's globals persist across room changes: lives, score
+                    // and health belong to the game, not the room. Losing them reset
+                    // lives to 0, which opened the game's own anticheat gates (a
+                    // fresh `lives` reads 0, and `if lives < 1` is its hacked-lives
+                    // check) and rickrolled the room.
+                    let (lives, score, health) = (scene.world.lives, scene.world.score, scene.world.health);
+                    let globals = scene.world.globals.clone();
+                    audio = Some(scene.world.audio_for_handover());
+                    match Scene::enter(&game, slot, &textures, &backgrounds, carried, false, &mut audio, Some((lives, score, health, globals))) {
+                        Ok(mut next) => {
+                            // `enter` already seeded these before Create/Room Start;
+                            // keep the assignment for clarity and for callers that
+                            // change globals while the scene is being built.
+                            next.world.lives = lives;
+                            next.world.score = score;
+                            next.world.health = health;
+                            if let Some(save) = pending_load {
+                                next.world.pending_load = Some(save);
+                                next.world.apply_pending_load();
+                            }
+                            scene = next;
+                            scene.world.input = carried_input;
+                            *shared.size.lock() = scene.surface;
+                            shared.buffer.lock().clear();
+                            shared
+                                .buffer
+                                .lock()
+                                .resize((scene.surface.0 * scene.surface.1) as usize, 0);
+                            message_host = take_host(&mut scene.world);
+                            scene.world.messages = message_host;
+                            apply_scene_window(window, &scene.caption, scene.surface)?;
+                        }
+                        Err(e) => eprintln!("room change to {slot} failed: {e}"),
                     }
-                    scene = next;
-                    scene.world.input = carried_input;
-                    *shared.size.lock() = scene.surface;
-                    shared.buffer.lock().clear();
-                    shared
-                        .buffer
-                        .lock()
-                        .resize((scene.surface.0 * scene.surface.1) as usize, 0);
-                    message_host = take_host(&mut scene.world);
-                    scene.world.messages = message_host;
-                    apply_scene_window(window, &scene.caption, scene.surface)?;
                 }
-                Err(e) => eprintln!("room change to {slot} failed: {e}"),
-            }
         }
 
         // `game_restart`/`action_restart_game`: start over from the first
@@ -761,8 +769,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // behind layers are handed to the frame instead of drawn here: they
         // must use the camera the frame follows, not the one left over from
         // the previous frame.
-        let colour = room_colour(&game, scene.slot);
-        let layers = room_layers(&game, scene.slot);
+        //
+        // The room table is sparse, so repair a stale slot by the scene's name
+        // before it reaches the room lookup. This is the path the crash report
+        // hit: an empty slot reached `game.rooms[slot].as_ref().expect(...)`.
+        if game.rooms.get(scene.slot).and_then(|r| r.as_ref()).is_none() {
+            if let Some(live) = game
+                .rooms
+                .iter()
+                .position(|r| r.as_ref().map(|r| r.name == scene.name).unwrap_or(false))
+            {
+                eprintln!(
+                    "room slot {} is empty; continuing in {live} ({})",
+                    scene.slot, scene.name
+                );
+                scene.slot = live;
+            }
+        }
+        let room = room_ref(&game, scene.slot, &scene.name);
+        let colour = room.colour;
+        let layers = room.backgrounds.clone();
         scene.renderer.room(colour, &scene.backgrounds);
         let background = FrameBackground {
             colour,
@@ -778,7 +804,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         )?;
         scene.renderer.layers(
             false,
-            &room_layers(&game, scene.slot),
+            &layers,
             &scene.backgrounds,
             (scene.room_width, scene.room_height),
         );
@@ -811,7 +837,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
 
         // Pace to the room's own speed, which the runner reads per room.
-        let speed = room_speed(&game, scene.slot).max(1) as u64;
+        let speed = room.speed.max(1) as u64;
         let seat = Duration::from_millis(1000 / speed);
         if last.elapsed() < seat {
             std::thread::sleep(seat - last.elapsed());
@@ -838,20 +864,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-fn room_ref(game: &mkboot::Game, slot: usize) -> &gmdata::room::Room {
-    game.rooms[slot].as_ref().expect("a live slot")
+/// The room the current scene is playing. The room table is sparse (the
+/// shipped data has empty slots), so a slot is only an index, not a promise:
+/// fall back to the scene's own name, then to any live room, instead of
+/// panicking through `expect` on an empty slot. A bad slot in `Scene` must not
+/// take the process down after the game has already started.
+fn room_ref<'a>(game: &'a mkboot::Game, slot: usize, name: &str) -> &'a gmdata::room::Room {
+    game.rooms
+        .get(slot)
+        .and_then(|r| r.as_ref())
+        .or_else(|| game.rooms.iter().flatten().find(|r| r.name == name))
+        .or_else(|| game.rooms.iter().flatten().next())
+        .expect("the game has no rooms")
 }
 
-fn room_layers(game: &mkboot::Game, slot: usize) -> Vec<gmdata::room::BackgroundLayer> {
-    room_ref(game, slot).backgrounds.clone()
-}
-
-fn room_colour(game: &mkboot::Game, slot: usize) -> u32 {
-    room_ref(game, slot).colour
-}
-
-fn room_speed(game: &mkboot::Game, slot: usize) -> u32 {
-    room_ref(game, slot).speed
+/// Is there a room in this table slot? The table is sparse, so a valid index
+/// is not the same thing as a live room.
+fn room_is_live(game: &mkboot::Game, slot: usize) -> bool {
+    game.rooms.get(slot).and_then(|r| r.as_ref()).is_some()
 }
 
 /// Is this reported key press a new edge? A key that is already in the held
@@ -866,8 +896,29 @@ fn is_new_press(held: &[u32], code: u32) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{held_input, is_new_press, window_options, window_title};
+    use super::{held_input, is_new_press, room_ref, window_options, window_title};
     use gmrt::frame::Input;
+
+    /// Kills: indexing `game.rooms[slot]` and unwrapping the Option. The room
+    /// table is sparse (8 of the shipped 86 slots are empty), so a scene whose
+    /// slot no longer names a room took the process down with
+    /// `Option::expect` before it could fall back. The scene's name is the
+    /// identity that survives; the slot is only a hint.
+    #[test]
+    fn an_empty_room_slot_uses_the_scenes_room_instead_of_panicking() {
+        let path = gmdata::fixtures::executable().expect("fixture present (G1: no vacuous skips)");
+        let (game, _stream) = mkboot::load(std::path::Path::new(&path)).expect("the game");
+        let gap = game
+            .rooms
+            .iter()
+            .position(|r| r.is_none())
+            .expect("the shipped room table has empty slots");
+        let chosen = room_ref(&game, gap, "Monkey Cage");
+        assert_eq!(chosen.name, "Monkey Cage");
+        assert!(!super::room_is_live(&game, gap));
+        let live = game.rooms.iter().position(|r| r.is_some()).expect("a live room");
+        assert!(super::room_is_live(&game, live));
+    }
 
     /// Kills: a room change or restart rebuilding the window with a different
     /// z-order policy. This build is a normal window, not an always-on-top
