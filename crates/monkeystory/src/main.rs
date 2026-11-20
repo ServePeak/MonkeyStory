@@ -189,6 +189,17 @@ fn held_input(input: &Input) -> Input {
 /// The title bar names both the game and the map, so the map is visible even
 /// when the window is not focused. The room name comes from the data, not a
 /// hard-coded table.
+/// Move the binary's message host out of a world before that world is torn
+/// down. `Scene::enter` builds a new `World` with the headless `AutoHost`;
+/// taking *that* host after the handover auto-answered every message after the
+/// first room change, which made NPC chat and the death panel flash past.
+fn carry_messages(world: &mut gmrt::world::World) -> Box<dyn gmrt::message::MessageHost> {
+    std::mem::replace(
+        &mut world.messages,
+        Box::new(gmrt::message::AutoHost::new()),
+    )
+}
+
 fn window_title(caption: &str) -> String {
     format!("MonkeyStory - {caption}")
 }
@@ -504,17 +515,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         backgrounds: std::sync::Arc::new(backgrounds.clone()),
         style: std::sync::Arc::new(parking_lot::Mutex::new(gmrt::message::Style::default())),
     };
-    let mut message_host: Box<dyn gmrt::message::MessageHost> =
-        Box::new(messages::WindowHost::new(shared.clone()));
-    scene.world.messages = message_host;
-    // The host lives in a World, so it is handed over on a room change the same
-    // way the audio backend is.
-    let take_host = |world: &mut gmrt::world::World| -> Box<dyn gmrt::message::MessageHost> {
-        std::mem::replace(
-            &mut world.messages,
-            Box::new(gmrt::message::AutoHost::new()),
-        )
-    };
+    scene.world.messages = Box::new(messages::WindowHost::new(shared.clone()));
     let window = &shared.window;
     let mut frames_run = 0u32;
     let mut last = Instant::now();
@@ -561,6 +562,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     // defaults.
                     let pending_load = scene.world.pending_load.take();
                     let carried_input = held_input(&scene.world.input);
+                    // The message host belongs to the binary, not to a room.
+                    // `Scene::enter` builds a fresh World with the headless
+                    // AutoHost; taking that one instead of the old host turned
+                    // every message after the first room change into an instant
+                    // auto-answer (NPC chat and the death panel flashed past).
+                    let carried_messages = carry_messages(&mut scene.world);
                     // The runner tears the room down (Room End, then every Destroy
                     // event) and carries the persistent instances into the new room.
                     let _ = mkboot::end_room(&mut scene.world, false);
@@ -587,14 +594,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             }
                             scene = next;
                             scene.world.input = carried_input;
+                            scene.world.messages = carried_messages;
                             *shared.size.lock() = scene.surface;
                             shared.buffer.lock().clear();
                             shared
                                 .buffer
                                 .lock()
                                 .resize((scene.surface.0 * scene.surface.1) as usize, 0);
-                            message_host = take_host(&mut scene.world);
-                            scene.world.messages = message_host;
                             apply_scene_window(window, &scene.caption, scene.surface, &scene.renderer.canvas)?;
                         }
                         Err(e) => eprintln!("room change to {slot} failed: {e}"),
@@ -609,6 +615,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if scene.world.restart {
             scene.world.restart = false;
             let carried_input = held_input(&scene.world.input);
+            // Restart is a room change too: keep the player-facing host.
+            let carried_messages = carry_messages(&mut scene.world);
             let _ = mkboot::end_room(&mut scene.world, false);
             let _ = scene.world.take_persistent();
             audio = Some(scene.world.audio_for_handover());
@@ -617,14 +625,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 Ok(next) => {
                     scene = next;
                     scene.world.input = carried_input;
+                    scene.world.messages = carried_messages;
                     *shared.size.lock() = scene.surface;
                     shared.buffer.lock().clear();
                     shared
                         .buffer
                         .lock()
                         .resize((scene.surface.0 * scene.surface.1) as usize, 0);
-                    message_host = take_host(&mut scene.world);
-                    scene.world.messages = message_host;
                     // Keep the physical mouse state: clearing it made a Restart
                     // click look like a fresh press in the title room.
                     apply_scene_window(window, &scene.caption, scene.surface, &scene.renderer.canvas)?;
@@ -1011,4 +1018,29 @@ mod tests {
         assert!(is_new_press(&[], 27), "a tapped Escape still gets its edge");
         assert!(is_new_press(&[39], 27), "another held key does not mask Escape");
     }
+    /// Kills: taking the message host from the *new* room (which is always the
+    /// headless AutoHost) instead of carrying the window host out of the old
+    /// one. After the first portal, NPC chat and the death panel answered
+    /// themselves and disappeared before the player could see them.
+    #[test]
+    fn the_player_message_host_survives_a_room_change() {
+        let mut old = gmrt::world::World::default();
+        old.messages = Box::new(gmrt::message::ScriptedHost::new(vec![2]));
+        let carried = super::carry_messages(&mut old);
+        // The old world got a headless host, and the carried one still has the
+        // player's scripted answer.
+        assert_eq!(
+            old.messages.ask(&gmrt::message::Message::message("old")),
+            gmrt::message::Answer::button(1),
+            "the torn-down room gets a headless host"
+        );
+        let mut new = gmrt::world::World::default();
+        new.messages = carried;
+        assert_eq!(
+            new.messages.ask(&gmrt::message::Message::message("new")),
+            gmrt::message::Answer::button(2),
+            "the player-facing host crosses into the next room"
+        );
+    }
+
 }

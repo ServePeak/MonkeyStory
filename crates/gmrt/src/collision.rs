@@ -92,6 +92,13 @@ pub fn phase(world: &mut World) -> Result<Vec<(i32, i32)>, Error> {
         .filter_map(|(id, _)| world.get_ref(*id).map(|i| i.object))
         .collect();
     let mut pairs = Vec::new();
+    // Eventless solid pairs are processed only after every evented pair. A
+    // moving NUB touching the platform under it and a wall body beside it used
+    // to have the platform pair revert it first, so by the time its 4/<block>
+    // event was reached the pair no longer overlapped and the monster never
+    // bounced. The runner's event dispatch is what resolves a mover; the
+    // solid-only pass is a last-resort block.
+    let mut blocking = Vec::new();
     for a in 0..boxes.len() {
         for b in (a + 1)..boxes.len() {
             // The bboxes are already in hand, so a pair whose boxes cannot
@@ -103,7 +110,28 @@ pub fn phase(world: &mut World) -> Result<Vec<(i32, i32)>, Error> {
             }
             let (ida, idb) = (boxes[a].0, boxes[b].0);
             let (oa, ob) = (objects[a], objects[b]);
-            if !has_collision_event(world, oa, ob) && !has_collision_event(world, ob, oa) {
+            // A solid pair blocks even when neither object registers a
+            // collision event. `Monsterblock` has no events at all, but it is
+            // solid; skipping eventless pairs let enemies walk into it and
+            // stay embedded. The runner's phase tests every overlapping pair
+            // and only the dispatch is event-driven. Two static solid tiles
+            // cannot resolve anything, though, and testing every adjacent
+            // pair in a tiled room is both pointless and able to rewrite a
+            // tile's position through the revert; only keep a static pair
+            // when one of them is actually moving.
+            let solid = world.get_ref(ida).map(|i| i.solid).unwrap_or(false)
+                || world.get_ref(idb).map(|i| i.solid).unwrap_or(false);
+            let moving = |id: i32| {
+                world.get_ref(id).map(|i| {
+                    i.hspeed != 0.0
+                        || i.vspeed != 0.0
+                        || i.gravity != 0.0
+                }).unwrap_or(false)
+            };
+            let evented =
+                has_collision_event(world, oa, ob) || has_collision_event(world, ob, oa);
+            let blocking_pair = !evented && solid && (moving(ida) || moving(idb));
+            if !evented && !blocking_pair {
                 continue;
             }
             if world.collides(ida, idb) {
@@ -112,10 +140,15 @@ pub fn phase(world: &mut World) -> Result<Vec<(i32, i32)>, Error> {
                     let pb = world.get_ref(idb).map(|i| (i.x, i.y)).unwrap_or_default();
                     eprintln!("[COLL] pair {} obj{} {:?} vs {} obj{} {:?}", ida, oa, pa, idb, ob, pb);
                 }
-                pairs.push((ida, idb));
+                if blocking_pair {
+                    blocking.push((ida, idb));
+                } else {
+                    pairs.push((ida, idb));
+                }
             }
         }
     }
+    pairs.extend(blocking);
     for (a, b) in &pairs {
         if !world.get_ref(*a).map(|i| i.alive).unwrap_or(false) || !world.get_ref(*b).map(|i| i.alive).unwrap_or(false) {
             continue;
@@ -165,6 +198,22 @@ pub fn phase(world: &mut World) -> Result<Vec<(i32, i32)>, Error> {
         {
             world.revert_collision_axis(*a, axes);
             world.revert_collision_axis(*b, axes);
+            // Reverting to `previous` is only enough when that position was
+            // free. A solid that was reached while the pair was not tested
+            // (or a spawn whose `previous` is the spawn point) leaves the
+            // actor embedded; push it out along the axis it was trying to
+            // move on. Nubv2 is solid in the data, so do not require a
+            // non-solid mover: `separate_from_solid` only moves an instance
+            // that is actually trying to move, and leaves walls/blocks alone.
+            // Ground contact has a speed of zero on the collision axis, so a
+            // walker on a platform is not lifted.
+            if world.separate_from_solid(*a, *b) {
+                if world.collides(*a, *b) {
+                    world.separate_from_solid(*b, *a);
+                }
+            } else if world.separate_from_solid(*b, *a) {
+                // The first instance was static; the second did the moving.
+            }
         }
     }
     Ok(pairs)

@@ -312,3 +312,89 @@ fn landing_on_a_platform_reverts_only_the_vertical_axis() {
     assert_eq!(w.get(a).unwrap().x, 10.0, "the horizontal step is preserved");
     assert_eq!(w.get(a).unwrap().y, 0.0, "only the vertical penetration is undone");
 }
+
+/// Kills: filtering the pair list by collision events before testing solid
+/// pairs. `Monsterblock` (object 8) has no events at all; an enemy overlapping
+/// it was never even tested, so it stayed drawn inside the block forever. The
+/// runner tests every overlapping pair; only the event dispatch is conditional.
+#[test]
+fn an_eventless_solid_blocks_the_mover() {
+    let mut w = World::default();
+    w.objects.push(obj("mover", 0, -1));
+    let mut wall = obj("monsterblock", 0, -1);
+    wall.solid = true;
+    w.objects.push(wall);
+    w.sprites.insert(0, sprite(8.0, 8.0, 0.0, 0.0));
+    let a = w.create(0);
+    let b = w.create(1);
+    for (id, x, y, px) in [(a, 2.0, 0.0, -10.0), (b, 6.0, 0.0, 6.0)] {
+        let inst = w.get(id).unwrap();
+        inst.x = x;
+        inst.y = y;
+        inst.xprevious = px;
+        inst.yprevious = y;
+    }
+    w.get(a).unwrap().hspeed = 3.0;
+    assert!(w.collides(a, b), "the mover is in the block's box");
+    let pairs = phase(&mut w).unwrap();
+    assert_eq!(pairs.len(), 1, "the eventless solid pair is tested");
+    assert_eq!(w.get(a).unwrap().x, -10.0, "the blocking solid reverted the mover");
+}
+
+/// Kills: reverting to `previous` when `previous` is itself embedded. A solid
+/// the pair was not tested against earlier (or a spawn) leaves the actor
+/// inside; the collision phase must push it out, not restore the embedded
+/// position forever.
+#[test]
+fn a_mover_whose_previous_position_is_inside_is_pushed_out() {
+    let mut w = World::default();
+    w.objects.push(obj("mover", 0, -1));
+    let mut wall = obj("monsterblock", 0, -1);
+    wall.solid = true;
+    w.objects.push(wall);
+    w.sprites.insert(0, sprite(8.0, 8.0, 0.0, 0.0));
+    let a = w.create(0);
+    let b = w.create(1);
+    for (id, x, y) in [(a, 5.0, 0.0), (b, 8.0, 0.0)] {
+        let inst = w.get(id).unwrap();
+        inst.x = x;
+        inst.y = y;
+        inst.xprevious = x;
+        inst.yprevious = y;
+    }
+    w.get(a).unwrap().hspeed = 1.0;
+    assert!(w.collides(a, b), "the mover starts embedded");
+    phase(&mut w).unwrap();
+    assert!(!w.collides(a, b), "the phase pushed it clear of the block");
+    assert!(w.get(a).unwrap().x < 5.0, "it moved away from the block, not through it");
+}
+
+/// Kills: skipping spawn settling for a solid actor. Nubv2 is `solid` in the
+/// shipped object table, so the old `if inst.solid { return; }` left every
+/// Nubv2 spawn buried in the platform it was placed on, and the collision
+/// response could only flip it back and forth.
+#[test]
+fn a_solid_enemy_spawn_is_lifted_out_of_the_platform() {
+    let mut w = World::default();
+    let mut mover = obj("nubv2", 0, -1);
+    mover.solid = true;
+    let mut platform = obj("wall", 0, -1);
+    platform.solid = true;
+    w.objects.push(mover);
+    w.objects.push(platform);
+    w.sprites.insert(0, sprite(8.0, 8.0, 0.0, 0.0));
+    let a = w.create(0);
+    let b = w.create(1);
+    for (id, x, y) in [(a, 0.0, 0.0), (b, 0.0, 4.0)] {
+        let inst = w.get(id).unwrap();
+        inst.x = x;
+        inst.y = y;
+        inst.xprevious = x;
+        inst.yprevious = y;
+    }
+    w.get(a).unwrap().hspeed = 5.0;
+    assert!(w.collides(a, b), "the spawn starts inside the platform");
+    w.settle_spawned_actor(a);
+    assert!(!w.collides(a, b), "the solid enemy was lifted clear");
+    assert!(w.get(a).unwrap().y < 0.0, "it moved up, not through the platform");
+}
