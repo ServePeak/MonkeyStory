@@ -44,7 +44,9 @@ pub fn phase(world: &mut World) -> Result<Vec<(i32, i32)>, Error> {
     // Hand-built test worlds have no table yet; build it once before the phase
     // so they follow the same rule as the game.
     if world.collision_table.is_none() {
-        world.collision_table = Some(crate::collision_table::CollisionTable::from_defs(&world.objects));
+        world.collision_table = Some(std::sync::Arc::new(
+            crate::collision_table::CollisionTable::from_defs(&world.objects),
+        ));
     }
     let boxes = world.boxes();
     let objects: Vec<usize> = boxes

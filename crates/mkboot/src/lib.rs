@@ -20,6 +20,7 @@ use gmdata::stream::{parse as parse_stream, Stream};
 use gmgfx::texture::{texture_from_sprite, Texture};
 use gmrt::world::{MaskData, ObjectDef, SpriteInfo, World};
 use std::collections::{BTreeMap, HashMap};
+use std::sync::{Arc, OnceLock};
 
 /// Which section each resource type lives in, in the loader's order.
 pub const SOUNDS: usize = 0;
@@ -55,6 +56,9 @@ pub struct Game {
     /// for all of them — which puts the minimap at the wrong place and divides
     /// its scale by zero.
     pub constants: Vec<(String, String)>,
+    /// The one object-pair collision reference table for this game. Worlds
+    /// share it; the object records do not change at runtime.
+    pub collision_table: OnceLock<Arc<gmrt::collision_table::CollisionTable>>,
 }
 
 /// Read one section, keeping its slots: a record with no name is a gap.
@@ -125,6 +129,7 @@ pub fn load(path: &std::path::Path) -> Result<(Game, Stream), Box<dyn std::error
             game_id: stream.word,
             resources,
             constants: stream.constants.clone(),
+            collision_table: OnceLock::new(),
         },
         stream,
     ))
@@ -176,11 +181,17 @@ pub fn world_with(
         };
         w.objects.push(d);
     }
-    // Build the object-pair reference table once for this room's world. The
-    // game's object table is the same every room; the table is stored on the
-    // world so the collision phase is a bitset lookup, not an event scan per
-    // live pair.
-    w.collision_table = Some(gmrt::collision_table::CollisionTable::from_defs(&w.objects));
+    // The object table is identical in every room. Build the pair reference
+    // table once for the game and share it with each room's world, so the
+    // collision phase is a bitset lookup rather than an event scan per live
+    // pair (and so a later room cannot drift to a different rule).
+    let table = game
+        .collision_table
+        .get_or_init(|| {
+            Arc::new(gmrt::collision_table::CollisionTable::from_defs(&w.objects))
+        })
+        .clone();
+    w.collision_table = Some(table);
     for (slot, s) in game.sprites.iter().enumerate() {
         let Some(s) = s else { continue };
         w.sprite_names.insert(slot as i32, s.name.clone());
