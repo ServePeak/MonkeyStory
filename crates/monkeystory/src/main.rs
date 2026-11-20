@@ -201,12 +201,27 @@ fn apply_scene_window(
     window: &std::sync::Arc<parking_lot::Mutex<Option<Window>>>,
     caption: &str,
     surface: (u32, u32),
+    canvas: &gmgfx::canvas::Canvas,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    resize_window(window, caption, surface)?;
+    resize_window(window, caption, surface, canvas)?;
     if let Some(win) = window.lock().as_mut() {
         win.set_title(&window_title(caption));
     }
     Ok(())
+}
+
+/// The 0RGB buffer minifb presents, from the canvas's BGRA bytes. `Scene::enter`
+/// has already composed the room's clear colour and its behind layers, so this
+/// is the first real picture of the destination.
+fn present_buffer(canvas: &gmgfx::canvas::Canvas, surface: (u32, u32)) -> Vec<u32> {
+    let mut buffer = vec![0u32; (surface.0 * surface.1) as usize];
+    for (slot, px) in buffer.iter_mut().zip(canvas.pixels.chunks_exact(4)) {
+        let b = px[0] as u32;
+        let g = px[1] as u32;
+        let r = px[2] as u32;
+        *slot = (r << 16) | (g << 8) | b;
+    }
+    buffer
 }
 
 /// Re-create the window when a room change gives the game a different
@@ -217,6 +232,7 @@ fn resize_window(
     window: &std::sync::Arc<parking_lot::Mutex<Option<Window>>>,
     title: &str,
     surface: (u32, u32),
+    canvas: &gmgfx::canvas::Canvas,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let current = window.lock().as_ref().map(|w| w.get_size());
     let wanted = (surface.0 as usize, surface.1 as usize);
@@ -239,6 +255,15 @@ fn resize_window(
             return Ok(());
         }
     };
+    // A newly created window shows its own uninitialised background until the
+    // first present. Put the destination's already-composed room/background
+    // into it before swapping it in, so the transition does not flash a gray
+    // frame. minifb has no resize, so this is the closest equivalent to the
+    // runner resizing the existing window in place.
+    let preview = present_buffer(canvas, surface);
+    if let Err(e) = win.update_with_buffer(&preview, wanted.0, wanted.1) {
+        eprintln!("could not present the first frame of the next room: {e}");
+    }
     win.set_target_fps(60);
     // The game draws its own cursor (object 125); show only that one.
     win.set_cursor_visibility(false);
@@ -570,7 +595,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 .resize((scene.surface.0 * scene.surface.1) as usize, 0);
                             message_host = take_host(&mut scene.world);
                             scene.world.messages = message_host;
-                            apply_scene_window(window, &scene.caption, scene.surface)?;
+                            apply_scene_window(window, &scene.caption, scene.surface, &scene.renderer.canvas)?;
                         }
                         Err(e) => eprintln!("room change to {slot} failed: {e}"),
                     }
@@ -602,7 +627,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     scene.world.messages = message_host;
                     // Keep the physical mouse state: clearing it made a Restart
                     // click look like a fresh press in the title room.
-                    apply_scene_window(window, &scene.caption, scene.surface)?;
+                    apply_scene_window(window, &scene.caption, scene.surface, &scene.renderer.canvas)?;
                 }
                 Err(e) => eprintln!("game restart to room {first} failed: {e}"),
             }
@@ -896,8 +921,21 @@ fn is_new_press(held: &[u32], code: u32) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{held_input, is_new_press, room_ref, window_options, window_title};
+    use super::{held_input, is_new_press, present_buffer, room_ref, window_options, window_title};
     use gmrt::frame::Input;
+
+    /// Kills: letting a newly created room window show its own uninitialised
+    /// (gray) backing until the next frame. `Scene::enter` has already drawn
+    /// the destination's clear colour and behind layers; that canvas is what
+    /// the replacement window must present before it is swapped in.
+    #[test]
+    fn the_replacement_window_starts_with_the_rooms_picture() {
+        let mut canvas = gmgfx::canvas::Canvas::new(2, 1);
+        // Canvas is BGRA: blue, green.
+        canvas.pixels[0..8].copy_from_slice(&[255, 0, 0, 255, 0, 255, 0, 255]);
+        let buffer = present_buffer(&canvas, (2, 1));
+        assert_eq!(buffer, vec![0x0000_00ff, 0x0000_ff00]);
+    }
 
     /// Kills: indexing `game.rooms[slot]` and unwrapping the Option. The room
     /// table is sparse (8 of the shipped 86 slots are empty), so a scene whose
