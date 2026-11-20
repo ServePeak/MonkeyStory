@@ -78,6 +78,11 @@ impl Scene {
         first_boot: bool,
         audio: &mut Option<Box<dyn gmrt::audio::Backend>>,
         globals: Option<(f64, f64, f64, std::collections::HashMap<String, gmvm::value::Value>)>,
+        // The player-facing message host must be in the World before the room's
+        // creation code runs: the Inputname room's creation code calls
+        // `get_string`, and a host assigned only after `start_with` would have
+        // already auto-answered it.
+        messages: Option<Box<dyn gmrt::message::MessageHost>>,
     ) -> Result<Scene, Box<dyn std::error::Error>> {
         let room = game
             .rooms
@@ -127,6 +132,9 @@ impl Scene {
         // room change, so the same backend is handed to each room's world.
         if let Some(backend) = audio.take() {
             world.audio = backend;
+        }
+        if let Some(messages) = messages {
+            world.messages = messages;
         }
         // The loader's order (`FUN_0053dcf8`): Create events, Game Start on a
         // fresh boot, the room's own creation code, then Room Start. The
@@ -473,7 +481,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         eprintln!("audio: built without the rodio backend; sounds are recorded, not played");
         None
     };
-    let mut scene = Scene::enter(&game, slot, &textures, &backgrounds, Vec::new(), true, &mut audio, None)?;
+    let mut scene = Scene::enter(&game, slot, &textures, &backgrounds, Vec::new(), true, &mut audio, None, None)?;
     eprintln!(
         "{}: {}x{}, {} instances, {} objects, {} sprites",
         scene.name,
@@ -580,7 +588,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let (lives, score, health) = (scene.world.lives, scene.world.score, scene.world.health);
                     let globals = scene.world.globals.clone();
                     audio = Some(scene.world.audio_for_handover());
-                    match Scene::enter(&game, slot, &textures, &backgrounds, carried, false, &mut audio, Some((lives, score, health, globals))) {
+                    match Scene::enter(&game, slot, &textures, &backgrounds, carried, false, &mut audio, Some((lives, score, health, globals)), Some(carried_messages)) {
                         Ok(mut next) => {
                             // `enter` already seeded these before Create/Room Start;
                             // keep the assignment for clarity and for callers that
@@ -594,7 +602,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             }
                             scene = next;
                             scene.world.input = carried_input;
-                            scene.world.messages = carried_messages;
                             *shared.size.lock() = scene.surface;
                             shared.buffer.lock().clear();
                             shared
@@ -621,11 +628,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let _ = scene.world.take_persistent();
             audio = Some(scene.world.audio_for_handover());
             let first = game.room_order.first().copied().unwrap_or(0) as usize;
-            match Scene::enter(&game, first, &textures, &backgrounds, Vec::new(), true, &mut audio, None) {
+            match Scene::enter(&game, first, &textures, &backgrounds, Vec::new(), true, &mut audio, None, Some(carried_messages)) {
                 Ok(next) => {
                     scene = next;
                     scene.world.input = carried_input;
-                    scene.world.messages = carried_messages;
                     *shared.size.lock() = scene.surface;
                     shared.buffer.lock().clear();
                     shared
