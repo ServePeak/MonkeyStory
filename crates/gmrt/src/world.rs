@@ -118,6 +118,10 @@ fn persistent_data_dir() -> std::path::PathBuf {
 pub struct World {
     pub instances: Vec<Instance>,
     pub objects: Vec<ObjectDef>,
+    /// The object-pair reference table, built once from `objects`. `None`
+    /// until the first collision phase (hand-built test worlds), so tests can
+    /// fill `objects` before asking it to build.
+    pub collision_table: Option<crate::collision_table::CollisionTable>,
     pub next_id: i32,
     /// The next UI plane for a window and the components it creates. Windows
     /// share depth -10 by data, so without a plane their backgrounds and their
@@ -270,6 +274,7 @@ impl Default for World {
         World {
             instances: Vec::new(),
             objects: Vec::new(),
+            collision_table: None,
             // The runner's counter starts at 100000 and PRE-increments
             // (FUN_004aed84), so the first id is 100001.
             next_id: 100_001,

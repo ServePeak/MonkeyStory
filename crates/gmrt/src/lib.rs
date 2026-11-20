@@ -8,6 +8,7 @@ pub mod builtins;
 pub mod alarms;
 pub mod debug;
 pub mod collision;
+pub mod collision_table;
 pub mod constants;
 pub mod draw;
 pub mod events;

@@ -381,3 +381,45 @@ fn a_solid_enemy_spawn_is_lifted_out_of_the_platform() {
     assert!(!w.collides(a, b), "the solid enemy was lifted clear");
     assert!(w.get(a).unwrap().y < 0.0, "it moved up, not through the platform");
 }
+
+/// Kills: classifying enemies by an ad-hoc per-object exception, or letting
+/// their solid flag make them collide with the player/each other. The shipped
+/// data has the player and Nubv2 both solid, but Nubv2 has no Collision event
+/// naming the player; the base class is what keeps this rule global.
+#[test]
+fn the_real_object_table_uses_the_enemy_base_class() {
+    use gmrt::collision_table::CollisionClass;
+    let path = gmdata::fixtures::executable().expect("G1: set MONKEYSTORY_EXE");
+    let (game, _stream) = mkboot::load(std::path::Path::new(&path)).expect("the game");
+    let slot = game
+        .rooms
+        .iter()
+        .position(|r| r.as_ref().map(|r| r.name == "Monkey Cage 2").unwrap_or(false))
+        .expect("Monkey Cage 2");
+    let room = game.rooms[slot].as_ref().unwrap();
+    let world = mkboot::booted_world(&game, room).expect("a world");
+    let table = world.collision_table.as_ref().expect("the table");
+    let object = |name: &str| {
+        world
+            .objects
+            .iter()
+            .position(|o| o.name == name)
+            .unwrap_or_else(|| panic!("object {name}"))
+    };
+    let (player, nub, nubv2, wall, block) = (
+        object("Monkey"),
+        object("NUB!!!!!"),
+        object("Nubv2"),
+        object("Wall"),
+        object("Monsterblock"),
+    );
+    assert_eq!(table.class_of(player), Some(CollisionClass::Player));
+    assert_eq!(table.class_of(nub), Some(CollisionClass::Enemy));
+    assert_eq!(table.class_of(nubv2), Some(CollisionClass::Enemy));
+    assert!(!table.allows(nubv2, player), "enemy vs player");
+    assert!(!table.allows(nub, player), "early enemy vs player");
+    assert!(!table.allows(nubv2, nub), "enemy type vs other enemy type");
+    assert!(table.allows(nubv2, wall), "enemy still collides with Wall");
+    assert!(table.allows(nubv2, block), "enemy still collides with Monsterblock");
+    assert!(table.allows(nub, block), "NUB still collides with Monsterblock");
+}

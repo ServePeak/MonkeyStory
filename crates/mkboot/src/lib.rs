@@ -176,6 +176,11 @@ pub fn world_with(
         };
         w.objects.push(d);
     }
+    // Build the object-pair reference table once for this room's world. The
+    // game's object table is the same every room; the table is stored on the
+    // world so the collision phase is a bitset lookup, not an event scan per
+    // live pair.
+    w.collision_table = Some(gmrt::collision_table::CollisionTable::from_defs(&w.objects));
     for (slot, s) in game.sprites.iter().enumerate() {
         let Some(s) = s else { continue };
         w.sprite_names.insert(slot as i32, s.name.clone());

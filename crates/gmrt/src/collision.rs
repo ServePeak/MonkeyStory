@@ -34,58 +34,18 @@ pub fn bbox(x: f64, y: f64, w: f64, h: f64, xorigin: f64, yorigin: f64) -> Box2 
     }
 }
 
-/// Whether `owner`'s object registers the collision event (4, `other`): the
-/// runner's collision phase only ever tests pairs the events ask for, so a
-/// room's tiled walls — no collision events between them — cost nothing beyond
-/// the bbox overlap check.
-fn has_collision_event(world: &World, owner: usize, other: usize) -> bool {
-    // The event kind can name the other object or any of its ancestors: the
-    // runner's FUN_004b1e34 walks the other object's parent chain after the
-    // self chain. Without this an item child whose parent's collision names a
-    // parent of its collider is never even tested as a pair.
-    let mut named = vec![other as i32];
-    let mut ancestor = world
-        .objects
-        .get(other)
-        .and_then(|d| (d.parent >= 0).then_some(d.parent as usize));
-    let mut guard = 0;
-    while let Some(o) = ancestor {
-        if guard > 64 {
-            break;
-        }
-        guard += 1;
-        named.push(o as i32);
-        ancestor = world
-            .objects
-            .get(o)
-            .and_then(|d| (d.parent >= 0).then_some(d.parent as usize));
-    }
-    let mut current = Some(owner);
-    let mut guard = 0;
-    while let Some(o) = current {
-        if guard > 64 {
-            break;
-        }
-        guard += 1;
-        let Some(def) = world.objects.get(o) else { break };
-        if def
-            .events
-            .iter()
-            .any(|e| e.group == 4 && named.contains(&e.kind))
-        {
-            return true;
-        }
-        current = if def.parent >= 0 { Some(def.parent as usize) } else { None };
-    }
-    false
-}
-
 /// Run the collision phase: every instance against every other, dispatching the
 /// collision event (def 4) once per overlapping pair in slot order. The
 /// sub-event is the *other object's index* (the Monkey's collision with the
 /// Wall is 4/3), which is also what makes the pair filter cheap: a pair whose
 /// objects register no matching event never reaches the mask test.
 pub fn phase(world: &mut World) -> Result<Vec<(i32, i32)>, Error> {
+    // One global reference table per world, built from the object records.
+    // Hand-built test worlds have no table yet; build it once before the phase
+    // so they follow the same rule as the game.
+    if world.collision_table.is_none() {
+        world.collision_table = Some(crate::collision_table::CollisionTable::from_defs(&world.objects));
+    }
     let boxes = world.boxes();
     let objects: Vec<usize> = boxes
         .iter()
@@ -103,15 +63,15 @@ pub fn phase(world: &mut World) -> Result<Vec<(i32, i32)>, Error> {
             }
             let (ida, idb) = (boxes[a].0, boxes[b].0);
             let (oa, ob) = (objects[a], objects[b]);
-            // The runner iterates its **object-pair table**, not every pair
-            // of live instances. A pair is in that table only when one of the
-            // objects registers a Collision event for the other (including the
-            // parent-object walk). The solid flag does not add a pair: Nubv2
-            // is solid, but it has no Collision event naming the Monkey or the
-            // other NUB types, so the runners pass through each other. Adding
-            // every solid pair made enemies block the player, other enemy
-            // types, and each other.
-            if !has_collision_event(world, oa, ob) && !has_collision_event(world, ob, oa) {
+            // Look the object pair up in the global reference table. The
+            // table already includes the runner's event pairs and the enemy
+            // base-class exclusions (Enemy<->Enemy, Enemy<->Player).
+            let allowed = world
+                .collision_table
+                .as_ref()
+                .map(|table| table.allows(oa, ob))
+                .unwrap_or(false);
+            if !allowed {
                 continue;
             }
             if world.collides(ida, idb) {
