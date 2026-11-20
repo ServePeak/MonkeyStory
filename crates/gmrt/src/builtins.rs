@@ -1132,7 +1132,7 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
         }
         "get_string" => {
             let prompt = str_arg(args, 0);
-            let default = string_default(world, args, 1);
+            let default = string_default(args, 1);
             world.messages.set_style(&world.message_style.clone());
             let answer = world
                 .messages
@@ -1731,25 +1731,16 @@ fn str_arg(args: &[Value], i: usize) -> String {
 }
 
 /// A string prompt's default. The Load object writes
-/// `get_string('Username:',Monkey)`; the GML compiler passes the object
-/// resource as its *name* to a string parameter, but the expression evaluator
-/// had already reduced it to object slot 0, so the prompt started with the
-/// stray text `0`. Recover the resource's name when the value is an object
-/// slot. A real numeric default (the get_integer calls) still goes through the
-/// number path.
-fn string_default(world: &World, args: &[Value], i: usize) -> String {
+/// `get_string('Username:',Monkey)`; the expression evaluator reduces that
+/// object resource to object slot 0, and formatting that number is where the
+/// stray `0` in the username field came from. An object constant is not text:
+/// the runner's string form receives no default here, so the edit field starts
+/// empty. A real string literal is still used verbatim; get_integer keeps its
+/// numeric default through its own path.
+fn string_default(args: &[Value], i: usize) -> String {
     match args.get(i) {
-        Some(Value::Real(n)) if n.fract() == 0.0 && *n >= 0.0 => {
-            let slot = *n as usize;
-            world
-                .objects
-                .get(slot)
-                .map(|object| object.name.clone())
-                .unwrap_or_else(|| format_gm_number(*n))
-        }
         Some(Value::Str(text)) => text.to_string(),
-        Some(Value::Real(n)) => format_gm_number(*n),
-        None => String::new(),
+        Some(Value::Real(_)) | None => String::new(),
     }
 }
 
