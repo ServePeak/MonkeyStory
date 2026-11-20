@@ -296,3 +296,75 @@ fn end_sound_stops_only_the_named_sound() {
     assert!(!w.audio.is_playing(&a), "sound 6 stopped");
     assert!(w.audio.is_playing(&b), "the other sound is untouched");
 }
+
+/// The stat drawer's `action_draw_life` record has an *empty* third string
+/// parameter (the optional caption), and its parameter kind is 1 (text). The
+/// action-argument evaluator treated every empty parameter as Real(0), so the
+/// handler prepended "0" to the lives count and the stats window showed
+/// `LEVEL 01`.
+///
+/// Kills: turning an empty text parameter into the number zero before
+/// `str_arg` sees it.
+#[test]
+fn an_empty_text_parameter_is_empty_text_not_zero() {
+    use gmdata::object::{Action, Event};
+    use gmrt::events::dispatch;
+    use gmrt::world::ObjectDef;
+
+    let mut w = world();
+    w.lives = 1.0;
+    w.objects.push(ObjectDef {
+        name: "stat drawer probe".into(),
+        parent: -1,
+        sprite: -1,
+        mask: -1,
+        depth: 0.0,
+        solid: false,
+        visible: true,
+        persistent: false,
+        events: vec![Event {
+            group: 8,
+            kind: 0,
+            actions: vec![Action {
+                f04: 1,
+                f08: 713,
+                f0c: 0,
+                bool16: true,
+                bool20: false,
+                bool24: true,
+                invert: false,
+                field28: 1,
+                name: "action_draw_life".into(),
+                code: String::new(),
+                field36: 3,
+                int_params: vec![0, 0, 1, 0, 0, 0, 0, 0],
+                field72: u32::MAX,
+                relative: true,
+                negate: false,
+                str_params: vec![
+                    "70".into(),
+                    "29".into(),
+                    "".into(),
+                    "0".into(),
+                    "0".into(),
+                    "0".into(),
+                    "0".into(),
+                    "0".into(),
+                ],
+            }],
+        }],
+    });
+    let id = w.create(w.objects.len() - 1);
+    w.get(id).unwrap().x = 100.0;
+    w.get(id).unwrap().y = 200.0;
+    let before = w.draw.ops.len();
+    dispatch(&mut w, id, 8, 0).expect("the draw event runs");
+
+    match &w.draw.ops[before] {
+        Op::Text { text, x, y, .. } => {
+            assert_eq!(text, "1", "the lives count alone, not a zero caption");
+            assert_eq!((*x, *y), (170.0, 229.0), "relative to the caller");
+        }
+        other => panic!("a text op, got {other:?}"),
+    }
+}

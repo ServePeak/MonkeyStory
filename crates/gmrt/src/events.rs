@@ -49,9 +49,37 @@ pub fn action_lists(world: &World, object: usize, group: u32, kind: u32) -> Vec<
 
 /// Run every action list for `(group, kind)` against one instance.
 pub fn dispatch(world: &mut World, id: i32, group: u32, kind: u32) -> Result<(), Error> {
+    dispatch_inner(world, id, group, kind, false)
+}
+
+/// Run a collision event even when the instance was destroyed earlier in the
+/// same collision phase. `FUN_00539bb4` tests the pair once and then calls
+/// `FUN_004b20b0` in both directions unconditionally; it never re-checks the
+/// destroyed flag between the two events. Piercing Banana depends on this: its
+/// event destroys the banana on the first enemy, and the remaining pairs in the
+/// same frame still have to damage their enemies.
+pub(crate) fn dispatch_dead(world: &mut World, id: i32, group: u32, kind: u32) -> Result<(), Error> {
+    dispatch_inner(world, id, group, kind, true)
+}
+
+fn dispatch_inner(
+    world: &mut World,
+    id: i32,
+    group: u32,
+    kind: u32,
+    allow_dead: bool,
+) -> Result<(), Error> {
+    // An instance can die while an earlier action of the same event is still
+    // running (Kaioken's buff is destroyed by the player's own death, and the
+    // death event also ends the room). The runner simply skips an event aimed
+    // at a dead instance; it is not an error.
     let object = match world.get_ref(id) {
         Some(i) => i.object,
-        None => return Err(Error::Message("dispatch to a dead instance")),
+        None if allow_dead => match world.instances.iter().find(|i| i.id == id) {
+            Some(i) => i.object,
+            None => return Ok(()),
+        },
+        None => return Ok(()),
     };
     let saved_event = world.current_event;
     world.current_event = (group, kind as i32);
@@ -349,7 +377,15 @@ fn is_qualified_reference(text: &str) -> bool {
 fn eval_param(world: &mut World, text: &str, kind: u32) -> Value {
     let t = text.trim();
     if t.is_empty() {
-        return Value::Real(0.0);
+        // An empty *string* parameter is empty text, not the number zero. The
+        // editor leaves optional captions empty (the stat drawer's
+        // `action_draw_life` has `str_params[2] == ""`); turning that into
+        // Real(0) made `str_arg` format it as "0" and the stats window drew
+        // `LEVEL 01` instead of `LEVEL 1`.
+        return match kind {
+            1 | 2 => Value::Str("".into()),
+            _ => Value::Real(0.0),
+        };
     }
     // The editor records a type with every parameter, and only type 0 is code.
     // The rest are values, and a value that happens to look like an expression

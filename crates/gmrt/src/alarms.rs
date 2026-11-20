@@ -55,6 +55,13 @@ pub fn phase(world: &mut World) -> Result<Vec<(i32, usize)>, Error> {
                 let Some(inst) = world.instances.iter_mut().find(|i| i.id == id) else {
                     continue;
                 };
+                // An earlier alarm in this slot may have killed this instance
+                // (Kaioken's buff is destroyed by the player's death before its
+                // own alarm fires). The runner removes dead instances from the
+                // phase; dispatching to one is not an error in the game.
+                if !inst.alive {
+                    continue;
+                }
                 if inst.alarms[slot] > -1 {
                     inst.alarms[slot] -= 1;
                 }

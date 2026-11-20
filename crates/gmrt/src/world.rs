@@ -1618,13 +1618,51 @@ impl World {
     /// `Equipclose` all carry that event.
     pub fn close_top_window(&mut self) -> Result<bool, Error> {
         let ids: Vec<i32> = self.live().map(|i| i.id).collect();
-        let Some(group) = ids
+        let top_group = ids
             .iter()
             .filter_map(|id| self.get_ref(*id))
             .filter(|i| i.ui_group != 0)
             .map(|i| i.ui_group)
-            .max()
-        else {
+            .max();
+        // The menu is a window too, even though its objects keep ui_group 0
+        // (they are not created through the window-root path). Compare its
+        // creation id with the newest window's root id to decide which one was
+        // opened last: Escape closes that one only.
+        let menu = ids.iter().copied().find(|id| {
+            self.get_ref(*id)
+                .and_then(|i| self.objects.get(i.object))
+                .map(|o| o.name == "Menuchoices")
+                .unwrap_or(false)
+        });
+        let close_menu = match (menu, top_group) {
+            (Some(menu), Some(group)) => {
+                let root = ids
+                    .iter()
+                    .copied()
+                    .filter(|id| self.get_ref(*id).map(|i| i.ui_group == group).unwrap_or(false))
+                    .min()
+                    .unwrap_or(menu);
+                menu > root
+            }
+            (Some(_), None) => true,
+            (None, _) => false,
+        };
+        if close_menu {
+            if let Some(button) = ids.iter().copied().find(|id| {
+                self.get_ref(*id)
+                    .and_then(|i| self.objects.get(i.object))
+                    .map(|o| o.name == "Menubutton")
+                    .unwrap_or(false)
+            }) {
+                // Run the game's own toggle: it destroys Menuchoices and sets
+                // the button's state back to 0, exactly as a second Escape
+                // would. The caller consumes the key so the same press cannot
+                // also close the window underneath.
+                self.dispatch_event(button, 9, 27)?;
+                return Ok(true);
+            }
+        }
+        let Some(group) = top_group else {
             return Ok(false);
         };
         let closer = ids.iter().copied().find(|id| {

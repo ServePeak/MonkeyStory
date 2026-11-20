@@ -430,15 +430,17 @@ let mut ordered: Vec<(f64, u32, u8, i32, DrawItem)> = world
 for (i, t) in world.tiles.iter().enumerate() {
     ordered.push((t.7, 0, 1u8, i as i32, DrawItem::Tile(i)));
 }
-// Depth descending, then creation order — except inside the window band
-// (-15..=-9), where a window's whole UI plane is one layer. Windows are
-// all depth -10 by data, their drawers -12/-14, so two open windows would
-// otherwise weave their text through the other's background. Comparing
-// planes only when both depths are in the band leaves the world, HUD
-// (-21) and menus (-40) ordered by depth exactly as before.
-let in_band = |d: f64| (-15.0..=-9.0).contains(&d);
+// Depth descending, then creation order — except that a window's whole UI
+// plane is one layer. Windows are all depth -10 by data, their drawers
+// -12/-14, and some skill-level numbers are even deeper (-20); two open
+// windows would otherwise weave their text through the other's background.
+// Grouping every `ui_group != 0` instance, not only the -15..=-9 band, keeps
+// a deep child inside its own window plane. A UI instance compared with a
+// non-UI one (the HUD at -21, the menu at -40) still falls back to depth,
+// exactly as before.
+let grouped = |g: u32| g != 0;
 ordered.sort_by(|a, b| {
-    if in_band(a.0) && in_band(b.0) {
+    if grouped(a.1) && grouped(b.1) {
         a.1.cmp(&b.1).then(b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal))
             .then(a.2.cmp(&b.2)).then(a.3.cmp(&b.3))
     } else {

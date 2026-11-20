@@ -135,3 +135,53 @@ fn escape_closes_the_newest_window_not_the_game() {
     frame(&mut world, &mut rec, &Input { pressed: vec![27], ..Input::empty() }, size).expect("Escape");
     assert!(!world.quit, "Escape with no window open never quits");
 }
+
+/// Escape has one effect per press: it closes whichever of the menu and the
+/// newest window was opened last. The menu keeps `ui_group == 0` (it is not a
+/// window-root creation), so a rule that always closes the menu first, or
+/// always closes a window first, gets the order wrong in one direction.
+///
+/// Kills: treating the menu as a permanent overlay that Escape ignores while a
+/// window is open, and treating it as newer than every window.
+#[test]
+fn escape_closes_the_most_recently_opened_of_menu_and_window() {
+    let path = gmdata::fixtures::executable().expect("G1: set MONKEYSTORY_EXE");
+    let (game, _stream) = mkboot::load(std::path::Path::new(&path)).expect("game data");
+    let cage = game
+        .rooms
+        .iter()
+        .position(|r| r.as_ref().map(|r| r.name == "Monkey Cage").unwrap_or(false))
+        .expect("Monkey Cage");
+    let room = game.rooms[cage].as_ref().unwrap();
+    let mut world = mkboot::booted_world(&game, room).expect("world");
+    world.current_room = Some(cage as i32);
+    mkboot::start(&mut world, room).expect("start");
+    let mut rec = Recording::default();
+    let size = (world.room_width, world.room_height);
+    let has = |world: &gmrt::world::World, name: &str| {
+        world
+            .live()
+            .any(|i| world.objects.get(i.object).map(|o| o.name == name).unwrap_or(false))
+    };
+    let esc = |world: &mut gmrt::world::World, rec: &mut Recording| {
+        frame(world, rec, &Input { pressed: vec![27], ..Input::empty() }, size).expect("Escape")
+    };
+
+    esc(&mut world, &mut rec);
+    assert!(has(&world, "Menuchoices"), "Escape with no window opens the menu");
+
+    frame(&mut world, &mut rec, &Input { pressed: vec![83], ..Input::empty() }, size).expect("S");
+    for _ in 0..4 {
+        frame(&mut world, &mut rec, &Input::empty(), size).expect("Stats alarm");
+    }
+    assert!(has(&world, "Stats"), "Stats opened on top of the menu");
+    assert!(has(&world, "Menuchoices"), "the menu is still open");
+
+    esc(&mut world, &mut rec);
+    assert!(!has(&world, "Stats"), "the newer Stats window closes first");
+    assert!(has(&world, "Menuchoices"), "the older menu stays open");
+
+    esc(&mut world, &mut rec);
+    assert!(!has(&world, "Menuchoices"), "with no window left, Escape closes the menu");
+    assert!(!world.quit, "Escape never quits the game");
+}

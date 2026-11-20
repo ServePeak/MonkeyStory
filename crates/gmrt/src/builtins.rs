@@ -1092,6 +1092,21 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
                 // position, stats or the room's monsters.
                 world.room_change = Some(save.room);
                 world.pending_load = Some(save);
+                // The Load object gets the username from `get_string`, not
+                // from `namewrite`, so `cursorobject.name` would still be empty
+                // after a load. The game's autosave (on level-up and quit)
+                // calls `game_save(cursorobject.name)`; with an empty name that
+                // call silently answers 0 and the resumed playthrough is never
+                // saved. Carry the filename that was just loaded.
+                let cursor = world
+                    .live()
+                    .find(|i| world.objects.get(i.object).map(|o| o.name == "cursorobject").unwrap_or(false))
+                    .map(|i| i.id);
+                if let Some(cursor) = cursor {
+                    if let Ok(inst) = world.get(cursor) {
+                        inst.vars.insert("name".into(), Value::Str(name.as_str().into()));
+                    }
+                }
                 Ok(Value::Real(1.0))
             } else {
                 Ok(Value::Real(0.0))

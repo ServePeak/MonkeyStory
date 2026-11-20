@@ -1141,3 +1141,47 @@ fn every_open_window_keeps_its_screen_position_when_the_camera_moves() {
     assert_eq!(w.get_ref(root).unwrap().x - view as f64, 50.0, "still on the same screen pixel");
     assert_eq!(w.get_ref(child).unwrap().x - view as f64, 60.0);
 }
+
+/// A skill page's level numbers are UI children at depth -20, outside the
+/// -15..=-9 band the first window fix grouped. They therefore escaped the
+/// window plane sort and drew after a newer Stats panel, which is the report
+/// "the number for each skill is not at the same z height as the skill menu
+/// (it is always on top)".
+///
+/// Kills: sorting by whole UI plane only when both depths are inside the
+/// window band; a deep child of an older window must still belong to that
+/// older plane.
+#[test]
+fn a_deep_ui_child_sorts_with_its_window_not_against_another_window() {
+    let mut w = world_with(vec![]);
+    w.sprites.insert(1, SpriteInfo { width: 16.0, height: 16.0, xorigin: 0.0, yorigin: 0.0, masks: vec![], frames: 1 });
+    w.sprites.insert(2, SpriteInfo { width: 16.0, height: 16.0, xorigin: 0.0, yorigin: 0.0, masks: vec![], frames: 1 });
+    let make = |name: &str, depth: f64, sprite: i32| {
+        let mut d = def(name, vec![]);
+        d.depth = depth;
+        d.sprite = sprite;
+        d
+    };
+    w.objects.push(make("old window", -10.0, 0)); // slot 1
+    w.objects.push(make("skill number", -20.0, 1)); // slot 2
+    w.objects.push(make("new window", -10.0, 2)); // slot 3
+    let player = w.create(0);
+    let old_window = w.create_from(1, player);
+    let number = w.create_from(2, old_window);
+    assert_ne!(w.get_ref(number).unwrap().ui_group, 0, "the number joined the window plane");
+    let _new_window = w.create_from(3, player);
+
+    let mut r = Recording::default();
+    frame(&mut w, &mut r, &Input::empty(), (320, 240)).unwrap();
+    let at = |sprite: i32| {
+        all_ops(&w)
+            .position(|op| matches!(op, gmrt::draw::Op::Sprite { sprite: s, .. } if *s == sprite))
+            .unwrap_or_else(|| panic!("sprite {sprite} drawn"))
+    };
+    assert!(
+        at(2) > at(1),
+        "the newer window's panel (sprite 2 at {}) draws after the older window's deep number (sprite 1 at {})",
+        at(2),
+        at(1)
+    );
+}

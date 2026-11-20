@@ -1,6 +1,6 @@
 //! Task 7: collision.
 
-use gmdata::object::Event;
+use gmdata::object::{Action, Event};
 use gmrt::collision::{bbox, phase};
 use gmrt::world::{MaskData, ObjectDef, SpriteInfo, World};
 
@@ -105,6 +105,59 @@ fn a_mask_index_overrides_the_sprite() {
     let a = w.create(0);
     let inst = w.get_ref(a).unwrap();
     assert_eq!(w.mask_of(inst), 1, "mask_index wins over the sprite");
+}
+
+fn act(name: &str, field72: u32, relative: bool) -> Action {
+    Action {
+        f04: 1, f0c: 0, f08: 0, bool16: false, bool20: false, bool24: false,
+        invert: false, field28: 0, name: name.into(), code: String::new(),
+        field36: 0, int_params: vec![], field72, relative, negate: false,
+        str_params: vec![],
+    }
+}
+
+/// The runner tests a pair and dispatches both directions without checking
+/// whether the first event destroyed one of the instances. Piercing Banana's
+/// event destroys the banana on the first enemy; the remaining same-frame
+/// pairs still damage their enemies. The old phase skipped every pair whose
+/// other instance was dead, so a piercing banana hit only the first enemy.
+///
+/// Kills: skipping pairs (or dispatch targets) that die during the phase.
+#[test]
+fn a_pair_still_dispatches_after_the_first_event_destroyed_one_instance() {
+    let mut w = World::default();
+    let mut bullet = obj("bullet", 0, -1);
+    bullet.events = vec![Event {
+        group: 4,
+        kind: 1,
+        actions: vec![act("action_kill_object", u32::MAX, false)],
+    }];
+    w.objects.push(bullet);
+    let mut enemy = obj("enemy", 1, -1);
+    let inc = Action {
+        f04: 1, f0c: 7, f08: 603, bool16: false, bool20: false, bool24: true,
+        invert: true, field28: 0, name: String::new(), code: String::new(),
+        field36: 0, int_params: vec![], field72: u32::MAX, relative: false,
+        negate: false, str_params: vec!["hits += 1".into()],
+    };
+    enemy.events = vec![Event { group: 4, kind: 0, actions: vec![inc] }];
+    w.objects.push(enemy);
+    w.sprites.insert(0, sprite(8.0, 8.0, 0.0, 0.0));
+    w.sprites.insert(1, sprite(8.0, 8.0, 0.0, 0.0));
+    let b = w.create(0);
+    let e1 = w.create(1);
+    let e2 = w.create(1);
+    for id in [b, e1, e2] {
+        let inst = w.get(id).unwrap();
+        inst.x = 8.0;
+        inst.y = 8.0;
+    }
+    phase(&mut w).unwrap();
+    assert!(w.get_ref(b).is_none(), "the bullet's own event destroyed it on the first pair");
+    for id in [e1, e2] {
+        let hits = w.get_ref(id).unwrap().vars.get("hits").cloned();
+        assert_eq!(hits, Some(gmvm::value::Value::Real(1.0)), "enemy {id} was hit");
+    }
 }
 
 #[test]

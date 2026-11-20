@@ -245,3 +245,40 @@ fn a_save_naming_a_room_that_does_not_exist_is_rejected() {
     assert!(world.room_change.is_none(), "no room change was requested");
     assert_eq!(world.current_room, before, "the player stayed put");
 }
+
+/// Loading a save must restore the filename the autosave uses. The Load object
+/// gets the username from `get_string`, not from `namewrite`, so
+/// `cursorobject.name` was empty after a load and every later
+/// `game_save(cursorobject.name)` (level-up, quit) silently did nothing.
+///
+/// Kills: restoring the room and stats but not the cursor object's name, which
+/// makes a loaded playthrough unsavable again.
+#[test]
+fn loading_carries_the_filename_into_the_cursor_object() {
+    let (game, _stream) = load_game_data().expect("fixture present (G1: no vacuous skips)");
+    let dir = std::env::temp_dir().join("monkeystory-save-test-cursor-name");
+    let _ = std::fs::create_dir_all(&dir);
+    let mut world = cage_world(&game);
+    world.audio_dir = dir;
+    let cursor_object = world
+        .objects
+        .iter()
+        .position(|o| o.name == "cursorobject")
+        .expect("the persistent cursor object");
+    let cursor = world.create(cursor_object);
+    world.get(cursor).unwrap().vars.insert("name".into(), Value::Str("".into()));
+
+    let saved = gmrt::builtins::call(&mut world, "game_save", &[Value::Str("resume.msav".into())])
+        .expect("the save runs");
+    assert_eq!(saved, Value::Real(1.0));
+    world.get(cursor).unwrap().vars.insert("name".into(), Value::Str("".into()));
+
+    let loaded = gmrt::builtins::call(&mut world, "game_load", &[Value::Str("resume.msav".into())])
+        .expect("the load runs");
+    assert_eq!(loaded, Value::Real(1.0));
+    assert_eq!(
+        world.get_ref(cursor).and_then(|i| i.vars.get("name")),
+        Some(&Value::Str("resume.msav".into())),
+        "the autosave name follows the loaded file"
+    );
+}
