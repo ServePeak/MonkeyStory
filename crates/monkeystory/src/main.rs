@@ -159,7 +159,7 @@ impl Scene {
         Ok(Scene {
             slot,
             name: room.name.clone(),
-            caption: room.caption.clone(),
+            caption: display_caption(&room.name, &room.caption),
             world,
             renderer,
             room_width: room.width,
@@ -167,6 +167,21 @@ impl Scene {
             surface,
             backgrounds: backgrounds.clone(),
         })
+    }
+}
+
+
+/// The room caption is usually the map name, but the town's record reuses the
+/// generic "Monkey Cage" caption while its resource is `MonkeyCageCity`. The
+/// window then had no town name at all. Keep the authored caption unless it is
+/// empty or that generic duplicate; the resource name is the only map identity
+/// left in the data.
+fn display_caption(name: &str, caption: &str) -> String {
+    let caption = caption.trim();
+    if caption.is_empty() || (caption == "Monkey Cage" && name != "Monkey Cage") {
+        name.to_string()
+    } else {
+        caption.to_string()
     }
 }
 
@@ -218,12 +233,11 @@ fn window_title(caption: &str) -> String {
 /// left naming the previous map.
 fn apply_scene_window(
     window: &std::sync::Arc<parking_lot::Mutex<Option<Box<Window>>>>,
-    retired: &std::sync::Arc<parking_lot::Mutex<Vec<Box<Window>>>>,
     caption: &str,
     surface: (u32, u32),
     canvas: &gmgfx::canvas::Canvas,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    resize_window(window, retired, caption, surface, canvas)?;
+    resize_window(window, caption, surface, canvas)?;
     if let Some(win) = window.lock().as_mut() {
         win.set_title(&window_title(caption));
     }
@@ -250,7 +264,6 @@ fn present_buffer(canvas: &gmgfx::canvas::Canvas, surface: (u32, u32)) -> Vec<u3
 /// alone; a failed rebuild keeps the old window instead of ending the game.
 fn resize_window(
     window: &std::sync::Arc<parking_lot::Mutex<Option<Box<Window>>>>,
-    retired: &std::sync::Arc<parking_lot::Mutex<Vec<Box<Window>>>>,
     title: &str,
     surface: (u32, u32),
     canvas: &gmgfx::canvas::Canvas,
@@ -294,15 +307,11 @@ fn resize_window(
     win.set_target_fps(60);
     // The game draws its own cursor (object 125); show only that one.
     win.set_cursor_visibility(false);
-    // Keep the replaced window alive. Even a Boxed Window's callback target is
-    // freed by `drop`, and AppKit may deliver the key event that was already in
-    // flight to the old native view. Parking it out of the way makes that
-    // callback hit a valid Window instead of reading address 0x21.
-    let old = window.lock().replace(win);
-    if let Some(mut old) = old {
-        old.set_position(-10000, -10000);
-        retired.lock().push(old);
-    }
+    // Build the new window first, then replace the old one in one move. The
+    // old native window is closed by `Window::drop`; keeping it around (as an
+    // "offscreen" retired window) left the previous map's title and message
+    // frame visible as an extra OS window.
+    *window.lock() = Some(win);
     Ok(())
 }
 
@@ -528,7 +537,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // window, because it is called from inside the frame that is running.
     let shared = messages::Shared {
         window: std::sync::Arc::new(parking_lot::Mutex::new(window)),
-        retired: std::sync::Arc::new(parking_lot::Mutex::new(Vec::new())),
         buffer: std::sync::Arc::new(parking_lot::Mutex::new(vec![
             0u32;
             (scene.surface.0 * scene.surface.1)
@@ -625,7 +633,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 .buffer
                                 .lock()
                                 .resize((scene.surface.0 * scene.surface.1) as usize, 0);
-                            apply_scene_window(window, &shared.retired, &scene.caption, scene.surface, &scene.renderer.canvas)?;
+                            apply_scene_window(window, &scene.caption, scene.surface, &scene.renderer.canvas)?;
                         }
                         Err(e) => eprintln!("room change to {slot} failed: {e}"),
                     }
@@ -657,7 +665,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         .resize((scene.surface.0 * scene.surface.1) as usize, 0);
                     // Keep the physical mouse state: clearing it made a Restart
                     // click look like a fresh press in the title room.
-                    apply_scene_window(window, &shared.retired, &scene.caption, scene.surface, &scene.renderer.canvas)?;
+                    apply_scene_window(window, &scene.caption, scene.surface, &scene.renderer.canvas)?;
                 }
                 Err(e) => eprintln!("game restart to room {first} failed: {e}"),
             }
@@ -951,7 +959,10 @@ fn is_new_press(held: &[u32], code: u32) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{held_input, is_new_press, present_buffer, room_ref, window_options, window_title};
+    use super::{
+        display_caption, held_input, is_new_press, present_buffer, room_ref, window_options,
+        window_title,
+    };
     use gmrt::frame::Input;
 
     /// Kills: letting a newly created room window show its own uninitialised
@@ -1064,6 +1075,20 @@ mod tests {
             gmrt::message::Answer::button(2),
             "the player-facing host crosses into the next room"
         );
+    }
+
+
+    /// Kills: using a room caption the data itself reuses. The town's record
+    /// says "Monkey Cage", so the title bar never showed the town's name;
+    /// its resource name is `MonkeyCageCity`.
+    #[test]
+    fn a_generic_caption_falls_back_to_the_room_name() {
+        assert_eq!(display_caption("MonkeyCageCity", "Monkey Cage"), "MonkeyCageCity");
+        assert_eq!(
+            display_caption("Monkey Cage", "Monkey Cage: Nub Hunting Ground"),
+            "Monkey Cage: Nub Hunting Ground"
+        );
+        assert_eq!(display_caption("MonkeyWood", "Monkey Wood"), "Monkey Wood");
     }
 
 }

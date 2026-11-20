@@ -24,8 +24,10 @@ fn draw_box(
     message: &Message,
     style: &gmrt::message::Style,
     shared: &Shared,
+    typed: Option<&str>,
 ) {
     const BORDER: u32 = 0x0020_2020;
+    const BUTTON_FACE: u32 = 0x00D8_D8D8;
     let mut panel: Vec<u32> = vec![0x00F0_F0F0; (box_w * box_h) as usize];
     // The panel the game asked for, scaled to its own size when it named a
     // background it has.
@@ -54,59 +56,37 @@ fn draw_box(
             }
         }
     }
-    // The text, in the game's font: the styled one if it exists, else the first
-    // the game has. A Windows font name ("Arial") has no glyphs in the data, so
-    // the fallback is what a player sees.
-    let font_slot = shared
-        .fonts
-        .keys()
-        .copied()
-        .find(|slot| {
-            style
-                .text_font
-                .0
-                .eq_ignore_ascii_case(&font_name(*slot, shared))
-        })
-        .or_else(|| shared.fonts.keys().copied().next());
-    if let Some(slot) = font_slot {
-        if let Some(font) = shared.fonts.get(&slot) {
-            let mut canvas = gmgfx::canvas::Canvas::new(box_w, box_h);
-            for (i, px) in panel.iter().enumerate() {
-                let at = i * 4;
-                canvas.pixels[at] = (*px & 0xFF) as u8;
-                canvas.pixels[at + 1] = ((*px >> 8) & 0xFF) as u8;
-                canvas.pixels[at + 2] = ((*px >> 16) & 0xFF) as u8;
-                canvas.pixels[at + 3] = 255;
+    // A prompt is one line: the label and the edit buffer. The old host drew
+    // the label once and then drew `label + typed` over it on every keystroke,
+    // so a deleted character left its old glyphs behind and the prompt looked
+    // doubled.
+    let shown = match typed {
+        Some(text) => format!("{}{}", message.text, text),
+        None => message.text.clone(),
+    };
+    if let Some(font) = select_font(shared, &style.text_font.0) {
+        let mut canvas = gmgfx::canvas::Canvas::new(box_w, box_h);
+        for (i, px) in panel.iter().enumerate() {
+            let at = i * 4;
+            canvas.pixels[at] = (*px & 0xFF) as u8;
+            canvas.pixels[at + 1] = ((*px >> 8) & 0xFF) as u8;
+            canvas.pixels[at + 2] = ((*px >> 16) & 0xFF) as u8;
+            canvas.pixels[at + 3] = 255;
+        }
+        let rgba = colour(style.text_font.2);
+        // The original message control wraps at its box width. Drawing the
+        // whole line clipped NPC dialogue mid-word ("...wish to be he").
+        let mut y = 10.0;
+        let step = gmgfx::text::line_height(font).max(12.0) + 2.0;
+        for line in wrap_text(font, &shown, box_w.saturating_sub(20) as f64) {
+            if y + step > box_h as f64 - 34.0 {
+                break;
             }
-            let ink = style.text_font.2 & 0x00FF_FFFF;
-            let rgba = [(ink >> 16) as u8, (ink >> 8) as u8, ink as u8, 255];
-            // The original message control wraps at its box width. Drawing
-            // the whole line clipped NPC dialogue mid-word ("...wish to be
-            // he"), which looked like the chat was broken even after the
-            // modal loop started working.
-            let mut y = 10.0;
-            let step = gmgfx::text::line_height(font).max(12.0) + 2.0;
-            for line in wrap_text(font, &message.text, box_w.saturating_sub(20) as f64) {
-                if y + step > box_h as f64 - 34.0 {
-                    break;
-                }
-                gmgfx::text::draw_text(&mut canvas, font, &line, 10.0, y, rgba);
-                y += step;
-            }
-            for (i, caption) in message.buttons.iter().enumerate() {
-                let at = (box_h - 26) as f64;
-                gmgfx::text::draw_text(
-                    &mut canvas,
-                    font,
-                    caption,
-                    30.0 + i as f64 * 100.0,
-                    at,
-                    rgba,
-                );
-            }
-            for (i, px) in canvas.pixels.chunks_exact(4).enumerate() {
-                panel[i] = ((px[2] as u32) << 16) | ((px[1] as u32) << 8) | px[0] as u32;
-            }
+            gmgfx::text::draw_text(&mut canvas, font, &line, 10.0, y, rgba);
+            y += step;
+        }
+        for (i, px) in canvas.pixels.chunks_exact(4).enumerate() {
+            panel[i] = ((px[2] as u32) << 16) | ((px[1] as u32) << 8) | px[0] as u32;
         }
     }
     for y in 0..box_h.min(h - y0) {
@@ -114,21 +94,87 @@ fn draw_box(
             buffer[((y0 + y) * w + x0 + x) as usize] = panel[(y * box_w + x) as usize];
         }
     }
-    // One strip per button, along the bottom, so a click's target is visible even
-    // when the captions are not — and so a click can be answered with the button
-    // it landed on rather than always the first.
-    for (bx, by, bw, bh) in
-        button_rects((x0, y0, box_w, box_h), message.buttons.len().max(1) as u32)
-    {
-        for y in by..(by + bh).min(y0 + box_h - 4) {
-            for x in bx..(bx + bw).min(x0 + box_w - 4) {
+
+    // Buttons are real controls, not just hit-test outlines. A plain
+    // show_message/get_string has one implicit OK; show_message_ext supplies
+    // its own captions (with GM's `&` mnemonic marker removed). The old code
+    // drew only the black strip, so every button looked empty and a get_string
+    // click had no visible target.
+    let labels = button_labels(message);
+    let rects = button_rects((x0, y0, box_w, box_h), labels.len() as u32);
+    let mut canvas = gmgfx::canvas::Canvas::new(w, h);
+    for (i, px) in buffer.iter().enumerate() {
+        let at = i * 4;
+        canvas.pixels[at] = (*px & 0xFF) as u8;
+        canvas.pixels[at + 1] = ((*px >> 8) & 0xFF) as u8;
+        canvas.pixels[at + 2] = ((*px >> 16) & 0xFF) as u8;
+        canvas.pixels[at + 3] = 255;
+    }
+    let font = select_font(shared, &style.button_font.0).or_else(|| select_font(shared, &style.text_font.0));
+    let ink = colour(style.button_font.2);
+    for ((bx, by, bw, bh), caption) in rects.iter().zip(labels.iter()) {
+        for y in *by..(*by + *bh).min(h) {
+            for x in *bx..(*bx + *bw).min(w) {
                 let edge = x < bx + 2 || y < by + 2 || x + 2 >= bx + bw || y + 2 >= by + bh;
-                if edge {
-                    buffer[(y * w + x) as usize] = BORDER;
-                }
+                let at = (y * w + x) as usize * 4;
+                let colour = if edge { BORDER } else { BUTTON_FACE };
+                canvas.pixels[at] = (colour & 0xFF) as u8;
+                canvas.pixels[at + 1] = ((colour >> 8) & 0xFF) as u8;
+                canvas.pixels[at + 2] = ((colour >> 16) & 0xFF) as u8;
+                canvas.pixels[at + 3] = 255;
             }
         }
+        if let Some(font) = font {
+            let text_w = gmgfx::text::draw_text_opt(
+                &mut canvas,
+                font,
+                caption,
+                0.0,
+                0.0,
+                [0, 0, 0, 0],
+                false,
+            );
+            let line_h = gmgfx::text::line_height(font);
+            let tx = *bx as f64 + (*bw as f64 - text_w) / 2.0;
+            let ty = *by as f64 + (*bh as f64 - line_h) / 2.0;
+            gmgfx::text::draw_text(&mut canvas, font, caption, tx, ty, ink);
+        }
     }
+    for (i, px) in canvas.pixels.chunks_exact(4).enumerate() {
+        buffer[i] = ((px[2] as u32) << 16) | ((px[1] as u32) << 8) | px[0] as u32;
+    }
+}
+
+/// The captions the message actually shows. A plain message has one implicit
+/// button even though `Message.buttons` is empty.
+fn button_labels(message: &Message) -> Vec<String> {
+    if message.buttons.is_empty() {
+        vec!["OK".to_string()]
+    } else {
+        message
+            .buttons
+            .iter()
+            .map(|caption| caption.trim_start_matches('&').to_string())
+            .collect()
+    }
+}
+
+/// Pick the font the style names, or the first font the game has when the name
+/// is a Windows face that has no glyphs in the data.
+fn select_font<'a>(shared: &'a Shared, wanted: &str) -> Option<&'a gmdata::font::Font> {
+    let slot = shared
+        .fonts
+        .keys()
+        .copied()
+        .find(|slot| wanted.eq_ignore_ascii_case(&font_name(*slot, shared)))
+        .or_else(|| shared.fonts.keys().copied().next())?;
+    shared.fonts.get(&slot)
+}
+
+/// GM stores colours as 0x00BBGGRR; the canvas is BGRA.
+fn colour(value: u32) -> [u8; 4] {
+    let value = value & 0x00FF_FFFF;
+    [(value >> 16) as u8, (value >> 8) as u8, value as u8, 255]
 }
 
 /// The rectangle of each button, in the order they are shown. The host hit-tests
@@ -225,13 +271,6 @@ fn write_shot(buffer: &[u32], w: u32, h: u32, path: &str) {
 #[derive(Clone)]
 pub struct Shared {
     pub window: Arc<Mutex<Option<Box<Window>>>>,
-    /// Windows that were replaced when a room changed its port. minifb's
-    /// native backends keep a raw pointer to the `Window` in their key
-    /// callback, and AppKit can still deliver a queued key event to the old
-    /// native window after it has been replaced. Dropping the old `Box` would
-    /// free that pointer again; parking it (offscreen) keeps the callback
-    /// target alive for the rest of the process.
-    pub retired: Arc<Mutex<Vec<Box<Window>>>>,
     pub buffer: Arc<Mutex<Vec<u32>>>,
     pub size: Arc<Mutex<(u32, u32)>>,
     /// Where to write the box the first time one is drawn, for looking at. This
@@ -302,6 +341,7 @@ impl WindowHost {
         let box_h = style.height.min(h).max(40);
         let x0 = (w - box_w) / 2;
         let y0 = (h - box_h) / 2;
+        let mut typed = message.default.clone();
         {
             let mut buffer = self.shared.buffer.lock();
             if buffer.len() != (w * h) as usize {
@@ -315,6 +355,7 @@ impl WindowHost {
                 message,
                 &style,
                 &self.shared,
+                message.input.map(|_| typed.as_str()),
             );
         }
         if let Some(path) = self.shared.shot.lock().take() {
@@ -327,8 +368,7 @@ impl WindowHost {
         // Wait for the player, as the runner's modal loop does: a click answers
         // the button it landed on, and a prompt takes what is typed.
         let box_rect = (x0, y0, box_w, box_h);
-        let count = message.buttons.len().max(1) as u32;
-        let mut typed = message.default.clone();
+        let count = button_labels(message).len() as u32;
         // The click that opened this box is still physically down when the
         // modal loop starts. Without this gate the host treated it as the
         // answer to its own message, so NPC chat/death notices flashed and
@@ -355,9 +395,11 @@ impl WindowHost {
                 // A prompt: digits, letters, backspace, then Enter. Shift
                 // decides the letter's case, as WM_CHAR does in the runner.
                 let shift = window.is_key_down(Key::LeftShift) || window.is_key_down(Key::RightShift);
+                let mut edited = false;
                 for key in &keys {
                     if *key == Key::Backspace {
                         typed.pop();
+                        edited = true;
                     } else if let Some(ch) = keys::typed_char(*key, shift) {
                         if message.input == Some(gmrt::message::Input::Number)
                             && !ch.is_ascii_digit()
@@ -366,6 +408,7 @@ impl WindowHost {
                             continue;
                         }
                         typed.push(ch);
+                        edited = true;
                     }
                 }
                 if enter {
@@ -374,33 +417,38 @@ impl WindowHost {
                         text: typed,
                     });
                 }
-                if !keys.is_empty() {
-                    // Show what has been typed, so the player can see it.
+                if edited {
+                    // Repaint the whole box, not just the new line. Drawing the
+                    // shorter buffer over the old one left the deleted glyphs on
+                    // screen, so Backspace looked broken even though the string
+                    // had changed.
                     let mut buffer = self.shared.buffer.lock();
-                    let line = format!("{}{}", message.text, typed);
-                    if let Some(font) = self.shared.fonts.values().next() {
-                        let mut canvas = gmgfx::canvas::Canvas::new(w, h);
-                        for (i, px) in buffer.iter().enumerate() {
-                            let at = i * 4;
-                            canvas.pixels[at] = (*px & 0xFF) as u8;
-                            canvas.pixels[at + 1] = ((*px >> 8) & 0xFF) as u8;
-                            canvas.pixels[at + 2] = ((*px >> 16) & 0xFF) as u8;
-                            canvas.pixels[at + 3] = 255;
-                        }
-                        gmgfx::text::draw_text(
-                            &mut canvas,
-                            font,
-                            &line,
-                            x0 as f64 + 10.0,
-                            y0 as f64 + 30.0,
-                            [0, 0, 0, 255],
-                        );
-                        for (i, px) in canvas.pixels.chunks_exact(4).enumerate() {
-                            buffer[i] =
-                                ((px[2] as u32) << 16) | ((px[1] as u32) << 8) | px[0] as u32;
-                        }
-                    }
+                    draw_box(
+                        &mut buffer,
+                        w,
+                        h,
+                        box_rect,
+                        message,
+                        &style,
+                        &self.shared,
+                        Some(&typed),
+                    );
                     let _ = window.update_with_buffer(&buffer, w as usize, h as usize);
+                }
+                if clicked {
+                    let (mx, my) = window
+                        .get_mouse_pos(minifb::MouseMode::Discard)
+                        .unwrap_or((0.0, 0.0));
+                    // The OK control is a real target now; clicking the box
+                    // outside it still accepts, as a GM message form does.
+                    if mx >= x0 as f32 && mx < (x0 + box_w) as f32
+                        && my >= y0 as f32 && my < (y0 + box_h) as f32
+                    {
+                        return Some(Answer {
+                            button: button_at(box_rect, count, mx as f64, my as f64),
+                            text: typed,
+                        });
+                    }
                 }
             } else if clicked {
                 let (mx, my) = window
@@ -504,5 +552,26 @@ mod tests {
     fn a_message_opened_with_the_button_up_accepts_the_next_click() {
         let mut gate = ClickGate::new(false);
         assert!(gate.update(true));
+    }
+}
+
+#[cfg(test)]
+mod button_label_tests {
+    use super::*;
+
+    /// Kills: drawing only the black button strip. A plain message and an input
+    /// prompt have one implicit OK; `show_message_ext` carries the captions,
+    /// with GM's `&` mnemonic marker removed.
+    #[test]
+    fn every_message_has_a_visible_button_caption() {
+        assert_eq!(button_labels(&Message::message("hello")), vec!["OK"]);
+        assert_eq!(
+            button_labels(&Message::input("Username:", "", gmrt::message::Input::Text)),
+            vec!["OK"]
+        );
+        assert_eq!(
+            button_labels(&Message::extended("?", vec!["&Yes".into(), "&No".into()])),
+            vec!["Yes", "No"]
+        );
     }
 }

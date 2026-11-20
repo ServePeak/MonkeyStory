@@ -941,3 +941,27 @@ fn duplicate_directional_sprite_names_do_not_cross_pair_different_masks() {
         assert_eq!(right, 60);
     }
 }
+
+/// Kills: pairing only sprites whose names end in L/R. The town's blue mushroom
+/// animates with `WalkLMu` (495) and `WalkRmush` (496); the mismatch left its
+/// sprite fixed while its hspeed reversed, so it walked backwards. The object's
+/// own `action_sprite_set` events name both sides and must build the pair.
+#[test]
+fn an_npc_with_irregular_direction_names_still_gets_a_facing_pair() {
+    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
+    let city = game
+        .rooms
+        .iter()
+        .position(|r| r.as_ref().map(|r| r.name == "MonkeyCageCity").unwrap_or(false))
+        .expect("the town");
+    let room = game.rooms[city].as_ref().unwrap();
+    let world = mkboot::booted_world(&game, room).expect("a world");
+    let left = slot_of(&game, "WalkLMu") as i32;
+    let right = slot_of(&game, "WalkRmush") as i32;
+    assert_eq!(
+        world.facing_pairs.get(&left),
+        Some(&(left, right)),
+        "the blue mushroom's left sprite follows the pair"
+    );
+    assert_eq!(world.facing_pairs.get(&right), Some(&(left, right)));
+}

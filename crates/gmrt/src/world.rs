@@ -416,6 +416,43 @@ impl World {
                 self.facing_pairs.insert(slot, (left, right));
             }
         }
+        // Some NPCs do not follow the L/R suffix convention: the town's blue
+        // mushroom uses `WalkLMu` (495) and `WalkRmush` (496). Pair the sprites
+        // an object actually assigns from its own `action_sprite_set` events;
+        // this is object-specific, so duplicate global names cannot cross-pair
+        // it with an unrelated character.
+        for def in &self.objects {
+            let mut left = None;
+            let mut right = None;
+            for event in &def.events {
+                for action in &event.actions {
+                    if action.name != "action_sprite_set" {
+                        continue;
+                    }
+                    let Some(sprite) = action
+                        .str_params
+                        .first()
+                        .and_then(|value| value.trim().parse::<i32>().ok())
+                    else {
+                        continue;
+                    };
+                    let Some(name) = self.sprite_names.get(&sprite) else { continue };
+                    let lower = name.to_ascii_lowercase();
+                    let stem = lower.strip_prefix("walk").unwrap_or(&lower);
+                    match stem.chars().next() {
+                        Some('l') if left.is_none() => left = Some(sprite),
+                        Some('r') if right.is_none() => right = Some(sprite),
+                        _ => {}
+                    }
+                }
+            }
+            if let (Some(left), Some(right)) = (left, right) {
+                if left != right && size(left) == size(right) {
+                    self.facing_pairs.insert(left, (left, right));
+                    self.facing_pairs.insert(right, (left, right));
+                }
+            }
+        }
     }
 
     /// Lift a freshly spawned moving actor out of a solid if the room/data
