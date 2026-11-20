@@ -92,13 +92,6 @@ pub fn phase(world: &mut World) -> Result<Vec<(i32, i32)>, Error> {
         .filter_map(|(id, _)| world.get_ref(*id).map(|i| i.object))
         .collect();
     let mut pairs = Vec::new();
-    // Eventless solid pairs are processed only after every evented pair. A
-    // moving NUB touching the platform under it and a wall body beside it used
-    // to have the platform pair revert it first, so by the time its 4/<block>
-    // event was reached the pair no longer overlapped and the monster never
-    // bounced. The runner's event dispatch is what resolves a mover; the
-    // solid-only pass is a last-resort block.
-    let mut blocking = Vec::new();
     for a in 0..boxes.len() {
         for b in (a + 1)..boxes.len() {
             // The bboxes are already in hand, so a pair whose boxes cannot
@@ -110,28 +103,15 @@ pub fn phase(world: &mut World) -> Result<Vec<(i32, i32)>, Error> {
             }
             let (ida, idb) = (boxes[a].0, boxes[b].0);
             let (oa, ob) = (objects[a], objects[b]);
-            // A solid pair blocks even when neither object registers a
-            // collision event. `Monsterblock` has no events at all, but it is
-            // solid; skipping eventless pairs let enemies walk into it and
-            // stay embedded. The runner's phase tests every overlapping pair
-            // and only the dispatch is event-driven. Two static solid tiles
-            // cannot resolve anything, though, and testing every adjacent
-            // pair in a tiled room is both pointless and able to rewrite a
-            // tile's position through the revert; only keep a static pair
-            // when one of them is actually moving.
-            let solid = world.get_ref(ida).map(|i| i.solid).unwrap_or(false)
-                || world.get_ref(idb).map(|i| i.solid).unwrap_or(false);
-            let moving = |id: i32| {
-                world.get_ref(id).map(|i| {
-                    i.hspeed != 0.0
-                        || i.vspeed != 0.0
-                        || i.gravity != 0.0
-                }).unwrap_or(false)
-            };
-            let evented =
-                has_collision_event(world, oa, ob) || has_collision_event(world, ob, oa);
-            let blocking_pair = !evented && solid && (moving(ida) || moving(idb));
-            if !evented && !blocking_pair {
+            // The runner iterates its **object-pair table**, not every pair
+            // of live instances. A pair is in that table only when one of the
+            // objects registers a Collision event for the other (including the
+            // parent-object walk). The solid flag does not add a pair: Nubv2
+            // is solid, but it has no Collision event naming the Monkey or the
+            // other NUB types, so the runners pass through each other. Adding
+            // every solid pair made enemies block the player, other enemy
+            // types, and each other.
+            if !has_collision_event(world, oa, ob) && !has_collision_event(world, ob, oa) {
                 continue;
             }
             if world.collides(ida, idb) {
@@ -140,15 +120,10 @@ pub fn phase(world: &mut World) -> Result<Vec<(i32, i32)>, Error> {
                     let pb = world.get_ref(idb).map(|i| (i.x, i.y)).unwrap_or_default();
                     eprintln!("[COLL] pair {} obj{} {:?} vs {} obj{} {:?}", ida, oa, pa, idb, ob, pb);
                 }
-                if blocking_pair {
-                    blocking.push((ida, idb));
-                } else {
-                    pairs.push((ida, idb));
-                }
+                pairs.push((ida, idb));
             }
         }
     }
-    pairs.extend(blocking);
     for (a, b) in &pairs {
         if !world.get_ref(*a).map(|i| i.alive).unwrap_or(false) || !world.get_ref(*b).map(|i| i.alive).unwrap_or(false) {
             continue;
@@ -165,21 +140,15 @@ pub fn phase(world: &mut World) -> Result<Vec<(i32, i32)>, Error> {
         if !world.collides(*a, *b) {
             continue;
         }
-        // The runner's `9bb4` reverts both instances to their pre-collision
-        // positions before the events when the pair is solid (the note's
-        // "reset motion before"), which is what turns the event's own
-        // `move_contact` into a landing: the revert lifts the mover to where
-        // it was, and `move_contact(direction, n)` snaps it onto the surface.
+        // The runner's `9bb4`: for a solid pair, `FUN_004abf7c(inst)` copies
+        // xprevious/yprevious back into x/y before the Collision events. It is
+        // a full reset, not a per-axis one: the event's own move_contact is
+        // what turns the reset into a landing.
         let solid = world.get_ref(*a).map(|i| i.solid).unwrap_or(false)
             || world.get_ref(*b).map(|i| i.solid).unwrap_or(false);
-        let axes = if solid {
-            world.collision_axis(*a, *b)
-        } else {
-            (false, false)
-        };
         if solid {
-            world.revert_collision_axis(*a, axes);
-            world.revert_collision_axis(*b, axes);
+            world.revert_to_previous(*a);
+            world.revert_to_previous(*b);
         }
         let ob = world.get_ref(*b).map(|i| i.object as u32).unwrap_or(u32::MAX);
         world.other_id = *b;
@@ -192,28 +161,27 @@ pub fn phase(world: &mut World) -> Result<Vec<(i32, i32)>, Error> {
         world.other_id = *a;
         dispatch(world, *b, 4, oa)?;
         world.other_id = 0;
-        // Still solid-overlapping after the events: the runner re-reverts.
-        if solid && world.get_ref(*a).map(|i| i.alive).unwrap_or(false) && world.get_ref(*b).map(|i| i.alive).unwrap_or(false)
-            && world.collides(*a, *b)
+        if !solid
+            || !world.get_ref(*a).map(|i| i.alive).unwrap_or(false)
+            || !world.get_ref(*b).map(|i| i.alive).unwrap_or(false)
+            || !world.collides(*a, *b)
         {
-            world.revert_collision_axis(*a, axes);
-            world.revert_collision_axis(*b, axes);
-            // Reverting to `previous` is only enough when that position was
-            // free. A solid that was reached while the pair was not tested
-            // (or a spawn whose `previous` is the spawn point) leaves the
-            // actor embedded; push it out along the axis it was trying to
-            // move on. Nubv2 is solid in the data, so do not require a
-            // non-solid mover: `separate_from_solid` only moves an instance
-            // that is actually trying to move, and leaves walls/blocks alone.
-            // Ground contact has a speed of zero on the collision axis, so a
-            // walker on a platform is not lifted.
-            if world.separate_from_solid(*a, *b) {
-                if world.collides(*a, *b) {
-                    world.separate_from_solid(*b, *a);
-                }
-            } else if world.separate_from_solid(*b, *a) {
-                // The first instance was static; the second did the moving.
-            }
+            continue;
+        }
+        // Still solid-overlapping after the events. `FUN_004ac2d4` updates a
+        // path position (the game's enemies are not on paths), then `9bb4`
+        // re-applies exactly one frame of motion from the previous position:
+        //     x = xprevious + hspeed, y = yprevious + vspeed
+        // and re-tests. If that still overlaps, the full previous position is
+        // restored again. The runner does NOT search for a free cell or push
+        // either actor out by its bbox; the earlier push-out was the source of
+        // the player being shoved by invisible solid actors and of monsters
+        // climbing around geometry.
+        world.move_from_previous(*a);
+        world.move_from_previous(*b);
+        if world.collides(*a, *b) {
+            world.revert_to_previous(*a);
+            world.revert_to_previous(*b);
         }
     }
     Ok(pairs)

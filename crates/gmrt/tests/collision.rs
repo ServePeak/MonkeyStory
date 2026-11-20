@@ -283,7 +283,7 @@ fn a_pair_is_retested_after_the_previous_pairs_event_reverts_the_mover() {
 /// must survive; reverting x too made every enemy that stood on a platform
 /// freeze in place after its first step.
 #[test]
-fn landing_on_a_platform_reverts_only_the_vertical_axis() {
+fn a_solid_landing_resets_both_axes_before_the_event() {
     let mut w = World::default();
     let mut lander = obj("nub", 0, -1);
     lander.events = vec![Event {
@@ -309,20 +309,31 @@ fn landing_on_a_platform_reverts_only_the_vertical_axis() {
     }
     assert!(w.collides(a, b), "the boxes touch on the platform's top row");
     phase(&mut w).unwrap();
-    assert_eq!(w.get(a).unwrap().x, 10.0, "the horizontal step is preserved");
-    assert_eq!(w.get(a).unwrap().y, 0.0, "only the vertical penetration is undone");
+    // `FUN_004abf7c` copies xprevious/yprevious back together. The event's
+    // own move_contact is what turns that reset into a landing; an axis-only
+    // revert let walkers drift along a wall they were supposed to be stopped
+    // by.
+    assert_eq!(w.get(a).unwrap().x, 5.0, "the whole position is reset");
+    assert_eq!(w.get(a).unwrap().y, 0.0, "both axes come from previous");
 }
 
-/// Kills: filtering the pair list by collision events before testing solid
-/// pairs. `Monsterblock` (object 8) has no events at all; an enemy overlapping
-/// it was never even tested, so it stayed drawn inside the block forever. The
-/// runner tests every overlapping pair; only the event dispatch is conditional.
+/// Kills: adding every solid pair to the collision table. The runner iterates
+/// its object-pair table, which only contains object pairs that define a
+/// Collision event for each other. These two are solid and have events, but
+/// for a third object; they must not be paired. Nubv2/NUB/player are in the
+/// same situation: treating "either solid" as a pair made enemies block the
+/// player and every other enemy type, and pushed the player around by
+/// invisible actors.
 #[test]
-fn an_eventless_solid_blocks_the_mover() {
+fn solid_actors_without_a_mutual_collision_event_do_not_pair() {
     let mut w = World::default();
-    w.objects.push(obj("mover", 0, -1));
-    let mut wall = obj("monsterblock", 0, -1);
+    let mut mover = obj("nubv2", 0, -1);
+    mover.solid = true;
+    mover.events = vec![Event { group: 4, kind: 99, actions: vec![] }];
+    w.objects.push(mover);
+    let mut wall = obj("other", 0, -1);
     wall.solid = true;
+    wall.events = vec![Event { group: 4, kind: 98, actions: vec![] }];
     w.objects.push(wall);
     w.sprites.insert(0, sprite(8.0, 8.0, 0.0, 0.0));
     let a = w.create(0);
@@ -335,38 +346,10 @@ fn an_eventless_solid_blocks_the_mover() {
         inst.yprevious = y;
     }
     w.get(a).unwrap().hspeed = 3.0;
-    assert!(w.collides(a, b), "the mover is in the block's box");
+    assert!(w.collides(a, b), "the boxes overlap");
     let pairs = phase(&mut w).unwrap();
-    assert_eq!(pairs.len(), 1, "the eventless solid pair is tested");
-    assert_eq!(w.get(a).unwrap().x, -10.0, "the blocking solid reverted the mover");
-}
-
-/// Kills: reverting to `previous` when `previous` is itself embedded. A solid
-/// the pair was not tested against earlier (or a spawn) leaves the actor
-/// inside; the collision phase must push it out, not restore the embedded
-/// position forever.
-#[test]
-fn a_mover_whose_previous_position_is_inside_is_pushed_out() {
-    let mut w = World::default();
-    w.objects.push(obj("mover", 0, -1));
-    let mut wall = obj("monsterblock", 0, -1);
-    wall.solid = true;
-    w.objects.push(wall);
-    w.sprites.insert(0, sprite(8.0, 8.0, 0.0, 0.0));
-    let a = w.create(0);
-    let b = w.create(1);
-    for (id, x, y) in [(a, 5.0, 0.0), (b, 8.0, 0.0)] {
-        let inst = w.get(id).unwrap();
-        inst.x = x;
-        inst.y = y;
-        inst.xprevious = x;
-        inst.yprevious = y;
-    }
-    w.get(a).unwrap().hspeed = 1.0;
-    assert!(w.collides(a, b), "the mover starts embedded");
-    phase(&mut w).unwrap();
-    assert!(!w.collides(a, b), "the phase pushed it clear of the block");
-    assert!(w.get(a).unwrap().x < 5.0, "it moved away from the block, not through it");
+    assert!(pairs.is_empty(), "no object pair means no collision phase work");
+    assert_eq!(w.get(a).unwrap().x, 2.0, "the mover was not reset or pushed");
 }
 
 /// Kills: skipping spawn settling for a solid actor. Nubv2 is `solid` in the

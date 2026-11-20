@@ -1306,123 +1306,24 @@ impl World {
         self.sprite_of(inst)
     }
 
-    /// Push a non-solid actor out of a solid along the axis it was moving on.
-    /// Reverting to `previous` leaves it embedded when the previous position
-    /// already overlaps (a spawn, or a solid the phase did not test before).
-    /// The search stops at the first free position, so a blocking wall moves
-    /// the actor just clear of it rather than through it.
-    pub fn separate_from_solid(&mut self, id: i32, other: i32) -> bool {
-        let (Some(ba), Some(bb)) = (self.bbox_of(id), self.bbox_of(other)) else {
-            return false;
+    /// The second half of the runner's solid response: re-apply one frame of
+    /// motion from the saved previous position. `9bb4` does this after the
+    /// Collision events, then tests again and falls back to a full reset.
+    pub fn move_from_previous(&mut self, id: i32) {
+        let (x, y) = match self.get_ref(id) {
+            Some(inst) => (inst.xprevious + inst.hspeed, inst.yprevious + inst.vspeed),
+            None => return,
         };
-        let Some(inst) = self.get_ref(id) else { return false };
-        let ox = (ba.right.min(bb.right) - ba.left.max(bb.left)).max(0.0);
-        let oy = (ba.bottom.min(bb.bottom) - ba.top.max(bb.top)).max(0.0);
-        // Inclusive boxes report a one-pixel overlap for ordinary contact: a
-        // walker on a platform and a monster against a wall both "overlap" by
-        // 1. That is support, not penetration; separating it would make the
-        // walker climb or hover every frame.
-        if ox <= 1.0 || oy <= 1.0 {
-            return false;
-        }
-        let moving_x = inst.hspeed != 0.0 || inst.x != inst.xprevious;
-        let moving_y = inst.vspeed != 0.0 || inst.y != inst.yprevious;
-        if !moving_x && !moving_y {
-            return false;
-        }
-        // Move along the shallower penetration, unless this instance has no
-        // motion on that axis. Nubv2 is solid, so this runs for monster-monster
-        // pairs too: two walkers that meet should part instead of standing in
-        // one another.
-        let on_x = if moving_x && moving_y { ox <= oy } else { moving_x };
-        let (x, y) = (inst.x, inst.y);
-        let sign = if on_x {
-            let mine = (ba.left + ba.right) / 2.0;
-            let theirs = (bb.left + bb.right) / 2.0;
-            if mine <= theirs { -1.0 } else { 1.0 }
-        } else {
-            let mine = (ba.top + ba.bottom) / 2.0;
-            let theirs = (bb.top + bb.bottom) / 2.0;
-            if mine <= theirs { -1.0 } else { 1.0 }
-        };
-        let distance = if on_x { ox } else { oy } + 1.0;
-        // Prefer a single move that clears the overlap. Some positions are
-        // boxed in by a wall in that direction, so try the other side and then
-        // the other axis before giving up.
-        let mut attempts = Vec::new();
-        attempts.push((on_x, sign, distance));
-        attempts.push((on_x, -sign, distance));
-        if moving_x && moving_y {
-            attempts.push((!on_x, if on_x {
-                let mine = (ba.top + ba.bottom) / 2.0;
-                let theirs = (bb.top + bb.bottom) / 2.0;
-                if mine <= theirs { -1.0 } else { 1.0 }
-            } else {
-                let mine = (ba.left + ba.right) / 2.0;
-                let theirs = (bb.left + bb.right) / 2.0;
-                if mine <= theirs { -1.0 } else { 1.0 }
-            }, if on_x { oy } else { ox } + 0.5));
-        }
-        for (axis_x, dir, amount) in attempts {
-            let (nx, ny) = if axis_x { (x + dir * amount, y) } else { (x, y + dir * amount) };
-            if self.place_free_at(id, nx, ny) {
-                if let Ok(inst) = self.get(id) {
-                    inst.x = nx;
-                    inst.y = ny;
-                    inst.xprevious = nx;
-                    inst.yprevious = ny;
-                    inst.xstart = nx;
-                    inst.ystart = ny;
-                }
-                self.boxes_cache.borrow_mut().take();
-                return true;
-            }
-        }
-        false
-    }
-
-    /// The penetration axis of a solid collision: the smaller bbox overlap.
-    /// Restoring both axes turned every enemy standing on a platform into a
-    /// frozen sprite: its horizontal step was undone every frame because its
-    /// one-pixel vertical overlap with the platform triggered the solid reset.
-    /// Keep the other axis so landing still lets the actor walk along the top.
-    pub fn collision_axis(&self, a: i32, b: i32) -> (bool, bool) {
-        let (Some(ba), Some(bb)) = (self.bbox_of(a), self.bbox_of(b)) else {
-            return (true, true);
-        };
-        let ox = (ba.right.min(bb.right) - ba.left.max(bb.left)).max(0.0);
-        let oy = (ba.bottom.min(bb.bottom) - ba.top.max(bb.top)).max(0.0);
-        if ox < oy {
-            (true, false)
-        } else if oy < ox {
-            (false, true)
-        } else {
-            (true, true)
-        }
-    }
-
-    /// The collision-axis version of `revert_to_previous`: restore x, y, or
-    /// both from the pre-step position.
-    pub fn revert_collision_axis(&mut self, id: i32, axes: (bool, bool)) {
-        let (revert_x, revert_y) = axes;
-        if !revert_x && !revert_y {
-            return;
-        }
         if let Ok(inst) = self.get(id) {
-            if revert_x {
-                inst.x = inst.xprevious;
-            }
-            if revert_y {
-                inst.y = inst.yprevious;
-            }
+            inst.x = x;
+            inst.y = y;
         }
         self.boxes_cache.borrow_mut().take();
     }
 
     /// The runner's `FUN_004abf7c`: put the instance back where it was before
     /// this frame's motion, then refresh the box cache the way the runner
-    /// refreshes its bbox at +0xb8. Callers that know the penetration axis use
-    /// `revert_collision_axis` instead.
+    /// refreshes its bbox at +0xb8.
     pub fn revert_to_previous(&mut self, id: i32) {
         let (x, y) = match self.get_ref(id) {
             Some(inst) => (inst.xprevious, inst.yprevious),

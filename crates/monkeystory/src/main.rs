@@ -217,7 +217,7 @@ fn window_title(caption: &str) -> String {
 /// room and a loaded save) goes through this one path, so a title cannot be
 /// left naming the previous map.
 fn apply_scene_window(
-    window: &std::sync::Arc<parking_lot::Mutex<Option<Window>>>,
+    window: &std::sync::Arc<parking_lot::Mutex<Option<Box<Window>>>>,
     caption: &str,
     surface: (u32, u32),
     canvas: &gmgfx::canvas::Canvas,
@@ -248,7 +248,7 @@ fn present_buffer(canvas: &gmgfx::canvas::Canvas, surface: (u32, u32)) -> Vec<u3
 /// surface size and then swapped in. A headless run has no window and is left
 /// alone; a failed rebuild keeps the old window instead of ending the game.
 fn resize_window(
-    window: &std::sync::Arc<parking_lot::Mutex<Option<Window>>>,
+    window: &std::sync::Arc<parking_lot::Mutex<Option<Box<Window>>>>,
     title: &str,
     surface: (u32, u32),
     canvas: &gmgfx::canvas::Canvas,
@@ -268,7 +268,7 @@ fn resize_window(
     // than aborting the game: the next frame's buffer may be a different size,
     // and minifb scales it, but the player keeps playing.
     let mut win = match Window::new(&window_title(title), wanted.0, wanted.1, window_options()) {
-        Ok(win) => win,
+        Ok(win) => Box::new(win),
         Err(e) => {
             eprintln!("could not resize the window to {wanted:?}: {e}; keeping the old one");
             return Ok(());
@@ -280,6 +280,12 @@ fn resize_window(
     // frame. minifb has no resize, so this is the closest equivalent to the
     // runner resizing the existing window in place.
     let preview = present_buffer(canvas, surface);
+    // Keep the Window in a Box. minifb's macOS callback stores a raw pointer
+    // to the `Window` itself (`mfb_set_key_callback(..., transmute(self), ...)`),
+    // so moving the struct after the first present left AppKit calling a
+    // stale key_callback pointer. The crash was a keyDown after a room change,
+    // reading 0x21 through the freed stack copy. A Boxed address is stable
+    // across the Option and Mutex moves.
     if let Err(e) = win.update_with_buffer(&preview, wanted.0, wanted.1) {
         eprintln!("could not present the first frame of the next room: {e}");
     }
@@ -495,12 +501,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let window = match headless {
         Some(_) => None,
         None => {
-            let mut win = Window::new(
+            let mut win = Box::new(Window::new(
                 &window_title(&scene.caption),
                 scene.surface.0 as usize,
                 scene.surface.1 as usize,
                 window_options(),
-            )?;
+            )?);
             win.set_target_fps(60);
             // The game draws its own cursor (object 125); the OS pointer would
             // otherwise sit on top of it.

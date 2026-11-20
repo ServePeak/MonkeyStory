@@ -224,7 +224,7 @@ fn write_shot(buffer: &[u32], w: u32, h: u32, path: &str) {
 /// presents, and how big that buffer is.
 #[derive(Clone)]
 pub struct Shared {
-    pub window: Arc<Mutex<Option<Window>>>,
+    pub window: Arc<Mutex<Option<Box<Window>>>>,
     pub buffer: Arc<Mutex<Vec<u32>>>,
     pub size: Arc<Mutex<(u32, u32)>>,
     /// Where to write the box the first time one is drawn, for looking at. This
