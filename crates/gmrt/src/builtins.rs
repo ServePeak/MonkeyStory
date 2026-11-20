@@ -1060,10 +1060,12 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
                 // object checks before it gets here.
                 return Ok(Value::Real(0.0));
             }
+            // The player may have dropped the save next to the app rather
+            // than in the persistent data directory. Search both rather than
+            // rejecting the file `file_exists` just found.
             let path = world.audio_dir.join(&name);
-            // Like game_save, a bad file answers 0 rather than aborting the
-            // event; the Load object already guards with file_exists.
-            let save = crate::save::read(&path).unwrap_or(None);
+            let load_path = world.find_data_file(&name).unwrap_or(path);
+            let save = crate::save::read(&load_path).unwrap_or(None);
             if let Some(save) = save {
                 // FUN_004e58c5 rejects a save whose registration id differs
                 // from the running game's ("This is a save file for a
@@ -1101,8 +1103,7 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             if name.trim().is_empty() {
                 return Ok(Value::Real(0.0));
             }
-            let path = world.audio_dir.join(&name);
-            Ok(Value::Real(if path.is_file() { 1.0 } else { 0.0 }))
+            Ok(Value::Real(if world.find_data_file(&name).is_some() { 1.0 } else { 0.0 }))
         }
         // ---- message boxes ----
         // The runner shows these in a form and runs a modal loop, so the event
@@ -1131,7 +1132,7 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
         }
         "get_string" => {
             let prompt = str_arg(args, 0);
-            let default = str_arg(args, 1);
+            let default = string_default(world, args, 1);
             world.messages.set_style(&world.message_style.clone());
             let answer = world
                 .messages
@@ -1724,6 +1725,29 @@ fn str_arg(args: &[Value], i: usize) -> String {
         // `string()`: 12.5 becomes "12.50", not Rust's "12.5". draw_text's
         // third argument is often a numeric expression (`global.atkrand/4`,
         // `Monkey.coconum/2`), so this is on screen, not just in messages.
+        Some(Value::Real(n)) => format_gm_number(*n),
+        None => String::new(),
+    }
+}
+
+/// A string prompt's default. The Load object writes
+/// `get_string('Username:',Monkey)`; the GML compiler passes the object
+/// resource as its *name* to a string parameter, but the expression evaluator
+/// had already reduced it to object slot 0, so the prompt started with the
+/// stray text `0`. Recover the resource's name when the value is an object
+/// slot. A real numeric default (the get_integer calls) still goes through the
+/// number path.
+fn string_default(world: &World, args: &[Value], i: usize) -> String {
+    match args.get(i) {
+        Some(Value::Real(n)) if n.fract() == 0.0 && *n >= 0.0 => {
+            let slot = *n as usize;
+            world
+                .objects
+                .get(slot)
+                .map(|object| object.name.clone())
+                .unwrap_or_else(|| format_gm_number(*n))
+        }
+        Some(Value::Str(text)) => text.to_string(),
         Some(Value::Real(n)) => format_gm_number(*n),
         None => String::new(),
     }

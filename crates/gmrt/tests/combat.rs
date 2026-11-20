@@ -107,6 +107,26 @@ fn the_attack_key_swings_and_starts_its_cooldown() {
 
     let after = world.live().filter(|i| i.object == bananas).count();
     assert_eq!(after, before + 1, "the swing created the attack instance");
+    // `instance_create(x,y+9,Banana)` is the data's spawn. The old spawn
+    // settlement saw the banana's bbox overlap the platform under the player
+    // and lifted it 35px, which is the reported "thrown above the head".
+    let banana = world
+        .live()
+        .find(|i| i.object == bananas)
+        .expect("the new Banana");
+    let player_inst = world.get_ref(player).expect("the player");
+    assert!(
+        banana.y <= player_inst.y + 15.0,
+        "banana spawned at y={} while the player is at y={}; it must stay at the front of the body",
+        banana.y,
+        player_inst.y
+    );
+    assert!(
+        banana.y >= player_inst.y - 5.0,
+        "banana spawned above the player's head at y={} (player y={})",
+        banana.y,
+        player_inst.y
+    );
     assert_eq!(value(&world, player, "cooldown"), 1.0, "and started its cooldown");
     // The swing itself is gated, not charged (`if MP > round(3-...)-1`), but
     // the full cage runs the game's own MP upkeep through applies-to-Monkey

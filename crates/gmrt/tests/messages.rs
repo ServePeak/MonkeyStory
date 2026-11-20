@@ -143,6 +143,10 @@ fn the_load_objects_prompt_reaches_the_host() {
     let seen = host.seen();
     assert!(!seen.is_empty(), "the object asked for a name");
     assert_eq!(seen[0].text, "Username:");
+    assert_eq!(
+        seen[0].default, "Monkey",
+        "the GML call passes the object resource as a string default, not its slot number 0"
+    );
     assert_eq!(seen[0].input, Some(gmrt::message::Input::Text));
     // Nothing is saved under that name, so the object's own `else` branch runs:
     // it styles the box and says so with an empty message. That second message is

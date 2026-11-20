@@ -8,6 +8,7 @@ use gmvm::error::Error;
 use gmvm::host::{Host, Who};
 use gmvm::value::Value;
 use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
 
 /// One object's definition as the runtime needs it: identity, inheritance, the
 /// sprite it draws with, and its event/action tree.
@@ -455,6 +456,72 @@ impl World {
         }
     }
 
+    /// Whether an object belongs to the runner's Enemy collision class. This
+    /// is the same class table the collision phase uses, not a second list of
+    /// names. The table is built lazily for hand-made worlds.
+    pub fn object_is_enemy(&mut self, object: usize) -> bool {
+        if self.collision_table.is_none() {
+            self.collision_table = Some(std::sync::Arc::new(
+                crate::collision_table::CollisionTable::from_defs(&self.objects),
+            ));
+        }
+        self.collision_table
+            .as_ref()
+            .and_then(|table| table.class_of(object))
+            .map(|class| class == crate::collision_table::CollisionClass::Enemy)
+            .unwrap_or(false)
+    }
+
+    /// Directories a game data file may live in. The first entry is the
+    /// persistent save directory; the rest are the places a player naturally
+    /// puts a downloaded `.sav`: beside the executable, beside the `.app`
+    /// bundle (the macOS extraction directory), and the working directory.
+    /// Without these, a save dropped next to MonkeyStory.app was invisible to
+    /// the Load prompt even though `file_exists` was called on it.
+    pub fn data_file_dirs(&self) -> Vec<PathBuf> {
+        let mut dirs = vec![self.audio_dir.clone()];
+        if let Ok(exe) = std::env::current_exe() {
+            let mut dir = exe.parent().map(Path::to_path_buf);
+            for _ in 0..4 {
+                let Some(d) = dir else { break };
+                dirs.push(d.clone());
+                dir = d.parent().map(Path::to_path_buf);
+            }
+        }
+        if let Ok(cwd) = std::env::current_dir() {
+            dirs.push(cwd);
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        dirs.retain(|d| seen.insert(d.clone()));
+        dirs
+    }
+
+    /// Resolve a game data file (`game_load`, `file_exists`) in the same order
+    /// the player would look for it. Only existing files count.
+    pub fn find_data_file(&self, name: &str) -> Option<PathBuf> {
+        if name.trim().is_empty() {
+            return None;
+        }
+        let mut names = vec![name.to_string()];
+        // The game's own saves are usually named with `.sav`, but the prompt is
+        // a free-text field: a player typing `level40` should still find
+        // `level40.sav` beside the app.
+        if !name.ends_with(".sav") {
+            names.push(format!("{name}.sav"));
+        }
+        let dirs = self.data_file_dirs();
+        for candidate in names {
+            if let Some(path) = dirs
+                .iter()
+                .map(|dir| dir.join(&candidate))
+                .find(|path| path.is_file())
+            {
+                return Some(path);
+            }
+        }
+        None
+    }
+
     /// Lift a freshly spawned moving actor out of a solid if the room/data
     /// placed its mask a pixel or two into the platform. Several spawners put
     /// a 68px-tall enemy marker at the platform's top minus 64, so the enemy's
@@ -469,14 +536,30 @@ impl World {
     /// sets hspeed=3; Nubv2 is solid but moving). Walls, the stationary player
     /// and arbitrary props are untouched.
     pub fn settle_spawned_actor(&mut self, id: i32) {
-        let Some(inst) = self.get_ref(id) else { return };
+        // Only enemies are spawn-settled. The heuristic was written for the
+        // enemy spawners that place a tall actor a few pixels inside the floor,
+        // but it also caught every moving projectile: a Banana created at
+        // `Monkey.y + 9` overlaps the platform the player is standing on, so
+        // the lift moved it 35px up and it looked as if it had been thrown over
+        // the player's head. Projectiles are not obstacles and must keep the
+        // exact position the game's `instance_create` gave them.
+        let (object, hspeed, vspeed, gravity) = {
+            let Some(inst) = self.get_ref(id) else { return };
+            (inst.object, inst.hspeed, inst.vspeed, inst.gravity)
+        };
+        if !self.object_is_enemy(object) {
+            return;
+        }
         // Nubv2 is solid in the data, so a solid spawn must settle too. A wall
         // or a Monsterblock has no motion/gravity and is skipped by the test
         // below; the solid flag alone is not a reason to leave a mover buried.
-        if inst.hspeed == 0.0 && inst.vspeed == 0.0 && inst.gravity == 0.0 {
+        if hspeed == 0.0 && vspeed == 0.0 && gravity == 0.0 {
             return;
         }
-        let (x, y) = (inst.x, inst.y);
+        let (x, y) = {
+            let Some(inst) = self.get_ref(id) else { return };
+            (inst.x, inst.y)
+        };
         if !self.collides_at(id, x, y, false) {
             return;
         }

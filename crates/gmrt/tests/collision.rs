@@ -327,7 +327,7 @@ fn a_solid_landing_resets_both_axes_before_the_event() {
 #[test]
 fn solid_actors_without_a_mutual_collision_event_do_not_pair() {
     let mut w = World::default();
-    let mut mover = obj("nubv2", 0, -1);
+    let mut mover = obj("Nubv2", 0, -1);
     mover.solid = true;
     mover.events = vec![Event { group: 4, kind: 99, actions: vec![] }];
     w.objects.push(mover);
@@ -359,7 +359,7 @@ fn solid_actors_without_a_mutual_collision_event_do_not_pair() {
 #[test]
 fn a_solid_enemy_spawn_is_lifted_out_of_the_platform() {
     let mut w = World::default();
-    let mut mover = obj("nubv2", 0, -1);
+    let mut mover = obj("Nubv2", 0, -1);
     mover.solid = true;
     let mut platform = obj("wall", 0, -1);
     platform.solid = true;
@@ -532,4 +532,34 @@ fn the_real_town_rope_reaches_its_platform() {
          the climbable strip must reach the ledge",
         platform.bottom
     );
+}
+
+/// Kills: running the enemy spawn-settlement heuristic on projectiles. A
+/// Banana is created at `Monkey.y + 9`; that overlaps the platform the player
+/// is standing on, so the old "lift any moving spawn out of a solid" branch
+/// moved it 35px up and the banana appeared over the player's head instead of
+/// in front of the body. Projectiles must keep the exact create position.
+#[test]
+fn a_projectile_spawn_is_not_lifted_out_of_the_platform() {
+    let mut w = World::default();
+    let mut banana = obj("Banana", 0, -1);
+    banana.solid = false;
+    let mut platform = obj("Wall", 0, -1);
+    platform.solid = true;
+    w.objects.push(banana);
+    w.objects.push(platform);
+    w.sprites.insert(0, sprite(8.0, 8.0, 0.0, 0.0));
+    let a = w.create(0);
+    let b = w.create(1);
+    for (id, x, y) in [(a, 0.0, 0.0), (b, 0.0, 6.0)] {
+        let inst = w.get(id).unwrap();
+        inst.x = x;
+        inst.y = y;
+        inst.xprevious = x;
+        inst.yprevious = y;
+    }
+    w.get(a).unwrap().hspeed = 5.0;
+    let (x0, y0) = (w.get(a).unwrap().x, w.get(a).unwrap().y);
+    w.settle_spawned_actor(a);
+    assert_eq!((w.get(a).unwrap().x, w.get(a).unwrap().y), (x0, y0));
 }

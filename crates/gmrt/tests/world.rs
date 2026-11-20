@@ -468,3 +468,32 @@ fn saves_live_in_a_persistent_app_data_directory() {
         w.audio_dir.display()
     );
 }
+
+/// Kills: looking only in the persistent Application Support directory. A
+/// player who downloads `level40.sav` beside MonkeyStory.app expects Load to
+/// see it; the search must include the executable's directory and the app
+/// bundle's parent.
+#[test]
+fn a_save_beside_the_executable_is_found() {
+    let exe = std::env::current_exe().expect("the test executable");
+    let dir = exe.parent().expect("a directory").to_path_buf();
+    let name = format!("monkeystory-near-exe-{}.sav", std::process::id());
+    let path = dir.join(&name);
+    std::fs::write(&path, b"probe").expect("write beside the test executable");
+    let world = World::default();
+    let found = world.find_data_file(&name);
+    let _ = std::fs::remove_file(&path);
+    assert_eq!(found.as_deref(), Some(path.as_path()));
+}
+
+#[test]
+fn a_save_typed_without_its_extension_is_still_found() {
+    let dir = std::env::temp_dir().join(format!("monkeystory-ext-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let path = dir.join("level40.sav");
+    std::fs::write(&path, b"probe").expect("write");
+    let mut world = World::default();
+    world.audio_dir = dir.clone();
+    assert_eq!(world.find_data_file("level40").as_deref(), Some(path.as_path()));
+    let _ = std::fs::remove_dir_all(dir);
+}

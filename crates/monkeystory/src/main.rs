@@ -250,6 +250,12 @@ fn apply_scene_window(
 ) -> Result<(), Box<dyn std::error::Error>> {
     resize_window(window, caption, surface, canvas)?;
     if let Some(win) = window.lock().as_mut() {
+        // Same-size room changes do not rebuild the window, so put the new
+        // room's composed canvas into the existing one now. Otherwise the old
+        // map remained on screen until the next frame and any repaint during
+        // that gap exposed the window backing.
+        let preview = present_buffer(canvas, surface);
+        let _ = win.update_with_buffer(&preview, surface.0 as usize, surface.1 as usize);
         win.set_title(&window_title(caption));
     }
     Ok(())
@@ -268,6 +274,41 @@ fn present_buffer(canvas: &gmgfx::canvas::Canvas, surface: (u32, u32)) -> Vec<u3
     }
     buffer
 }
+
+/// Show or hide the native macOS window while its first buffer is prepared.
+/// minifb 0.28 has no hidden-create option: `Window::new` immediately orders
+/// the NSWindow on screen, so the new room's replacement window flashed its
+/// default gray backing before `update_with_buffer` put the composed canvas
+/// into it. On macOS `get_window_handle()` is the `OSXWindow*`; ask AppKit to
+/// order it out until the buffer is ready. Other platforms have no such flash
+/// here, so this is a no-op there.
+#[cfg(target_os = "macos")]
+fn set_native_window_visible(win: &Window, visible: bool) {
+    use std::ffi::{c_char, c_void};
+    #[link(name = "objc")]
+    extern "C" {
+        fn sel_registerName(name: *const c_char) -> *mut c_void;
+        fn objc_msgSend();
+    }
+    type VoidSend = unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void);
+    unsafe {
+        let handle = win.get_window_handle();
+        if handle.is_null() {
+            return;
+        }
+        let selector: &[u8] = if visible {
+            b"makeKeyAndOrderFront:\0"
+        } else {
+            b"orderOut:\0"
+        };
+        let sel = sel_registerName(selector.as_ptr() as *const c_char);
+        let send: VoidSend = std::mem::transmute(objc_msgSend as *const ());
+        send(handle, sel, std::ptr::null_mut());
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn set_native_window_visible(_win: &Window, _visible: bool) {}
 
 /// Re-create the window when a room change gives the game a different
 /// viewport. minifb has no `set_size`, so a new window is built at the new
@@ -300,6 +341,10 @@ fn resize_window(
             return Ok(());
         }
     };
+    // Keep the freshly created native window off screen until its destination
+    // picture is in the buffer. Hiding after `Window::new` is the first moment
+    // minifb gives us; the old window remains visible behind it.
+    set_native_window_visible(&win, false);
     // A newly created window shows its own uninitialised background until the
     // first present. Put the destination's already-composed room/background
     // into it before swapping it in, so the transition does not flash a gray
@@ -318,6 +363,7 @@ fn resize_window(
     win.set_target_fps(60);
     // The game draws its own cursor (object 125); show only that one.
     win.set_cursor_visibility(false);
+    set_native_window_visible(&win, true);
     // Build the new window first, then replace the old one in one move. The
     // old native window is closed by `Window::drop`; keeping it around (as an
     // "offscreen" retired window) left the previous map's title and message

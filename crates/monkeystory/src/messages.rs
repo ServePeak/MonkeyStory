@@ -13,6 +13,30 @@ use minifb::{Key, MouseButton, Window};
 use parking_lot::Mutex;
 use std::sync::Arc;
 
+/// The form's own text inset. `FUN_004e2d60` positions the message label at
+/// `(0x18, 0x10)` — 24px from the left and 16px from the top — and sizes it
+/// `form_width - 0x30`. The old host used 10/10, which put dialogue over the
+/// scroll's rolled edge and its banana icon.
+const TEXT_PAD_X: u32 = 24;
+const TEXT_PAD_Y: u32 = 16;
+/// The label's bottom is kept above the button strip, and above the edit
+/// control for a prompt.
+const BUTTON_STRIP: u32 = 44;
+const EDIT_HEIGHT: u32 = 22;
+const EDIT_GAP: u32 = 12;
+
+fn text_origin(rect: (u32, u32, u32, u32)) -> (f64, f64) {
+    (rect.0 as f64 + TEXT_PAD_X as f64, rect.1 as f64 + TEXT_PAD_Y as f64)
+}
+
+/// The input control of a `get_string`/`get_integer` form. The runner's layout
+/// puts it above the button row, inset by the same left margin as the label.
+fn edit_rect(rect: (u32, u32, u32, u32)) -> (u32, u32, u32, u32) {
+    let (x0, y0, w, h) = rect;
+    let top = y0 + h.saturating_sub(BUTTON_STRIP + EDIT_HEIGHT + EDIT_GAP);
+    (x0 + TEXT_PAD_X, top, w.saturating_sub(TEXT_PAD_X * 2), EDIT_HEIGHT)
+}
+
 /// Draw the game's box over whatever the frame last put in the buffer: the
 /// panel it asked for (`message_background`), its text in the game's own font,
 /// and one strip per button.
@@ -56,14 +80,11 @@ fn draw_box(
             }
         }
     }
-    // A prompt is one line: the label and the edit buffer. The old host drew
-    // the label once and then drew `label + typed` over it on every keystroke,
-    // so a deleted character left its old glyphs behind and the prompt looked
-    // doubled.
-    let shown = match typed {
-        Some(text) => format!("{}{}", message.text, text),
-        None => message.text.clone(),
-    };
+    // The message label and the edit buffer are separate form controls. The
+    // old host concatenated them and drew the result at 10,10, which put the
+    // text over the scroll edge and made a typed default look like part of the
+    // prompt (`Username:0`). Draw the label at the form's 24/16 inset and, for
+    // a prompt, put the value in its own edit control above the buttons.
     if let Some(font) = select_font(shared, &style.text_font.0) {
         let mut canvas = gmgfx::canvas::Canvas::new(box_w, box_h);
         for (i, px) in panel.iter().enumerate() {
@@ -74,16 +95,54 @@ fn draw_box(
             canvas.pixels[at + 3] = 255;
         }
         let rgba = colour(style.text_font.2);
-        // The original message control wraps at its box width. Drawing the
-        // whole line clipped NPC dialogue mid-word ("...wish to be he").
-        let mut y = 10.0;
-        let step = gmgfx::text::line_height(font).max(12.0) + 2.0;
-        for line in wrap_text(font, &shown, box_w.saturating_sub(20) as f64) {
-            if y + step > box_h as f64 - 34.0 {
+        let (tx, ty) = text_origin((x0, y0, box_w, box_h));
+        let line_h = gmgfx::text::line_height(font);
+        let step = line_h.max(12.0) + 2.0;
+        let edit = edit_rect((x0, y0, box_w, box_h));
+        let text_bottom = if typed.is_some() {
+            (edit.1 - y0) as f64 - 4.0
+        } else {
+            (box_h - BUTTON_STRIP) as f64
+        };
+        let mut y = ty - y0 as f64;
+        for line in wrap_text(
+            font,
+            &message.text,
+            box_w.saturating_sub(TEXT_PAD_X * 2) as f64,
+        ) {
+            if y + step > text_bottom {
                 break;
             }
-            gmgfx::text::draw_text(&mut canvas, font, &line, 10.0, y, rgba);
+            gmgfx::text::draw_text(&mut canvas, font, &line, tx - x0 as f64, y, rgba);
             y += step;
+        }
+        if let Some(value) = typed {
+            // A real edit control: light field, dark one-pixel border, text
+            // vertically centred. Its coordinates are relative to the panel.
+            let (ex, ey, ew, eh) = edit;
+            let (rx, ry) = (ex - x0, ey - y0);
+            for py in 0..eh {
+                for px in 0..ew {
+                    let edge = px == 0 || py == 0 || px + 1 == ew || py + 1 == eh;
+                    let at = ((ry + py) * box_w + rx + px) as usize * 4;
+                    if at + 3 < canvas.pixels.len() {
+                        let c: u32 = if edge { BORDER } else { 0x00FF_FFFF };
+                        canvas.pixels[at] = (c & 0xFF) as u8;
+                        canvas.pixels[at + 1] = ((c >> 8) & 0xFF) as u8;
+                        canvas.pixels[at + 2] = ((c >> 16) & 0xFF) as u8;
+                        canvas.pixels[at + 3] = 255;
+                    }
+                }
+            }
+            let ty = ry as f64 + (eh as f64 - line_h) / 2.0;
+            gmgfx::text::draw_text(
+                &mut canvas,
+                font,
+                value,
+                rx as f64 + 6.0,
+                ty,
+                rgba,
+            );
         }
         for (i, px) in canvas.pixels.chunks_exact(4).enumerate() {
             panel[i] = ((px[2] as u32) << 16) | ((px[1] as u32) << 8) | px[0] as u32;
@@ -573,5 +632,33 @@ mod button_label_tests {
             button_labels(&Message::extended("?", vec!["&Yes".into(), "&No".into()])),
             vec!["Yes", "No"]
         );
+    }
+}
+
+#[cfg(test)]
+mod layout_tests {
+    use super::{edit_rect, text_origin, BUTTON_STRIP, TEXT_PAD_X, TEXT_PAD_Y};
+
+    /// Kills: drawing dialogue at the box's top-left (`10,10` in the old
+    /// host). The runner's message form (`FUN_004e2d60`) places the label at
+    /// 24,16 and sizes it `width - 48`; the scroll's rolled edge and icon need
+    /// that inset.
+    #[test]
+    fn the_message_label_uses_the_forms_inset() {
+        let rect = (100, 50, 308, 121);
+        assert_eq!(text_origin(rect), (100.0 + 24.0, 50.0 + 16.0));
+        assert_eq!((TEXT_PAD_X, TEXT_PAD_Y), (24, 16));
+    }
+
+    /// The prompt's value is a separate edit control, not text appended to
+    /// the label. It stays inside the panel and above the button strip.
+    #[test]
+    fn a_prompt_gets_a_separate_edit_control_above_the_buttons() {
+        let rect = (100, 50, 308, 121);
+        let edit = edit_rect(rect);
+        assert_eq!(edit.0, rect.0 + TEXT_PAD_X);
+        assert_eq!(edit.2, rect.2 - TEXT_PAD_X * 2);
+        assert!(edit.1 > rect.1 + TEXT_PAD_Y);
+        assert!(edit.1 + edit.3 <= rect.1 + rect.3 - BUTTON_STRIP + 1);
     }
 }
