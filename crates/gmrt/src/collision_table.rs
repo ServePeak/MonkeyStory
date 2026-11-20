@@ -7,7 +7,8 @@
 //! happened to be solid was treated as a collider for every solid actor around
 //! it.
 //!
-//! This module turns the object records into one table once per world:
+//! This module turns the object records into one table per game, shared by
+//! every room world:
 //! - the normal pair rule is still the data's registered `4/<object>` event;
 //! - objects are also given a collision class;
 //! - the `Enemy` base class blocks Enemy<->Enemy and Enemy<->Player pairs, even
@@ -108,6 +109,17 @@ impl CollisionTable {
         table
     }
 
+    /// Whether the collision-class policy forbids this object pair. This is
+    /// separate from `allows`: solid queries (`place_free`,
+    /// `action_move_contact`) use the solid flag, not the event pair, but they
+    /// must still obey the same Enemy<->Enemy / Enemy<->Player exclusion.
+    pub fn class_blocks(&self, a: usize, b: usize) -> bool {
+        match (self.classes.get(a), self.classes.get(b)) {
+            (Some(a), Some(b)) => a.blocks(*b),
+            _ => false,
+        }
+    }
+
     /// Whether the object pair is in the runner's collision table.
     pub fn allows(&self, a: usize, b: usize) -> bool {
         if a >= self.n || b >= self.n {
@@ -115,7 +127,7 @@ impl CollisionTable {
         }
         // The class policy is applied after the data-driven pair bits, so a
         // later object record cannot re-enable Enemy<->Enemy or Enemy<->Player.
-        if self.classes[a].blocks(self.classes[b]) {
+        if self.class_blocks(a, b) {
             return false;
         }
         let at = a * self.n + b;

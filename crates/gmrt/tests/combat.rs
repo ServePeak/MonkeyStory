@@ -896,3 +896,48 @@ fn enemies_start_on_top_of_the_platform_not_inside_it() {
         );
     }
 }
+
+/// Kills: pairing directional sprites by name alone. The data has several
+/// different resources called `WalkL`/`WalkR` (Warrior is 49x64, the slime is
+/// 41x34). A global name map paired Warrior's 60 with the slime's 500, so
+/// turning left/right swapped its collision mask to a different size and let
+/// the enemy sink into the platform. Opposite sprites must agree in size.
+#[test]
+fn duplicate_directional_sprite_names_do_not_cross_pair_different_masks() {
+    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
+    let room = game
+        .rooms
+        .iter()
+        .flatten()
+        .find(|r| !r.instances.is_empty())
+        .expect("a room");
+    let world = mkboot::booted_world(&game, room).expect("a world");
+    for (slot, &(left, right)) in &world.facing_pairs {
+        let size = |s: i32| {
+            world
+                .sprites
+                .get(&s)
+                .map(|info| (info.width, info.height))
+        };
+        assert_eq!(
+            size(*slot),
+            size(left),
+            "facing pair {slot}->{left} changed the mask size"
+        );
+        assert_eq!(
+            size(*slot),
+            size(right),
+            "facing pair {slot}->{right} changed the mask size"
+        );
+    }
+    // The specific collision: 60 is WalkR 49x64 and must pair with 59, not
+    // with the 41x34 WalkR at 500.
+    if let (Some(&(left, right)), Some(info)) = (
+        world.facing_pairs.get(&60),
+        world.sprites.get(&60),
+    ) {
+        assert_eq!((info.width, info.height), (49.0, 64.0));
+        assert_eq!(left, 59);
+        assert_eq!(right, 60);
+    }
+}

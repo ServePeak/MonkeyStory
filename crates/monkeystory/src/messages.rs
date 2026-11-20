@@ -225,6 +225,13 @@ fn write_shot(buffer: &[u32], w: u32, h: u32, path: &str) {
 #[derive(Clone)]
 pub struct Shared {
     pub window: Arc<Mutex<Option<Box<Window>>>>,
+    /// Windows that were replaced when a room changed its port. minifb's
+    /// native backends keep a raw pointer to the `Window` in their key
+    /// callback, and AppKit can still deliver a queued key event to the old
+    /// native window after it has been replaced. Dropping the old `Box` would
+    /// free that pointer again; parking it (offscreen) keeps the callback
+    /// target alive for the rest of the process.
+    pub retired: Arc<Mutex<Vec<Box<Window>>>>,
     pub buffer: Arc<Mutex<Vec<u32>>>,
     pub size: Arc<Mutex<(u32, u32)>>,
     /// Where to write the box the first time one is drawn, for looking at. This

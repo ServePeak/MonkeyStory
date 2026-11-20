@@ -423,3 +423,43 @@ fn the_real_object_table_uses_the_enemy_base_class() {
     assert!(table.allows(nubv2, block), "enemy still collides with Monsterblock");
     assert!(table.allows(nub, block), "NUB still collides with Monsterblock");
 }
+
+/// Kills: applying the enemy base class only to the collision-event phase.
+/// `place_free` / `action_move_contact` test the solid flag, so a solid enemy
+/// still stopped another enemy's downward landing (the "enemies stand on top
+/// of each other" bug) and a solid Nubv2 blocked the player even though no
+/// collision event exists between them. The same global class table must
+/// filter solid queries too.
+#[test]
+fn a_solid_enemy_does_not_block_place_free_but_a_wall_does() {
+    use gmrt::collision_table::CollisionTable;
+    let mut w = World::default();
+    w.objects.push(obj("Monkey", 0, -1));
+    let mut enemy = obj("Nubv2", 0, -1);
+    enemy.solid = true;
+    w.objects.push(enemy);
+    let mut wall = obj("Wall", 0, -1);
+    wall.solid = true;
+    w.objects.push(wall);
+    w.sprites.insert(0, sprite(8.0, 8.0, 0.0, 0.0));
+    w.collision_table = Some(std::sync::Arc::new(CollisionTable::from_defs(&w.objects)));
+    let player = w.create(0);
+    let foe = w.create(1);
+    let solid = w.create(2);
+    for (id, x, y) in [(player, 40.0, 40.0), (foe, 0.0, 0.0), (solid, 50.0, 50.0)] {
+        let inst = w.get(id).unwrap();
+        inst.x = x;
+        inst.y = y;
+        inst.xprevious = x;
+        inst.yprevious = y;
+    }
+    assert!(
+        w.place_free_at(player, 0.0, 0.0),
+        "the player must not be blocked by a solid enemy"
+    );
+    assert!(w.place_free_at(foe, 0.0, 0.0), "the caller is never its own obstacle");
+    assert!(
+        w.place_free_at(foe, 50.0, 50.0) == false,
+        "a solid wall still blocks the enemy"
+    );
+}

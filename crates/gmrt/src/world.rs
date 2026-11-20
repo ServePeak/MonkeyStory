@@ -341,44 +341,83 @@ impl World {
     /// is data-driven: no object list is involved, so a new NPC only needs the
     /// game's usual L/R suffix to be handled.
     pub fn index_facing_sprites(&mut self) {
-        let by_name: BTreeMap<String, i32> =
-            self.sprite_names.iter().map(|(slot, name)| (name.clone(), *slot)).collect();
+        // Sprite names are NOT unique: the data has several resources named
+        // `WalkL`/`WalkR` (Warrior 49x64, slime 41x34, ...). A name-only map
+        // paired Warrior's 60 with the slime's 500, so walking flipped its
+        // collision mask from 64px to 34px and the actor dropped into the
+        // platform it had been standing on. Match the opposite-side candidate
+        // by the sprite's own size instead; an ambiguous same-size candidate
+        // is left unpaired rather than guessed.
+        let mut by_name: BTreeMap<String, Vec<i32>> = BTreeMap::new();
         for (slot, name) in &self.sprite_names {
+            by_name.entry(name.clone()).or_default().push(*slot);
+        }
+        let size = |slot: i32| {
+            self.sprites
+                .get(&slot)
+                .map(|s| (s.width, s.height))
+        };
+        let pick = |name: &str, dims: Option<(f64, f64)>| -> Option<i32> {
+            let dims = dims?;
+            let mut found = by_name
+                .get(name)?
+                .iter()
+                .copied()
+                .filter(|slot| size(*slot) == Some(dims));
+            let first = found.next()?;
+            if found.next().is_some() {
+                return None;
+            }
+            Some(first)
+        };
+        let names: Vec<(i32, String)> =
+            self.sprite_names.iter().map(|(slot, name)| (*slot, name.clone())).collect();
+        for (slot, name) in names {
+            let dims = size(slot);
             let (left, right) = if let Some(stem) = name.strip_suffix('R') {
                 let left_name = format!("{stem}L");
-                let left = by_name.get(&left_name).or_else(|| by_name.get(stem));
+                let left = pick(&left_name, dims).or_else(|| {
+                    if stem == name {
+                        None
+                    } else {
+                        pick(stem, dims)
+                    }
+                });
                 match left {
-                    Some(left) => (*left, *slot),
+                    Some(left) => (left, slot),
                     None => continue,
                 }
             } else if let Some(stem) = name.strip_suffix('r') {
                 let left_name = format!("{stem}l");
-                match by_name.get(&left_name) {
-                    Some(left) => (*left, *slot),
+                match pick(&left_name, dims) {
+                    Some(left) => (left, slot),
                     None => continue,
                 }
             } else if let Some(stem) = name.strip_suffix('L') {
                 let right_name = format!("{stem}R");
-                match by_name.get(&right_name) {
-                    Some(right) => (*slot, *right),
+                match pick(&right_name, dims) {
+                    Some(right) => (slot, right),
                     None => continue,
                 }
             } else if let Some(stem) = name.strip_suffix('l') {
                 let right_name = format!("{stem}r");
-                match by_name.get(&right_name) {
-                    Some(right) => (*slot, *right),
+                match pick(&right_name, dims) {
+                    Some(right) => (slot, right),
                     None => continue,
                 }
             } else {
                 let right_name = format!("{name}R");
-                match by_name.get(&right_name) {
-                    Some(right) => (*slot, *right),
+                match pick(&right_name, dims) {
+                    Some(right) => (slot, right),
                     None => continue,
                 }
             };
-            self.facing_pairs.insert(*slot, (left, right));
+            if left != right {
+                self.facing_pairs.insert(slot, (left, right));
+            }
         }
     }
+
     /// Lift a freshly spawned moving actor out of a solid if the room/data
     /// placed its mask a pixel or two into the platform. Several spawners put
     /// a 68px-tall enemy marker at the platform's top minus 64, so the enemy's
@@ -913,6 +952,17 @@ impl World {
             }
             if !against_all && !other.solid {
                 continue;
+            }
+            // The solid flag answers "can this block movement", but the game's
+            // new base classes say enemies do not physically collide with one
+            // another or with the player. `action_move_contact` and `place_free`
+            // both come through here; without this check a landing enemy would
+            // stop on top of another solid enemy, and the player would be
+            // blocked by an invisible Nubv2.
+            if let Some(table) = &self.collision_table {
+                if table.class_blocks(me.object, other.object) {
+                    continue;
+                }
             }
             let Some(b) = self.bbox_of_inst(other) else { continue };
             if probe.overlaps(&b) && self.masks_overlap_at(me, x, y, other, other.x, other.y) {
