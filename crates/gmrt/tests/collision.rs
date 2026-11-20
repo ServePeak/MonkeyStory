@@ -463,3 +463,73 @@ fn a_solid_enemy_does_not_block_place_free_but_a_wall_does() {
         "a solid wall still blocks the enemy"
     );
 }
+
+/// Kills: using the raw mask bbox without subtracting the sprite origin.
+/// `FUN_004aa958` subtracts the sprite's +0xc/+0x10 origin before rounding.
+/// The town rope is a 7x32 sprite with origin (3,16), so omitting it moved the
+/// climbable strip 16px down and cut the rope off before the platform.
+#[test]
+fn a_masked_box_is_offset_by_the_sprite_origin() {
+    let mut w = World::default();
+    w.objects.push(obj("a", 0, -1));
+    let mut info = sprite(8.0, 8.0, 2.0, 3.0);
+    info.masks = vec![MaskData {
+        width: 8,
+        height: 8,
+        left: 0.0,
+        top: 0.0,
+        right: 7.0,
+        bottom: 7.0,
+        pixels: vec![1; 64],
+    }];
+    w.sprites.insert(0, info);
+    let a = w.create(0);
+    w.get(a).unwrap().x = 10.0;
+    w.get(a).unwrap().y = 20.0;
+    let b = w.bbox_of(a).expect("masked box");
+    // The runner's broad-phase right/bottom are the exclusive edge
+    // (`(mask.right - origin) + 1`), which is why the fixture sprite's 8px mask
+    // spans 8..16 rather than 8..15.
+    assert_eq!((b.left, b.top), (8.0, 17.0));
+    assert_eq!((b.right, b.bottom), (16.0, 25.0));
+}
+
+/// Kills: drawing/placing the town rope by its sprite origin instead of its
+/// mask-relative box. Sprite 889 is 7x32 with origin (3,16); its room instances
+/// start at y=228 so the visual rope reaches the platform at y=216..228. The
+/// raw mask box starts at y=229, leaving a one-pixel gap: the player can climb
+/// up the rope but `place_meeting(x,y,rope)` turns false before their feet
+/// reach the platform, so they slide back down. This asserts the real city
+/// rope's top edge overlaps the platform it is attached to.
+#[test]
+fn the_real_town_rope_reaches_its_platform() {
+    let path = gmdata::fixtures::executable().expect("G1: set MONKEYSTORY_EXE");
+    let (game, _stream) = mkboot::load(std::path::Path::new(&path)).expect("the game");
+    let slot = game
+        .rooms
+        .iter()
+        .position(|r| r.as_ref().map(|r| r.name == "MonkeyCageCity").unwrap_or(false))
+        .expect("MonkeyCageCity");
+    let room = game.rooms[slot].as_ref().unwrap();
+    let mut world = mkboot::booted_world(&game, room).expect("a world");
+    world.current_room = Some(slot as i32);
+    mkboot::start(&mut world, room).expect("start");
+    let rope_top = world
+        .live()
+        .filter(|i| world.objects[i.object].name == "rope")
+        .filter_map(|i| world.bbox_of(i.id))
+        .map(|b| b.top)
+        .fold(f64::INFINITY, f64::min);
+    let platform = world
+        .live()
+        .filter(|i| world.objects[i.object].name == "NotSolidjump")
+        .filter_map(|i| world.bbox_of(i.id))
+        .find(|b| b.left <= 1559.0 && b.right >= 1554.0)
+        .expect("the rope's platform");
+    assert!(
+        rope_top <= platform.bottom,
+        "rope top {rope_top} ends below platform bottom {}; \
+         the climbable strip must reach the ledge",
+        platform.bottom
+    );
+}

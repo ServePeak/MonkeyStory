@@ -1475,8 +1475,14 @@ impl World {
                 bottom: edge(b.bottom),
             });
         };
-        let (mut left, mut right) = (mask.left * xs, (mask.right + 1.0) * xs);
-        let (mut top, mut bottom) = (mask.top * ys, (mask.bottom + 1.0) * ys);
+        // A mask's bbox is in sprite coordinates, but the instance is placed at
+        // its origin. FUN_004aa958 subtracts the sprite origin (+0xc/+0x10)
+        // before rounding the edges. Omitting it shifted every real masked
+        // object by its origin: ropes (origin 3,16) ended 16px too soon, and
+        // projectiles/actors collided at the wrong place.
+        let (ox, oy) = (info.xorigin * xs, info.yorigin * ys);
+        let (mut left, mut right) = ((mask.left * xs) - ox, ((mask.right + 1.0) * xs) - ox);
+        let (mut top, mut bottom) = ((mask.top * ys) - oy, ((mask.bottom + 1.0) * ys) - oy);
         if left > right {
             std::mem::swap(&mut left, &mut right);
         }

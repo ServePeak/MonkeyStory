@@ -156,6 +156,17 @@ impl Scene {
             backgrounds,
             (room.width, room.height),
         );
+        // Compose the destination's first picture now, before the caller can
+        // swap the window. Drawing only the room colour/behind layers here
+        // meant a map with no behind layer presented its gray clear colour
+        // until the next frame (the reported gray flash between maps). This
+        // runs Draw, not Step, so the room's state is not advanced twice.
+        let background = FrameBackground {
+            colour: room.colour,
+            layers: &room.backgrounds,
+            room: (room.width, room.height),
+        };
+        gmrt::frame::draw(&mut world, &mut renderer, (room.width, room.height), Some(&background))?;
         Ok(Scene {
             slot,
             name: room.name.clone(),
