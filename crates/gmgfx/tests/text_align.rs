@@ -99,6 +99,16 @@ fn a_newline_starts_a_new_line_at_the_original_x() {
     assert_eq!(two.1, one.1, "the first line is unmoved: {two:?}");
 }
 
+/// FUN_005493e4 does not emit a trailing empty line: "A\n" is one line, so
+/// bottom alignment shifts by one line height, not two.
+#[test]
+fn a_trailing_newline_does_not_add_a_phantom_line() {
+    let lh = gmgfx::text::line_height(&font0()) as i64;
+    let top = ink_box("A\n", 10.0, 100.0, 0, 0).expect("draws");
+    let bottom = ink_box("A\n", 10.0, 100.0, 0, 2).expect("draws");
+    assert_eq!(top.1 - bottom.1, lh, "one line, not two: {top:?} {bottom:?}");
+}
+
 /// Kills: centring/right-aligning against the whole string instead of each
 /// line, and off-by-one width measurement.
 #[test]
@@ -107,7 +117,10 @@ fn halign_centres_and_right_aligns_each_line_on_x() {
     let centre = ink_box("MM", 200.0, 50.0, 1, 0).expect("draws");
     let right = ink_box("MM", 200.0, 50.0, 2, 0).expect("draws");
     let w = left.2 - left.0 + 1;
-    assert_eq!(left.0, 200, "left-aligned ink starts at x");
+    // FUN_005193a8 places a glyph at pen + its left bearing, not at the
+    // bare pen. font0's M has a bearing of one pixel.
+    let bearing = gmgfx::text::Table::of(&font0(), gmgfx::text::Table::Bearing, b'M') as i64;
+    assert_eq!(left.0, 200 + bearing, "left-aligned ink starts at pen + bearing");
     assert!(
         (centre.0 - (200 - w / 2)).abs() <= 2,
         "centred ink starts near x - width/2: centre {:?} width {}",
@@ -118,7 +131,7 @@ fn halign_centres_and_right_aligns_each_line_on_x() {
     // so the last glyph's ink stops one advance-to-width gap short of x.
     let gap = gmgfx::text::Table::of(&font0(), gmgfx::text::Table::Advance, b'M')
         - gmgfx::text::Table::of(&font0(), gmgfx::text::Table::Width, b'M');
-    assert_eq!(right.2, 200 - gap as i64 - 1, "right-aligned ink ends at x - gap - 1: {right:?}");
+    assert_eq!(right.2, 200 + bearing - gap as i64 - 1, "right-aligned ink ends at pen + bearing - gap - 1: {right:?}");
     // Each line aligns independently: the shorter line must not drag the
     // longer one's right edge.
     let mixed = ink_box("MM\nI", 200.0, 50.0, 2, 0).expect("draws");
@@ -135,7 +148,8 @@ fn a_rotated_sprite_pivots_about_its_origin() {
     // An 8x2 opaque bar, origin at (0,0).
     let draw = |rot: f64| {
         let mut r = FrameRenderer::new(40, 40);
-        r.textures.insert(0, vec![gmgfx::texture::Texture { width: 8, height: 2, pixels: vec![255; 8 * 2 * 4] }]);
+        std::sync::Arc::make_mut(&mut r.textures)
+            .insert(0, vec![gmgfx::texture::Texture { width: 8, height: 2, pixels: vec![255; 8 * 2 * 4] }]);
         r.origins.insert(0, (0.0, 0.0));
         r.begin(40, 40);
         r.ops(&[Op::Sprite {

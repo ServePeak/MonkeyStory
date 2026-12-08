@@ -72,10 +72,21 @@ pub fn draw_text_opt(
     let aw = atlas.width;
     let ah = atlas.height;
     for b in text.bytes() {
-        if b == b'\n' {
+        if b == b'\n' || b == b'\r' {
             pen = x;
             continue;
         }
+        // FUN_005193a8 draws only codes inside first..last. Out-of-range
+        // bytes still advance, by advance[first_char] (FUN_00518ee4).
+        let in_range = (b as u32) >= font.first_char && (b as u32) <= font.last_char;
+        if !in_range {
+            let fallback = Table::of(font, Table::Advance, font.first_char as u8);
+            pen += if fallback == 0 { 1.0 } else { fallback as f64 };
+            continue;
+        }
+        // The runner adds the glyph's left bearing (+0x141c) to the pen
+        // before drawing; ignoring it shifted every glyph one pixel left.
+        let bearing = Table::of(font, Table::Bearing, b) as i64;
         let gx = Table::of(font, Table::X, b);
         let gy = Table::of(font, Table::Y, b);
         let gw = Table::of(font, Table::Width, b);
@@ -105,7 +116,7 @@ pub fn draw_text_opt(
                         let alpha = (colour[3] as u32 * coverage as u32 / 255) as u8;
                         if alpha != 0 {
                             canvas.blend_pixel(
-                                pen.round() as i64 + px as i64,
+                                pen.round() as i64 + bearing + px as i64,
                                 y.round() as i64 + py as i64,
                                 [colour[0], colour[1], colour[2], alpha],
                             );
