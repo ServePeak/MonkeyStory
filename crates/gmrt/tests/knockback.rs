@@ -39,6 +39,9 @@ fn a_nub_contact_hurts_and_knocks_the_monkey_back_forty_pixels() {
         p.x = 100.0;
         p.y = 200.0;
         p.vars.insert("Invincible".into(), Value::Real(0.0));
+        // A monster's dice roll divides 100 by `avoid`. The game's buff
+        // objects keep it nonzero; a bare zero raises "Division by 0.".
+        p.vars.insert("avoid".into(), Value::Real(2.0));
     }
     {
         let n = w.get(nub).unwrap();

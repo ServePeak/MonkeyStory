@@ -11,11 +11,12 @@ use gmvm::value::Value;
 #[test]
 fn click_button_load_save_and_reach_stat_screen() {
     // A save file the Load object finds: the game's own registration
-    // dword, room 24 (the stat screen), one MPUp instance carrying the
-    // deltas the assert checks. The Load object's Create event asks
-    // `get_string('Username:', Monkey)`; the ScriptedHost answers with
-    // that default, file_exists passes, game_load lands in the stat
-    // screen.
+    // dword, room 0, one MPUp instance carrying the deltas the assert
+    // checks. The Load object's Create event asks
+    // `get_string('Username:', Monkey)`; the object-valued default now
+    // correctly renders empty, so the scripted player types the save
+    // name ("0") explicitly. file_exists then passes and game_load lands
+    // in the stat screen.
     let dir = std::env::temp_dir().join("monkeystory-test");
     let _ = std::fs::create_dir_all(&dir);
     let save = gmrt::save::Save {
@@ -31,6 +32,9 @@ fn click_button_load_save_and_reach_stat_screen() {
         room_count: 1,
         instances: vec![(57, 320.0, 240.0, Vec::new())],
         named_globals: Vec::new(),
+        instance_state: Vec::new(),
+        string_globals: Vec::new(),
+        string_vars: Vec::new(),
     };
     gmrt::save::write(&dir.join("0"), &save).expect("write save");
     // The round-trip check: what does the reader see?
@@ -45,7 +49,7 @@ fn click_button_load_save_and_reach_stat_screen() {
     let slot = *game.room_order.first().expect("room order") as usize;
     let boot_room = game.rooms.get(slot).and_then(|r| r.as_ref()).expect("fixture present (G1: no vacuous skips)");
     let mut world = mkboot::world(&game, boot_room).expect("world");
-    let host = gmrt::message::ScriptedHost::new(vec![1, 1, 1, 1]);
+    let host = gmrt::message::ScriptedHost::new(vec![1, 1, 1, 1]).with_text("0");
     world.messages = Box::new(host.clone());
     world.audio_dir = dir.clone();
     eprintln!("world game_id={}", world.game_id);

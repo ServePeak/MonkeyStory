@@ -89,6 +89,27 @@ fn set_motion_direction_ninety_moves_up() {
     assert!((inst.speed() - 5.0).abs() < 1e-9, "the speed is 5: {}", inst.speed());
 }
 
+/// `FUN_004abfbc` is `action_set_motion`'s relative branch: add
+/// `cos(direction) * speed` to hspeed and `-sin(direction) * speed` to vspeed,
+/// then refresh the stored direction. The absolute path (direction 90 at speed
+/// 5 gives the whole `(0, -5)` vector) would erase the existing motion; the
+/// wrong sign would turn `vspeed = 4` into 9 instead of -1.
+#[test]
+fn relative_set_motion_adds_the_vector() {
+    let mut w = world();
+    let me = w.live().next().expect("the title has instances").id;
+    w.self_id = me;
+    if let Ok(inst) = w.get(me) {
+        inst.hspeed = 3.0;
+        inst.vspeed = 4.0;
+    }
+    w.action_relative = true;
+    call(&mut w, "action_set_motion", &[real(90.0), real(5.0)]);
+    let inst = w.get_ref(me).unwrap();
+    assert!((inst.hspeed - 3.0).abs() < 1e-9, "the horizontal motion is kept: {}", inst.hspeed);
+    assert!((inst.vspeed + 1.0).abs() < 1e-9, "direction 90 subtracts the speed: {}", inst.vspeed);
+}
+
 /// `action_another_room` (FUN_0054bc28 -> FUN_004e5668) warps to the room
 /// *index* asked for, not the next room in the order and not an offset.
 /// The game's own value (object 33's alarm) is 19, which is neither the
@@ -115,12 +136,13 @@ fn previous_room_walks_the_order_backwards() {
     call(&mut w, "action_previous_room", &[]);
     assert_eq!(w.room_change, Some(1), "the title precedes the cage in the order");
 
-    // From the first room of the order the runner refuses.
+    // From the first room of the order FUN_004e571c prints its message and
+    // latches the room-state word, but returns normally; a frame error here
+    // would kill the run instead of letting the rest of the event finish.
     let first = game.room_order[0] as usize;
     let mut w = crate_enter(&game, first);
-    let err = gmrt::builtins::call(&mut w, "action_previous_room", &[]).expect_err("the first room refuses");
-    let err = format!("{err}");
-    assert!(err.contains("previous room before the first room"), "{err}");
+    let answer = gmrt::builtins::call(&mut w, "action_previous_room", &[]).expect("no frame error");
+    assert_eq!(answer, gmvm::value::Value::Real(0.0), "the walker answers zero");
     assert_eq!(w.room_change, None, "nothing was asked for");
 }
 

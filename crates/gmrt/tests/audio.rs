@@ -34,6 +34,31 @@ fn world_with_sounds() -> World {
     w
 }
 
+/// `FUN_0054baa8` rounds the sound index through `FUN_00403498` before
+/// `FUN_00487354` looks it up. The old `sound_key` cast turned 0.6 into slot 0
+/// and played the effect instead of the music at slot 1.
+#[test]
+fn action_sound_rounds_its_resource_index() {
+    let mut w = world_with_sounds();
+    for (slot, name) in ["Jump", "HenesysBGM"].iter().enumerate() {
+        w.sound_names.insert(slot as i32, name.to_string());
+        w.resources.insert(name.to_string(), slot as f64);
+    }
+    let recorder = gmsnd::backend::NullBackend::new();
+    w.audio = Box::new(recorder.clone());
+    gmrt::builtins::call(&mut w, "action_sound", &[r(0.6), r(0.0)]).expect("the action");
+    let names: Vec<String> = recorder
+        .calls()
+        .into_iter()
+        .map(|c| match c {
+            gmsnd::backend::Call::Music { name, .. } => name,
+            gmsnd::backend::Call::Effect { name, .. } => name,
+            other => format!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(names, vec!["HenesysBGM".to_string()], "0.6 rounds to slot 1");
+}
+
 #[test]
 fn sound_loop_starts_music_and_sound_isplaying_reports_it() {
     let mut w = world_with_sounds();

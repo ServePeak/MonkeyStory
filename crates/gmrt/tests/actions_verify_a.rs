@@ -62,6 +62,35 @@ fn set_alarm_takes_steps_then_the_slot() {
     );
 }
 
+/// The same rounding applies to the DnD action: `table_0054bcb4` rounds the
+/// evaluated steps through `FUN_00403498` before the write, so truncation set a
+/// fractional step one short.
+#[test]
+fn set_alarm_rounds_the_steps_to_the_nearest_even_integer() {
+    let mut w = world();
+    call(&mut w, "action_set_alarm", &[real(30.6), real(2.0)]).expect("the action runs");
+    let inst = w.get_ref(w.self_id).unwrap();
+    assert_eq!(inst.alarm(2), Some(31), "30.6 rounds up");
+}
+
+/// `table_0054bcb4` rounds the slot too, then `FUN_004ab35c`'s range check
+/// rejects negatives. The old cast turned 2.6 into slot 2 and -0.6 into slot
+/// 0, writing the wrong alarm both times.
+#[test]
+fn set_alarm_rounds_the_slot_and_rejects_negative_slots() {
+    let mut w = world();
+    call(&mut w, "action_set_alarm", &[real(30.0), real(2.6)]).expect("the action runs");
+    assert_eq!(w.get_ref(w.self_id).unwrap().alarm(3), Some(30), "2.6 rounds to slot 3");
+
+    let before = w.get_ref(w.self_id).unwrap().alarm(0);
+    call(&mut w, "action_set_alarm", &[real(20.0), real(-0.6)]).expect("the action runs");
+    assert_eq!(
+        w.get_ref(w.self_id).unwrap().alarm(0),
+        before,
+        "-0.6 rounds to -1 and is out of range; it must not truncate to slot 0"
+    );
+}
+
 /// `action_sprite_set` (FUN_0054b98c) takes (sprite, subimage, speed): a wrong
 /// implementation that puts the subimage in `image_speed` (or reads the
 /// subimage as an index) is killed by the distinct sprite/subimage/speed
@@ -74,6 +103,55 @@ fn sprite_set_sets_the_index_the_subimage_and_the_speed() {
     assert_eq!(inst.sprite_index, 7, "the sprite index");
     assert_eq!(inst.image_index, 3.0, "starts on subimage 3");
     assert_eq!(inst.image_speed, 0.5, "at half speed");
+}
+
+/// `FUN_004e55b4` refuses a sprite that is not in the resource table and does
+/// not write it; `table_0054b98c` still writes the sub-image and speed after
+/// the refusal. The old handler assigned the missing index too.
+#[test]
+fn sprite_set_refuses_a_missing_sprite_but_still_sets_the_subimage() {
+    let mut w = world();
+    let missing = w.sprites.keys().next_back().copied().unwrap_or(-1) + 1;
+    w.get(w.self_id).unwrap().sprite_index = 7;
+    call(&mut w, "action_sprite_set", &[real(missing as f64), real(3.0), real(0.5)])
+        .expect("the action runs");
+    let inst = w.get_ref(w.self_id).unwrap();
+    assert_eq!(inst.sprite_index, 7, "the missing sprite is not assigned");
+    assert_eq!(inst.image_index, 3.0, "the table still writes the sub-image");
+    assert_eq!(inst.image_speed, 0.5, "and the speed");
+}
+
+/// The table gates the image-index copy on `0.0 <= subimage` (the zero word at
+/// `0x54b9d4`), but copies the speed unconditionally. The old handler put a
+/// negative sub-image into the animation anyway.
+#[test]
+fn sprite_set_keeps_the_image_index_for_a_negative_subimage() {
+    let mut w = world();
+    {
+        let inst = w.get(w.self_id).unwrap();
+        inst.sprite_index = 7;
+        inst.image_index = 4.0;
+        inst.image_speed = 0.0;
+    }
+    call(&mut w, "action_sprite_set", &[real(7.0), real(-1.5), real(0.5)])
+        .expect("the action runs");
+    let inst = w.get_ref(w.self_id).unwrap();
+    assert_eq!(inst.image_index, 4.0, "a negative sub-image is not copied");
+    assert_eq!(inst.image_speed, 0.5, "the speed is copied regardless");
+}
+
+/// `table_0054b98c` rounds the sprite argument through `FUN_00403498` before
+/// `FUN_004e55b4` sets it. The old cast selected sprite 1 for 1.6.
+#[test]
+fn sprite_set_rounds_the_sprite_index() {
+    let mut w = world();
+    call(&mut w, "action_sprite_set", &[real(1.6), real(0.0), real(0.0)])
+        .expect("the action runs");
+    assert_eq!(
+        w.get_ref(w.self_id).unwrap().sprite_index,
+        2,
+        "1.6 rounds to sprite 2"
+    );
 }
 
 /// `action_move_to` (CAction+0x4c) is absolute while the record's relative
@@ -114,22 +192,53 @@ fn the_speed_setters_write_only_their_own_field() {
     assert_eq!(inst.hspeed, 0.0, "the horizontal speed is untouched");
 }
 
-/// The runner stores `direction` as its own variable (`+0x88`); it is the
-/// angle of the last movement and does NOT become 0 when the speed is zeroed.
-/// The landing code (`4/834`) runs `action_move_contact(direction, 12)` right
-/// after `action_set_vspeed 0`, so a port that recomputes direction from
-/// (hspeed, vspeed) feeds 0 into `action_move_contact` and slides the player
-/// sideways. Kills that recomputation.
+/// `FUN_0054af68`: the relative branch adds the direction to
+/// `gravity_direction` and the magnitude to `gravity`; only the absolute branch
+/// replaces them. The old handler always replaced, so a relative action lost
+/// both old fields.
 #[test]
-fn direction_survives_a_stop() {
+fn relative_gravity_adds_both_fields() {
+    let mut w = world();
+    {
+        let inst = w.get(w.self_id).unwrap();
+        inst.gravity_direction = 90.0;
+        inst.gravity = 0.5;
+    }
+    w.action_relative = true;
+    call(&mut w, "action_set_gravity", &[real(180.0), real(0.25)]).expect("the action runs");
+    let inst = w.get_ref(w.self_id).unwrap();
+    assert_eq!(inst.gravity_direction, 270.0, "the direction adds");
+    assert_eq!(inst.gravity, 0.75, "the magnitude adds");
+}
+
+/// `action_set_vspeed(0)` with `hspeed == 0` goes through the vspeed setter
+/// `FUN_004ab310` into `FUN_004aade8`, whose both-zero branch (`0x4aae4f`)
+/// stores `direction = 0`; the getter `FUN_00523998` reads that stored field.
+/// The speed setter is the other path: `FUN_004ab2a8` calls `FUN_004aafe0`,
+/// which writes only the components, so `speed = 0` keeps the heading. Kills
+/// a port that treats both stops as one.
+#[test]
+fn a_both_zero_component_refresh_stores_direction_zero() {
     let mut w = world();
     call(&mut w, "action_set_vspeed", &[real(12.0)]).expect("the action runs");
     assert_eq!(w.get_ref(w.self_id).unwrap().direction(), 270.0, "falling");
     call(&mut w, "action_set_vspeed", &[real(0.0)]).expect("the action runs");
     assert_eq!(
         w.get_ref(w.self_id).unwrap().direction(),
+        0.0,
+        "the both-zero refresh stores 0, not the last heading"
+    );
+
+    let mut w = world();
+    call(&mut w, "action_set_vspeed", &[real(12.0)]).expect("the action runs");
+    assert!(
+        w.get(w.self_id).unwrap().set("speed", &real(0.0)),
+        "the speed variable is one the instance carries"
+    );
+    assert_eq!(
+        w.get_ref(w.self_id).unwrap().direction(),
         270.0,
-        "stopped, but the stored direction is the last one"
+        "speed = 0 goes through FUN_004aafe0 and keeps the stored direction"
     );
 }
 

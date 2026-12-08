@@ -78,6 +78,53 @@ fn move_point_aims_at_the_point_without_moving() {
     assert!((ratio + 2.0).abs() < 1e-6, "the direction is toward the point (dy/dx = -2): {ratio}");
 }
 
+/// `FUN_004ab2dc`/`FUN_004ab310` refresh direction and speed through
+/// `FUN_004aade8` only when the component they write actually changes, and
+/// that refresh stores 0 when both components are zero. A move to the
+/// instance's own position therefore resets the heading, so the following
+/// speed setter moves along +x. Kills the stale-heading reading (a mover
+/// facing up would keep vspeed = -speed).
+#[test]
+fn move_point_to_the_current_position_resets_the_heading() {
+    let mut w = world();
+    let id = w.live().next().expect("an instance").id;
+    w.self_id = id;
+    if let Ok(inst) = w.get(id) {
+        inst.x = 100.0;
+        inst.y = 100.0;
+        // Face up: hspeed 0, vspeed -10, stored direction 90.
+        inst.set_speed_direction(10.0, 90.0);
+    }
+    call(&mut w, "action_move_point", &[real(100.0), real(100.0), real(10.0)]);
+    let inst = w.get_ref(id).unwrap();
+    assert_eq!((inst.x, inst.y), (100.0, 100.0), "no teleport");
+    assert_eq!(inst.hspeed, 10.0, "the both-zero refresh resets direction to 0");
+    assert_eq!(inst.vspeed, 0.0, "no stale upward heading: {}", inst.vspeed);
+}
+
+/// `FUN_004ab2a8` compares the new speed with the stored field and calls the
+/// component re-derivation (`FUN_004aafe0`) only when they differ. A target
+/// whose distance rounds to the current speed therefore leaves the raw delta
+/// components untouched, even when they are a few 1e-5 off the speed circle.
+/// Kills the unconditional `set_speed_direction` re-normalisation.
+#[test]
+fn move_point_keeps_raw_components_when_the_speed_is_unchanged() {
+    let mut w = world();
+    let id = w.live().next().expect("an instance").id;
+    w.self_id = id;
+    if let Ok(inst) = w.get(id) {
+        inst.x = 0.0;
+        inst.y = 0.0;
+        inst.hspeed = 10.0;
+        inst.vspeed = 0.0;
+    }
+    // hypot(6.00005, 8) = 10.00003, which the runner snaps to stored 10.
+    call(&mut w, "action_move_point", &[real(6.00005), real(-8.0), real(10.0)]);
+    let inst = w.get_ref(id).unwrap();
+    assert_eq!(inst.hspeed, 6.00005, "the guarded speed setter leaves the delta alone");
+    assert_eq!(inst.vspeed, -8.0, "the guarded speed setter leaves the delta alone");
+}
+
 /// `action_reverse_ydir` (`FUN_0054b2cc` -> `FUN_004ab310`): negates ONLY the
 /// vertical speed. Kills the reverse-both-components reading (hspeed must
 /// survive) and the reverse-xdir mixup (vspeed must flip, not hspeed).

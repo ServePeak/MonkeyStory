@@ -96,6 +96,44 @@ fn action_if_object_with_any_excludes_the_caller_itself() {
     assert!(w.object_colliding_with(a, -3));
 }
 
+/// The real drawer (`FUN_004033a8`, called by `table_00550634` at
+/// `0x00550634`) advances the same LCG and scales the state by the static
+/// double at `0x00589760`. The executable's `.data` stores that double as
+/// exactly `2^-32` (bits `0x3df0000000000000`), and the state is loaded with
+/// `fild qword` of a zero-extended 32-bit push, so bit 31 does not make it
+/// negative. The builtin then multiplies by the GML argument (`0x550647`).
+/// The expected bits below are the runner's exact doubles for products that
+/// need at most 45 significant bits, so no x87 intermediate rounding can
+/// change them. Kills a signed state, a `1/(2^32-1)` scale, and a drawer that
+/// answers before advancing.
+#[test]
+fn the_real_drawer_is_the_runners_lcg_times_two_to_the_minus_32() {
+    let cases: [(u32, u32, f64, u64); 4] = [
+        // seed, state after one draw, range, the runner's stored f64 bits
+        (0x8000_0000, 0x8000_0001, 1.0, 0x3fe0_0000_0020_0000),
+        (1, 0x0808_8406, 1.0, 0x3fa0_1108_0c00_0000),
+        (0x8000_0000, 0x8000_0001, 0.5, 0x3fd0_0000_0020_0000),
+        (1, 0x0808_8406, 7036.0, 0x406b_9941_929d_0000),
+    ];
+    for (seed, after, range, want_bits) in cases {
+        let mut w = World::default();
+        w.rng = seed;
+        let got = w.random_real(range);
+        assert_eq!(w.rng, after, "seed {seed:#x}: exactly one advance");
+        assert_eq!(
+            got.to_bits(),
+            want_bits,
+            "seed {seed:#x} range {range}: got {got:?}"
+        );
+    }
+    // `random(0)` still draws: the builtin calls the drawer before the
+    // argument multiply, so the state moves and the result is +0.
+    let mut w = World::default();
+    w.rng = 1;
+    assert_eq!(w.random_real(0.0).to_bits(), 0.0f64.to_bits());
+    assert_eq!(w.rng, 0x0808_8406);
+}
+
 #[test]
 fn the_lcg_is_the_runners_own_sequence() {
     // state = state * 0x8088405 + 1, result = (range * state) >> 32.

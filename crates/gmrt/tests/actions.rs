@@ -54,20 +54,22 @@ fn the_room_order_is_a_permutation_and_next_room_follows_it() {
 }
 
 #[test]
-fn a_room_warp_past_the_last_room_is_an_error() {
+fn a_room_warp_past_the_last_room_ends_the_game() {
     let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
     let last = *game.room_order.last().unwrap() as usize;
     let mut world = enter(&game, last);
     // `action_if_next_room` (0x0054bc80) is false in the last room.
     let answer = call(&mut world, "action_if_next_room", &[]).expect("a condition");
     assert_eq!(answer, Value::Real(0.0), "there is no next room");
-    // And the warp itself reports the runner's message instead of moving.
-    let err = call(&mut world, "action_next_room", &[real(0.0)]).unwrap_err();
-    assert!(
-        format!("{err}").contains("next room after the last room"),
-        "the runner's own message: {err}"
-    );
+    // FUN_004e5794 prints the message and latches -400. The dispatcher
+    // handles -400 like -100: it clears the running flag, and the frame
+    // wrapper then runs the Game End teardown. The event chain still finishes,
+    // but the game ends at the end of the frame.
+    let answer = call(&mut world, "action_next_room", &[real(0.0)]).expect("no frame error");
+    assert_eq!(answer, Value::Real(0.0), "the walker answers zero");
     assert_eq!(world.room_change, None, "no room was asked for");
+    assert!(world.quit, "-400 ends the game");
+    assert!(!world.restart, "-400 is not a restart");
 }
 
 #[test]
@@ -300,6 +302,73 @@ fn move_contact_direction_ninety_moves_up_toward_a_solid() {
     // The boxes can still overlap the wall's box: the sprite has transparent
     // margins, and the runner stops on the MASK. `collides` is the mask test,
     // so the precise contact assertion above is the one that matters.
+}
+
+/// `FUN_004e4cb8` probes the CURRENT position before it takes any step
+/// (`0x4e4d25` -> `0x4e4d3c`): when that probe reports contact, the helper
+/// returns without moving, even if the first one-pixel step would leave the
+/// overlap. The port started its loop at the first candidate, so an
+/// in-contact caller slid out of a solid by up to `maximum` pixels.
+#[test]
+fn move_contact_does_not_move_when_already_in_contact() {
+    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
+    let mut world = enter(&game, game.room_order[0] as usize);
+    let me = world.live().next().expect("the room has instances").id;
+    world.self_id = me;
+
+    // A clear horizontal runway, as in `move_contact_stops_at_a_solid`.
+    let (w, h) = (world.room_width as i32, world.room_height as i32);
+    let mut runway = None;
+    'search: for y in (0..h).step_by(4) {
+        for x in (0..w - 80).step_by(4) {
+            let clear = (0..80).all(|d| !world.collides_at(me, x as f64 + d as f64, y as f64, false));
+            if clear {
+                runway = Some((x as f64, y as f64));
+                break 'search;
+            }
+        }
+    }
+    let Some((x, y)) = runway else {
+        panic!("the room has no clear runway to walk");
+    };
+    if let Ok(inst) = world.get(me) {
+        inst.x = x;
+        inst.y = y;
+    }
+
+    // Overlap a solid by one pixel on the trailing side: the mover starts in
+    // contact but its first one-pixel step to the right is free. That is the
+    // only placement where the current-position probe changes the answer.
+    let wall = world.create(3);
+    if let Ok(inst) = world.get(wall) {
+        inst.solid = true;
+    }
+    let mut found = None;
+    for i in 0..=480 {
+        let wx = x + 60.0 - i as f64 * 0.25;
+        world.get(wall).unwrap().x = wx;
+        world.get(wall).unwrap().y = y;
+        if world.collides_at(me, x, y, false) && !world.collides_at(me, x + 1.0, y, false) {
+            found = Some(wx);
+            break;
+        }
+    }
+    let Some(wx) = found else {
+        panic!("no wall placement leaves a one-pixel trailing overlap");
+    };
+    assert!(world.collides_at(me, x, y, false), "the mover starts in contact");
+    assert!(
+        !world.collides_at(me, x + 1.0, y, false),
+        "one step right would be free"
+    );
+
+    call(&mut world, "action_move_contact", &[real(0.0), real(4.0), real(0.0)])
+        .expect("the action runs");
+    let after = world.get_ref(me).unwrap().x;
+    assert_eq!(
+        after, x,
+        "the runner checks the current position and does not move (wall at {wx})"
+    );
 }
 
 #[test]
