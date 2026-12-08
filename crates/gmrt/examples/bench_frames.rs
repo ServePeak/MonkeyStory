@@ -6,7 +6,10 @@ fn main() {
     let path = std::env::var("MONKEYSTORY_EXE").unwrap();
     let (game, _) = mkboot::load(std::path::Path::new(&path)).unwrap();
     let cage = game.rooms.iter().flatten().find(|r| r.name == "Monkey Cage").unwrap().clone();
-    let mut w = mkboot::world(&game, &cage).unwrap();
+    // Use the real boot state. `mkboot::world` leaves lives=0, which opens
+    // the game's own anticheat gate and calls `game_save` every step; that
+    // disk I/O (34% of sampled CPU) is a benchmark artifact, not gameplay.
+    let mut w = mkboot::booted_world(&game, &cage).unwrap();
     mkboot::start(&mut w, &cage).unwrap();
     let t0 = std::time::Instant::now();
     let mut frames = 0u32;
