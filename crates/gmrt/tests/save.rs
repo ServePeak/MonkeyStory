@@ -282,3 +282,228 @@ fn loading_carries_the_filename_into_the_cursor_object() {
         "the autosave name follows the loaded file"
     );
 }
+
+/// A file that exists but is not a save must answer failure, not load half
+/// a state or abort the event with a panic.
+#[test]
+fn a_corrupt_save_file_answers_zero() {
+    let (game, _stream) = load_game_data().expect("fixture present (G1: no vacuous skips)");
+    let dir = std::env::temp_dir().join("monkeystory-save-corrupt");
+    let _ = std::fs::create_dir_all(&dir);
+    let path = dir.join("broken.msav");
+    std::fs::write(&path, b"not a MonkeyStory save\n").expect("write the damaged file");
+    let mut world = cage_world(&game);
+    world.audio_dir = dir;
+    let answer = gmrt::builtins::call(&mut world, "game_load", &[Value::Str("broken.msav".into())])
+        .expect("the load event completed");
+    assert_eq!(answer, Value::Real(0.0));
+    assert!(world.pending_load.is_none(), "nothing was scheduled");
+}
+
+/// The runner's per-instance dump (`FUN_004ab990`) carries the built-in
+/// fields, not just x/y and user variables. Loading used to zero motion,
+/// reset the sprite/animation and clear every alarm, dropping timed chains.
+#[test]
+fn loading_restores_motion_sprite_and_alarms() {
+    let (game, _stream) = load_game_data().expect("fixture present (G1: no vacuous skips)");
+    let dir = std::env::temp_dir().join("monkeystory-save-builtin-state");
+    let _ = std::fs::create_dir_all(&dir);
+    let mut world = cage_world(&game);
+    world.audio_dir = dir.clone();
+    let (id, object) = {
+        let inst = world.live().next().expect("an instance");
+        (inst.id, inst.object)
+    };
+    {
+        let inst = world.get(id).unwrap();
+        inst.hspeed = 3.5;
+        inst.vspeed = -2.25;
+        inst.sprite_index = 42;
+        inst.image_index = 2.5;
+        inst.image_speed = 0.75;
+        inst.alarms[4] = 17;
+        inst.visible = false;
+        inst.solid = true;
+    }
+    gmrt::builtins::call(&mut world, "game_save", &[Value::Str("state.msav".into())])
+        .expect("the save runs");
+    gmrt::builtins::call(&mut world, "game_load", &[Value::Str("state.msav".into())])
+        .expect("the load runs");
+    let pending = world.pending_load.clone().expect("the pending dump");
+
+    let mut next = cage_world(&game);
+    next.audio_dir = dir;
+    next.pending_load = Some(pending);
+    assert!(next.apply_pending_load());
+    let inst = next.live().find(|i| i.object == object).expect("the restored instance");
+    assert_eq!(inst.hspeed, 3.5);
+    assert_eq!(inst.vspeed, -2.25);
+    assert_eq!(inst.sprite_index, 42);
+    assert_eq!(inst.image_index, 2.5);
+    assert_eq!(inst.image_speed, 0.75);
+    assert_eq!(inst.alarms[4], 17);
+    assert!(!inst.visible);
+    assert!(inst.solid);
+}
+
+/// The full handover: `game_load` is issued in one room, the engine builds
+/// the destination world, and only then applies the pending dump. The name
+/// written into the live cursor in `game_load` is wiped by the dump's
+/// `vars.clear()`, so it has to travel with the dump itself.
+#[test]
+fn loading_carries_the_filename_across_the_room_handover() {
+    let (game, _stream) = load_game_data().expect("fixture present (G1: no vacuous skips)");
+    let dir = std::env::temp_dir().join("monkeystory-save-test-handover");
+    let _ = std::fs::create_dir_all(&dir);
+    let mut world = cage_world(&game);
+    world.audio_dir = dir.clone();
+    let cursor_object = world
+        .objects
+        .iter()
+        .position(|o| o.name == "cursorobject")
+        .expect("the persistent cursor object");
+    let cursor = world.create(cursor_object);
+    world.get(cursor).unwrap().vars.insert("name".into(), Value::Str("".into()));
+    gmrt::builtins::call(&mut world, "game_save", &[Value::Str("handover.msav".into())])
+        .expect("the save runs");
+    // The save on disk has the empty name; loading it must still carry the
+    // filename it was loaded from.
+    gmrt::builtins::call(&mut world, "game_load", &[Value::Str("handover.msav".into())])
+        .expect("the load runs");
+    let pending = world.pending_load.clone().expect("the pending dump");
+
+    let mut next = cage_world(&game);
+    next.audio_dir = dir;
+    next.pending_load = Some(pending);
+    assert!(next.apply_pending_load(), "the dump applies to the destination");
+    let name = next
+        .live()
+        .find(|i| next.objects.get(i.object).map(|o| o.name.as_str()) == Some("cursorobject"))
+        .and_then(|i| i.vars.get("name"))
+        .cloned();
+    assert_eq!(name, Some(Value::Str("handover.msav".into())));
+}
+
+/// The runner's Value has a type tag (FUN_004a8bc4 writes it before the
+/// payload), so an empty string is still a string. The port's layout inferred
+/// the type from whether the text was empty, which silently turned the
+/// Inputname object's `amount`/`txt` empty strings into reals after a load.
+#[test]
+fn empty_string_vars_survive_a_save_load() {
+    let (game, _stream) = load_game_data().expect("fixture present (G1: no vacuous skips)");
+    let dir = std::env::temp_dir().join("monkeystory-empty-string-test");
+    let _ = std::fs::create_dir_all(&dir);
+    let mut world = cage_world(&game);
+    world.audio_dir = dir.clone();
+    let player = world.live().next().expect("an instance").id;
+    world.globals.insert("typed".into(), Value::Str("".into()));
+    world.get(player).expect("the player").vars.insert("amount".into(), Value::Str("".into()));
+
+    gmrt::builtins::call(&mut world, "game_save", &[Value::Str("empty".into())])
+        .expect("the save runs");
+    gmrt::builtins::call(&mut world, "game_load", &[Value::Str("empty".into())])
+        .expect("the load runs");
+    assert!(world.apply_pending_load(), "the save applies");
+    assert_eq!(
+        world.globals.get("typed"),
+        Some(&Value::Str("".into())),
+        "an empty string global stays a string"
+    );
+    assert_eq!(
+        world.get(player).expect("the player").vars.get("amount"),
+        Some(&Value::Str("".into())),
+        "an empty string instance var stays a string"
+    );
+
+    // The extension is byte-stable: write(read(write(x))) == write(x).
+    let path = dir.join("empty");
+    let bytes1 = std::fs::read(&path).expect("the first file");
+    let back = gmrt::save::read(&path).expect("readable").expect("a save");
+    let path2 = dir.join("empty2");
+    gmrt::save::write(&path2, &back).expect("rewrite");
+    assert_eq!(bytes1, std::fs::read(&path2).expect("rewritten"), "byte stability");
+}
+
+/// The runner keeps exactly one room-state word: `game_load` writes it (-300)
+/// and any `room_goto`/`room_restart`/`room_goto_next`/`room_goto_previous`
+/// in the same event writes it again, so the warp wins and the dump is
+/// dropped. `game_restart`/`game_end` short-circuit the dispatcher entirely.
+/// The port kept both fields, and the frame loop applied the dump while it
+/// warped, loading a save the runner never would.
+#[test]
+fn a_room_change_after_a_load_drops_the_load() {
+    let (game, _stream) = load_game_data().expect("fixture present (G1: no vacuous skips)");
+    let dir = std::env::temp_dir().join("monkeystory-save-test-warp-wins");
+    let _ = std::fs::create_dir_all(&dir);
+    let mut world = cage_world(&game);
+    world.audio_dir = dir;
+    gmrt::builtins::call(&mut world, "game_save", &[Value::Str("warp.msav".into())])
+        .expect("the save runs");
+    let load = |world: &mut World| {
+        gmrt::builtins::call(world, "game_load", &[Value::Str("warp.msav".into())])
+            .expect("the load runs");
+        assert!(world.pending_load.is_some(), "the load is scheduled");
+    };
+
+    // A warp after a load: the later call overwrote the state word.
+    load(&mut world);
+    gmrt::builtins::call(&mut world, "room_goto", &[Value::Real(0.0)]).expect("the warp runs");
+    assert!(world.pending_load.is_none(), "the warp dropped the load");
+    assert_eq!(world.room_change, Some(0), "and still moved");
+
+    load(&mut world);
+    gmrt::builtins::call(&mut world, "room_restart", &[]).expect("the restart runs");
+    assert!(world.pending_load.is_none(), "room_restart dropped the load");
+
+    load(&mut world);
+    gmrt::builtins::call(&mut world, "room_goto_next", &[]).expect("the walker runs");
+    assert!(world.pending_load.is_none(), "room_goto_next dropped the load");
+
+    load(&mut world);
+    gmrt::builtins::call(&mut world, "room_goto_previous", &[]).expect("the walker runs");
+    assert!(world.pending_load.is_none(), "room_goto_previous dropped the load");
+
+    // The restart and end states overwrite the state word too.
+    load(&mut world);
+    gmrt::builtins::call(&mut world, "game_restart", &[]).expect("game_restart runs");
+    assert!(world.pending_load.is_none(), "game_restart dropped the load");
+    assert!(world.room_change.is_none(), "and superseded any warp");
+
+    load(&mut world);
+    gmrt::builtins::call(&mut world, "game_end", &[]).expect("game_end runs");
+    assert!(world.pending_load.is_none(), "game_end dropped the load");
+    assert!(world.room_change.is_none(), "and superseded any warp");
+}
+
+/// The runner's room-order walkers at the ends write -400
+/// (`FUN_004e5794`/`FUN_004e571c`). The frame dispatcher handles -400 exactly
+/// like `game_end`'s -100: it clears the running flag and returns, and
+/// `FUN_0053eb88` then runs `FUN_0053e4c0` (Room End and Game End). It is not
+/// a no-op: the old test here conflated "the event chain keeps running" with
+/// "nothing happens".
+#[test]
+fn room_order_end_ends_the_game() {
+    for name in ["room_goto_next", "action_next_room", "room_goto_previous", "action_previous_room"] {
+        let mut w = World::default();
+        let got = gmrt::builtins::call(&mut w, name, &[]).expect("the walker returns normally");
+        assert_eq!(got, Value::Real(0.0), "{name}");
+        assert_eq!(w.room_change, None, "{name} did not latch a warp");
+        assert!(w.quit, "{name} must end the game like -400");
+        assert!(!w.restart, "{name} is an end, not a restart");
+    }
+}
+
+/// The runner keeps one room-state word: `game_restart` writes -200 and
+/// `game_end` writes -100, so whichever runs last wins. The port keeps two
+/// flags and its frame loop acts on `restart` before `quit`; each writer now
+/// clears the other.
+#[test]
+fn the_last_room_state_writer_wins() {
+    let mut w = World::default();
+    gmrt::builtins::call(&mut w, "game_restart", &[]).expect("restart runs");
+    assert!(w.restart && !w.quit, "a restart alone");
+    gmrt::builtins::call(&mut w, "game_end", &[]).expect("end runs");
+    assert!(w.quit && !w.restart, "the later end wins");
+    gmrt::builtins::call(&mut w, "game_restart", &[]).expect("restart runs again");
+    assert!(w.restart && !w.quit, "the later restart wins");
+}

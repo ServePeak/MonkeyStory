@@ -24,6 +24,18 @@
 //! events, so loading resumes the player's position, variables and globals
 //! rather than only its room and three counters. Empty extension → the file is
 //! still byte-identical to the twin fixture.
+//!
+//! That byte identity is only the all-empty layout. `FUN_00525b44` follows the
+//! globals list with the length of the global bool-flags array
+//! (`DAT_006d2a6c`) and one flag byte per entry, and `FUN_004a8bc4` writes
+//! each value as a tagged record (kind dword, double, string). The room
+//! section (`FUN_004e5b10` row 12) is a room count followed by an occupied
+//! bool and the full room dump (`FUN_004aea0c`: 0x21c, dimensions, 8
+//! backgrounds, 8 tiles, instances) per loaded room. This writer instead uses
+//! its own (id, double) globals, a name-keyed extension, and a flat instance
+//! list in the flag-count/room-count slots. With no globals, no flags and no
+//! rooms those slots are all zero, which is why the twin fixture matches;
+//! `crates/gmrt/tests/msav_bytes.rs` therefore pins the empty state only.
 
 use std::path::Path;
 
@@ -34,6 +46,45 @@ pub const MAGIC: u32 = 0x21c;
 /// restores the game's globals too. A save with none stays byte-identical to
 /// the twin fixture.
 pub const NAMED_GLOBALS_MAGIC: u32 = 0x4D53_474C; // "MSGL"
+/// Second port extension: the runner's built-in per-instance fields, which
+/// `FUN_004ab990` writes before the user variables. An empty extension keeps
+/// older files (and the twin's byte fixture) unchanged.
+pub const INSTANCE_STATE_MAGIC: u32 = 0x4D53_494E; // "MSIN"
+/// Third port extension: the runner's Value type tag. The runner writes a
+/// dword tag (0 real, 1 string) before each value (FUN_004a8bc4); the port's
+/// original layout infers the type from whether the string is empty, which
+/// turns an empty string into a real on load. This extension records the
+/// indices of empty strings so they come back as `Str("")`.
+pub const VALUE_TYPES_MAGIC: u32 = 0x4D53_5654; // "MSVT"
+
+/// The built-in instance state the runner persists in a save. The port used
+/// to restore only x/y and user variables, then actively zeroed motion, the
+/// sprite, the animation phase and every alarm — a timed buff or attack chain
+/// armed before saving never fired after loading.
+#[derive(Debug, Clone, PartialEq)]
+pub struct InstanceState {
+    pub sprite_index: i32,
+    pub image_index: f64,
+    pub image_speed: f64,
+    pub image_xscale: f64,
+    pub image_yscale: f64,
+    pub angle: f64,
+    pub depth: f64,
+    pub xstart: f64,
+    pub ystart: f64,
+    pub xprevious: f64,
+    pub yprevious: f64,
+    pub hspeed: f64,
+    pub vspeed: f64,
+    pub last_direction: f64,
+    pub gravity: f64,
+    pub gravity_direction: f64,
+    pub friction: f64,
+    pub visible: bool,
+    pub solid: bool,
+    pub persistent: bool,
+    pub alarms: [i32; crate::instance::ALARM_COUNT],
+}
 
 /// What a save holds.
 #[derive(Debug, Clone, PartialEq)]
@@ -66,6 +117,12 @@ pub struct Save {
     /// not a resource slot; this one can. Empty saves omit the extension, so
     /// the twin's byte comparison still holds.
     pub named_globals: Vec<(String, f64, String)>,
+    /// Built-in fields, parallel to `instances`. Empty for hand-built saves.
+    pub instance_state: Vec<InstanceState>,
+    /// Indices into `named_globals` whose value is a string with empty text.
+    pub string_globals: Vec<usize>,
+    /// `(instance index, var index)` pairs whose value is an empty string.
+    pub string_vars: Vec<(usize, usize)>,
 }
 
 /// Write a save. The format is little-endian and length-prefixed, which is what
@@ -122,6 +179,43 @@ pub fn write(path: &Path, save: &Save) -> std::io::Result<()> {
             put_str(&mut out, name);
             out.extend_from_slice(&value.to_le_bytes());
             put_str(&mut out, text);
+        }
+    }
+    if !save.instance_state.is_empty() {
+        out.extend_from_slice(&INSTANCE_STATE_MAGIC.to_le_bytes());
+        out.extend_from_slice(&(save.instance_state.len() as u32).to_le_bytes());
+        for s in &save.instance_state {
+            out.extend_from_slice(&s.sprite_index.to_le_bytes());
+            for v in [
+                s.image_index, s.image_speed, s.image_xscale, s.image_yscale,
+                s.angle, s.depth, s.xstart, s.ystart, s.xprevious, s.yprevious,
+                s.hspeed, s.vspeed, s.last_direction, s.gravity,
+                s.gravity_direction, s.friction,
+            ] {
+                out.extend_from_slice(&v.to_le_bytes());
+            }
+            for flag in [s.visible, s.solid, s.persistent] {
+                out.extend_from_slice(&(flag as u32).to_le_bytes());
+            }
+            for alarm in s.alarms {
+                out.extend_from_slice(&alarm.to_le_bytes());
+            }
+        }
+    }
+    // The runner's Value tag is absent from the original layout (an empty
+    // string is indistinguishable from a real there). Record just the empty
+    // strings in a trailing extension; older saves without it keep their old
+    // behaviour, and a non-empty string is already typed by its text.
+    if !save.string_globals.is_empty() || !save.string_vars.is_empty() {
+        out.extend_from_slice(&VALUE_TYPES_MAGIC.to_le_bytes());
+        out.extend_from_slice(&(save.string_globals.len() as u32).to_le_bytes());
+        for &i in &save.string_globals {
+            out.extend_from_slice(&(i as u32).to_le_bytes());
+        }
+        out.extend_from_slice(&(save.string_vars.len() as u32).to_le_bytes());
+        for &(i, j) in &save.string_vars {
+            out.extend_from_slice(&(i as u32).to_le_bytes());
+            out.extend_from_slice(&(j as u32).to_le_bytes());
         }
     }
     std::fs::write(path, out)
@@ -211,6 +305,64 @@ pub fn read(path: &Path) -> std::io::Result<Option<Save>> {
             named_globals.push((name, value, text));
         }
     }
+    let mut instance_state = Vec::new();
+    if bytes.get(at..at + 4).and_then(|b| b.try_into().ok()).map(u32::from_le_bytes)
+        == Some(INSTANCE_STATE_MAGIC)
+    {
+        at += 4;
+        let count = u32_at(&mut at).unwrap_or(0) as usize;
+        for _ in 0..count.min(1_000_000) {
+            let Some(sprite_index) = u32_at(&mut at).map(|v| v as i32) else { break };
+            let mut values = [0.0f64; 16];
+            let mut complete = true;
+            for v in &mut values {
+                match f64_at(&mut at) {
+                    Some(n) => *v = n,
+                    None => { complete = false; break; }
+                }
+            }
+            if !complete { break; }
+            let Some(flags) = (0..3).map(|_| u32_at(&mut at)).collect::<Option<Vec<_>>>() else { break };
+            let mut alarms = [0i32; crate::instance::ALARM_COUNT];
+            let mut complete = true;
+            for alarm in &mut alarms {
+                match u32_at(&mut at) {
+                    Some(n) => *alarm = n as i32,
+                    None => { complete = false; break; }
+                }
+            }
+            if !complete { break; }
+            instance_state.push(InstanceState {
+                sprite_index,
+                image_index: values[0], image_speed: values[1],
+                image_xscale: values[2], image_yscale: values[3],
+                angle: values[4], depth: values[5],
+                xstart: values[6], ystart: values[7],
+                xprevious: values[8], yprevious: values[9],
+                hspeed: values[10], vspeed: values[11],
+                last_direction: values[12], gravity: values[13],
+                gravity_direction: values[14], friction: values[15],
+                visible: flags[0] != 0, solid: flags[1] != 0, persistent: flags[2] != 0,
+                alarms,
+            });
+        }
+    }
+    let mut string_globals = Vec::new();
+    let mut string_vars = Vec::new();
+    if bytes.get(at..at + 4).and_then(|b| b.try_into().ok()).map(u32::from_le_bytes)
+        == Some(VALUE_TYPES_MAGIC)
+    {
+        at += 4;
+        let n = u32_at(&mut at).unwrap_or(0) as usize;
+        for _ in 0..n.min(1_000_000) {
+            if let Some(i) = u32_at(&mut at) { string_globals.push(i as usize); }
+        }
+        let n = u32_at(&mut at).unwrap_or(0) as usize;
+        for _ in 0..n.min(1_000_000) {
+            let (Some(i), Some(j)) = (u32_at(&mut at), u32_at(&mut at)) else { break };
+            string_vars.push((i as usize, j as usize));
+        }
+    }
     Ok(Some(Save {
         game_id,
         room,
@@ -224,6 +376,9 @@ pub fn read(path: &Path) -> std::io::Result<Option<Save>> {
         transition,
         instances,
         named_globals,
+        instance_state,
+        string_globals,
+        string_vars,
     }))
 }
 
