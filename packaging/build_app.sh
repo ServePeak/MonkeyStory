@@ -11,7 +11,18 @@ set -euo pipefail
 cd "$(dirname "$0")/.."   # the workspace root, so target/ resolves
 
 APP=packaging/MonkeyStory.app
-EXE="${1:-/Users/jia/Downloads/MonkeyStoryv400.exe}"   # the game's executable
+# Never hard-code a developer's home directory: accept an explicit path, then
+# the conventional locations next to the workspace and in ~/Downloads.
+EXE="${1:-}"
+if [ -z "$EXE" ]; then
+  for candidate in MonkeyStoryv400.exe "$HOME/Downloads/MonkeyStoryv400.exe"; do
+    if [ -f "$candidate" ]; then EXE="$candidate"; break; fi
+  done
+fi
+if [ -z "$EXE" ] || [ ! -f "$EXE" ]; then
+  echo "usage: $0 [path-to-MonkeyStoryv400.exe]" >&2
+  exit 1
+fi
 
 rm -rf "$APP/Contents/Resources/gamedata"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/gamedata"
@@ -20,30 +31,9 @@ cargo build --release -p monkeystory
 cp target/release/monkeystory "$APP/Contents/MacOS/monkeystory"
 cp "$EXE" "$APP/Contents/Resources/gamedata/MonkeyStoryv400.exe"
 
-cat > "$APP/Contents/Info.plist" <<'PLIST'
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-	<key>CFBundleName</key>
-	<string>MonkeyStory</string>
-	<key>CFBundleDisplayName</key>
-	<string>MonkeyStory</string>
-	<key>CFBundleIdentifier</key>
-	<string>local.monkeystory.port</string>
-	<key>CFBundleVersion</key>
-	<string>1.0</string>
-	<key>CFBundleShortVersionString</key>
-	<string>1.0</string>
-	<key>CFBundleExecutable</key>
-	<string>monkeystory</string>
-	<key>CFBundlePackageType</key>
-	<string>APPL</string>
-	<key>NSHighResolutionCapable</key>
-	<true/>
-</dict>
-</plist>
-PLIST
+# Use the checked-in template: writing a stripped one here dropped the icon
+# and rewrote the bundle id/version on every build.
+cp packaging/Info.plist "$APP/Contents/Info.plist"
 codesign --force --sign - "$APP/Contents/MacOS/monkeystory"
 
 echo "built $APP"
