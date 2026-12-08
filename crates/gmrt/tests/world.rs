@@ -486,14 +486,23 @@ fn a_save_beside_the_executable_is_found() {
     assert_eq!(found.as_deref(), Some(path.as_path()));
 }
 
+/// Kills: appending `.sav` to the typed name. The runner's `file_exists`
+/// (`table_00560498` -> `FUN_0040adc0`) is `GetFileAttributesA` on the string
+/// exactly as typed; it never tries `<name>.sav`. The game's Load prompt is a
+/// free-text field, and the runner answers whether that exact file exists.
 #[test]
-fn a_save_typed_without_its_extension_is_still_found() {
+fn a_typed_name_does_not_gain_an_extension() {
     let dir = std::env::temp_dir().join(format!("monkeystory-ext-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("temp dir");
     let path = dir.join("level40.sav");
     std::fs::write(&path, b"probe").expect("write");
     let mut world = World::default();
     world.audio_dir = dir.clone();
-    assert_eq!(world.find_data_file("level40").as_deref(), Some(path.as_path()));
+    assert_eq!(world.find_data_file("level40"), None, "the literal name is not there");
+    assert_eq!(
+        world.find_data_file("level40.sav").as_deref(),
+        Some(path.as_path()),
+        "the literal name is, with its extension typed"
+    );
     let _ = std::fs::remove_dir_all(dir);
 }

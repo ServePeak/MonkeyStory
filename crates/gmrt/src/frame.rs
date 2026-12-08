@@ -37,20 +37,15 @@ enum DrawItem {
 /// Draw one instance: its Draw event when the object has one, otherwise its
 /// current sprite — the runner's own rule for objects without a Draw event.
 fn draw_instance(world: &mut World, id: i32) -> Result<(), Error> {
-    // `draw_set_alpha` is runner-global, but the game treats it as an event
-    // local: every Draw event starts opaque and sets the alpha it wants. The
-    // status keeper leaves 0.7 behind, and the NPC shop (depth -11, drawn just
-    // after it) inherited that value, making its panel translucent. Resetting
-    // once per Draw event keeps deliberate alpha sequences inside an event
-    // (set alpha, draw, set alpha, draw) intact while stopping the leak into
-    // the next object.
-    world.draw.state.alpha = 1.0;
+    // No alpha reset here. `draw_set_alpha` writes the runner's global double
+    // and nothing resets it between Draw events; SCOREKEEP's 0.7 reaches the
+    // NPC shop at depth -11 exactly as it does in the shipped frames.
     let Some(inst) = world.get_ref(id) else { return Ok(()) };
     let object = inst.object;
     // The lookup walks the object's parent chain (FUN_004b1e34), so a child
     // with no Draw event of its own runs the parent's Draw. Asking the object
     // definition directly skipped that and fell back to the implicit sprite.
-    let has_draw = !crate::events::action_lists(world, object, 8, 0).is_empty();
+    let has_draw = crate::events::has_actions(world, object, 8, 0);
     if has_draw {
         dispatch(world, id, 8, 0)
     } else {
@@ -310,12 +305,11 @@ pub fn frame_with_background(
     // The motion moved instances behind the bbox cache's back; the boundary
     // checks and the collision phase must see post-motion positions.
     world.invalidate_boxes();
-    // The player is bounded at the room's top edge like the side walls bound
-    // it horizontally. Some maps have a one-tile ceiling with a wider mask or
-    // a gap at its seam; without this the Monkey's origin crossed y=0 and the
-    // game's Outside Room event (7,0) ran `x=xdrop; y=ydrop`, teleporting the
-    // player back to the room-start position. Clamp before that event sees it.
-    keep_player_inside_the_room_top(world);
+    // There is no ceiling clamp for the player. GameMaker lets the Monkey's
+    // origin cross y=0 and dispatches Outside Room (7,0), whose handler in the
+    // original game is `x=xdrop; y=ydrop` (restoring the coords saved in (7,4)).
+    // The terminal-velocity cap is the only vspeed limit; it is not a ceiling
+    // stop. The boundary pass below must see the out-of-bounds position.
 
     // ---- Outside Room / Outside View boundary events (FUN_0053ab34) ----
     // The runner's boundary pass dispatches (7,0) for an instance whose position
@@ -323,6 +317,14 @@ pub fn frame_with_background(
     // uses (7,0) heavily (every projectile and monster kills itself) and (7,40)
     // for HUD placement, so these are not decorative.
     boundary_events(world)?;
+    if warped(world) {
+        return Ok(());
+    }
+
+    // ---- Draw events (FUN_0053ab34) ----
+    // The runner records the draw list before collision and Step End; the
+    // presentation below is the only part that follows them.
+    let plan = dispatch_draw(world)?;
     if warped(world) {
         return Ok(());
     }
@@ -340,13 +342,11 @@ pub fn frame_with_background(
     }
     // A window root can reposition itself in End Step (Stats does, from its
     // drag handle) after the children's Step already read the old position.
-    // Carry the whole window now, before Draw, or its numbers appear at the
-    // mouse-spawn point for one frame.
     world.settle_window_children(&windows_before);
     face_sprites(world);
 
-    // ---- Draw events (FUN_0053ab34), then view follow, then presentation.
-    draw(world, renderer, room_size, background.as_ref())?;
+    // ---- camera follow + presentation, after Draw/collision/Step End ----
+    present(world, renderer, room_size, background.as_ref(), plan)?;
 
     // ---- animation advance (FUN_004af130): image_index += image_speed,
     // wrapping at the sprite's sub-image count, and Animation End (7,7) fires
@@ -380,12 +380,21 @@ pub fn frame_with_background(
 /// so a newly entered room can be fully composed before its window is swapped
 /// in; presenting only the clear colour/behind layers flashed the room's gray
 /// backing for one frame on every map change.
-pub fn draw(
-    world: &mut World,
-    renderer: &mut dyn Renderer,
-    room_size: (u32, u32),
-    background: Option<&FrameBackground<'_>>,
-) -> Result<(), Error> {
+/// The recorded Draw phase: op ranges plus the view the Draw events read.
+pub(crate) struct DrawPlan {
+    hud_ranges: Vec<(usize, usize)>,
+    key_ranges: Vec<(usize, usize)>,
+    menu_ranges: Vec<(usize, usize)>,
+    cursor_ranges: Vec<(usize, usize)>,
+    screen_ranges: Vec<(usize, usize)>,
+    draw_view: Option<crate::view::View>,
+}
+
+/// Run the Draw events (FUN_0053ab34) and classify their ops. The runner's
+/// frame spine runs this BEFORE collision and Step End; only presentation
+/// follows them. Keeping the phases separate is what lets the frame loop
+/// honour that order.
+pub(crate) fn dispatch_draw(world: &mut World) -> Result<DrawPlan, Error> {
 // ---- Draw events (FUN_0053ab34), then view follow, then presentation.
 // The runner's Draw events read the view as it stood at the start of the
 // frame. FUN_004bf830 then calls the follow routine FUN_004beca4 BEFORE it
@@ -398,7 +407,21 @@ pub fn draw(
 // the tie), instances in creation order, tiles in room order.
 world.draw.begin();
 let draw_view = world.views.list.first().copied();
-let mut ordered: Vec<(f64, u32, u8, i32, DrawItem)> = world
+// The root of each UI plane sets the plane's effective depth. A window's
+// children can carry much deeper data depths (-12/-14, sometimes -20);
+// they must still draw inside their own window's plane rather than being
+// interleaved with the world by depth.
+let mut ui_roots: std::collections::HashMap<u32, (i32, f64)> = std::collections::HashMap::new();
+for inst in world.live() {
+    if inst.ui_group == 0 {
+        continue;
+    }
+    let root = ui_roots.entry(inst.ui_group).or_insert((i32::MAX, inst.depth));
+    if inst.id < root.0 {
+        *root = (inst.id, inst.depth);
+    }
+}
+let mut ordered: Vec<(f64, u32, f64, u8, i32, DrawItem)> = world
     .live()
     .filter(|i| i.visible)
     .map(|i| {
@@ -424,29 +447,32 @@ let mut ordered: Vec<(f64, u32, u8, i32, DrawItem)> = world
             // Everything else keeps its data depth.
             _ => i.depth,
         };
-        (depth, i.ui_group, 0u8, i.id, DrawItem::Instance(i.id))
+        // A UI instance sorts at its window root's depth, so the whole
+        // plane is one layer; its own depth stays as the third key so a
+        // panel still draws under its drawers.
+        let plane_depth = if i.ui_group == 0 {
+            depth
+        } else {
+            ui_roots.get(&i.ui_group).map(|(_, d)| *d).unwrap_or(depth)
+        };
+        (plane_depth, i.ui_group, depth, 0u8, i.id, DrawItem::Instance(i.id))
     })
     .collect();
 for (i, t) in world.tiles.iter().enumerate() {
-    ordered.push((t.7, 0, 1u8, i as i32, DrawItem::Tile(i)));
+    ordered.push((t.7, 0, t.7, 1u8, i as i32, DrawItem::Tile(i)));
 }
-// Depth descending, then creation order — except that a window's whole UI
-// plane is one layer. Windows are all depth -10 by data, their drawers
-// -12/-14, and some skill-level numbers are even deeper (-20); two open
-// windows would otherwise weave their text through the other's background.
-// Grouping every `ui_group != 0` instance, not only the -15..=-9 band, keeps
-// a deep child inside its own window plane. A UI instance compared with a
-// non-UI one (the HUD at -21, the menu at -40) still falls back to depth,
-// exactly as before.
-let grouped = |g: u32| g != 0;
+// One lexicographic key for every item, so the order is a total order:
+//   plane depth descending, UI group ascending (older window below newer),
+//   the item's own depth descending (a window's panel under its drawers),
+//   instance-before-tile on a tie, then creation order.
+// A mixed UI/non-UI comparison no longer switches key schemes halfway
+// through, which used to make the comparator non-transitive.
 ordered.sort_by(|a, b| {
-    if grouped(a.1) && grouped(b.1) {
-        a.1.cmp(&b.1).then(b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal))
-            .then(a.2.cmp(&b.2)).then(a.3.cmp(&b.3))
-    } else {
-        b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal)
-            .then(a.2.cmp(&b.2)).then(a.3.cmp(&b.3))
-    }
+    b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal)
+        .then(a.1.cmp(&b.1))
+        .then(b.2.partial_cmp(&a.2).unwrap_or(std::cmp::Ordering::Equal))
+        .then(a.3.cmp(&b.3))
+        .then(a.4.cmp(&b.4))
 });
 // The op ranges of the HUD instances. Only the bottom strip of SCOREKEEP
 // and draw.bars is promoted above the menu/key layers; the rest of those
@@ -471,71 +497,67 @@ let mut cursor_ranges: Vec<(usize, usize)> = Vec::new();
 let mut screen_ranges: Vec<(usize, usize)> = Vec::new();
 for item in &ordered {
     let start = world.draw.ops.len();
-    match &item.4 {
+    match &item.5 {
         DrawItem::Tile(i) => {
             let (x, y, bg, sx, sy, w, h, _) = world.tiles[*i];
             world.draw.tile(x as f64, y as f64, bg, sx, sy, w, h);
         }
         DrawItem::Instance(id) => draw_instance(world, *id)?,
     }
-    if let DrawItem::Instance(id) = item.4 {
-        let hud = world
-            .get_ref(id)
-            .and_then(|i| world.objects.get(i.object))
-            .map(|o| matches!(o.name.as_str(), "SCOREKEEP" | "draw.bars"))
-            .unwrap_or(false);
-        if hud {
-            hud_ranges.push((start, world.draw.ops.len()));
-        }
-        let is_keyconfig = world
-            .get_ref(id)
-            .and_then(|i| world.objects.get(i.object))
-            .map(|o| matches!(o.name.as_str(), "Keyconfiggg" | "Configobject" | "Closekeyconfig"))
-            .unwrap_or(false);
-        if is_keyconfig {
-            key_ranges.push((start, world.draw.ops.len()));
-        }
-        let is_menu_button = world
-            .get_ref(id)
-            .and_then(|i| world.objects.get(i.object))
-            .map(|o| o.name == "Menubutton")
-            .unwrap_or(false);
-        if is_menu_button {
-            menu_ranges.push((start, world.draw.ops.len()));
-        }
-        let is_cursor = world
-            .get_ref(id)
-            .and_then(|i| world.objects.get(i.object))
-            .map(|o| o.name == "cursorobject")
-            .unwrap_or(false);
-        if is_cursor {
-            cursor_ranges.push((start, world.draw.ops.len()));
-        }
-        let overlay = world
-            .get_ref(id)
-            .map(|i| {
-                let name = world
-                    .objects
-                    .get(i.object)
-                    .map(|o| o.name.as_str())
-                    .unwrap_or("");
-                // SCOREKEEP draws both an overhead world name and the
-                // bottom screen strip; its ops are split by `lifted`
-                // below, so the whole instance is not an overlay. Every
-                // other window-band/UI-depth instance is.
-                if name == "SCOREKEEP" {
-                    return false;
-                }
-                i.ui_group != 0
-                    || i.depth <= -16.0
-                    || (-15.0..=-9.0).contains(&i.depth)
-            })
-            .unwrap_or(false);
-        if overlay {
-            screen_ranges.push((start, world.draw.ops.len()));
+    if let DrawItem::Instance(id) = item.5 {
+        // One lookup for all five classifications. They all read the same
+        // instance/object after its Draw event has run, which is why this
+        // stays here rather than moving to the sort pass above.
+        let info = world.get_ref(id).map(|i| {
+            let name = world.objects.get(i.object).map(|o| o.name.as_str()).unwrap_or("");
+            (name, i.ui_group, i.depth)
+        });
+        if let Some((name, ui_group, depth)) = info {
+            if matches!(name, "SCOREKEEP" | "draw.bars") {
+                hud_ranges.push((start, world.draw.ops.len()));
+            }
+            if matches!(name, "Keyconfiggg" | "Configobject" | "Closekeyconfig") {
+                key_ranges.push((start, world.draw.ops.len()));
+            }
+            if name == "Menubutton" {
+                menu_ranges.push((start, world.draw.ops.len()));
+            }
+            if name == "cursorobject" {
+                cursor_ranges.push((start, world.draw.ops.len()));
+            }
+            // SCOREKEEP draws both an overhead world name and the bottom
+            // screen strip; its ops are split by `lifted` below, so the
+            // whole instance is not an overlay. Every other window-band
+            // or UI-depth instance is.
+            let overlay = name != "SCOREKEEP"
+                && (ui_group != 0 || depth <= -16.0 || (-15.0..=-9.0).contains(&depth));
+            if overlay {
+                screen_ranges.push((start, world.draw.ops.len()));
+            }
         }
     }
 }
+    Ok(DrawPlan {
+        hud_ranges,
+        key_ranges,
+        menu_ranges,
+        cursor_ranges,
+        screen_ranges,
+        draw_view,
+    })
+}
+
+/// Follow the camera and present the recorded ops. Plan ranges index the
+/// op list recorded by `dispatch_draw`; ops added later by collision or
+/// Step End fall into the world layer.
+pub(crate) fn present(
+    world: &mut World,
+    renderer: &mut dyn Renderer,
+    room_size: (u32, u32),
+    background: Option<&FrameBackground<'_>>,
+    plan: DrawPlan,
+) -> Result<(), Error> {
+    let DrawPlan { hud_ranges, key_ranges, menu_ranges, cursor_ranges, screen_ranges, draw_view } = plan;
 // FUN_004beca4 (called by FUN_004bf830) updates the camera after the Draw
 // events and before the draw list is handed to the renderer.
 world.update_views();
@@ -630,72 +652,20 @@ renderer.end();
     Ok(())
 }
 
+/// Compose a frame without advancing the simulation: used to present a newly
+/// entered room before its window is swapped in.
+pub fn draw(
+    world: &mut World,
+    renderer: &mut dyn Renderer,
+    room_size: (u32, u32),
+    background: Option<&FrameBackground<'_>>,
+) -> Result<(), Error> {
+    let plan = dispatch_draw(world)?;
+    present(world, renderer, room_size, background, plan)
+}
+
 fn warped(world: &World) -> bool {
     world.room_change.is_some()
-}
-
-/// Keep the player's origin and mask inside the room's top edge. The side
-/// walls already do this horizontally; the top edge is where a ceiling seam or
-/// a mask that starts above the sprite can let the origin leave the room and
-/// trigger Outside Room's "return to the room-start position" handler.
-fn keep_player_inside_the_room_top(world: &mut World) {
-    let players: Vec<i32> = world
-        .live()
-        .filter(|i| {
-            world
-                .objects
-                .get(i.object)
-                .map(|o| o.name == "Monkey")
-                .unwrap_or(false)
-        })
-        .map(|i| i.id)
-        .collect();
-    for id in players {
-        let top = world.bbox_of(id).map(|b| b.top);
-        let y = world.get_ref(id).map(|i| i.y).unwrap_or(0.0);
-        let lift = match top {
-            Some(top) if top < 0.0 => -top,
-            _ if y < 0.0 => -y,
-            _ => 0.0,
-        };
-        if lift > 0.0 {
-            if let Ok(inst) = world.get(id) {
-                inst.y += lift;
-                if inst.vspeed < 0.0 {
-                    inst.vspeed = 0.0;
-                }
-            }
-        }
-    }
-}
-
-/// Keep an animated actor's sprite on the side it is actually moving.
-///
-/// The game swaps its directional animations by hand. NUB's facing/movement
-/// code is Alarm 2, which nothing ever arms (Create does not set alarm[2]),
-/// and the collision handler chooses sprite 16 or 19 from `hspeed = 0` rather
-/// than from the sign. A bounce off the left wall therefore reverses hspeed to
-/// positive while the handler still paints the left-facing sprite. NPCs have
-/// the same problem with their own stems (for example `MoopL`/`MoopR`) and no
-/// per-frame code at all. The pairing table is built from every L/R sprite
-/// name, so this is not an enemy list: any object whose current sprite has a
-/// direction pair follows its horizontal motion. The player is skipped because
-/// its own attack/stand animations are chosen by its state machine.
-fn face_sprites(world: &mut World) {
-    let ids: Vec<i32> = world.live().filter(|i| i.object != 0).map(|i| i.id).collect();
-    for id in ids {
-        let Some(inst) = world.instances.iter().find(|i| i.id == id) else { continue };
-        if inst.hspeed == 0.0 {
-            continue;
-        }
-        let Some(&(left, right)) = world.facing_pairs.get(&inst.sprite_index) else { continue };
-        let wanted = if inst.hspeed < 0.0 { left } else { right };
-        if wanted != inst.sprite_index {
-            if let Some(inst) = world.instances.iter_mut().find(|i| i.id == id) {
-                inst.sprite_index = wanted;
-            }
-        }
-    }
 }
 
 /// The runner's boundary events, from `FUN_0053ab34` (before collision and draw):
@@ -781,18 +751,11 @@ fn boundary_events(world: &mut World) -> Result<(), Error> {
 /// one object, instances run in creation (slot) order — a stable sort by
 /// object id over the creation-ordered list preserves that.
 fn object_grouped(world: &World, ids: Vec<i32>) -> Vec<i32> {
-    // One id -> (object, slot) index instead of a linear scan per id. The
-    // old position() lookup made every event phase quadratic in the number of
-    // instances (the cage has 600+), which showed up as milliseconds per frame.
-    let index: std::collections::HashMap<i32, (usize, usize)> = world
-        .instances
-        .iter()
-        .enumerate()
-        .map(|(slot, inst)| (inst.id, (inst.object, slot)))
-        .collect();
+    // Resolve each id through the world's persistent index instead of
+    // rebuilding a 615-entry HashMap on every event phase.
     let mut keyed: Vec<(usize, usize, i32)> = ids
         .into_iter()
-        .filter_map(|id| index.get(&id).map(|(object, slot)| (*object, *slot, id)))
+        .filter_map(|id| world.object_and_slot(id).map(|(object, slot)| (object, slot, id)))
         .collect();
     keyed.sort_by_key(|(object, slot, _)| (*object, *slot));
     keyed.into_iter().map(|(_, _, id)| id).collect()
@@ -840,12 +803,7 @@ fn object_phase(world: &mut World, group: u32, kind: u32) -> Result<(), Error> {
         // The count is read now, not before the phase. Instances of THIS object
         // created while it is being processed are past the count and wait for
         // the next frame, exactly as the runner's count-bounded inner loop does.
-        let ids: Vec<i32> = world
-            .instances
-            .iter()
-            .filter(|i| i.alive && i.object == object)
-            .map(|i| i.id)
-            .collect();
+        let ids: Vec<i32> = world.ids_of_object(object).to_vec();
         for id in ids {
             if world.get_ref(id).map(|i| i.alive).unwrap_or(false) {
                 dispatch(world, id, group, kind)?;
@@ -856,6 +814,36 @@ fn object_phase(world: &mut World, group: u32, kind: u32) -> Result<(), Error> {
         }
     }
     Ok(())
+}
+
+/// Keep an animated actor's sprite on the side it is actually moving.
+///
+/// This is a deliberate deviation from the runner, which owns facing per
+/// object. NUB's facing/movement code is Alarm 2, which nothing arms for a
+/// normal enemy (Create does not set alarm[2]), and its collision handler
+/// chooses sprite 16 or 19 from `hspeed = 0` rather than from the sign. A
+/// bounce off the left wall therefore reverses hspeed to positive while the
+/// handler still paints the left-facing sprite. The same happens to NPCs with
+/// their own stems (`MoopL`/`MoopR`) and no per-frame code. The pairing table
+/// is built from every L/R sprite name, so this is not an enemy list: any
+/// object whose current sprite has a direction pair follows its horizontal
+/// motion. The player is skipped because its attack/stand animations are
+/// chosen by its state machine.
+fn face_sprites(world: &mut World) {
+    let ids: Vec<i32> = world.live().filter(|i| i.object != 0).map(|i| i.id).collect();
+    for id in ids {
+        let Some(inst) = world.instances.iter().find(|i| i.id == id) else { continue };
+        if inst.hspeed == 0.0 {
+            continue;
+        }
+        let Some(&(left, right)) = world.facing_pairs.get(&inst.sprite_index) else { continue };
+        let wanted = if inst.hspeed < 0.0 { left } else { right };
+        if wanted != inst.sprite_index {
+            if let Some(inst) = world.instances.iter_mut().find(|i| i.id == id) {
+                inst.sprite_index = wanted;
+            }
+        }
+    }
 }
 
 /// Advance `image_index` by `image_speed`, wrapping at `frames` (the sprite's

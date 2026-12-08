@@ -53,7 +53,7 @@ fn every_room_runs_the_scripted_input() {
     let mut warped = 0;
     for (slot, room) in game.rooms.iter().enumerate() {
         let Some(room) = room else { continue };
-        let mut world = mkboot::world(&game, room).expect("a world");
+        let mut world = mkboot::booted_world(&game, room).expect("a world");
         world.current_room = Some(slot as i32);
         // The loader's order for a room: Create events, the room's creation
         // code, then Room Start.
@@ -90,7 +90,7 @@ fn every_room_starts() {
     let mut rooms = 0;
     for (slot, room) in game.rooms.iter().enumerate() {
         let Some(room) = room else { continue };
-        match mkboot::world(&game, room) {
+        match mkboot::booted_world(&game, room) {
             Ok(mut world) => {
                 world.current_room = Some(slot as i32);
                 if let Err(e) = mkboot::start(&mut world, room) {
@@ -135,7 +135,7 @@ fn every_room_runs_every_bound_key() {
     let mut dispatched = 0;
     for (slot, room) in game.rooms.iter().enumerate() {
         let Some(room) = room else { continue };
-        let mut world = mkboot::world(&game, room).expect("a world");
+        let mut world = mkboot::booted_world(&game, room).expect("a world");
         world.current_room = Some(slot as i32);
         if let Err(e) = mkboot::start(&mut world, room) {
             failures.push(format!("{slot} ({}): start: {e}", room.name));
@@ -198,7 +198,7 @@ fn no_room_draws_through_more_than_one_view() {
 fn every_code_body_the_game_carries_parses() {
     let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
     let room = game.rooms.iter().flatten().next().expect("a room");
-    let mut world = mkboot::world(&game, room).expect("a world");
+    let mut world = mkboot::booted_world(&game, room).expect("a world");
     let mut bodies = 0;
     let mut failures: Vec<String> = Vec::new();
 

@@ -228,6 +228,47 @@ fn action_if_compares_the_variable_with_its_second_parameter() {
 /// A condition's result is true when it is not zero, not when it is at least a
 /// half. The game's monsters are the reason: `action_if(hspeed)` on a monster
 /// walking left has hspeed = -3, and that is true.
+/// `FUN_005295dc`/`FUN_00529be4`: the runner's relative global is
+/// `CAction+0x10` ? `CAction+0x4c` : 0. A record with the relative flag set
+/// but the gate clear therefore runs absolute, and one with both set adds.
+/// All 2628 shipped relative records have the gate set; this pins the
+/// executor rule itself, so a future record cannot silently change meaning.
+///
+/// Kills: copying `relative` into the global without the gate.
+#[test]
+fn the_relative_flag_is_gated_by_bool16() {
+    let mut w = World::default();
+    let mut move_to = action(0, "action_move_to", vec![]);
+    move_to.str_params = vec!["10".into(), "5".into()];
+    move_to.relative = true;
+    move_to.bool16 = false;
+    w.objects.push(def(
+        "a",
+        vec![Event { group: 0, kind: 0, actions: vec![move_to] }],
+        -1,
+    ));
+    let id = w.create(0);
+    w.self_id = id;
+    w.get(id).unwrap().x = 100.0;
+    w.get(id).unwrap().y = 50.0;
+    dispatch(&mut w, id, 0, 0).expect("the event runs");
+    let inst = w.get_ref(id).unwrap();
+    assert_eq!(
+        (inst.x, inst.y),
+        (10.0, 5.0),
+        "gate clear: the record's relative flag is ignored"
+    );
+
+    // With the gate set the same record is an offset; the fix must not turn
+    // the flag off.
+    w.objects[0].events[0].actions[0].bool16 = true;
+    w.get(id).unwrap().x = 100.0;
+    w.get(id).unwrap().y = 50.0;
+    dispatch(&mut w, id, 0, 0).expect("the event runs");
+    let inst = w.get_ref(id).unwrap();
+    assert_eq!((inst.x, inst.y), (110.0, 55.0), "gate set: the offset applies");
+}
+
 #[test]
 fn a_condition_is_true_when_it_is_not_zero() {
     for (value, expected) in [(-3.0, true), (0.25, true), (0.0, false), (1.0, true)] {

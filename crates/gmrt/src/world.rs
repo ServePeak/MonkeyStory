@@ -118,6 +118,15 @@ fn persistent_data_dir() -> std::path::PathBuf {
 #[derive(Debug)]
 pub struct World {
     pub instances: Vec<Instance>,
+    /// Id → slot lookup. The runner resolves an instance id in constant time;
+    /// the port used to scan the whole instance vector on every `get_ref`,
+    /// which made `boxes()` and the mask probes quadratic in a 615-instance
+    /// room. Maintained by the handful of methods that mutate `instances`.
+    id_index: HashMap<i32, usize>,
+    /// Live-or-dead instance ids per object slot, in creation order. The
+    /// event phases iterate one object's ids at a time; scanning all 600+
+    /// instances for each of the game's 878 objects was quadratic.
+    object_ids: Vec<Vec<i32>>,
     pub objects: Vec<ObjectDef>,
     /// The object-pair reference table, built once from `objects`. `None`
     /// until the first collision phase (hand-built test worlds), so tests can
@@ -191,7 +200,11 @@ pub struct World {
     /// The frame's bounding boxes, computed once per frame and reused by every
     /// collision and distance query. The instances only move through the event
     /// runner, so a box computed after the motion phase is good for the frame.
-    boxes_cache: std::cell::RefCell<Option<Vec<(i32, crate::collision::Box2)>>>,
+    boxes_cache: std::cell::RefCell<Option<std::rc::Rc<Vec<(i32, crate::collision::Box2)>>>>,
+    /// id -> cached box, rebuilt with `boxes_cache`. Collision probes walk
+    /// every live instance, so looking the box up beats recomputing the
+    /// origin-adjusted, rounded mask edges hundreds of times per frame.
+    box_by_id: std::cell::RefCell<std::collections::HashMap<i32, crate::collision::Box2>>,
     /// GM's `keyboard_string`: typed characters since the game cleared it.
     pub keyboard_string: String,
     /// The key that is down (`keyboard_key`, the runner's `DAT_006c8670`): the
@@ -205,11 +218,11 @@ pub struct World {
     /// Sprite slot to name, for `sprite_get_name`.
     pub sprite_names: BTreeMap<i32, String>,
     /// Directional sprite pairs, filled by `index_facing_sprites`: sprite slot
-    /// -> (left-facing, right-facing). The game swaps facing by hand, and its
-    /// per-frame facing code lives in Alarm 2 for NUBs (never armed), so a
-    /// wall bounce can leave a monster walking right with its left sprite.
-    /// The table is built from every `*L`/`*R` name pair, not only names that
-    /// contain "walk": NPCs and idle animations use their own stems.
+    /// -> (left-facing, right-facing). The game swaps facing by hand in each
+    /// object's own events (for NUBs, Alarm 2 sets sprite 16/19 toward the
+    /// Monkey); there is no engine-level facing pass. The table is kept as
+    /// indexed resource data — a frame must not overwrite a sprite an object
+    /// selected in its own event.
     pub facing_pairs: BTreeMap<i32, (i32, i32)>,
     /// Sound slot to name: the DnD actions address sounds by index, the audio
     /// seam by name.
@@ -265,6 +278,12 @@ pub struct World {
     pub input: crate::frame::Input,
     /// Keys released since the last frame, for keyboard_check_released.
     pub released: Vec<u32>,
+    /// Keys the outgoing room still reported as down at the moment of entry.
+    /// The runner's room loader clears its key table, so these stay out of the
+    /// new room until they are released and pressed again.
+    pub stale_keys: std::collections::BTreeSet<u32>,
+    /// Mouse buttons suppressed by the room-entry input reset until released.
+    pub stale_mouse: std::collections::BTreeSet<u32>,
     /// The runner's random state (DAT_00589008), advanced by the same LCG:
     /// state = state * 0x8088405 + 1, result = (range * state) >> 32.
     pub rng: u32,
@@ -274,6 +293,8 @@ impl Default for World {
     fn default() -> Self {
         World {
             instances: Vec::new(),
+            id_index: HashMap::new(),
+            object_ids: Vec::new(),
             objects: Vec::new(),
             collision_table: None,
             // The runner's counter starts at 100000 and PRE-increments
@@ -305,6 +326,7 @@ impl Default for World {
             mouse_over: std::collections::BTreeSet::new(),
             current_event: (0, -1),
             boxes_cache: std::cell::RefCell::new(None),
+            box_by_id: std::cell::RefCell::new(std::collections::HashMap::new()),
             code_cache: std::cell::RefCell::new(HashMap::new()),
             mouse_lastbutton: None,
             sprite_names: BTreeMap::new(),
@@ -330,6 +352,8 @@ impl Default for World {
             audio_dir: persistent_data_dir(),
             input: crate::frame::Input::empty(),
             released: Vec::new(),
+            stale_keys: std::collections::BTreeSet::new(),
+            stale_mouse: std::collections::BTreeSet::new(),
         }
     }
 }
@@ -497,101 +521,37 @@ impl World {
     }
 
     /// Resolve a game data file (`game_load`, `file_exists`) in the same order
-    /// the player would look for it. Only existing files count.
+    /// the player would look for it. Only existing files count, and the name
+    /// is used exactly as typed: the runner's `file_exists` is
+    /// `GetFileAttributesA` on the literal argument (`FUN_0040adc0` via
+    /// `table_00560498`), so it never appends `.sav`.
     pub fn find_data_file(&self, name: &str) -> Option<PathBuf> {
         if name.trim().is_empty() {
             return None;
         }
-        let mut names = vec![name.to_string()];
-        // The game's own saves are usually named with `.sav`, but the prompt is
-        // a free-text field: a player typing `level40` should still find
-        // `level40.sav` beside the app.
-        if !name.ends_with(".sav") {
-            names.push(format!("{name}.sav"));
-        }
-        let dirs = self.data_file_dirs();
-        for candidate in names {
-            if let Some(path) = dirs
-                .iter()
-                .map(|dir| dir.join(&candidate))
-                .find(|path| path.is_file())
-            {
-                return Some(path);
-            }
-        }
-        None
+        self.data_file_dirs()
+            .iter()
+            .map(|dir| dir.join(name))
+            .find(|path| path.is_file())
     }
 
-    /// Lift a freshly spawned moving actor out of a solid if the room/data
-    /// placed its mask a pixel or two into the platform. Several spawners put
-    /// a 68px-tall enemy marker at the platform's top minus 64, so the enemy's
-    /// feet start four pixels inside the ground. The collision phase then
-    /// reverses its horizontal speed every frame and the automatic facing
-    /// makes it visibly flip left/right while standing still. Nudging the
-    /// spawn to the first free row above the overlap is the same landing the
-    /// game's own `move_contact` produces, without changing enemies that are
-    /// already free.
+    /// No-op, kept only so callers/tests can pin the spawn coordinate.
     ///
-    /// Only actors that already have motion/gravity are moved (NUB's Create
-    /// sets hspeed=3; Nubv2 is solid but moving). Walls, the stationary player
-    /// and arbitrary props are untouched.
-    pub fn settle_spawned_actor(&mut self, id: i32) {
-        // Only enemies are spawn-settled. The heuristic was written for the
-        // enemy spawners that place a tall actor a few pixels inside the floor,
-        // but it also caught every moving projectile: a Banana created at
-        // `Monkey.y + 9` overlaps the platform the player is standing on, so
-        // the lift moved it 35px up and it looked as if it had been thrown over
-        // the player's head. Projectiles are not obstacles and must keep the
-        // exact position the game's `instance_create` gave them.
-        let (object, hspeed, vspeed, gravity) = {
-            let Some(inst) = self.get_ref(id) else { return };
-            (inst.object, inst.hspeed, inst.vspeed, inst.gravity)
-        };
-        if !self.object_is_enemy(object) {
-            return;
-        }
-        // Nubv2 is solid in the data, so a solid spawn must settle too. A wall
-        // or a Monsterblock has no motion/gravity and is skipped by the test
-        // below; the solid flag alone is not a reason to leave a mover buried.
-        if hspeed == 0.0 && vspeed == 0.0 && gravity == 0.0 {
-            return;
-        }
-        let (x, y) = {
-            let Some(inst) = self.get_ref(id) else { return };
-            (inst.x, inst.y)
-        };
-        if !self.collides_at(id, x, y, false) {
-            return;
-        }
-        // A spawn is shallow by construction; a large search would only move
-        // an actor that is genuinely trapped between two solids, which is not
-        // a spawn-correction. If no free row exists, leave the data alone.
-        for lift in 1..=96 {
-            let ny = y - lift as f64;
-            if self.place_free_at(id, x, ny) {
-                if let Ok(inst) = self.get(id) {
-                    inst.y = ny;
-                    inst.yprevious = ny;
-                    inst.ystart = ny;
-                }
-                return;
-            }
-        }
-    }
+    /// The runner does not settle spawns: its instance constructor
+    /// (`004ab45c`) copies the spawn x/y, zeroes the speeds, computes the bbox
+    /// and marks the instance alive — nothing lifts it out of a solid. The GML
+    /// dump has no `place_free`, `move_contact_solid` or `move_contact_all`,
+    /// and every `action_move_contact` is in a Collision/Step event, never in
+    /// Create. An earlier port heuristic searched up to 96px upward for a free
+    /// row and rewrote `y`/`yprevious`/`ystart`; that invented a runner
+    /// behaviour and moved overlapping spawns (including the old enemy-solid
+    /// case) away from their authored coordinates. Keep the entry point so the
+    /// regression tests can call the same surface the spawners used, but never
+    /// change the instance.
+    pub fn settle_spawned_actor(&mut self, _id: i32) {}
 
-    /// Settle every moving instance in a room after its Create/Room Start
-    /// events. Called once per room entry, so static room placements get the
-    /// same correction as enemies made later by an alarm/spawner.
-    pub fn settle_spawned_actors(&mut self) {
-        let ids: Vec<i32> = self
-            .live()
-            .filter(|i| i.hspeed != 0.0 || i.vspeed != 0.0 || i.gravity != 0.0)
-            .map(|i| i.id)
-            .collect();
-        for id in ids {
-            self.settle_spawned_actor(id);
-        }
-    }
+    /// No-op: room entry must leave every instance at its authored position.
+    pub fn settle_spawned_actors(&mut self) {}
 
     /// The sub-image count of the sprite an INSTANCE draws (its own
     /// `sprite_index`, or the nearest ancestor's when it has none). Used by the
@@ -631,9 +591,28 @@ impl World {
             // and the game sets it constantly: facing, attacking, animating.
             inst.sprite_index = def.sprite;
         }
-        self.boxes_cache.borrow_mut().take();
+        self.invalidate_box_cache();
+        self.id_index.insert(id, self.instances.len());
+        if self.object_ids.len() <= object {
+            self.object_ids.resize(object + 1, Vec::new());
+        }
+        self.object_ids[object].push(id);
         self.instances.push(inst);
         id
+    }
+
+    /// Rebuild the id → slot lookup after the instance vector is reordered or
+    /// filtered. Every caller also invalidates the bbox cache.
+    fn rebuild_id_index(&mut self) {
+        self.id_index.clear();
+        self.object_ids.clear();
+        for (slot, inst) in self.instances.iter().enumerate() {
+            self.id_index.insert(inst.id, slot);
+            if self.object_ids.len() <= inst.object {
+                self.object_ids.resize(inst.object + 1, Vec::new());
+            }
+            self.object_ids[inst.object].push(inst.id);
+        }
     }
 
     /// Create an instance and give it the creator's UI plane. A window root
@@ -672,7 +651,7 @@ impl World {
         if dx == 0.0 && dy == 0.0 {
             return;
         }
-        self.boxes_cache.borrow_mut().take();
+        self.invalidate_box_cache();
         for inst in self.instances.iter_mut().filter(|i| i.alive && i.ui_group != 0) {
             inst.x += dx;
             inst.y += dy;
@@ -728,7 +707,7 @@ impl World {
         if shifts.is_empty() {
             return;
         }
-        self.boxes_cache.borrow_mut().take();
+        self.invalidate_box_cache();
         for inst in self.instances.iter_mut().filter(|i| i.alive && i.ui_group != 0) {
             for &(group, root, new_x, new_y, dx, dy) in &shifts {
                 if inst.ui_group != group || inst.id == root {
@@ -762,6 +741,10 @@ impl World {
             return false;
         }
         self.pending_load = None;
+        // The reload dispatch clears the input tables before rebuilding
+        // (`FUN_0053e51c` -> `FUN_00513eb8`). The save carries no input state,
+        // so nothing the player held in the old room survives into the load.
+        self.reset_input();
         self.score = save.score;
         self.lives = save.lives;
         self.health = save.health;
@@ -771,8 +754,8 @@ impl World {
         // variable names. The numeric list is the original layout; map its
         // resource ids back to names where it can, without overwriting a named
         // value.
-        for (name, value, text) in &save.named_globals {
-            let v = if text.is_empty() {
+        for (index, (name, value, text)) in save.named_globals.iter().enumerate() {
+            let v = if text.is_empty() && !save.string_globals.contains(&index) {
                 Value::Real(*value)
             } else {
                 Value::Str(text.as_str().into())
@@ -799,7 +782,7 @@ impl World {
         for inst in self.instances.iter().filter(|i| i.alive) {
             available.entry(inst.object).or_default().push_back(inst.id);
         }
-        for (object, x, y, vars) in &save.instances {
+        for (index, (object, x, y, vars)) in save.instances.iter().enumerate() {
             if *object >= self.objects.len() {
                 continue;
             }
@@ -812,21 +795,52 @@ impl World {
             let Ok(inst) = self.get(id) else { continue };
             inst.x = *x;
             inst.y = *y;
-            inst.xstart = *x;
-            inst.ystart = *y;
-            inst.xprevious = *x;
-            inst.yprevious = *y;
-            inst.hspeed = 0.0;
-            inst.vspeed = 0.0;
-            inst.last_direction = 0.0;
-            inst.sprite_index = default_sprite;
-            inst.image_index = 0.0;
-            inst.image_speed = 1.0;
-            inst.alarms = [-1; crate::instance::ALARM_COUNT];
+            if let Some(s) = save.instance_state.get(index) {
+                // The runner's FUN_004ab990 dump: motion, facing sprite,
+                // animation phase and every alarm survive the load. Zeroing
+                // them here made a timed buff or attack chain silently vanish.
+                inst.xstart = s.xstart;
+                inst.ystart = s.ystart;
+                inst.xprevious = s.xprevious;
+                inst.yprevious = s.yprevious;
+                inst.hspeed = s.hspeed;
+                inst.vspeed = s.vspeed;
+                inst.last_direction = s.last_direction;
+                inst.gravity = s.gravity;
+                inst.gravity_direction = s.gravity_direction;
+                inst.friction = s.friction;
+                inst.sprite_index = s.sprite_index;
+                inst.image_index = s.image_index;
+                inst.image_speed = s.image_speed;
+                inst.image_xscale = s.image_xscale;
+                inst.image_yscale = s.image_yscale;
+                inst.angle = s.angle;
+                inst.depth = s.depth;
+                inst.visible = s.visible;
+                inst.solid = s.solid;
+                inst.persistent = s.persistent;
+                inst.alarms = s.alarms;
+            } else {
+                // A save made before the extension only carried x/y/vars.
+                inst.xstart = *x;
+                inst.ystart = *y;
+                inst.xprevious = *x;
+                inst.yprevious = *y;
+                inst.hspeed = 0.0;
+                inst.vspeed = 0.0;
+                inst.last_direction = 0.0;
+                inst.sprite_index = default_sprite;
+                inst.image_index = 0.0;
+                inst.image_speed = 1.0;
+                inst.alarms = [-1; crate::instance::ALARM_COUNT];
+            }
             inst.alive = true;
             inst.vars.clear();
-            for (name, value, text) in vars {
-                let v = if text.is_empty() {
+            for (var_index, (name, value, text)) in vars.iter().enumerate() {
+                // An empty string carries no text in the original layout; the
+                // port's MSVT extension records which empty values were
+                // strings so a loaded form's `amount`/`txt` stay strings.
+                let v = if text.is_empty() && !save.string_vars.contains(&(index, var_index)) {
                     Value::Real(*value)
                 } else {
                     Value::Str(text.as_str().into())
@@ -839,7 +853,7 @@ impl World {
             self.destroy(id);
         }
         self.purge_dead();
-        self.boxes_cache.borrow_mut().take();
+        self.invalidate_box_cache();
         true
     }
 
@@ -848,19 +862,24 @@ impl World {
         // the bbox cache is keyed on exactly those fields. Dropping it here
         // covers every caller that moves an instance through `get`; the frame's
         // direct motion loop invalidates separately.
-        self.boxes_cache.borrow_mut().take();
-        let dead_self = self.event_depth > 0 && id == self.self_id;
-        self.instances
-            .iter_mut()
-            .find(|i| i.id == id && (i.alive || dead_self))
-            .ok_or(Error::Message("no such instance"))
+        self.invalidate_box_cache();
+        let slot = *self.id_index.get(&id).ok_or(Error::Message("no such instance"))?;
+        let inst = self.instances.get_mut(slot).ok_or(Error::Message("no such instance"))?;
+        // The index can be one behind a freshly destroyed record until the
+        // frame's purge; only the dead self stays addressable during an event.
+        if inst.id != id || (!inst.alive && !(self.event_depth > 0 && id == self.self_id)) {
+            return Err(Error::Message("no such instance"));
+        }
+        Ok(inst)
     }
 
     pub fn get_ref(&self, id: i32) -> Option<&Instance> {
-        let dead_self = self.event_depth > 0 && id == self.self_id;
-        self.instances
-            .iter()
-            .find(|i| i.id == id && (i.alive || dead_self))
+        let slot = *self.id_index.get(&id)?;
+        let inst = self.instances.get(slot)?;
+        if inst.id != id || (!inst.alive && !(self.event_depth > 0 && id == self.self_id)) {
+            return None;
+        }
+        Some(inst)
     }
 
     /// Is this the record of an instance destroyed earlier in the current
@@ -868,7 +887,8 @@ impl World {
     pub fn is_dead_self(&self, id: i32) -> bool {
         self.event_depth > 0
             && id == self.self_id
-            && self.instances.iter().any(|i| i.id == id && !i.alive)
+            && self.id_index.get(&id).and_then(|s| self.instances.get(*s))
+                .map(|i| i.id == id && !i.alive).unwrap_or(false)
     }
 
     /// Destroy: the runner marks the instance dead. The memory (and therefore
@@ -877,18 +897,35 @@ impl World {
     /// the corpse even after `action_kill_object`. `purge_dead` drops those
     /// records at the end of the frame, so lookups and draws never see them.
     pub fn destroy(&mut self, id: i32) {
-        self.boxes_cache.borrow_mut().take();
-        if let Some(inst) = self.instances.iter_mut().find(|i| i.id == id) {
-            inst.alive = false;
+        self.invalidate_box_cache();
+        if let Some(slot) = self.id_index.get(&id).copied() {
+            if let Some(inst) = self.instances.get_mut(slot) {
+                if inst.id == id {
+                    inst.alive = false;
+                }
+            }
         }
     }
 
     /// Drop the dead records `destroy` kept for the rest of the current frame.
     pub fn purge_dead(&mut self) {
         if self.instances.iter().any(|i| !i.alive) {
-            self.boxes_cache.borrow_mut().take();
+            self.invalidate_box_cache();
             self.instances.retain(|i| i.alive);
+            self.rebuild_id_index();
         }
+    }
+
+    /// The object slot and creation slot of an id, in O(1).
+    pub fn object_and_slot(&self, id: i32) -> Option<(usize, usize)> {
+        let slot = *self.id_index.get(&id)?;
+        self.instances.get(slot).map(|i| (i.object, slot))
+    }
+
+    /// The ids of instances of one object, in creation order, as of the last
+    /// mutation. Event phases filter out ones destroyed mid-phase themselves.
+    pub fn ids_of_object(&self, object: usize) -> &[i32] {
+        self.object_ids.get(object).map(Vec::as_slice).unwrap_or(&[])
     }
 
     /// Live instances in creation order (the runner's slot order).
@@ -898,14 +935,15 @@ impl World {
             .instances
             .drain(..)
             .partition(|i| i.persistent && i.alive);
-        self.boxes_cache.borrow_mut().take();
+        self.invalidate_box_cache();
         self.instances = rest;
+        self.rebuild_id_index();
         persistent
     }
 
     /// Re-attach persistent instances the previous room carried over.
     pub fn restore_persistent(&mut self, carried: Vec<Instance>) {
-        self.boxes_cache.borrow_mut().take();
+        self.invalidate_box_cache();
         for mut inst in carried {
             inst.alive = true;
             // The id counter is game-wide in the runner, not per room. A fresh
@@ -917,6 +955,7 @@ impl World {
             self.restored.insert(inst.id);
             self.instances.push(inst);
         }
+        self.rebuild_id_index();
     }
 
     /// Take the carried-in ids for this room's Create pass. The runner runs
@@ -1008,16 +1047,39 @@ impl World {
     /// write to `room` is the other global the game makes: GM8's manual, on
     /// `room` — *"You can change the room by assigning a value to it"* — so the
     /// assignment sets the pending room change, exactly as `room_goto` does.
-    pub fn set_world_variable(&mut self, name: &str, value: &Value) -> bool {
-        let Value::Real(n) = value else { return false };
+    pub fn set_world_variable(&mut self, name: &str, value: &Value) -> Result<bool, Error> {
+        let Value::Real(n) = value else { return Ok(false) };
         match name {
             "score" => self.score = *n,
-            "lives" => self.lives = *n,
-            "health" => self.health = *n,
+            "lives" => {
+                // FUN_00520a3c rounds the assigned count through the runner's
+                // x87 round and, only when a positive count crosses to under
+                // one, dispatches No More Lives (7,6) to every live instance.
+                let old = self.lives;
+                self.lives = n.round_ties_even();
+                if old > 0.0 && self.lives < 1.0 {
+                    let ids: Vec<i32> = self.live().map(|i| i.id).collect();
+                    for id in ids {
+                        crate::events::dispatch(self, id, 7, 6)?;
+                    }
+                }
+            }
+            "health" => {
+                // orphan_00520ad0: no rounding (health is a double), and No
+                // More Health (7,9) only on the positive-to-`<= 0` crossing.
+                let old = self.health;
+                self.health = *n;
+                if old > 0.0 && self.health <= 0.0 {
+                    let ids: Vec<i32> = self.live().map(|i| i.id).collect();
+                    for id in ids {
+                        crate::events::dispatch(self, id, 7, 9)?;
+                    }
+                }
+            }
             "room" => self.room_change = Some(*n as i32),
-            _ => return false,
+            _ => return Ok(false),
         }
-        true
+        Ok(true)
     }
 
     /// A built-in variable whose value is computed rather than stored. The
@@ -1084,7 +1146,10 @@ impl World {
                     continue;
                 }
             }
-            let Some(b) = self.bbox_of_inst(other) else { continue };
+            // `other` is tested at its own position, so the per-frame id cache
+            // has the exact box already; recomputing the origin-adjusted mask
+            // edges for every candidate was the frame's hottest collision cost.
+            let Some(b) = self.bbox_of(other.id) else { continue };
             if probe.overlaps(&b) && self.masks_overlap_at(me, x, y, other, other.x, other.y) {
                 return true;
             }
@@ -1126,7 +1191,7 @@ impl World {
             {
                 continue;
             }
-            let Some(b) = self.bbox_of_inst(other) else { continue };
+            let Some(b) = self.bbox_of(other.id) else { continue };
             if mine.overlaps(&b) && self.masks_overlap_at(inst, x, y, other, other.x, other.y) {
                 return true;
             }
@@ -1220,17 +1285,24 @@ impl World {
         // instance's own position/scale/origin. Mask bbox offsets are NOT a
         // pixel-array origin: teleshaper's bbox starts at (7,122) inside a
         // 65x136 pixel grid.
+        // A mask's bbox offsets are in sprite pixel-array coordinates
+        // (FUN_004aa958 subtracts the sprite origin from every edge), so
+        // world space is `position + (offset - origin) * scale`. The pixel
+        // indices below add the origin back when mapping a world coordinate
+        // to the pixel array; the scan window must use the same convention,
+        // or a non-zero origin shifts the tested pixels away from the real
+        // ink and overlaps are missed.
         let abox = crate::collision::Box2 {
-            left: ax + ka.left * axs,
-            top: ay + ka.top * ays,
-            right: ax + (ka.right + 1.0) * axs,
-            bottom: ay + (ka.bottom + 1.0) * ays,
+            left: ax + (ka.left - ma.xorigin) * axs,
+            top: ay + (ka.top - ma.yorigin) * ays,
+            right: ax + (ka.right + 1.0 - ma.xorigin) * axs,
+            bottom: ay + (ka.bottom + 1.0 - ma.yorigin) * ays,
         };
         let bbox = crate::collision::Box2 {
-            left: bx + kb.left * bxs,
-            top: by + kb.top * bys,
-            right: bx + (kb.right + 1.0) * bxs,
-            bottom: by + (kb.bottom + 1.0) * bys,
+            left: bx + (kb.left - mb.xorigin) * bxs,
+            top: by + (kb.top - mb.yorigin) * bys,
+            right: bx + (kb.right + 1.0 - mb.xorigin) * bxs,
+            bottom: by + (kb.bottom + 1.0 - mb.yorigin) * bys,
         };
         let x0 = abox.left.max(bbox.left).ceil();
         let y0 = abox.top.max(bbox.top).ceil();
@@ -1493,7 +1565,7 @@ impl World {
             inst.x = x;
             inst.y = y;
         }
-        self.boxes_cache.borrow_mut().take();
+        self.invalidate_box_cache();
     }
 
     /// The runner's `FUN_004abf7c`: put the instance back where it was before
@@ -1508,11 +1580,14 @@ impl World {
             inst.x = x;
             inst.y = y;
         }
-        self.boxes_cache.borrow_mut().take();
+        self.invalidate_box_cache();
     }
 
     /// The bounding box of a live instance, when it has a sprite.
     pub fn bbox_of(&self, id: i32) -> Option<crate::collision::Box2> {
+        if let Some(b) = self.box_by_id.borrow().get(&id).copied() {
+            return Some(b);
+        }
         let inst = self.get_ref(id)?;
         if !inst.alive {
             return None;
@@ -1580,20 +1655,31 @@ impl World {
         })
     }
 
+    /// Drop the frame's box cache and its id lookup together.
+    fn invalidate_box_cache(&self) {
+        self.boxes_cache.borrow_mut().take();
+        self.box_by_id.borrow_mut().clear();
+    }
+
     /// Every live instance that has a bounding box, in slot order.
-    pub fn boxes(&self) -> Vec<(i32, crate::collision::Box2)> {
+    pub fn boxes(&self) -> std::rc::Rc<Vec<(i32, crate::collision::Box2)>> {
         // The cache is per frame: invalidated whenever the world's own state
         // changes through the mutators below, and rebuilt lazily here.
         if let Some(cached) = self.boxes_cache.borrow().as_ref() {
-            return cached.clone();
+            return std::rc::Rc::clone(cached);
         }
         let ids: Vec<i32> = self.live().map(|i| i.id).collect();
         let out: Vec<(i32, crate::collision::Box2)> = ids
             .into_iter()
             .filter_map(|id| self.bbox_of(id).map(|b| (id, b)))
             .collect();
-        self.boxes_cache.borrow_mut().replace(out.clone());
-        out
+        self.box_by_id.borrow_mut().clear();
+        for (id, b) in &out {
+            self.box_by_id.borrow_mut().insert(*id, *b);
+        }
+        let boxed = std::rc::Rc::new(out);
+        self.boxes_cache.borrow_mut().replace(std::rc::Rc::clone(&boxed));
+        boxed
     }
 
     /// Drop the per-frame bbox cache. Anything that moves instances outside
@@ -1601,7 +1687,7 @@ impl World {
     /// the collision phase pairs against stale positions — a frame late,
     /// which strands a mover inside the solid it should have landed on.
     pub fn invalidate_boxes(&self) {
-        self.boxes_cache.borrow_mut().take();
+        self.invalidate_box_cache();
     }
 
     /// Close the newest open in-game window by running its own close button's
@@ -1673,7 +1759,7 @@ impl World {
                 return false;
             };
             def.name.to_ascii_lowercase().contains("close")
-                && !crate::events::action_lists(self, inst.object, 6, 4).is_empty()
+                && crate::events::has_actions(self, inst.object, 6, 4)
         });
         let Some(id) = closer else {
             return Ok(false);
@@ -1701,10 +1787,59 @@ impl World {
         hits.into_iter().map(|(_, id)| id).collect()
     }
 
+    /// The runner empties its keyboard and mouse tables when a room is entered
+    /// (`FUN_0053dcf8` calls `FUN_00513eb8`: the last key, the 256-entry
+    /// held/pressed/released key tables, `keyboard_string`, and the 3-button
+    /// mouse tables). Called by every room entry: `mkboot::start_with` for a
+    /// warp and `apply_pending_load` for the reload path.
+    pub fn reset_input(&mut self) {
+        self.input = crate::frame::Input::empty();
+        self.released.clear();
+        self.keyboard_string.clear();
+        self.keyboard_key = 0;
+        self.keyboard_lastchar.clear();
+        self.keyboard_lastkey = 0;
+        self.stale_keys.clear();
+        self.stale_mouse.clear();
+    }
+
+    /// The runner clears the same key and mouse tables when a modal message or
+    /// question closes: every `FUN_004e32ec` caller (`table_0056392c`,
+    /// `table_00563a10`, `table_00564040`, `table_0054c918`) calls
+    /// `FUN_00513eb8`, the clear a room entry performs. Keys the player is
+    /// still holding are therefore not held on the next frame, and a still-down
+    /// key is not a fresh press until released and pressed again.
+    pub fn dialog_closed(&mut self) {
+        let held = std::mem::replace(&mut self.input, crate::frame::Input::empty());
+        self.reset_input();
+        self.stale_keys = held.keys.into_iter().collect();
+        self.stale_mouse = held.mouse.into_iter().collect();
+    }
+
+    /// Remember the keys and buttons the outgoing room reported as down when
+    /// the new room was entered. The runner's reset (`FUN_00513eb8`) empties
+    /// the event-driven tables, so these are not held in the new room until
+    /// they come up and are pressed again. Call right after entering
+    /// (`start_with`/`apply_pending_load` have already cleared the tables).
+    pub fn stale_held_input(&mut self, outgoing: &crate::frame::Input) {
+        self.stale_keys = outgoing.keys.iter().copied().collect();
+        self.stale_mouse = outgoing.mouse.iter().copied().collect();
+    }
+
     /// Load this frame's input. `pressed` is computed against the previous
     /// frame's held keys, which is how keyboard_check_pressed differs from
     /// keyboard_check.
-    pub fn set_input(&mut self, new: crate::frame::Input) {
+    pub fn set_input(&mut self, mut new: crate::frame::Input) {
+        // A room entry clears the runner's key and mouse tables, and its key
+        // state is event-driven (`WM_KEYDOWN`/`WM_KEYUP`); keys the outgoing
+        // room still reported down are not held again until a new key-down.
+        // `stale_held_input` recorded them, so filtering here prevents
+        // `set_input` from deriving a press edge out of the empty table
+        // (which fired the return portal). A release drops the suppression.
+        self.stale_keys.retain(|key| new.keys.contains(key));
+        self.stale_mouse.retain(|button| new.mouse.contains(button));
+        new.keys.retain(|key| !self.stale_keys.contains(key));
+        new.mouse.retain(|button| !self.stale_mouse.contains(button));
         let previous: std::collections::BTreeSet<u32> = self.input.keys.iter().copied().collect();
         let now: std::collections::BTreeSet<u32> = new.keys.iter().copied().collect();
         // A window loop reports the edges it saw, so the caller's lists are
@@ -1733,7 +1868,10 @@ impl World {
         mouse_released.extend(new.mouse_released.iter().copied());
         let mut mouse_released: Vec<u32> = mouse_released.into_iter().collect();
         mouse_released.sort_unstable();
-        self.mouse_lastbutton = self.input.mouse.first().copied().or(self.mouse_lastbutton);
+        // This runs *before* `self.input` is replaced, so reading the old
+        // vector made `mouse_lastbutton` one frame behind the click. The
+        // runner's mouse table is ordered by button, hence the sorted set.
+        self.mouse_lastbutton = now_mouse.iter().next().copied().or(self.mouse_lastbutton);
         // Typed characters go through the key table: backspace deletes, and
         // every other key appends when it is a printable character.
         for ch in &new.chars {
@@ -1750,6 +1888,14 @@ impl World {
                 _ => {}
             }
             self.keyboard_lastkey = *ch;
+        }
+        // The runner edits `keyboard_string` from WM_CHAR, but a window
+        // delivers Backspace as the VK_BACK key edge, not as a typed 0x08:
+        // both front ends report only `pressed`/`keys` for it. Pop once on a
+        // fresh press edge, and skip it when the caller already supplied the
+        // character, so a shell doing both does not delete twice.
+        if !new.chars.contains(&8) && new.pressed.contains(&8) {
+            self.keyboard_string.pop();
         }
         for key in new.keys.iter() {
             if !previous.contains(key) {
@@ -1790,6 +1936,34 @@ impl World {
     /// True when any key in the 256-entry table is held (vk_anykey).
     pub fn any_key_held(&self) -> bool {
         !self.input.keys.is_empty()
+    }
+
+    /// True when any key in the pressed table is set (`keyboard_check_pressed`'s
+    /// vk_anykey branch).
+    pub fn any_key_pressed(&self) -> bool {
+        !self.input.pressed.is_empty()
+    }
+
+    /// True when any key in the released table is set.
+    pub fn any_key_released(&self) -> bool {
+        !self.released.is_empty()
+    }
+
+    /// True when any of the three button slots is held
+    /// (`mouse_check_button`'s mb_any branch). The runner scans buttons 1..3,
+    /// which are the port's internal slots 0..2.
+    pub fn any_mouse_held(&self) -> bool {
+        self.input.mouse.iter().any(|button| *button < 3)
+    }
+
+    /// True when any of the three button slots went down this frame.
+    pub fn any_mouse_pressed(&self) -> bool {
+        self.input.mouse_pressed.iter().any(|button| *button < 3)
+    }
+
+    /// True when any of the three button slots went up this frame.
+    pub fn any_mouse_released(&self) -> bool {
+        self.input.mouse_released.iter().any(|button| *button < 3)
     }
 
     pub fn key_pressed(&self, code: u32) -> bool {
@@ -1869,24 +2043,11 @@ impl World {
         // first run and reuses the program after that, because the source of a
         // code action never changes at runtime.
         //
-        // The player's floating name in SCOREKEEP's Draw event is the one text
-        // call the game left at the default left alignment while placing it at
-        // the sprite's centre (`Monkey.x+25`). That starts the glyphs at the
-        // centre and pushes the whole label to the right of the monkey; the
-        // displayed name is visibly off-centre. Centre this one label and put
-        // the draw state back, so every other `draw_text` keeps the runner's
-        // default alignment.
-        let fixed;
-        let source = if source.contains("draw_text(Monkey.x+25,Monkey.y+69,txt);") {
-            fixed = source.replace(
-                "draw_text(Monkey.x+25,Monkey.y+69,txt);",
-                "draw_set_halign(1);\ndraw_text(Monkey.x+25,Monkey.y+69,txt);\ndraw_set_halign(0);",
-            );
-            fixed.as_str()
-        } else {
-            source
-        };
-        let program = self.program_for(source);
+        // No source rewriting. The runner's draw state is global and the game
+        // never calls `draw_set_halign` (`DAT_0058f2b4` is 0 in the image), so
+        // SCOREKEEP's overhead name is drawn left-aligned at `Monkey.x+25`,
+        // exactly like every other `draw_text` the game makes.
+        let program = self.program_for(source)?;
         let scripts = self.scripts.clone();
         let mut interp = gmvm::interp::Interp::new(self);
         interp.scripts = scripts;
@@ -1895,21 +2056,24 @@ impl World {
             for (i, v) in args.iter().enumerate().take(gmvm::interp::ARGUMENT_SLOTS) {
                 frame.insert(format!("argument{i}"), v.clone());
             }
+            frame.insert("argument_count".into(), Value::Real(args.len() as f64));
             interp.vars.push_frame(frame);
         }
         interp.run(&program)
     }
 
     /// The parsed program for a piece of GML, parsing it on first use.
-    fn program_for(&self, source: &str) -> std::rc::Rc<Vec<gmvm::ast::Stmt>> {
+    fn program_for(&self, source: &str) -> Result<std::rc::Rc<Vec<gmvm::ast::Stmt>>, Error> {
         if let Some(hit) = self.code_cache.borrow().get(source) {
-            return std::rc::Rc::clone(hit);
+            return Ok(std::rc::Rc::clone(hit));
         }
-        let parsed = std::rc::Rc::new(gmvm::parser::parse(source).expect("GML parse"));
+        // A malformed GML fragment is a typed runner error, not a panic that
+        // takes down the whole frame (G1: no silent skips, no aborts).
+        let parsed = std::rc::Rc::new(gmvm::parser::parse(source)?);
         self.code_cache
             .borrow_mut()
             .insert(source.to_string(), std::rc::Rc::clone(&parsed));
-        parsed
+        Ok(parsed)
     }
 
     /// Run a piece of GML with no instance bound: the room's creation code.
@@ -2005,7 +2169,7 @@ impl Host for World {
             }
         }
         let id = self.who(who);
-        let Some(inst) = self.instances.iter().find(|i| i.id == id) else {
+        let Some(inst) = self.id_index.get(&id).and_then(|s| self.instances.get(*s)) else {
             // Room creation code runs with no instance bound: only resources and
             // room globals resolve, everything else is unset.
             if id == 0 {
@@ -2054,15 +2218,15 @@ impl Host for World {
         // `get`), so it must drop the cached collision boxes itself; otherwise
         // the collision phase after a Step that did `x += ...` tests last
         // frame's box and lets the mover sink into a solid.
-        self.boxes_cache.borrow_mut().take();
+        self.invalidate_box_cache();
         if who == Who::Global {
-            if index.is_none() && self.set_world_variable(name, &value) {
+            if index.is_none() && self.set_world_variable(name, &value)? {
                 return Ok(true);
             }
             self.globals.insert(key(name, index), value);
             return Ok(true);
         }
-        if index.is_none() && self.set_world_variable(name, &value) {
+        if index.is_none() && self.set_world_variable(name, &value)? {
             return Ok(true);
         }
         if name == "keyboard_string" {
@@ -2077,7 +2241,8 @@ impl Host for World {
             }
         }
         let id = self.who(who);
-        let Some(inst) = self.instances.iter_mut().find(|i| i.id == id) else {
+        let slot = self.id_index.get(&id).copied();
+        let Some(inst) = slot.and_then(|s| self.instances.get_mut(s)) else {
             if id == 0 {
                 // A global assignment from room creation code: kept so later
                 // scripts see it.
@@ -2088,7 +2253,7 @@ impl Host for World {
         };
         if name == "alarm" {
             if let (Some(i), Value::Real(v)) = (index, &value) {
-                return Ok(inst.set_alarm(i as usize, *v as i32));
+                return Ok(inst.set_alarm(i as usize, crate::alarms::steps(*v)));
             }
             return Ok(false);
         }
@@ -2153,7 +2318,7 @@ impl Host for World {
                 return Ok(v);
             }
         }
-        let inst = self.instances.iter().find(|i| i.id == first).expect("live instance");
+        let inst = self.id_index.get(&first).and_then(|s| self.instances.get(*s)).expect("live instance");
         if field == "alarm" {
             return Ok(match index {
                 Some(i) => inst.alarm(i as usize).map(|v| Value::Real(v as f64)).unwrap_or(Value::Real(0.0)),
@@ -2173,8 +2338,8 @@ impl Host for World {
 
     fn object_set(&mut self, object: &str, field: &str, index: Option<u32>, value: Value) -> Result<(), Error> {
         // Same as instance_set: `Monkey.x = ...` bypasses `get`.
-        self.boxes_cache.borrow_mut().take();
-        if index.is_none() && self.set_world_variable(field, &value) {
+        self.invalidate_box_cache();
+        if index.is_none() && self.set_world_variable(field, &value)? {
             return Ok(());
         }
         let idx = self
@@ -2184,7 +2349,8 @@ impl Host for World {
             .ok_or(Error::Message("no such object"))?;
         let ids = self.of_object(idx);
         for id in ids {
-            let inst = self.instances.iter_mut().find(|i| i.id == id).expect("live");
+            let slot = self.id_index[&id];
+            let inst = self.instances.get_mut(slot).expect("live");
             // `Other.alarm[n] = steps` is the same built-in alarm array as
             // `alarm[n] = steps` in the instance's own scope. Without this
             // branch the assignment became a user variable literally named
@@ -2192,7 +2358,7 @@ impl Host for World {
             // Monkey's attack set SCOREKEEP.alarm[7] to clear `anim`).
             if field == "alarm" {
                 if let (Some(i), Value::Real(v)) = (index, &value) {
-                    inst.set_alarm(i as usize, *v as i32);
+                    inst.set_alarm(i as usize, crate::alarms::steps(*v));
                 }
                 continue;
             }

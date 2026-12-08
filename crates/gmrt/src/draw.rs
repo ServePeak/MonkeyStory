@@ -168,15 +168,13 @@ impl DrawList {
     pub fn begin(&mut self) {
         self.ops.clear();
         self.overlay.clear();
-        // A frame starts opaque. `draw_set_alpha` is a global in the runner,
-        // and the game leaves SCOREKEEP's final `draw_set_alpha(0.75)` set; if
-        // that value survived into the next frame, every enemy, the Monkey and
-        // every sprite drawn before SCOREKEEP (depth > -10) came out at 75%
-        // alpha. The author's own scripts set alpha before any translucent
-        // draw, so alpha is the one draw setting that must not leak between
-        // frames. Colour/font/alignment still persist the way the runner's
-        // globals do.
-        self.state.alpha = 1.0;
+        // The draw state is NOT reset at a frame boundary. `draw_set_alpha`
+        // writes the runner's global double (`DAT_0058d348`/`DAT_0058d34c`,
+        // image value 1.0) and its only writer is the setter; colour, font
+        // and alignment are the same kind of global and already persist here.
+        // Forcing alpha to 1.0 made explicit draws opaque where the runner
+        // inherits the previous event's value (SCOREKEEP leaves 0.7 for the
+        // NPC shop drawn after it at depth -11).
     }
 
     pub fn push(&mut self, op: Op) {

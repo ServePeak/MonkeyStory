@@ -962,12 +962,12 @@ fn a_monster_that_reverses_at_a_block_faces_its_new_direction() {
     );
 }
 
-/// Kills: taking the collision handler's sprite-16 branch as a permanent
-/// answer. The DnD event has only "hspeed = 0" and "otherwise", and both the
-/// zero and non-zero branches name the left sprite in this record. A monster
-/// that bounces off the *left* wall turns to positive hspeed but keeps the
-/// left-facing sprite. The game's per-frame facing code is in Alarm 2, which
-/// nothing arms, so the port pairs the walk sprites and follows hspeed's sign.
+/// The runner's collision handler (event 4/8) only tests `hspeed = 0`: after a
+/// left-wall bounce its nonzero branch leaves the left-facing sprite even when
+/// the bounce turned the monster to face right. That looks like a monster
+/// walking backwards, so the port deliberately restores the head/facing pass
+/// that the player previously had: any paired directional sprite follows the
+/// sign of hspeed at the end of the frame. This test pins that deviation.
 #[test]
 fn a_monster_that_bounces_off_the_left_wall_turns_to_face_right() {
     let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
@@ -1006,7 +1006,7 @@ fn a_monster_that_bounces_off_the_left_wall_turns_to_face_right() {
     assert!(inst.hspeed > 0.0, "the block reversed the monster: hspeed={}", inst.hspeed);
     assert_eq!(
         inst.sprite_index, 19,
-        "the right-facing EnemywalkR after bouncing right, not the left sprite"
+        "the deliberate facing pass turns the monster to match its new hspeed"
     );
 }
 

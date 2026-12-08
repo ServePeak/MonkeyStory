@@ -2,6 +2,7 @@
 
 use gmrt::instance::Instance;
 use gmrt::motion::{apply, pre_step};
+use gmvm::value::Value;
 
 #[test]
 fn gravity_down_is_a_positive_vspeed() {
@@ -68,6 +69,60 @@ fn speed_and_direction_round_trip_through_motion() {
     pre_step(&mut i);
     assert!((i.hspeed - h).abs() < 1e-9, "no gravity, no friction, no change");
     assert!((i.vspeed - v).abs() < 1e-9);
+}
+
+/// The runner's direction setter (`FUN_004ab23c`) stores the direction and
+/// calls `FUN_004aafe0`, which derives `hspeed = cos(dir)*speed` and
+/// `vspeed = -sin(dir)*speed` and snaps each component to the nearest
+/// integer when it is within the inline 80-bit `0.0001` (`0x4ab0e4`). A
+/// cardinal direction therefore leaves the other axis at exactly `+0.0`; the
+/// trig residue is `3.06e-16`. The game compares these speeds in
+/// `action_if`, so the residue must not survive.
+#[test]
+fn a_cardinal_direction_leaves_the_other_component_exactly_zero() {
+    for dir in [0.0, 90.0, 180.0, 270.0] {
+        let mut i = Instance::new(1, 0);
+        i.set_speed_direction(5.0, dir);
+        let across = if dir == 90.0 || dir == 270.0 {
+            i.hspeed
+        } else {
+            i.vspeed
+        };
+        assert_eq!(across.to_bits(), 0.0f64.to_bits(), "direction {dir}");
+    }
+}
+
+/// `FUN_004aade8` refreshes the stored direction and speed after a
+/// component write: it snaps each to the nearest integer within the same
+/// `0.0001`. `hspeed = 1e-6, vspeed = -5` is 89.9999886 degrees and a
+/// 5.0000000000001 speed; the runner reads exactly 90 and 5.
+#[test]
+fn a_component_write_snaps_direction_and_speed_to_the_integer() {
+    let mut i = Instance::new(1, 0);
+    assert!(i.set("hspeed", &Value::Real(1e-6)));
+    assert!(i.set("vspeed", &Value::Real(-5.0)));
+    assert_eq!(i.direction(), 90.0);
+    assert_eq!(i.speed(), 5.0);
+}
+
+/// `FUN_004aade8` snaps the stored speed too: a `1e-6` horizontal speed
+/// alone reads exactly 0, not `1e-6`.
+#[test]
+fn a_tiny_speed_reads_zero_by_the_runners_snap() {
+    let mut i = Instance::new(1, 0);
+    assert!(i.set("hspeed", &Value::Real(1e-6)));
+    assert_eq!(i.speed().to_bits(), 0.0f64.to_bits());
+}
+
+/// The runner normalizes after the snap (`0x4aaf08` subtracts
+/// `floor(direction/360)*360`): a heading 1e-5 short of a full turn snaps to
+/// 360 and is then stored as 0. Normalizing before the snap answers 360.
+#[test]
+fn a_heading_that_snaps_full_turn_normalizes_to_zero() {
+    let mut i = Instance::new(1, 0);
+    assert!(i.set("hspeed", &Value::Real(5.0)));
+    assert!(i.set("vspeed", &Value::Real(1e-6)));
+    assert_eq!(i.direction(), 0.0);
 }
 
 /// The runner's motion pass reduces speed with friction first and only then

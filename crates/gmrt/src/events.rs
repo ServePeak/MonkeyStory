@@ -47,6 +47,31 @@ pub fn action_lists(world: &World, object: usize, group: u32, kind: u32) -> Vec<
     Vec::new()
 }
 
+/// Whether an object (or its ancestors) carries an event for `(group, kind)`.
+/// This is `!action_lists(...).is_empty()` without cloning every `Action` and
+/// its strings — the draw and close-button checks only need the answer, and
+/// run for every visible instance every frame.
+pub fn has_actions(world: &World, object: usize, group: u32, kind: u32) -> bool {
+    let mut current = Some(object);
+    let mut guard = 0;
+    while let Some(o) = current {
+        if guard > 64 {
+            break;
+        }
+        guard += 1;
+        let Some(def) = world.objects.get(o) else { break };
+        if def.events.iter().any(|e| e.group == group && e.kind as u32 == kind) {
+            return true;
+        }
+        current = if def.parent >= 0 {
+            Some(def.parent as usize)
+        } else {
+            None
+        };
+    }
+    false
+}
+
 /// Run every action list for `(group, kind)` against one instance.
 pub fn dispatch(world: &mut World, id: i32, group: u32, kind: u32) -> Result<(), Error> {
     dispatch_inner(world, id, group, kind, false)
@@ -457,7 +482,10 @@ fn condition_holds(world: &mut World, a: &Action) -> Result<bool, Error> {
     let args = action_args(world, a);
     let saved = world.action_relative;
     let saved_box = world.action_checkbox;
-    world.action_relative = a.relative;
+    // FUN_005295dc/FUN_00529be4 write the runner's relative global as
+    // `CAction+0x10 ? CAction+0x4c : 0`: the record's relative flag only
+    // applies when the +0x10 gate is set.
+    world.action_relative = a.relative && a.bool16;
     world.action_checkbox = a.bool16;
     let v = world.call(&a.name, &args);
     world.action_relative = saved;
@@ -484,7 +512,10 @@ fn call_action(world: &mut World, a: &Action) -> Result<(), Error> {
     let args = action_args(world, a);
     let saved = world.action_relative;
     let saved_box = world.action_checkbox;
-    world.action_relative = a.relative;
+    // FUN_005295dc/FUN_00529be4 write the runner's relative global as
+    // `CAction+0x10 ? CAction+0x4c : 0`: the record's relative flag only
+    // applies when the +0x10 gate is set.
+    world.action_relative = a.relative && a.bool16;
     world.action_checkbox = a.bool16;
     let result = world.call(&a.name, &args);
     world.action_relative = saved;

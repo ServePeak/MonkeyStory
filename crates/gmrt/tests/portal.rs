@@ -136,13 +136,13 @@ fn the_portal_enters_the_next_room_not_the_same_one() {
     assert!(next.room_change.is_none(), "and no warp was requested");
 }
 
-/// The Up that enters the portal is still held on the destination's first
-/// frame. The destination must not receive it as a fresh press: its return
-/// portal sits where the player arrives, so a fresh edge sends the player
-/// straight back to the source (and the persistent player is then beside the
-/// source room's own copy).
+/// The room entry clears the runner's key table (`FUN_0053dcf8` ->
+/// `FUN_00513eb8`). The window still reports the Up that entered the portal as
+/// physically down, but the destination must not see it held or pressed until
+/// it is released and pressed again; a derived press would fire the return
+/// portal that sits where the player arrives.
 #[test]
-fn the_key_that_entered_the_portal_does_not_press_the_return_portal() {
+fn the_key_that_entered_the_portal_is_not_held_after_the_room_change() {
     let path = gmdata::fixtures::executable().expect("G1: set MONKEYSTORY_EXE");
     let (game, _stream) = mkboot::load(std::path::Path::new(&path)).expect("game data");
     let cage = game
@@ -179,19 +179,23 @@ fn the_key_that_entered_the_portal_does_not_press_the_return_portal() {
     next.current_room = Some(target as i32);
     mkboot::start_with(&mut next, target_room, false).expect("destination start");
 
-    // What the app carries across the room change: the key is still down, but
-    // the edge was consumed in the source room.
+    // The window reports the key as physically held on every destination
+    // frame, as it did on the portal frame. The room entry cleared the
+    // runner's table, so the handover records that outgoing held state and
+    // none of these frames may see it held or pressed.
     let held = Input { keys: vec![38], ..Input::empty() };
-    next.input = held.clone();
+    next.stale_held_input(&held);
     let next_size = (next.room_width, next.room_height);
     for _ in 0..8 {
         frame(&mut next, &mut rec, &held, next_size).expect("destination frame");
     }
+    assert!(!next.key_held(38), "the entry key is not held in the new room");
+    assert!(!next.key_pressed(38), "and it is not a fresh press");
     assert!(next.room_change.is_none(), "the held Up did not press the return portal");
 
     // One more entry by the player, after releasing and pressing Up again, is a
-    // real edge and must still return: the input carry must not swallow it.
-    next.input = Input::empty();
+    // real edge and must still return: the room-entry reset must not swallow
+    // it.
     frame(&mut next, &mut rec, &Input::empty(), next_size).expect("key released");
     frame(&mut next, &mut rec, &enter, next_size).expect("a real new Up press");
     assert!(next.room_change.is_some(), "a fresh Up press still uses the portal");

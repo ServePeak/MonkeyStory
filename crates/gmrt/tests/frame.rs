@@ -215,12 +215,13 @@ fn an_unarmed_or_negative_alarm_never_fires() {
     assert_eq!(w.count(), 1);
 }
 
-/// The runner's order is collision, then End Step, then draw
-/// (`FUN_0053e53c`: `ab34` -> `539bb4` -> `a8b4(2)` -> `be7bc`). Kills: the
-/// old port drew first, which let a collision kill an instance before its Draw
-/// event ran and hid collision-created instances until the next frame.
+/// The runner's order is Draw events (`FUN_0053ab34`), then collision
+/// (`FUN_00539bb4`), then End Step (`FUN_0053a8b4(2)`), and only then the
+/// presentation (`FUN_004bf830`). Kills: letting a collision kill an
+/// instance before its Draw event ran, or running End Step before the draw
+/// list was recorded.
 #[test]
-fn collision_runs_before_the_draw_pass_and_before_end_step() {
+fn draw_events_run_before_collision_and_end_step() {
     // Object a: Draw event creates a probe instance; Collision event kills
     // itself. b carries the End Step probe.
     let mut w = World::default();
@@ -249,11 +250,11 @@ fn collision_runs_before_the_draw_pass_and_before_end_step() {
     w.invalidate_boxes();
     let mut r = Recording::default();
     frame(&mut w, &mut r, &Input::empty(), (320, 240)).unwrap();
-    // a died in collision, before its Draw event could create a probe. End Step
-    // ran after the collision and created b's probe. The draw pass then saw
-    // only b and that probe.
+    // a's Draw event ran first and created a probe; collision then killed a;
+    // End Step ran last and created b's probe. All three events are visible
+    // in the same frame's state.
     assert!(!w.get_ref(a).map(|i| i.alive).unwrap_or(false), "the collision killed a");
-    assert_eq!(w.count(), 2, "b plus the End Step probe: {}", w.count());
+    assert_eq!(w.count(), 3, "Draw probe + b + End Step probe: {}", w.count());
     assert!(r.ops >= 1, "b was drawn");
 }
 
@@ -286,14 +287,13 @@ fn an_instance_outside_the_room_runs_its_outside_room_event() {
     assert!(w.get_ref(inside).map(|i| i.alive).unwrap_or(false), "the in-room instance is untouched: {:?}", w.live().map(|i| i.id).collect::<Vec<_>>());
 }
 
-/// Kills: letting the draw alpha leak from one frame into the next. The game's
-/// SCOREKEEP Draw ends with `draw_set_alpha(0.75)`. If that survived into the
-/// next frame, every enemy, the Monkey and every sprite drawn before SCOREKEEP
-/// (depth > -10) came out at 75% opacity. The author sets alpha before any
-/// translucent draw, so a frame must start opaque; colour/font/alignment are
-/// still the runner's persistent globals.
+/// Kills: resetting the draw alpha at a frame boundary. The runner's
+/// `draw_set_alpha` writes the global double at `DAT_0058d348`/`DAT_0058d34c`
+/// (initial 1.0, clamped 0..1) and nothing resets it — not the frame spine,
+/// not the Draw dispatch. Colour/font/alignment are the same kind of global,
+/// so all four persist.
 #[test]
-fn a_new_frame_starts_opaque_but_keeps_the_other_draw_settings() {
+fn the_draw_alpha_persists_across_frames_like_the_runners_global() {
     let mut w = world_with(vec![]);
     w.create(0);
     w.draw.state.colour = 0x0012_3456;
@@ -301,12 +301,15 @@ fn a_new_frame_starts_opaque_but_keeps_the_other_draw_settings() {
     let mut r = Recording::default();
     frame(&mut w, &mut r, &Input::empty(), (320, 240)).unwrap();
     assert_eq!(w.draw.state.colour, 0x0012_3456, "colour persisted");
-    assert_eq!(w.draw.state.alpha, 1.0, "alpha did not leak into the next frame");
+    assert_eq!(
+        w.draw.state.alpha, 0.25,
+        "the runner's alpha global survives the frame boundary"
+    );
     assert_eq!(r.ops, 1, "the op list reset");
     assert_eq!(
         r.alphas,
         vec![1.0],
-        "the instance was drawn opaque, not at last frame's 0.25"
+        "the implicit instance draw uses image_alpha, not draw_set_alpha"
     );
 }
 
@@ -649,12 +652,13 @@ fn the_status_bar_stays_on_the_screen_bottom_after_the_camera_follows() {
 }
 
 
-/// Kills: letting the Monkey's origin cross the room's top edge. Outside Room
-/// (7,0) is the game's "return to the room-start position" handler, so touching
-/// the top teleported the player back to the spawn; the side walls only bound
-/// the other three edges. The player must be clamped before that pass.
+/// GameMaker has no ceiling clamp for the Monkey. Crossing the top edge runs
+/// the Outside Room (7,0) handler, which in the real game is `x=xdrop; y=ydrop`
+/// (saved by (7,4)). The origin leaves the room, the runner dispatches (7,0),
+/// and the player is teleported to the reset coordinates. The only vspeed cap
+/// in the game is the terminal-velocity limit, not a ceiling stop.
 #[test]
-fn the_player_is_bounded_at_the_top_of_the_room() {
+fn the_player_is_reset_to_drop_coords_when_crossing_the_top_edge() {
     let mut w = world_with(vec![]);
     w.room_width = 320;
     w.room_height = 240;
@@ -673,10 +677,8 @@ fn the_player_is_bounded_at_the_top_of_the_room() {
     let mut r = Recording::default();
     frame(&mut w, &mut r, &Input::empty(), (320, 240)).unwrap();
     let inst = w.get(player).unwrap();
-    assert!(inst.y >= 0.0, "the player stays inside the room: y={}", inst.y);
-    assert_eq!(inst.x, 250.0, "Outside Room did not reset the player to xdrop");
-    assert_eq!(inst.y, 8.0, "the mask's top edge sits on y=0");
-    assert_eq!(inst.vspeed, 0.0, "the upward speed is stopped at the ceiling");
+    assert_eq!(inst.x, 100.0, "Outside Room (7,0) set x to the reset coordinate");
+    assert_eq!(inst.y, 200.0, "Outside Room (7,0) set y to the reset coordinate");
 }
 
 
@@ -930,13 +932,13 @@ fn sprite_info(width: f64, height: f64) -> SpriteInfo {
     SpriteInfo { width, height, xorigin: 0.0, yorigin: 0.0, masks: vec![], frames: 1 }
 }
 
-/// Kills: letting `draw_set_alpha` leak from one object's Draw event into the
-/// next. The status keeper leaves 0.7 behind; the NPC shop is drawn after it
-/// at depth -11 and became translucent. The reset belongs at the start of each
-/// Draw event, not at every draw call: an event may set alpha for one layer and
-/// change it for the next.
+/// Kills: resetting the draw alpha at the start of each Draw event. The
+/// status keeper ends its Draw at 0.7; the NPC shop is drawn after it at
+/// depth -11 and inherits that value, which is why its panel is translucent
+/// in the shipped frames. `DAT_0058d348` has exactly one writer, the
+/// `draw_set_alpha` handler (`FUN_00553544` → `FUN_0049c9ec`).
 #[test]
-fn every_draw_event_starts_opaque() {
+fn a_draw_event_inherits_the_alpha_the_previous_event_left() {
     let mut w = World::default();
     w.objects.push(def(
         "setter",
@@ -947,7 +949,10 @@ fn every_draw_event_starts_opaque() {
         vec![Event {
             group: 8,
             kind: 0,
-            actions: vec![code("draw_sprite(sprite_index,0,x,y)")],
+            // A rectangle: GML's draw_sprite is opaque white (FUN_004a3a38
+            // passes 0xffffffff to FUN_004a360c), so it cannot carry the
+            // inherited alpha; a primitive drawn with the state does.
+            actions: vec![code("draw_rectangle(0,0,10,10,false)")],
         }],
     ));
     w.sprites.insert(0, sprite_info(16.0, 16.0));
@@ -959,7 +964,20 @@ fn every_draw_event_starts_opaque() {
 
     let mut r = Recording::default();
     frame(&mut w, &mut r, &Input::empty(), (320, 240)).unwrap();
-    assert_eq!(r.alphas, vec![1.0], "the second Draw event started opaque");
+    let alphas: Vec<f64> = w
+        .draw
+        .ops
+        .iter()
+        .filter_map(|op| match op {
+            gmrt::draw::Op::Rectangle { alpha, .. } => Some(*alpha),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        alphas,
+        vec![0.25],
+        "the second Draw event inherited the setter's alpha"
+    );
 }
 
 /// Kills: drawing the overlay through the world camera (or compensating with a
@@ -1140,6 +1158,58 @@ fn every_open_window_keeps_its_screen_position_when_the_camera_moves() {
     assert!(view > 560, "the camera moved again: {view}");
     assert_eq!(w.get_ref(root).unwrap().x - view as f64, 50.0, "still on the same screen pixel");
     assert_eq!(w.get_ref(child).unwrap().x - view as f64, 60.0);
+}
+
+/// The game's own Alarm-2 handler can face an actor opposite to its hspeed
+/// (here the Monkey is left while hspeed points right). The runner keeps 16,
+/// but that reads as walking backwards, so the port deliberately runs a
+/// head/facing pass at the end of the frame: a paired directional sprite
+/// follows the sign of hspeed, giving 19 here. This test pins the deviation.
+#[test]
+fn an_alarm2_facing_handler_is_turned_to_match_hspeed_at_end_step() {
+    let mut w = World::default();
+    w.objects.push(def("Monkey", vec![]));
+    let face = Action {
+        f0c: 7,
+        str_params: vec![
+            "xaxis = Monkey.x - x; if (xaxis < 0) sprite_index = 16; else sprite_index = 19;"
+                .into(),
+        ],
+        ..action("", vec![])
+    };
+    w.objects.push(def(
+        "Enemy",
+        vec![Event { group: 2, kind: 2, actions: vec![face] }],
+    ));
+    for s in [0, 16, 19] {
+        w.sprites.insert(s, SpriteInfo {
+            width: 16.0, height: 16.0, xorigin: 8.0, yorigin: 8.0, masks: vec![], frames: 1,
+        });
+    }
+    w.facing_pairs.insert(16, (16, 19));
+    w.facing_pairs.insert(19, (16, 19));
+
+    let monkey = w.create(0);
+    w.get(monkey).unwrap().x = 100.0;
+    w.get(monkey).unwrap().y = 100.0;
+    let enemy = w.create(1);
+    {
+        let e = w.get(enemy).unwrap();
+        e.x = 300.0;
+        e.y = 100.0;
+        e.hspeed = 3.0; // moving RIGHT, but the Monkey is to its LEFT
+        e.sprite_index = 19;
+        e.set_alarm(2, 1); // fires in this frame's alarm phase
+    }
+    let mut r = Recording::default();
+    frame(&mut w, &mut r, &Input::empty(), (640, 480)).unwrap();
+    let e = w.get_ref(enemy).unwrap();
+    assert_eq!(e.alarms[2], 0, "the instance's own Alarm 2 fired");
+    assert_eq!(e.hspeed, 3.0, "hspeed still points away from the Monkey");
+    assert_eq!(
+        e.sprite_index, 19,
+        "the deliberate facing pass follows hspeed, not the event's choice"
+    );
 }
 
 /// A skill page's level numbers are UI children at depth -20, outside the

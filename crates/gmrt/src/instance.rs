@@ -11,6 +11,33 @@ use std::collections::BTreeMap;
 /// The runner keeps twelve alarms.
 pub const ALARM_COUNT: usize = 12;
 
+/// The runner's near-integer snap. `FUN_004aade8` (the direction/speed
+/// refresh) snaps both values, and `FUN_004aafe0` (the component refresh)
+/// snaps `hspeed`/`vspeed`, whenever the value is within the inline 80-bit
+/// `0.0001` at `0x4aafd4` and `0x4ab0e4`. `cos(90°)` is `6.1e-17`, so a
+/// cardinal direction leaves the other axis at exactly `+0.0`; without the
+/// snap the port's trig residue is `3.06e-16`.
+const SNAP_EPSILON: f64 = 0.0001;
+
+fn snap_to_integer(v: f64) -> f64 {
+    let rounded = v.round();
+    if (v - rounded).abs() < SNAP_EPSILON {
+        rounded + 0.0
+    } else {
+        v
+    }
+}
+
+/// The component→direction half of `FUN_004aade8`: `-atan2(vspeed, hspeed)`
+/// in degrees, snapped to the nearest integer within `0.0001`, then
+/// normalized by `direction -= floor(direction/360)*360` (`0x4aaf08`). The
+/// normalize comes after the snap, so a heading 1e-5 short of a full turn
+/// reads 0, not 360.
+fn direction_from_components(hspeed: f64, vspeed: f64) -> f64 {
+    let d = snap_to_integer((-vspeed).atan2(hspeed).to_degrees().rem_euclid(360.0));
+    d - (d / 360.0).floor() * 360.0
+}
+
 #[derive(Debug, Clone)]
 pub struct Instance {
     pub id: i32,
@@ -29,11 +56,12 @@ pub struct Instance {
     pub yprevious: f64,
     pub hspeed: f64,
     pub vspeed: f64,
-    /// The last non-zero movement direction. GameMaker keeps `direction` as a
-    /// variable: bringing `speed` to zero does not reset it, which is why a
-    /// landing collision (`action_move_contact(direction, n)` followed by
-    /// `vspeed = 0`) keeps moving along the direction it fell. Computing the
-    /// direction from (0, 0) would answer 0 and slide the instance sideways.
+    /// The runner's stored `direction` (`+0x80`). The component refresh
+    /// (`FUN_004aade8`) overwrites it from `hspeed`/`vspeed`, and its
+    /// both-zero branch stores 0 (`0x4aae4f`). The direction and speed
+    /// setters take a different path (`FUN_004aafe0`): they derive the
+    /// components and leave this stored direction alone, so `speed = 0`
+    /// keeps the heading while zeroing both components.
     pub last_direction: f64,
     pub gravity: f64,
     /// Degrees; 270 is downwards in GameMaker's y-down space.
@@ -98,34 +126,45 @@ impl Instance {
         }
     }
 
-    /// `speed`: the magnitude of the horizontal and vertical speeds.
+    /// `speed`: the magnitude of the horizontal and vertical speeds, with
+    /// the runner's near-integer snap (`FUN_004aade8` stores 0 for a
+    /// `1e-6` speed).
     pub fn speed(&self) -> f64 {
-        self.hspeed.hypot(self.vspeed)
+        snap_to_integer(self.hspeed.hypot(self.vspeed))
     }
 
-    /// `direction`: degrees, in GameMaker's y-down space. A stationary
-    /// instance keeps the last direction it moved in; the runner stores
-    /// `direction` separately and never zeroes it when `speed` reaches 0.
+    /// `direction`: degrees, in GameMaker's y-down space, read from the
+    /// stored value (`FUN_00523998` reads `+0x80`). The stored value survives
+    /// a zero `speed`, but the component refresh overwrites it, so a
+    /// both-zero refresh reads 0 while a speed-setter stop keeps the heading.
     pub fn direction(&self) -> f64 {
         if self.hspeed == 0.0 && self.vspeed == 0.0 {
             self.last_direction
         } else {
-            (-self.vspeed).atan2(self.hspeed).to_degrees().rem_euclid(360.0)
+            direction_from_components(self.hspeed, self.vspeed)
         }
     }
 
-    /// Recompute the stored direction after a speed component changed. A
-    /// zero speed is not a direction, so it leaves `last_direction` alone.
+    /// Recompute the stored direction after a speed component changed.
+    /// `FUN_004aade8` stores 0 when both components are zero (`0x4aae4f`);
+    /// it does not keep the last heading. The direction and speed setters do
+    /// not come through here: they call `FUN_004aafe0`, which leaves the
+    /// stored direction untouched.
     pub(crate) fn refresh_direction(&mut self) {
-        if self.hspeed != 0.0 || self.vspeed != 0.0 {
-            self.last_direction = (-self.vspeed).atan2(self.hspeed).to_degrees().rem_euclid(360.0);
-        }
+        self.last_direction = if self.hspeed == 0.0 && self.vspeed == 0.0 {
+            0.0
+        } else {
+            direction_from_components(self.hspeed, self.vspeed)
+        };
     }
 
     pub fn set_speed_direction(&mut self, speed: f64, direction: f64) {
         let rad = direction.to_radians();
-        self.hspeed = speed * rad.cos();
-        self.vspeed = -speed * rad.sin();
+        // `FUN_004aafe0` derives the components from the stored speed and
+        // direction, then snaps each to the nearest integer within `0.0001`:
+        // direction 90 at speed 5 is exactly `hspeed = 0`, not `3e-16`.
+        self.hspeed = snap_to_integer(speed * rad.cos());
+        self.vspeed = snap_to_integer(-speed * rad.sin());
         self.last_direction = direction.rem_euclid(360.0);
     }
 
@@ -183,13 +222,23 @@ impl Instance {
             "y" => self.y = n,
             "xprevious" => self.xprevious = n,
             "yprevious" => self.yprevious = n,
+            // FUN_004ab2dc/004ab310 are guarded writes: `fld [edx+0xa8];
+            // fcomp [ebp+8]; je` (0x4ab2e1-0x4ab2ee) skips both the store and
+            // the FUN_004aade8 refresh when the new value equals the stored
+            // one. The refresh's both-zero branch stores direction 0, so an
+            // unconditional refresh would reset a heading that a same-value
+            // stop leaves alone in the runner.
             "hspeed" => {
-                self.hspeed = n;
-                self.refresh_direction();
+                if self.hspeed != n {
+                    self.hspeed = n;
+                    self.refresh_direction();
+                }
             }
             "vspeed" => {
-                self.vspeed = n;
-                self.refresh_direction();
+                if self.vspeed != n {
+                    self.vspeed = n;
+                    self.refresh_direction();
+                }
             }
             "speed" => {
                 let d = self.direction();
