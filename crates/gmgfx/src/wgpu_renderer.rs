@@ -17,6 +17,7 @@ struct Frame {
 @group(0) @binding(0) var sheet: texture_2d<f32>;
 @group(0) @binding(1) var samp: sampler;
 @group(0) @binding(2) var<uniform> f: Frame;
+@group(0) @binding(3) var prev: texture_2d<f32>;
 
 struct VsOut {
     @builtin(position) pos: vec4<f32>,
@@ -35,13 +36,38 @@ fn vs(@builtin(vertex_index) i: u32) -> VsOut {
     let clip = vec2(px.x / f.size.x * 2.0 - 1.0, 1.0 - px.y / f.size.y * 2.0);
     var out: VsOut;
     out.pos = vec4(clip, 0.0, 1.0);
-    out.uv = c;
+    // D3D8's quad is inset by half a pixel and its POINT sampler reads texel
+    // centres: the rasterizer computes floor((dx + 0.5)/w * tex - 0.5).
+    // Shifting uv by half a texel makes nearest sampling use that same index
+    // at any scale, not just 1:1.
+    out.uv = c - vec2<f32>(0.5) / f.tex;
     return out;
+}
+
+fn byte(v: f32) -> u32 {
+    return u32(clamp(v * 255.0 + 0.5, 0.0, 255.0));
+}
+
+fn mix_byte(s: f32, d: f32, a: u32, ia: u32) -> f32 {
+    return f32((byte(s) * a + byte(d) * ia) / 255u) / 255.0;
 }
 
 @fragment
 fn fs(in: VsOut) -> @location(0) vec4<f32> {
-    return textureSample(sheet, samp, in.uv);
+    let src = textureSample(sheet, samp, in.uv);
+    let dst = textureLoad(prev, vec2<i32>(i32(in.pos.x), i32(in.pos.y)), 0);
+    let a = byte(src.a);
+    let ia = 255u - a;
+    // The rasterizer's canvas::blend_pixel is integer source-over with a
+    // flooring divide. Hardware ALPHA_BLENDING rounds at the unorm8 store,
+    // so blend explicitly against a copy of the target and write the exact
+    // byte the CPU produces.
+    return vec4<f32>(
+        mix_byte(src.r, dst.r, a, ia),
+        mix_byte(src.g, dst.g, a, ia),
+        mix_byte(src.b, dst.b, a, ia),
+        f32((a * 255u + byte(dst.a) * ia) / 255u) / 255.0,
+    );
 }
 "#;
 
@@ -99,6 +125,16 @@ impl GpuRenderer {
                     },
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
             ],
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -120,7 +156,8 @@ impl GpuRenderer {
                 entry_point: Some("fs"),
                 targets: &[Some(wgpu::ColorTargetState {
                     format: wgpu::TextureFormat::Bgra8Unorm,
-                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    // Blend in the shader with the runner's integer math.
+                    blend: None,
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
                 compilation_options: Default::default(),
@@ -178,8 +215,28 @@ impl GpuRenderer {
             wgpu::ImageDataLayout { offset: 0, bytes_per_row: Some(tex_size.0 * 4), rows_per_image: Some(tex_size.1) },
             wgpu::Extent3d { width: tex_size.0, height: tex_size.1, depth_or_array_layers: 1 },
         );
+        // A copy of the destination is sampled by the fragment shader so the
+        // composite uses the rasterizer's integer division, not wgpu's rounded
+        // fixed-function blend.
+        let prev = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("previous target"),
+            size: extent,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Bgra8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        self.queue.write_texture(
+            wgpu::ImageCopyTexture { texture: &prev, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+            &target.pixels,
+            wgpu::ImageDataLayout { offset: 0, bytes_per_row: Some(w * 4), rows_per_image: Some(h) },
+            extent,
+        );
         let view = color.create_view(&wgpu::TextureViewDescriptor::default());
         let sheet_view = sheet.create_view(&wgpu::TextureViewDescriptor::default());
+        let prev_view = prev.create_view(&wgpu::TextureViewDescriptor::default());
 
         let mut uniform = Vec::with_capacity(32);
         for v in [w as f32, h as f32, at.0, at.1, scale.0, scale.1, tex_size.0 as f32, tex_size.1 as f32] {
@@ -199,6 +256,7 @@ impl GpuRenderer {
                 wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&sheet_view) },
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.sampler) },
                 wgpu::BindGroupEntry { binding: 2, resource: ubo.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&prev_view) },
             ],
         });
 
