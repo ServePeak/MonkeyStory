@@ -7,11 +7,20 @@
 //! room-change handover, the per-room speed pacing) because the
 //! desktop main.rs is a binary; the core crates are shared verbatim.
 
+pub mod audio_decode;
+pub mod audio_mixer;
+
+#[cfg(target_os = "android")]
+mod aaudio;
+
+use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 use std::sync::Arc;
 
-use gmrt::frame::{frame, Input};
+use gmrt::frame::{frame_with_background, FrameBackground, Input};
+use gmrt::message::{Answer, Message, MessageHost, Style};
 use gmsnd::backend::NullBackend;
+use parking_lot::Mutex;
 use winit::application::ApplicationHandler;
 use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
@@ -29,7 +38,8 @@ struct Scene {
     room_height: u32,
     surface: (u32, u32),
     colour: u32,
-    backgrounds: std::collections::BTreeMap<u32, gmgfx::texture::Texture>,
+    /// The room's background layers, redrawn every frame by the frame loop.
+    layers: Vec<gmdata::room::BackgroundLayer>,
 }
 
 fn room_ref(game: &mkboot::Game, slot: usize) -> &gmdata::room::Room {
@@ -43,8 +53,147 @@ fn room_ref(game: &mkboot::Game, slot: usize) -> &gmdata::room::Room {
 /// The game's resource maps, loaded once at boot and shared by every
 /// room change.
 struct Assets {
-    textures: std::collections::BTreeMap<i32, Vec<gmgfx::texture::Texture>>,
-    backgrounds: std::collections::BTreeMap<u32, gmgfx::texture::Texture>,
+    textures: std::sync::Arc<std::collections::BTreeMap<i32, Vec<gmgfx::texture::Texture>>>,
+    backgrounds: std::sync::Arc<std::collections::BTreeMap<u32, gmgfx::texture::Texture>>,
+    fonts: BTreeMap<i32, gmdata::font::Font>,
+}
+
+/// The game's message boxes, shown over the frame the player is looking at.
+///
+/// The runner blocks inside `ask` until the player clicks. A winit event loop
+/// delivers events on the same thread that runs `tick`, so blocking there
+/// would deadlock: no click could ever arrive. The host therefore answers
+/// synchronously (as the headless host does) but publishes the message to an
+/// overlay, which is drawn every frame and dismissed by a tap or Enter, and
+/// feeds IME text back into prompts. That makes every `show_message` and
+/// `get_string` visible and lets the player read and dismiss it; a fully
+/// modal replay of the interrupted GML frame would need a resumable VM.
+#[derive(Debug, Clone)]
+struct MobileHost {
+    shared: Arc<Mutex<HostState>>,
+    /// Characters committed by the IME since the last prompt.
+    typed: Arc<Mutex<String>>,
+}
+
+#[derive(Debug)]
+struct HostState {
+    current: Option<Message>,
+    typed: String,
+    style: Style,
+    seen: Vec<String>,
+}
+
+impl Default for HostState {
+    fn default() -> Self {
+        HostState {
+            current: None,
+            typed: String::new(),
+            style: Style::default(),
+            seen: Vec::new(),
+        }
+    }
+}
+
+impl MobileHost {
+    fn new() -> Self {
+        MobileHost {
+            shared: Arc::new(Mutex::new(HostState::default())),
+            typed: Arc::new(Mutex::new(String::new())),
+        }
+    }
+
+    fn open(&self) -> bool {
+        self.shared.lock().current.is_some()
+    }
+
+    /// A tap or Enter closes the displayed box.
+    fn dismiss(&self) {
+        let mut state = self.shared.lock();
+        state.current = None;
+        state.typed.clear();
+    }
+
+    fn commit_text(&self, text: &str) {
+        let mut typed = self.typed.lock();
+        typed.push_str(text);
+        // Reflect the characters in the edit field while the prompt is shown.
+        let mut state = self.shared.lock();
+        if state.current.as_ref().map(|m| m.input.is_some()).unwrap_or(false) {
+            state.typed.push_str(text);
+        }
+    }
+
+    /// Paint the box over the last frame, just before it is presented.
+    fn overlay(&self, canvas: &mut gmgfx::canvas::Canvas, font: Option<&gmdata::font::Font>) {
+        let Some(font) = font else { return };
+        let state = self.shared.lock();
+        let Some(message) = state.current.as_ref() else { return };
+        let (w, h) = (canvas.width, canvas.height);
+        let bw = message_bounds(w, state.style.width, 20);
+        let bh = message_bounds(h, state.style.height, 10);
+        let (x0, y0) = (w.saturating_sub(bw) / 2, h.saturating_sub(bh) / 2);
+        for y in y0..y0 + bh {
+            for x in x0..x0 + bw {
+                canvas.set(x as i64, y as i64, [24, 24, 48, 255]);
+            }
+        }
+        let white = [255, 255, 255, 255];
+        for x in x0..x0 + bw {
+            canvas.set(x as i64, y0 as i64, white);
+            canvas.set(x as i64, (y0 + bh - 1) as i64, white);
+        }
+        for y in y0..y0 + bh {
+            canvas.set(x0 as i64, y as i64, white);
+            canvas.set((x0 + bw - 1) as i64, y as i64, white);
+        }
+        let mut pen_y = (y0 + 14) as f64;
+        for line in message.text.lines() {
+            gmgfx::text::draw_text(canvas, font, line, (x0 + 12) as f64, pen_y, white);
+            pen_y += gmgfx::text::line_height(font);
+        }
+        if message.input.is_some() {
+            pen_y += 6.0;
+            let value = if state.typed.is_empty() { &message.default } else { &state.typed };
+            for x in (x0 + 12)..(x0 + bw.saturating_sub(12)) {
+                canvas.set(x as i64, pen_y as i64, white);
+            }
+            gmgfx::text::draw_text(canvas, font, value, (x0 + 14) as f64, pen_y + 4.0, white);
+        }
+        let hint = if message.input.is_some() { "type + tap to send" } else { "tap / Enter to close" };
+        gmgfx::text::draw_text(
+            canvas,
+            font,
+            hint,
+            (x0 + 12) as f64,
+            (y0 + bh.saturating_sub(20)) as f64,
+            [200, 200, 200, 255],
+        );
+    }
+}
+
+fn message_bounds(surface: u32, wanted: u32, margin: u32) -> u32 {
+    wanted.max(40).min(surface.saturating_sub(margin)).max(1)
+}
+
+impl MessageHost for MobileHost {
+    fn ask(&mut self, message: &Message) -> Answer {
+        let mut state = self.shared.lock();
+        state.seen.push(message.text.clone());
+        state.current = Some(message.clone());
+        let typed = if message.input.is_some() {
+            let mut pending = self.typed.lock();
+            let pending = std::mem::take(&mut *pending);
+            if pending.is_empty() { message.default.clone() } else { pending }
+        } else {
+            message.default.clone()
+        };
+        state.typed = typed.clone();
+        Answer { button: 0, text: typed }
+    }
+
+    fn set_style(&mut self, style: &Style) {
+        self.shared.lock().style = style.clone();
+    }
 }
 
 impl Scene {
@@ -54,8 +203,42 @@ impl Scene {
         slot: usize,
         carried: Vec<gmrt::instance::Instance>,
         first_boot: bool,
-        globals: Option<(f64, f64, f64, std::collections::HashMap<String, gmvm::value::Value>)>,
+        globals: Option<(f64, f64, f64, std::collections::HashMap<String, gmvm::value::Value>, u32)>,
+        draw: Option<gmrt::draw::State>,
         audio: &mut Option<Box<dyn gmrt::audio::Backend>>,
+        host: &MobileHost,
+    ) -> Result<Scene, Box<dyn std::error::Error>> {
+        Self::enter_with(game, assets, slot, carried, first_boot, globals, draw, audio, host, None)
+    }
+
+    /// A `game_load` handover. The runner's reload state (`-300` ->
+    /// `FUN_0053e51c` -> `FUN_004e58c5`) rebuilds the saved room straight from
+    /// the dump: no room creation code, no Create/Room Start, no carried
+    /// instances. Entering the room normally first would run all of them.
+    fn enter_loaded(
+        game: &mkboot::Game,
+        assets: &Assets,
+        slot: usize,
+        save: gmrt::save::Save,
+        rng: u32,
+        draw: Option<gmrt::draw::State>,
+        audio: &mut Option<Box<dyn gmrt::audio::Backend>>,
+        host: &MobileHost,
+    ) -> Result<Scene, Box<dyn std::error::Error>> {
+        Self::enter_with(game, assets, slot, Vec::new(), false, None, draw, audio, host, Some((save, rng)))
+    }
+
+    fn enter_with(
+        game: &mkboot::Game,
+        assets: &Assets,
+        slot: usize,
+        carried: Vec<gmrt::instance::Instance>,
+        first_boot: bool,
+        globals: Option<(f64, f64, f64, std::collections::HashMap<String, gmvm::value::Value>, u32)>,
+        draw: Option<gmrt::draw::State>,
+        audio: &mut Option<Box<dyn gmrt::audio::Backend>>,
+        host: &MobileHost,
+        load: Option<(gmrt::save::Save, u32)>,
     ) -> Result<Scene, Box<dyn std::error::Error>> {
         let room = game
             .rooms
@@ -68,30 +251,52 @@ impl Scene {
         // room 0), so a restart jumped to the title and `next` was always
         // measured from the title's slot.
         world.current_room = Some(slot as i32);
-        // The room's Create/Room Start events read the game-wide counters and
-        // explicit globals, so seed them before either runs — the desktop shell
-        // does the same, and doing it afterwards let a room start against zeroed
-        // lives/health.
-        if let Some((lives, score, health, globals)) = globals {
-            world.lives = lives;
-            world.score = score;
-            world.health = health;
-            world.globals = globals;
+        // The runner's draw state is process-global; a new room's World starts
+        // at the defaults unless the outgoing values are carried in.
+        if let Some(draw) = draw {
+            world.draw.state = draw;
         }
         if let Some(backend) = audio.take() {
             world.audio = backend;
         }
-        mkboot::start_with(&mut world, room, first_boot)?;
+        // The player-facing host must be in the world before Create/Room Start:
+        // the title's Inputname creation code calls `get_string`.
+        world.messages = Box::new(host.clone());
+        if let Some((save, rng)) = load {
+            // DAT_00589008 is process-global: the save has no RNG field and the
+            // runner's reload path never writes the seed, so a load keeps the
+            // live sequence rather than restarting at zero.
+            world.rng = rng;
+            let save_room = save.room;
+            world.pending_load = Some(save);
+            if !world.apply_pending_load() {
+                return Err(format!("the save names room {save_room}, but {slot} was entered").into());
+            }
+        } else {
+            // The room's Create/Room Start events read the game-wide counters and
+            // explicit globals, so seed them before either runs — the desktop shell
+            // does the same, and doing it afterwards let a room start against zeroed
+            // lives/health.
+            if let Some((lives, score, health, globals, rng)) = globals {
+                world.lives = lives;
+                world.score = score;
+                world.health = health;
+                world.globals = globals;
+                // DAT_00589008 is process-global: a fresh zeroed seed made the
+                // first dice roll in every room a guaranteed success.
+                world.rng = rng;
+            }
+            mkboot::start_with(&mut world, room, first_boot)?;
+        }
         let views = gmrt::view::Views::from_room(room);
         let surface = views.surface(room.width, room.height);
         let mut renderer = gmgfx::renderer::FrameRenderer::capture(&world, surface.0, surface.1);
-        renderer.textures = assets.textures.clone();
-        renderer.fonts = mkboot::fonts(game);
+        renderer.textures = std::sync::Arc::clone(&assets.textures);
+        renderer.fonts = assets.fonts.clone();
         if views.draw_rect().is_some() {
             renderer.view = Some(gmgfx::renderer::ViewRect::of(&views.list[0]));
         }
         renderer.room(room.colour, &assets.backgrounds);
-        renderer.layers(true, &room.backgrounds, &assets.backgrounds, (room.width, room.height));
         Ok(Scene {
             slot,
             name: room.name.clone(),
@@ -101,21 +306,28 @@ impl Scene {
             room_height: room.height,
             surface,
             colour: room.colour,
-            backgrounds: assets.backgrounds.clone(),
+            layers: room.backgrounds.clone(),
         })
     }
 
-    /// Run one frame; return a requested room-change target, if any.
-    fn step(&mut self, input: &Input) -> Option<usize> {
-        self.renderer.room(self.colour, &self.backgrounds);
-        frame(
+    /// Run one frame; return the raw room-change target, if any.
+    fn step(&mut self, input: &Input) -> Option<i32> {
+        // The frame loop redraws the background layers every frame; drawing
+        // them only at boot made every later frame show just the clear colour.
+        let background = FrameBackground {
+            colour: self.colour,
+            layers: &self.layers,
+            room: (self.room_width, self.room_height),
+        };
+        frame_with_background(
             &mut self.world,
             &mut self.renderer,
             input,
             (self.room_width, self.room_height),
+            Some(background),
         )
         .ok()?;
-        self.world.room_change.take().map(|t| t.max(0) as usize)
+        self.world.room_change.take()
     }
 
     /// Hand the world over to the target room, keeping the persistent
@@ -125,23 +337,48 @@ impl Scene {
         game: &mkboot::Game,
         assets: &Assets,
         slot: usize,
+        first_boot: bool,
         audio: &mut Option<Box<dyn gmrt::audio::Backend>>,
-    ) {
-        let _ = mkboot::end_room(&mut self.world, false);
-        let carried = self.world.take_persistent();
-        let (lives, score, health) = (self.world.lives, self.world.score, self.world.health);
-        let globals = self.world.globals.clone();
-        *audio = Some(self.world.audio_for_handover());
-        if let Ok(next) = Scene::enter(
-            game,
-            assets,
-            slot,
-            carried,
-            false,
-            Some((lives, score, health, globals)),
-            audio,
-        ) {
-            *self = next;
+        host: &MobileHost,
+    ) -> bool {
+        // One room-state word in the runner: a warp requested after a load
+        // replaces it, so the dump applies only to its own room.
+        let pending = self.world.pending_load.take();
+        let loaded = pending.filter(|save| save.room == slot as i32);
+        // The entry reset clears the runner's key table; the keys the old
+        // room still reports as down are stale until released and pressed.
+        let outgoing_input = self.world.input.clone();
+        let draw = self.world.draw.state.clone();
+        let next = if let Some(save) = loaded {
+            *audio = Some(self.world.audio_for_handover());
+            Scene::enter_loaded(game, assets, slot, save, self.world.rng, Some(draw), audio, host)
+        } else {
+            // `FUN_0053e270(1)` on a restart fires Room End and Game End; a
+            // plain room change (`first_boot == false`) fires Room End only.
+            let _ = mkboot::end_room(&mut self.world, first_boot);
+            let carried = self.world.take_persistent();
+            let (lives, score, health) = (self.world.lives, self.world.score, self.world.health);
+            let (globals, rng) = (self.world.globals.clone(), self.world.rng);
+            *audio = Some(self.world.audio_for_handover());
+            Scene::enter(
+                game,
+                assets,
+                slot,
+                carried,
+                first_boot,
+                if first_boot { None } else { Some((lives, score, health, globals, rng)) },
+                Some(draw),
+                audio,
+                host,
+            )
+        };
+        match next {
+            Ok(next) => {
+                *self = next;
+                self.world.stale_held_input(&outgoing_input);
+                true
+            }
+            Err(e) => { eprintln!("handover to room {slot} failed: {e}"); false }
         }
     }
 }
@@ -171,6 +408,14 @@ fn vk_code(key: PhysicalKey) -> Option<u32> {
         K::F1 => 112, K::F2 => 113, K::F3 => 114, K::F4 => 115,
         K::F5 => 116, K::F6 => 117, K::F7 => 118, K::F8 => 119,
         K::F9 => 120, K::F10 => 121, K::F11 => 122, K::F12 => 123,
+        // The game binds these too; dropping them made mobile silently ignore
+        // menu/scroll keys the desktop front end sends.
+        K::PageUp => 33, K::PageDown => 34, K::End => 35, K::Home => 36,
+        K::Insert => 45, K::Delete => 46,
+        K::Numpad0 => 96, K::Numpad1 => 97, K::Numpad2 => 98, K::Numpad3 => 99,
+        K::Numpad4 => 100, K::Numpad5 => 101, K::Numpad6 => 102, K::Numpad7 => 103,
+        K::Numpad8 => 104, K::Numpad9 => 105,
+        K::NumpadAdd => 107, K::NumpadDecimal => 110,
         _ => return None,
     })
 }
@@ -193,6 +438,7 @@ struct App {
     wheel_down: bool,
     mouse_pos: (f64, f64),
     chars: Vec<u32>,
+    host: MobileHost,
     next_frame: std::time::Instant,
 }
 
@@ -216,6 +462,7 @@ impl App {
             wheel_down: false,
             mouse_pos: (0.0, 0.0),
             chars: Vec::new(),
+            host: MobileHost::new(),
             next_frame: std::time::Instant::now(),
         }
     }
@@ -228,12 +475,22 @@ impl App {
             .as_ref()
             .map(|s| s.surface)
             .unwrap_or((640, 480));
-        match self.window.as_ref().map(|w| w.inner_size()) {
+        let (sx, sy) = match self.window.as_ref().map(|w| w.inner_size()) {
             Some(size) if size.width > 0 && size.height > 0 => (
                 x * sw as f64 / size.width as f64,
                 y * sh as f64 / size.height as f64,
             ),
             _ => (x, y),
+        };
+        // Window/surface pixels are still view (port) coordinates. The
+        // desktop shell maps through the view inverse so the game's mouse
+        // events see room coordinates; do the same here.
+        match self.scene.as_ref().and_then(|s| s.renderer.view.as_ref()) {
+            Some(v) => (
+                (sx - v.px) / v.sx + v.x as f64,
+                (sy - v.py) / v.sy + v.y as f64,
+            ),
+            None => (sx, sy),
         }
     }
 
@@ -244,7 +501,12 @@ impl App {
                 Ok((game, _stream)) => {
                     let textures = mkboot::textures(&game);
                     let backgrounds = mkboot::backgrounds(&game);
-                    self.assets = Some(Assets { textures, backgrounds });
+                    let fonts = mkboot::fonts(&game);
+                    self.assets = Some(Assets {
+                        textures: std::sync::Arc::new(textures),
+                        backgrounds: std::sync::Arc::new(backgrounds),
+                        fonts,
+                    });
                     self.game = Some(game);
                 }
                 Err(e) => {
@@ -270,8 +532,20 @@ impl App {
                 }
                 self.window = Some(window);
                 let slot = *game.room_order.first().expect("room order") as usize;
-                let mut audio = Some(Box::new(NullBackend::new()) as Box<dyn gmrt::audio::Backend>);
-                match Scene::enter(game, assets, slot, Vec::new(), true, None, &mut audio) {
+                let mut audio: Option<Box<dyn gmrt::audio::Backend>> = {
+                    #[cfg(target_os = "android")]
+                    {
+                        match aaudio::AAudioBackend::new() {
+                            Some(real) => Some(Box::new(real)),
+                            None => Some(Box::new(NullBackend::new())),
+                        }
+                    }
+                    #[cfg(not(target_os = "android"))]
+                    {
+                        Some(Box::new(NullBackend::new()))
+                    }
+                };
+                match Scene::enter(game, assets, slot, Vec::new(), true, None, None, &mut audio, &self.host) {
                     Ok(scene) => {
                         eprintln!("booted: {} ({}x{})", scene.name, scene.surface.0, scene.surface.1);
                         self.scene = Some(scene);
@@ -314,11 +588,35 @@ impl App {
             wheel_up: std::mem::take(&mut self.wheel_up),
             wheel_down: std::mem::take(&mut self.wheel_down),
         };
-        if let Some(target) = scene.step(&input) {
-            let mut audio = self.audio.take();
-            scene.handover(game, assets, target, &mut audio);
-            self.audio = audio;
+        let target = scene.step(&input);
+        // Read the flags after the frame: events dispatched during it are the
+        // ones that requested the restart or quit.
+        let restart = scene.world.restart;
+        let quit = scene.world.quit;
+        scene.world.restart = false;
+        scene.world.quit = false;
+        let mut audio = self.audio.take();
+        if quit {
+            event_loop.exit();
+        } else if let Some(target) = target {
+            // room_goto(-1) is room_restart: the runner repeats the current
+            // room, not the title. An empty slot must not be entered.
+            let slot = if target < 0 { scene.slot } else { target as usize };
+            if game.rooms.get(slot).and_then(|r| r.as_ref()).is_none() {
+                eprintln!("room change to {slot} skipped: that room slot is empty");
+            } else {
+                scene.handover(game, assets, slot, false, &mut audio, &self.host);
+            }
+        } else if restart {
+            let first = game.room_order.first().copied().unwrap_or(0) as usize;
+            scene.handover(game, assets, first, true, &mut audio, &self.host);
         }
+        self.audio = audio;
+        // The message box is painted over the finished frame, never into the
+        // draw list the game recorded, so a modal prompt cannot change the
+        // scene's draw order.
+        let font = scene.renderer.fonts.get(&0).cloned();
+        self.host.overlay(&mut scene.renderer.canvas, font.as_ref());
         // Present the canvas (BGRA bytes) as 0RGB u32.
         if let (Some(window), Some(surface)) = (self.window.as_ref(), self.surface.as_mut()) {
             let (w, h) = (scene.surface.0, scene.surface.1);
@@ -346,12 +644,24 @@ impl App {
 
 impl ApplicationHandler for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        // Android/iOS call resumed on every return from background. Rebooting
+        // there reset the player to the title and discarded all progress.
+        if self.scene.is_some() {
+            return;
+        }
         self.boot(event_loop);
     }
 
     fn window_event(&mut self, _loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         match event {
             WindowEvent::KeyboardInput { event, .. } => {
+                if event.state == ElementState::Pressed
+                    && event.physical_key == PhysicalKey::Code(winit::keyboard::KeyCode::Enter)
+                    && self.host.open()
+                {
+                    self.host.dismiss();
+                    return;
+                }
                 if let Some(code) = vk_code(event.physical_key) {
                     match event.state {
                         ElementState::Pressed => {
@@ -379,6 +689,10 @@ impl ApplicationHandler for App {
                 };
                 match state {
                     ElementState::Pressed => {
+                        if self.host.open() {
+                            self.host.dismiss();
+                            return;
+                        }
                         if self.mouse.insert(b) {
                             self.mouse_pressed.push(b);
                         }
@@ -397,6 +711,10 @@ impl ApplicationHandler for App {
                 self.mouse_pos = (x, y);
                 match touch.phase {
                     TouchPhase::Started => {
+                        if self.host.open() {
+                            self.host.dismiss();
+                            return;
+                        }
                         if self.mouse.insert(0) {
                             self.mouse_pressed.push(0);
                         }
@@ -421,8 +739,10 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::Ime(Ime::Commit(text)) => {
-                // The name entry: the game reads typed characters.
+                // The name entry: the game reads typed characters, and an
+                // open prompt reads what was typed since it was asked.
                 self.chars.extend(text.chars().map(|c| c as u32));
+                self.host.commit_text(&text);
             }
             _ => {}
         }
@@ -471,11 +791,162 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 /// The Android entry point: the game's own run, on the NativeActivity's
 /// dedicated thread.
+/// Extract the game executable from the APK's assets into writable storage.
+///
+/// `current_exe()` on Android points at the zygote/linker, not the APK, so the
+/// shell's normal search cannot find the 52 MB game file that build-apk.sh
+/// packages under `assets/`. The activity's AssetManager is the only path to
+/// it; writing it out once lets the unchanged `mkboot::load` read it.
+#[cfg(target_os = "android")]
+fn asset_exe_path(app: &winit::platform::android::activity::AndroidApp) -> Option<std::path::PathBuf> {
+    use std::io::Read;
+    let manager = app.asset_manager();
+    let name = std::ffi::CString::new("MonkeyStoryv400.exe").ok()?;
+    let mut asset = manager.open(&name)?;
+    let mut bytes = Vec::new();
+    asset.read_to_end(&mut bytes).ok()?;
+    let path = std::env::temp_dir().join("monkeystory-gamedata").join("MonkeyStoryv400.exe");
+    std::fs::create_dir_all(path.parent()?).ok()?;
+    std::fs::write(&path, &bytes).ok()?;
+    eprintln!("extracted game data from APK to {}", path.display());
+    Some(path)
+}
+
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
 fn android_main(app: winit::platform::android::activity::AndroidApp) {
     use winit::platform::android::EventLoopBuilderExtAndroid;
+    let exe = asset_exe_path(&app).unwrap_or_else(exe_path);
     let event_loop = EventLoop::builder().with_android_app(app).build().expect("event loop");
-    let mut app_state = App::new(exe_path());
+    let mut app_state = App::new(exe);
     event_loop.run_app(&mut app_state).expect("run");
+}
+
+#[cfg(test)]
+mod host_tests {
+    use super::*;
+    use gmrt::message::{Input, Message};
+
+    fn font() -> gmdata::font::Font {
+        gmdata::font::Font {
+            name: "test".into(),
+            face: "test".into(),
+            size: 10,
+            bold: 0,
+            italic: 0,
+            first_char: 32,
+            last_char: 127,
+            tables: vec![vec![0; 256]; 6],
+            atlas: gmdata::sprite::Bitmap { width: 16, height: 16, pixels: vec![255; 256] },
+        }
+    }
+
+    #[test]
+    fn a_plain_message_is_published_and_dismissed() {
+        let mut host = MobileHost::new();
+        assert!(!host.open());
+        let answer = host.ask(&Message::message("hello"));
+        assert_eq!(answer.button, 0);
+        assert!(host.open());
+        let seen = host.shared.lock().seen.clone();
+        assert_eq!(seen, vec!["hello"]);
+        let mut canvas = gmgfx::canvas::Canvas::new(320, 240);
+        host.overlay(&mut canvas, Some(&font()));
+        assert!(canvas.pixels.iter().any(|p| *p != 0), "a box was drawn");
+        host.dismiss();
+        assert!(!host.open());
+    }
+
+    #[test]
+    fn a_prompt_uses_text_committed_since_it_was_asked() {
+        let mut host = MobileHost::new();
+        let mut prompt = Message::message("Username:");
+        prompt.input = Some(Input::Text);
+        prompt.default = "guest".into();
+        host.commit_text("Jos");
+        let answer = host.ask(&prompt);
+        assert_eq!(answer.text, "Jos", "IME text reaches get_string");
+        assert_eq!(host.shared.lock().typed, "Jos");
+        host.dismiss();
+        let answer = host.ask(&prompt);
+        assert_eq!(answer.text, "guest", "after dismissal the default is used");
+    }
+}
+
+#[cfg(test)]
+mod decode_tests {
+    use crate::audio_decode::{decode, resample};
+
+    fn sounds() -> Vec<gmdata::sound::Sound> {
+        let path = gmdata::fixtures::executable().expect("MONKEYSTORY_EXE must be set");
+        let bytes = std::fs::read(path).expect("read game exe");
+        let header = gmdata::container::find_header(&bytes).expect("header");
+        let pre = gmdata::container::find_preamble(&bytes, header).expect("preamble");
+        let data = bytes[pre.payload_offset..pre.payload_offset + pre.payload_len].to_vec();
+        let stream = gmdata::stream::parse(&gmdata::container::unshuffle(&pre, data).expect("key")).expect("stream");
+        stream.sections[0].records.iter()
+            .filter_map(|r| gmdata::sound::read(&r.decode().ok()?).ok())
+            .collect()
+    }
+
+    #[test]
+    fn the_game_sounds_decode_to_samples() {
+        let list = sounds();
+        let jump = list.iter().find(|s| s.name == "Jump").expect("Jump sound");
+        let jump = decode(&jump.audio.clone().unwrap_or_default()).expect("wav decodes");
+        assert!(jump.pcm.len() > 100, "Jump produced {} samples", jump.pcm.len());
+        assert_eq!(jump.sample_rate, 22_050, "the game's effects are 22.05 kHz");
+        let bgm = list.iter().find(|s| s.name == "HenesysBGM").expect("BGM sound");
+        let bgm = decode(&bgm.audio.clone().unwrap_or_default()).expect("mp3 decodes");
+        assert!(bgm.pcm.len() > 1000, "HenesysBGM produced {} samples", bgm.pcm.len());
+        assert_eq!(bgm.sample_rate, 22_050, "the game's music is 22.05 kHz");
+
+        // The AAudio device is 44.1 kHz: resampling doubles the sample count
+        // without changing the sound's duration. A sound played at the raw
+        // rate used to finish in half the time, a full octave high.
+        let stretched = resample(&jump.pcm, jump.sample_rate, 44_100);
+        assert_eq!(stretched.len(), jump.pcm.len() * 2, "22.05 -> 44.1 kHz");
+        assert_eq!(stretched[0], jump.pcm[0]);
+        assert_eq!(
+            *stretched.last().expect("non-empty"),
+            *jump.pcm.last().expect("non-empty"),
+            "the tail sample survives"
+        );
+        assert_eq!(resample(&jump.pcm, 44_100, 44_100), jump.pcm, "identity at the device rate");
+    }
+}
+
+#[cfg(test)]
+mod mixer_tests {
+    use crate::audio_mixer::{mix, Voice};
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn overlapping_voices_sum_and_the_device_clips() {
+        let mut named: BTreeMap<String, Vec<Voice>> = BTreeMap::new();
+        named.insert("Hit".into(), vec![
+            Voice::new(vec![0.6, 0.6], false),
+            Voice::new(vec![0.6, 0.6], false),
+        ]);
+        let mut out = [0.0f32; 2];
+        mix(named.values_mut(), &mut out);
+        assert_eq!(out, [1.0, 1.0], "two loud hits clip at the device range");
+        assert!(named["Hit"].iter().all(|v| v.finished()), "both one-shots ended");
+        mix(named.values_mut(), &mut out);
+        assert_eq!(out, [1.0, 1.0], "finished voices are not replayed");
+    }
+
+    #[test]
+    fn a_short_one_shot_leaves_the_rest_of_the_buffer_to_other_voices() {
+        let mut named: BTreeMap<String, Vec<Voice>> = BTreeMap::new();
+        named.insert("Blip".into(), vec![Voice::new(vec![0.1], false)]);
+        named.insert("BGM".into(), vec![Voice::new(vec![0.25, 0.5, 0.75], true)]);
+        let mut out = [0.0f32; 3];
+        mix(named.values_mut(), &mut out);
+        assert_eq!(out, [0.35, 0.5, 0.75], "the blip contributes only to the first frame");
+        assert_eq!(named["BGM"][0].pos, 3, "the loop kept stepping through the whole buffer");
+        mix(named.values_mut(), &mut out);
+        assert_eq!(named["Blip"].len(), 0, "the spent one-shot is retired");
+        assert_eq!(named["BGM"][0].pos, 6, "the loop wraps and keeps playing");
+    }
 }
