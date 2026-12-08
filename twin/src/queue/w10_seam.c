@@ -144,8 +144,31 @@ void FUN_00405b5c(void) {}
 void FUN_0040a8be(void) {}
 void FUN_0040bd44(void) {}
 /* FUN_00422bc8: the real transcription lives in w10_tail_b.c. */
-void FUN_0045b3f4(void) {}
-void FUN_004690fc(void) {}
+/* FUN_0045b3f4 @ 0x0045b3f4 (18 B): refresh an object at +0x1b4 and
+ * return that field. FUN_0045b3d0 is transcribed in w10_tail_b.c. */
+extern void FUN_0045b3d0(uint32_t obj);
+uint32_t FUN_0045b3f4(uint32_t obj) {
+    FUN_0045b3d0(obj);
+    return *(uint32_t *)(uintptr_t)(obj + 0x1b4);
+}
+/* FUN_004690fc @ 0x004690fc (66 B): the object's "used" flag at +0x358.
+ * The runner keeps bit 1 set while a name is present. */
+extern void FUN_0046a9d8(int32_t *obj);
+extern void FUN_004535f0(int32_t *obj, uint32_t value);
+void FUN_004690fc(int32_t *obj, uint32_t value) {
+    uint8_t *used = (uint8_t *)obj + 0x358;
+    uint8_t ch = (uint8_t)value;
+    if ((*used & 1) == 0) {
+        if (ch != 0 && ch != *(uint8_t *)((uint8_t *)obj + 0x57)) {
+            FUN_0046a9d8(obj);
+        }
+        FUN_004535f0(obj, value);
+    } else if (ch == 0) {
+        *used &= 0xfd;
+    } else {
+        *used |= 2;
+    }
+}
 void FUN_0046e304(void) {}
 void FUN_0046f2a0(void) {}
 void FUN_0046fb98(void) {}

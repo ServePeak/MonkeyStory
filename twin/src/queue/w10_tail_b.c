@@ -97,8 +97,8 @@ extern int   FUN_00405958(uint32_t param_1);                       /* 0x00405958
 extern int   FUN_00405988(uint32_t param_1);                       /* 0x00405988 */
 extern int   FUN_00405bd0(void *param_1, int32_t param_2);         /* 0x00405bd0 (w10_tail_a.c) */
 extern int   FUN_00405d44(uint32_t param_1, int32_t param_2);      /* 0x00405d44 (bridge.c) */
-extern void  FUN_00405df8(void);                                   /* 0x00405df8 (w7_seam.c) */
-extern int   FUN_00405e58(uint32_t param_1, int32_t param_2);      /* 0x00405e58 (w8_seam.c) */
+extern void *FUN_00405df8(void *s);                                   /* 0x00405df8 (w7_seam.c) */
+extern void FUN_00405e58(int32_t str, int32_t idx, int32_t n);      /* 0x00405e58 (w8_seam.c) */
 extern int   FUN_00407b0c(uint32_t param_1);                       /* 0x00407b0c (w8_seam.c) */
 extern void  FUN_00407cf0(uint32_t param_1, int32_t param_2);      /* 0x00407cf0 (w10_tail_a.c) */
 extern int   FUN_0040a140(uint32_t param_1, int32_t param_2);      /* 0x0040a140 (w10_tail_a.c) */
@@ -110,8 +110,8 @@ extern int   FUN_0041b14c(void *param_1, int32_t param_2);         /* 0x0041b14c
 extern int   FUN_0041b1ec(void *param_1, int32_t param_2);         /* 0x0041b1ec */
 extern int   FUN_0041b260(void *param_1, int32_t param_2);         /* 0x0041b260 (w7_seam.c) */
 extern int   FUN_00454990(void *param_1, int32_t param_2);         /* 0x00454990 (w8_seam.c) */
-extern int   FUN_0045b3f4(uint32_t param_1, int32_t param_2);      /* 0x0045b3f4 */
-extern int   FUN_004690fc(uint32_t param_1, int32_t param_2);      /* 0x004690fc */
+extern uint32_t FUN_0045b3f4(uint32_t obj);      /* 0x0045b3f4 */
+extern void FUN_004690fc(int32_t *obj, uint32_t value);      /* 0x004690fc */
 extern int   FUN_0046e304(uint32_t param_1, int32_t param_2);      /* 0x0046e304 */
 extern int   FUN_0046f2a0(uint32_t param_1, int32_t param_2);      /* 0x0046f2a0 */
 extern int   FUN_0046fb98(uint32_t param_1, int32_t param_2);      /* 0x0046fb98 */
@@ -2178,7 +2178,7 @@ void FUN_00471030(int32_t param_1)
       }
       else {
         puStack_24 = (void *)(uintptr_t)0x4710b5;
-        FUN_004690fc((uint32_t)*(int32_t *)(uintptr_t)(param_1 + 0x44), 1);
+        FUN_004690fc((int32_t *)(intptr_t)*(int32_t *)(uintptr_t)(param_1 + 0x44), 1);
       }
     }
     uStack_2c = (uint32_t)(uintptr_t)*in_FS_OFFSET;

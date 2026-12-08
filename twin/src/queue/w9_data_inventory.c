@@ -64,13 +64,13 @@ extern uint32_t FUN_00404be0();                 /* 0x00404be0 TStream ctor */
 extern void     FUN_0041dd60();                 /* 0x0041dd60 stream seek 0 */
 extern void     FUN_0041df6c();                 /* 0x0041df6c TStream.ReadBuffer */
 extern void     FUN_00403b50();                 /* 0x00403b50 field init (dst,n,v) */
-extern void     FUN_00411040();                 /* 0x00411040 (rec+0x6c) */
+extern void FUN_00411040(void **slot);                 /* 0x00411040 (rec+0x6c) */
 extern void     FUN_0042f7dc();                 /* 0x0042f7dc (engine_seam) */
 extern void    *FUN_0042c0ec();                 /* 0x0042c0ec DC/handle factory */
 extern void     FUN_0042c044();                 /* 0x0042c044 (engine_seam) */
 extern uint32_t FUN_0042fc20();                 /* 0x0042fc20 DIB bitmap allocator */
 extern int32_t  FUN_0042c7e4();                 /* 0x0042c7e4 SelectPalette shape */
-extern int32_t  FUN_0042c27c();                 /* 0x0042c27c (bpp,fmt,0x20)->bytes */
+extern int32_t FUN_0042c27c(int32_t a, int32_t b, uint32_t align);                 /* 0x0042c27c (bpp,fmt,0x20)->bytes */
 extern void     FUN_0042cb38();                 /* 0x0042cb38 icon/surface loader */
 extern void     FUN_0042f8c0();                 /* 0x0042f8c0 (free surface) */
 extern void     FUN_0042fa50();                 /* 0x0042fa50 (release manager) */
@@ -231,7 +231,7 @@ void FUN_00430754(int32_t param_1)
     iVar1 = *(int32_t *)(param_1 + 0x28);
     *(uint32_t *)(iVar1 + 0x50) = 0;
     *(uint32_t *)(iVar1 + 0x54) = 0;
-    FUN_00411040(iVar1 + 0x6c);
+    FUN_00411040((void **)(intptr_t)(iVar1 + 0x6c));
     return;
 }
 

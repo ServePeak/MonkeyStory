@@ -158,7 +158,7 @@ extern uint32_t DAT_0058d328;    /* 0x0058d328: 0 (the last page ratio, low dwor
 extern uint32_t DAT_0058d32c;    /* 0x0058d32c: 0x3ff00000 (the ratio high dword) */
 extern int32_t DAT_0058d330;     /* 0x0058d330 (the video-mode-busy flag) */
 extern int32_t DAT_0058d3d0;     /* 0x0058d3d0 (the layer count) */
-extern uint8_t *DAT_00593904;    /* 0x00593904: the drawing-surface table (0x50-byte entries) */
+extern uint8_t DAT_00593904[];    /* 0x00593904: the drawing-surface table (0x50-byte entries) */
 
 /* Ghidra's extraout_EDX: the high half of FUN_00403498's 64-bit return. */
 static int32_t extraout_EDX = 0;

@@ -18,7 +18,10 @@ uint64_t DAT_0058d328;   /* 0x0058d328: the last page ratio (low+high) */
 uint32_t DAT_0058d32c;
 int8_t   DAT_0058d330;   /* 0x0058d330: the video-mode-busy flag  */
 int32_t  DAT_0058d3d0;   /* 0x0058d3d0: the layer count           */
-uint8_t *DAT_00593904;   /* 0x00593904: the drawing-surface table */
+/* 0x00593904: the drawing-surface table — 32 entries of 0x50 bytes, as
+ * the runner's FUN_0049b8b4/FUN_0049b984 readers index it. */
+uint8_t DAT_00593904[32 * 0x50];
+int32_t DAT_0058d33c;   /* 0x0058d33c: number of registered surfaces */
 int32_t *DAT_006c7320;   /* 0x006c7320: the layer-table pointer   */
 uint32_t DAT_006c7324;   /* 0x006c7324..0x006c7380: the vertex stream */
 uint32_t DAT_006c7328;
@@ -47,7 +50,12 @@ uint32_t DAT_006c7380;
 void *PTR_DAT_004a2f88;   /* 0x004a2f88: the layer nil-filler      */
 void *PTR_DAT_0058f580;   /* 0x0058f580: the D3DX surface loader   */
 void *PTR_DAT_0058f820;   /* 0x0058f820: the D3DX texture creator  */
-void *PTR_DAT_0058f904;   /* 0x0058f904: the z value               */
+/* 0x0058d360: the layer z value. PTR_DAT_0058f904 is a static pointer to
+ * it in the runner (data.csv: 0058f904 -> 0058d360); leaving it null made
+ * every transcribed vertex writer that reads *PTR_DAT_0058f904 crash. */
+uint8_t DAT_0058d35c;
+double DAT_0058d360;
+void *PTR_DAT_0058f904 = &DAT_0058d360;
 void *PTR_DAT_0058fbe4;   /* 0x0058fbe4: the D3D device            */
 void *PTR_DAT_0058fc14;   /* 0x0058fc14: the D3DX texture-create hook */
 int32_t FUN_004a3364(int32_t id) { (void)id; return 0; }   /* 0x004a3364 */

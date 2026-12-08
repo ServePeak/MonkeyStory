@@ -42,8 +42,11 @@ extern void *PTR_DAT_0058f5f8;  /* the rooms list   */
 extern void *PTR_DAT_0058f948;  /* trailing dword 1 */
 extern void *PTR_DAT_0058f4b8;  /* trailing dword 2 */
 extern void *PTR_DAT_004af9d8;  /* the list-fill default (RTTI) */
+extern void *PTR_DAT_005259e8;  /* byte-list filler RTTI (globals block) */
 extern void *PTR_DAT_0058f124;  /* the globals table */
-extern void *PTR_DAT_006d2a6c;  /* the bools array  */
+extern void *PTR_DAT_0058fac4;  /* the current-room pointer */
+extern void *PTR_DAT_006d2a6c;  /* the bools array (globals writer) */
+extern uint8_t *DAT_006d2a6c;   /* the same array (FUN_00525ba4's slot) */
 
 static int failures;
 
@@ -172,6 +175,11 @@ int main(void)
      * (nil = simple). The resize walks this block. */
     static uint8_t rooms_type[16] = { 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
     PTR_DAT_004af9d8 = rooms_type;
+    /* FUN_00525ba4 grows the bools array through FUN_00406f20 with the
+     * runner's byte-list typeinfo. A NULL filler made the resize recurse
+     * with a zero elType and fault on the first byte of the walk. */
+    static uint8_t byte_type[16] = { 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+    PTR_DAT_005259e8 = byte_type;
     PTR_DAT_0058f948 = &trailing1;
     PTR_DAT_0058f4b8 = &trailing2;
     PTR_DAT_0058f800 = &score;
@@ -186,6 +194,9 @@ int main(void)
      * the head at +4, so an empty table ({pad, pad, 0}) is safe. */
     static struct { void *pad; void *pad2; uint32_t count; } globals_table;
     PTR_DAT_0058f124 = &globals_table;
+    /* FUN_004e59cf writes the current-room pointer here after the load. */
+    static void *current_room_slot;
+    PTR_DAT_0058fac4 = &current_room_slot;
     /* The rooms list rides the runner's TList convention: the element
      * pointer is at +0, the count in the dword at -4. */
     /* The rooms list, built through the twin's own list API — the
@@ -193,13 +204,25 @@ int main(void)
      * dims, count). The save path's PTR_DAT_0058f5f8 points at the
      * slot that holds the array; the resize on load grows it for
      * real. */
-    static void *rooms_slot = 0;   /* NULL: the save writes count 0 */
+    /* The runner keeps the dynarray count in the dword before the slot
+     * array. The harness loads room index 7, so the saved list must carry
+     * at least eight slots — with a NULL/empty list the save wrote count 0
+     * and the load indexed past the end of the resized array. */
+    /* The count dword sits immediately before an 8-byte-aligned slot array,
+     * so it is the high half of the first uint64, not the whole word. */
+    static uint64_t rooms_block[10] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+    static void *rooms_slot = (void *)((uint8_t *)rooms_block + 8);
+    ((uint32_t *)rooms_block)[1] = 8;
     PTR_DAT_0058f5f8 = &rooms_slot;
     /* The bools' array and the rooms list ride the runner's list
      * convention: the count is the dword BEFORE the element pointer
      * (FUN_00406d64 reads list[-1]). One block per list so the header
      * is adjacent by construction. */
     static uint32_t bools_block[2] = { 0, 0 };   /* [0]=count, [1]=data */
+    /* FUN_00525ba4 resizes DAT_006d2a6c; the globals writer reads
+     * PTR_DAT_006d2a6c. They are separate twin globals, so the harness
+     * must initialise both or the resize starts from a NULL list. */
+    DAT_006d2a6c = (uint8_t *)&bools_block[1];
     PTR_DAT_006d2a6c = &bools_block[1];
 
     fprintf(stderr, "rtti=%p room=%p slotslot=%p\n", (void*)PTR_DAT_004af9d8, (void*)room, (void*)PTR_DAT_0058f5f8);

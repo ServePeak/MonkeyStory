@@ -63,7 +63,7 @@ extern void FUN_00403b50(int32_t obj, int32_t size, int32_t flag);
 /* FUN_00405bf4 @ 0x00405bf4: string length from a GML value. */
 extern int32_t FUN_00405bf4(int32_t value);
 /* FUN_00405df8 @ 0x00405df8: string pointer from a GML value. */
-extern void *FUN_00405df8(int32_t value);
+extern void *FUN_00405df8(void *s);
 /* FUN_004030a8 @ 0x004030a8: block move (dst, src, bytes). */
 extern void FUN_004030a8(void *dst, const void *src, int32_t bytes);
 /* FUN_00403880 @ 0x00403880: run the 0x14c-object's method slots. */
@@ -519,7 +519,7 @@ int32_t FUN_004037b8(int32_t param_1, int32_t param_2)
     U32(param_1 + 8) = 0x80;
     *(void **)P(param_1 + 0x18) = (void *)FUN_0040360c;
     uVar1 = FUN_00405bf4(param_2);
-    uVar2 = FUN_00405df8(param_2);
+    uVar2 = FUN_00405df8((void *)(intptr_t)param_2);
     FUN_004030a8(uVar2, P(param_1 + 0x48), uVar1);
     iVar3 = FUN_00405bf4(param_2);
     *(uint8_t *)P(param_1 + 0x48 + iVar3) = 0;

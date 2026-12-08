@@ -27,11 +27,11 @@ extern void FUN_00402f14(int32_t code);
 /* FUN_00402ee8 @ 0x00402ee8: the runtime error raise (code). */
 extern void FUN_00402ee8(uint32_t code);
 /* FUN_00402e90 @ 0x00402e90: dispatch the mapped error code. */
-extern void FUN_00402e90(uint32_t code, int32_t param_2);
+extern void FUN_00402e90(uint32_t code, int32_t value);
 /* FUN_00407c44 @ 0x00407c44: read the current exception context. */
 extern int32_t FUN_00407c44(void);
 /* FUN_004014b8 @ 0x004014b8: the interlocked lock try (mode, n, lock). */
-extern bool FUN_004014b8(int32_t mode, int32_t n, void *lock);
+extern char FUN_004014b8(char want, char set, char *lock);
 /* FUN_004018a8 @ 0x004018a8: the allocator's current-arena probe. */
 extern int32_t FUN_004018a8(void);
 /* ffree: the decompile's x87 FFREE — mark ST(0) free, no pop. */
@@ -47,11 +47,11 @@ extern void FUN_00407b0c(void *slot, void *arg);
 /* FUN_00405934 @ 0x00405934: Delphi frame/destructor teardown. */
 extern void FUN_00405934(void *frame, uint32_t fs_save, void *ret_addr);
 /* FUN_0041b628 @ 0x0041b628: the list's lock release pass. */
-extern void FUN_0041b628(int32_t self);
+extern uint32_t FUN_0041b628(uint8_t *self);
 /* FUN_0041b3fc @ 0x0041b3fc: the list's destructor body. */
 extern void FUN_0041b3fc(uint32_t items, int32_t param_2);
 /* FUN_0041b68c @ 0x0041b68c: the list's frame teardown. */
-extern void FUN_0041b68c(int32_t self, uint32_t fs_save, void *ret_addr);
+extern void FUN_0041b68c(uint8_t *self);
 /* TAppExtensionList__vmt3: the vmt-dispatched extension-list call. */
 extern void TAppExtensionList__vmt3(void *vmt, int32_t list, int32_t param_3);
 
@@ -429,7 +429,7 @@ void FUN_0041b63c(int32_t param_1, int32_t param_2)
     void *pcStack_10;
 
     pcStack_10 = (void *)0x0041b64e;     /* the decompile's captured ret */
-    FUN_0041b628(param_1);
+    FUN_0041b628((uint8_t *)(intptr_t)param_1);
     pcStack_14 = (void *)thunk_FUN_004051c4;
     uStack_18 = (uint32_t)(uintptr_t)*in_FS_OFFSET;
     *in_FS_OFFSET = (void *)&uStack_18;
@@ -439,7 +439,7 @@ void FUN_0041b63c(int32_t param_1, int32_t param_2)
     *in_FS_OFFSET = (void *)(uintptr_t)uStack_18;
     pcStack_10 = (void *)orphan_0041b686;
     pcStack_14 = (void *)0x0041b67e;
-    FUN_0041b68c(param_1, uStack_18, pcVar1);
+    FUN_0041b68c((uint8_t *)(intptr_t)param_1);
     return;
 }
 

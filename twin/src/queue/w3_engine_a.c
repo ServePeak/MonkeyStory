@@ -77,7 +77,7 @@ extern void FUN_00443ac0();
 extern void FUN_00419e08();
 extern uint32_t FUN_0045605c();
 extern void FUN_00407b0c();
-extern void *FUN_00405df8();
+extern void *FUN_00405df8(void *s);
 extern void *FUN_0042bce8();
 extern uint32_t FUN_0046e5b4();
 extern uint32_t FUN_0046e5a8();
@@ -966,7 +966,7 @@ void FUN_00444188(int param_1,uint8_t param_2,uint16_t param_3,uint8_t param_4)
         ptVar16 = &local_64;
         iVar15 = -1;
         FUN_00407b0c(*local_50,&local_68);
-        pCVar6 = (LPCSTR)FUN_00405df8(local_68);
+        pCVar6 = (LPCSTR)FUN_00405df8((void *)(intptr_t)local_68);
         FUN_0046a290(local_10);
         pHVar7 = (HDC)FUN_0042bce8();
         DrawTextA(pHVar7,pCVar6,iVar15,ptVar16,uVar5);
@@ -997,7 +997,7 @@ void FUN_00444188(int param_1,uint8_t param_2,uint16_t param_3,uint8_t param_4)
   uVar10 = uVar10 | 0x450;
   ptVar16 = &local_64;
   iVar15 = iVar15 + 1;
-  pCVar6 = (LPCSTR)FUN_00405df8(local_8);
+  pCVar6 = (LPCSTR)FUN_00405df8((void *)(intptr_t)local_8);
   FUN_0046a290(local_10);
   pHVar7 = (HDC)FUN_0042bce8();
   DrawTextA(pHVar7,pCVar6,iVar15,ptVar16,uVar10);

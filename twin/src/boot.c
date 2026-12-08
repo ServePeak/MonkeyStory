@@ -35,6 +35,12 @@ static uint32_t rd_dword(const uint8_t **cursor, const uint8_t *end) {
     return v;
 }
 
+/* A little-endian dword at an already bounds-checked position. */
+static uint32_t rd32_at(const uint8_t *p) {
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8)
+         | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
 /* FUN_0048132c: read a length-prefixed name into a heap buffer. */
 static char *rd_name(const uint8_t **cursor, const uint8_t *end) {
     uint32_t n = rd_dword(cursor, end);
@@ -198,52 +204,66 @@ static void build_reductions(struct twin_boot *b) {
         const uint8_t *end = p + len;
         struct twin_boot_object *ob = &b->objects[rec->slot];
         ob->have = 1;
-        /* version, then f04 sprite, f08 solid, f09 visible, f0c depth
-         * (a double), f10, f14, f18, then the event groups. */
+        /* The field order and sizes are the ones crates/gmdata/src/object.rs
+         * verifies against the real exe: version, f04 u32, f08/f09 bool
+         * dwords, f0c a signed Delphi Integer (depth), f10 bool, f14/f18
+         * u32, then the group count. The old bounds-free walk read f09 from
+         * the depth field, treated f10 as a double, started the group walk
+         * eight bytes late, and eventually ran off the mapped record.
+         *
+         * NEED is the twin's equivalent of the Rust reader's `need()`. */
+#define NEED(n) do { \
+        if (p > end || (size_t)(end - p) < (size_t)(n)) goto next_record; \
+    } while (0)
+        NEED(36);
         p += 4;                                  /* version 0x1ae */
-        ob->sprite = (int32_t)(p[0] | (p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24));
-        uint32_t f09 = p[12] | (p[13] << 8) | ((uint32_t)p[14] << 16) | ((uint32_t)p[15] << 24);
-        ob->visible = (uint8_t)(f09 != 0);
-        double depth;
-        memcpy(&depth, p + 16, sizeof depth);    /* f0c, a double */
-        ob->depth = depth;
-        /* the event walk (object.rs read()'s groups loop) */
-        const uint8_t *c = p + 40;               /* 8 fields × 4 + version */
-        uint32_t groups = c[0] | (c[1] << 8) | ((uint32_t)c[2] << 16) | ((uint32_t)c[3] << 24);
-        c += 4;
+        ob->sprite = (int32_t)rd32_at(p); p += 4;   /* f04 */
+        p += 4;                                  /* f08 solid */
+        ob->visible = (uint8_t)(rd32_at(p) != 0); p += 4; /* f09 */
+        ob->depth = (double)(int32_t)rd32_at(p); p += 4;  /* f0c */
+        p += 12;                                 /* f10, f14, f18 */
+        uint32_t groups = rd32_at(p); p += 4;
         int has_draw = 0;
-        for (uint32_t g = 0; g <= groups && c + 4 <= end; g++) {
-            for (;;) {
-                if (c + 4 > end) break;
-                int32_t kind = (int32_t)(c[0] | (c[1] << 8) | ((uint32_t)c[2] << 16) | ((uint32_t)c[3] << 24));
-                c += 4;
-                if (kind < 0) break;
-                /* the event: version 0x190, action count, actions */
-                if (c + 8 > end) break;
-                uint32_t acount = c[4] | (c[5] << 8) | ((uint32_t)c[6] << 16) | ((uint32_t)c[7] << 24);
-                if (g == 8 && kind == 0 && acount > 0) has_draw = 1;
-                /* skip the actions: each = the documented action shape
-                 * with two length-prefixed strings and the int/string
-                 * blocks; walk by the same fields the reader uses. */
-                for (uint32_t a = 0; a < acount && c + 28 <= end; a++) {
-                    c += 28;                     /* ver, f04..f18, field28 */
-                    uint32_t n;
-                    n = c[0] | (c[1] << 8) | ((uint32_t)c[2] << 16) | ((uint32_t)c[3] << 24); c += 4 + n; /* name */
-                    n = c[0] | (c[1] << 8) | ((uint32_t)c[2] << 16) | ((uint32_t)c[3] << 24); c += 4 + n; /* code */
-                    c += 4;                      /* field36 */
-                    uint32_t ints = c[0] | (c[1] << 8) | ((uint32_t)c[2] << 16) | ((uint32_t)c[3] << 24); c += 4 + 4 * ints;
-                    c += 4;                      /* field72 */
-                    c += 4;                      /* bool */
-                    uint32_t strs = c[0] | (c[1] << 8) | ((uint32_t)c[2] << 16) | ((uint32_t)c[3] << 24); c += 4;
-                    for (uint32_t s = 0; s < strs && c + 4 <= end; s++) {
-                        n = c[0] | (c[1] << 8) | ((uint32_t)c[2] << 16) | ((uint32_t)c[3] << 24); c += 4 + n;
-                    }
-                    c += 4;                      /* trailing bool */
-                    if (c > end) { c = end; break; }
+        for (uint32_t g = 0; g <= groups; g++) {
+            NEED(4);
+            int32_t kind = (int32_t)rd32_at(p); p += 4;
+            if (kind < 0) break;
+            NEED(8);
+            p += 4;                              /* event version 0x190 */
+            uint32_t acount = rd32_at(p); p += 4;
+            if (g == 8 && kind == 0 && acount > 0) has_draw = 1;
+            for (uint32_t a = 0; a < acount; a++) {
+                NEED(32); /* version + f04..f18 + field28 (three bool dwords) */
+                p += 32;
+                NEED(4);
+                uint32_t n = rd32_at(p); p += 4;    /* name */
+                if (n > (uint32_t)(end - p)) goto next_record;
+                p += n;
+                NEED(4);
+                n = rd32_at(p); p += 4;             /* code */
+                if (n > (uint32_t)(end - p)) goto next_record;
+                p += n;
+                NEED(8);
+                uint32_t ints = rd32_at(p + 4); p += 8; /* field36, int_count */
+                if (ints > 1000000 || (size_t)ints * 4 > (size_t)(end - p))
+                    goto next_record;
+                p += 4 * ints;
+                NEED(12);
+                uint32_t strs = rd32_at(p + 8); p += 12; /* field72, bool, str_count */
+                if (strs > 1000000) goto next_record;
+                for (uint32_t s = 0; s < strs; s++) {
+                    NEED(4);
+                    n = rd32_at(p); p += 4;
+                    if (n > (uint32_t)(end - p)) goto next_record;
+                    p += n;
                 }
+                NEED(4);
+                p += 4;                          /* trailing negate bool */
             }
         }
+next_record:
         ob->has_draw = (uint8_t)has_draw;
+#undef NEED
     }
 }
 

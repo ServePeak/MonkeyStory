@@ -50,16 +50,51 @@ void *TAppExtensionList__vmt3;              /* the extension-list vmt */
 
 /* Out-of-batch callees (each cites its decompile address). */
 void ffree(void *p) { (void)p; }
-void FUN_004014b8(void) {}
-void FUN_00402e90(void) {}
-void FUN_00402f14(void) {}
+/* FUN_004014b8 @ 0x004014b8 (5 B): interlocked compare-and-swap on a
+ * byte lock. The twin is single-threaded, so LOCK/UNLOCK are implicit;
+ * the compare, conditional store and returned old value are the same. */
+char FUN_004014b8(char want, char set, char *lock) {
+    char old = *lock;
+    if (want == old) {
+        *lock = set;
+        old = want;
+    }
+    return old;
+}
+/* FUN_00402e90 @ 0x00402e90 (12 B): dispatch a mapped runner error code;
+ * pass the code on to the error-id set / raise helper. */
+extern void *DAT_00589004;
+extern void FUN_00405868(uint32_t code);
+void FUN_00402e90(uint32_t code, int32_t value) {
+    DAT_00589004 = (void *)(intptr_t)value;
+    FUN_00405868((uint32_t)value);
+}
+/* FUN_00402f14 @ 0x00402f14 (16 B): store a code in the thread context. */
+int32_t FUN_00407c44(void);
+void FUN_00402f14(int32_t code) {
+    int32_t *ctx = (int32_t *)(intptr_t)FUN_00407c44();
+    if (ctx != 0) ctx[1] = code;
+}
 void FUN_004034a4(void) {}
 void FUN_004035ec(void) {}
+/* FUN_00406f2c @ 0x00406f2c: the twin's list slots do not use the runner's
+ * refcounted block layout, so callers use their own release path. */
 void FUN_00406f2c(void) {}
-void FUN_00407c44(void) {}
+/* FUN_00407c44 @ 0x00407c44: the runner's thread-context pointer. A real
+ * address instead of a void stub keeps the callers' `+4` writes in range. */
+static int32_t twin_thread_context[16];
+int32_t FUN_00407c44(void) { return (int32_t)(intptr_t)twin_thread_context; }
 /* FUN_0041b3fc: the real transcription lives in w10_tail_b.c. */
-void FUN_0041b628(void) {}
-void FUN_0041b68c(void) {}
+/* FUN_0041b628 @ 0x0041b628 (17 B): enter the critical section and
+ * return the count at +4. */
+extern void EnterCriticalSection(void *cs);
+uint32_t FUN_0041b628(uint8_t *self) {
+    EnterCriticalSection(self + 8);
+    return *(uint32_t *)(self + 4);
+}
+/* FUN_0041b68c @ 0x0041b68c (10 B): leave the critical section at +8. */
+extern void LeaveCriticalSection(void *cs);
+void FUN_0041b68c(uint8_t *self) { LeaveCriticalSection(self + 8); }
 void FUN_0048132c(void) {}
 void FUN_004ab45c(void) {}
 void FUN_004abc98(void) {}

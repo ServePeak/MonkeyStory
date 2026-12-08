@@ -36,12 +36,17 @@ typedef struct {
 
 /* --- out-of-batch callees (cited addresses) ------------------------- */
 extern void FUN_0049e748(void);                            /* 0x0049e748 */
-extern void FUN_0049e774(void);                            /* 0x0049e774 */
+/* FUN_0049e774 takes a stdcall double that the decompiler dropped. The first
+ * call site pushes the literal 12000.0 (0x40c77000, 0); the remaining ones
+ * pass frame-local z doubles that the twin's software renderer does not
+ * consume, so they are passed as an explicit zero rather than left as an
+ * indeterminate register. */
+extern void FUN_0049e774(double value);                    /* 0x0049e774 */
 extern void FUN_0049caa8(void *list);                      /* 0x0049caa8 */
 extern int32_t FUN_0049c394(void);                         /* 0x0049c394 */
 extern int32_t FUN_0049c3d8(void);                         /* 0x0049c3d8 */
 extern void FUN_0049b984(int32_t idx);                     /* 0x0049b984 */
-extern void FUN_0049b8b4(int32_t idx);                     /* 0x0049b8b4 */
+extern void FUN_0049b8b4(int32_t idx, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);                     /* 0x0049b8b4 */
 extern char FUN_004a636c(void *obj);                       /* 0x004a636c */
 extern void *FUN_004a6458(void *obj);                      /* 0x004a6458 */
 extern void *FUN_004a7d28(void *obj);                      /* 0x004a7d28 */
@@ -52,7 +57,7 @@ extern void FUN_004a5aa4();                                /* 0x004a5aa4 draw */
 extern void FUN_004a5a58(void *slot, void *arg);           /* 0x004a5a58 */
 extern void FUN_004a1a90(int32_t flag);                    /* 0x004a1a90 */
 extern int32_t FUN_004ad5c0(void *list, int32_t idx);      /* 0x004ad5c0 */
-extern void *FUN_004ad5d4(void *list, int32_t idx);        /* 0x004ad5d4 */
+extern uint32_t FUN_004ad5d4(uint8_t *list, int32_t idx);        /* 0x004ad5d4 */
 extern int32_t FUN_004ad5e8(void *list, int32_t idx);      /* 0x004ad5e8 */
 extern void FUN_004ad610(void *list, int32_t idx, void *out); /* 0x004ad610 */
 extern int32_t FUN_004aeeb4(void *list, void *item);       /* 0x004aeeb4 */
@@ -77,7 +82,7 @@ extern void FUN_00403b50(int32_t *dst, int32_t n, int32_t v);    /* 0x00403b50 *
 extern void FUN_00406534(int32_t *a, int32_t *b, int32_t n);     /* 0x00406534 (thunk target) */
 extern void FUN_00406d74(int32_t *a, int32_t *b, int32_t c, int32_t n); /* 0x00406d74 */
 extern void FUN_00406d8c(void *slot, void *filler);        /* 0x00406d8c */
-extern int32_t FUN_0040704c(char *s);                      /* 0x0040704c */
+extern char *FUN_0040704c(char *s);                      /* 0x0040704c */
 extern void *GetModuleHandleA(const char *name);           /* kernel32 */
 extern void *GetProcAddress(void *mod, const char *name);  /* kernel32 */
 extern int32_t lstrcpynA(char *dst, const char *src, int32_t n);   /* kernel32 */
@@ -177,7 +182,7 @@ void FUN_004befb4(int32_t *param_1)
   if (*(char *)(*(int32_t *)puVar6 + 0x1c) != '\0') {
     FUN_0049caa8(*(void **)(*(int32_t *)puVar6 + 0x18));
   }
-  FUN_0049e774();
+  FUN_0049e774(12000.0);
   iVar12 = 0;
   do {
     iVar9 = FUN_004ad5c0(puVar6, iVar12);
@@ -237,7 +242,7 @@ void FUN_004befb4(int32_t *param_1)
          ((iVar9 < *(int32_t *)(*(int32_t *)puVar6 + 0x88) &&
            (*(double *)(ebp_local + 0x48) < local_54))))
       {
-        FUN_0049e774();
+        FUN_0049e774(0.0);
         if (local_60 * local_44 + local_7c <= local_7c) {
           dVar21 = local_60 * local_44 + local_7c;
         }
@@ -272,7 +277,7 @@ void FUN_004befb4(int32_t *param_1)
         iVar9 = iVar9 + 1;
       }
       else {
-        FUN_0049e774();
+        FUN_0049e774(0.0);
         cVar7 = FUN_004b037c(*(void **)(ebp_local + 0xd0), 8);
         if (cVar7 == '\0') {
           cVar7 = FUN_004a636c(*(void **)(ebp_local + 8));
@@ -311,7 +316,7 @@ void FUN_004befb4(int32_t *param_1)
     }
     else {
       fVar13 = st7;
-      FUN_0049e774();
+      FUN_0049e774(0.0);
       FUN_004bebec();
       FUN_004beb60();
       local_10c = (double)st1;
@@ -324,7 +329,7 @@ void FUN_004befb4(int32_t *param_1)
       st7 = fVar13;
     }
   }
-  FUN_0049e774();
+  FUN_0049e774(0.0);
   iVar12 = 0;
   do {
     iVar9 = FUN_004ad5c0(puVar6, iVar12);
@@ -352,7 +357,7 @@ void FUN_004befb4(int32_t *param_1)
     }
     iVar12 = iVar12 + 1;
   } while (iVar12 != 8);
-  FUN_0049e774();
+  FUN_0049e774(0.0);
   cVar7 = FUN_004a636c(*(void **)PTR_DAT_0058f838);
   if (cVar7 != '\0') {
     local_1c = FUN_0049c394();
@@ -664,7 +669,7 @@ LAB_004bef1f:
       iVar4 = (int32_t)FUN_004ad5d4(PTR_DAT_0058fac4, iVar9);
       FUN_0049b984(iVar9);
       if (*(char *)(iVar4 + 4) != '\0') {
-        FUN_0049b8b4(iVar9);
+        FUN_0049b8b4(iVar9, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0);
       }
       iVar9 = iVar9 + 1;
     } while (iVar9 != 8);
@@ -982,7 +987,11 @@ void FUN_004bded4(int32_t param_1)
 /* Dynamic multi-dimension array builder (Delphi dynarray constructor): */
 /* allocates/copies per dimension, recursing over remaining dims.       */
 /* ==================================================================== */
-void FUN_00406d94(int32_t *param_1, int32_t *param_2, int32_t param_3, int32_t *param_4)
+/* The runner is 32-bit: its `undefined4 *param_1` is a POINTER to the
+ * dynarray slot. The twin compiles 64-bit, so widening it as int32_t
+ * truncated the slot pointer to 32 bits (and `*local_8 = (int32_t)piVar2`
+ * stored only half the new pointer). Use pointer-sized slot types. */
+void FUN_00406d94(void **param_1, void *param_2, int32_t param_3, int32_t *param_4)
 
 {
   int32_t *piVar1;
@@ -996,7 +1005,7 @@ void FUN_00406d94(int32_t *param_1, int32_t *param_2, int32_t param_3, int32_t *
   int32_t local_14;
   int32_t local_10;
   int32_t local_c;
-  int32_t *local_8;
+  void **local_8;
 
   piVar2 = (int32_t *)*param_1;
   iVar4 = *param_4;
@@ -1019,7 +1028,9 @@ void FUN_00406d94(int32_t *param_1, int32_t *param_2, int32_t param_3, int32_t *
      * The decompile's int32_t* arithmetic shifted these by 4 — the
      * harness's RTTI at elSize=0 caught it. */
     { uint8_t *ti = (uint8_t *)param_2;
-      ti += 1 + ti[1];
+      /* The decompile: param_2 += *(byte *)(param_2 + 1). The extra +1
+       * here shifted the RTTI walk and made the recursive filler NULL. */
+      ti += ti[1];
       local_1c = *(int32_t *)(ti + 2);
       piVar1 = *(int32_t **)(ti + 6); }
     if (piVar1 == (int32_t *)0) {
@@ -1068,13 +1079,13 @@ void FUN_00406d94(int32_t *param_1, int32_t *param_2, int32_t param_3, int32_t *
       if (-1 < iVar4 + -1) {
         local_10 = 0;
         do {
-          FUN_00406d94(piVar2 + local_10, (int32_t *)iVar3, local_c, param_4 + 1);
+          FUN_00406d94((void **)(piVar2 + local_10), (void *)(intptr_t)iVar3, local_c, param_4 + 1);
           local_10 = local_10 + 1;
           iVar4 = iVar4 + -1;
         } while (iVar4 != 0);
       }
     }
-    *local_8 = (int32_t)piVar2;
+    *local_8 = piVar2;
   }
   return;
 }

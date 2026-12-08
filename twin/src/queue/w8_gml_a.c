@@ -57,9 +57,9 @@ extern void FUN_004a8b10(void *inst, int32_t id);               /* 0x004a8b10 */
 extern void FUN_0052649c(void *self, void *other, void *ccode, void *out); /* 0x0052649c: unary op eval (vm.c) */
 extern void FUN_00528cbc(void *self, void *other, void *ccode, void *out_val); /* 0x00528cbc */
 extern void FUN_0053ee54(void *ctx, void *node, const char *msg); /* 0x0053ee54: runner error (runner_error.c) */
-extern void FUN_005439d0(void *node, int32_t opcode);           /* 0x005439d0: node ctor (vm.h layout) */
+extern void FUN_005439d0(uint32_t *node, uint32_t opcode);           /* 0x005439d0: node ctor (vm.h layout) */
 extern void FUN_0052c950(void *a, int32_t b, void *c);          /* 0x0052c950 */
-extern void FUN_0052c908(void *a, int32_t b, int32_t c, void *d); /* 0x0052c908 */
+extern void FUN_0052c908(int32_t *self, int32_t dst, uint8_t flag, void *extra); /* 0x0052c908 */
 extern char FUN_0040f8d8(int32_t str, int32_t idx);             /* 0x0040f8d8: escape check */
 extern int32_t FUN_0052a97c(uint8_t ch);                        /* 0x0052a97c: escaped-char -> string */
 

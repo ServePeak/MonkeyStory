@@ -80,7 +80,7 @@ extern void    *PTR_DAT_005436f0;        /* the Delphi empty-string anchor */
 
 /* --- out-of-batch callees (cited) ----------------------------------- */
 extern uint32_t FUN_0042a1b8();                    /* 0x0042a1b8 color of */
-extern void     FUN_0042b06c();                    /* 0x0042b06c          */
+extern uint32_t FUN_0042b06c(uint8_t *obj);                    /* 0x0042b06c          */
 extern int32_t  FUN_0042b188();                    /* 0x0042b188          */
 extern void     FUN_0042bc04(void *dc, void *out);        /* 0x0042bc04  */
 extern void     FUN_0042bc2c(void *dc, void *pt);         /* 0x0042bc2c  */
@@ -91,7 +91,7 @@ extern void     FUN_00405b98(void *dst, void *src);       /* 0x00405b98  */
 extern void    *FUN_00405df8(void *s);                    /* 0x00405df8  */
 extern void     FUN_0040b578(char *dst, void *src);       /* 0x0040b578  */
 extern int32_t  FUN_00429930();                           /* 0x00429930  */
-extern int8_t   FUN_0040a2e0();                           /* 0x0040a2e0  */
+extern int8_t FUN_0040a2e0(const void *a, const void *b, uint32_t n);                           /* 0x0040a2e0  */
 extern void    *FUN_00402d98(uint32_t size);              /* 0x00402d98  */
 extern void     FUN_004030a8(void *src, void *dst, uint16_t w); /* 0x004030a8 */
 extern void     FUN_00404c2c(void *obj);                  /* 0x00404c2c  */
@@ -203,7 +203,7 @@ void *FUN_0042a6c4(void *param_1)
     }
     lpString2 = FUN_00405df8((void *)"Default");
     FUN_00405b98(&local_4c, (void *)(local_8 + 0x1f));
-    lpString1 = FUN_00405df8(local_4c);
+    lpString1 = FUN_00405df8((void *)(intptr_t)local_4c);
     iVar3 = CompareStringA(0x400, 1, lpString1, iVar3, lpString2,
                            DAT_0042a8f4);
     if (iVar3 == 2) {

@@ -41,7 +41,7 @@ extern void FUN_00403b50(int32_t obj, int32_t size, int32_t flag);
 /* FUN_00405bf4 @ 0x00405bf4: string length from a GML value. */
 extern int32_t FUN_00405bf4(int32_t value);
 /* FUN_00405df8 @ 0x00405df8: string pointer from a GML value. */
-extern void *FUN_00405df8(int32_t value);
+extern void *FUN_00405df8(void *s);
 /* FUN_004030a8 @ 0x004030a8: block move (dst, src, bytes). */
 extern void FUN_004030a8(void *dst, const void *src, int32_t bytes);
 /* FUN_0041b1ec @ 0x0041b1ec: out-of-range error raise. */

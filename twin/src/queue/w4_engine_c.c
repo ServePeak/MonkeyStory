@@ -1386,7 +1386,7 @@ extern uint32_t FUN_0042a1b8(int32_t a);                      /* 0x0042a1b8 */
 extern void   FUN_0042b06c(int32_t a);                        /* 0x0042b06c */
 extern void  *FUN_0042a6c4(int32_t a);                        /* 0x0042a6c4 */
 extern void   FUN_00405350(void);                             /* 0x00405350 */
-extern int32_t FUN_004c9610(int32_t a, int32_t b);            /* 0x004c9610 */
+extern int32_t FUN_004c9610(uint8_t *self, int32_t value);            /* 0x004c9610 */
 extern int32_t FUN_0041b260(int32_t a, int32_t b);            /* 0x0041b260 */
 extern int32_t FUN_0040360c(int32_t a);                       /* 0x0040360c */
 extern uint8_t DAT_0058d64e;                                  /* 0x0058d64e */
@@ -1542,7 +1542,7 @@ void swept_p_4caff8(int32_t *param_1, int32_t param_2)
     }
     else if (local_7c < pbVar9) {
 LAB_004cb36c:
-      iVar7 = FUN_004c9610((int32_t)(intptr_t)local_8, (int32_t)(intptr_t)local_7c);
+      iVar7 = FUN_004c9610((uint8_t *)(intptr_t)local_8, (int32_t)(intptr_t)local_7c);
     }
     if (iVar7 == 0) {
       FUN_00405350();

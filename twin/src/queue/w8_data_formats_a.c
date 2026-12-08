@@ -114,12 +114,12 @@ extern void FUN_00404a30(void *param_1);                          /* 0x00404a30 
 /* FUN_0041e45c @ 0x0041e45c: save the stream's payload to the named file. */
 extern void FUN_0041e45c(void *stream, void *filename);           /* 0x0041e45c */
 /* FUN_00487cf0 @ 0x00487cf0: write the PNG signature (8 bytes). */
-extern void FUN_00487cf0(void *param_1);                          /* 0x00487cf0 */
+extern void FUN_00487cf0(void *stream);                          /* 0x00487cf0 */
 /* FUN_00487c90 @ 0x00487c90 (24 B): write one byte (byte in dl) through
  * FUN_0041dfa4; the decompile renders param_1 as the stream value while the
  * FUN_00487d10/FUN_00487ee0 callers pass the stream variable's address, so
  * it derefs one level (mov eax,[eax] @ 0x00487c96). */
-extern void FUN_00487c90(void *param_1, uint32_t param_2);        /* 0x00487c90 */
+extern void FUN_00487c90(void **stream, uint32_t byte);        /* 0x00487c90 */
 /* FUN_00487d90 @ 0x00487d90: write the scanline data (the IDAT body). */
 extern void FUN_00487d90(void *param_1, int32_t param_2);         /* 0x00487d90 */
 /* FUN_00487eb8 @ 0x00487eb8: finish the deflate stream (zlib trailer). */
@@ -139,7 +139,7 @@ extern void thunk_FUN_004051c4(void);
  * (src, dst, mode). */
 extern void FUN_0047b0cc(void *src, void *dst, uint8_t mode);     /* 0x0047b0cc */
 /* FUN_00487600 @ 0x00487600: the CRC-32 register seed/reset. */
-extern void FUN_00487600(uint32_t param_1);                       /* 0x00487600 */
+extern uint32_t FUN_00487600(uint32_t colour);                       /* 0x00487600 */
 /* FUN_0048851c @ 0x0048851c: the grid/canvas field init (obj, style). */
 extern void FUN_0048851c(int32_t param_1, uint32_t param_2);      /* 0x0048851c */
 /* FUN_00404dac @ 0x00404dac: the temporary-object release. */

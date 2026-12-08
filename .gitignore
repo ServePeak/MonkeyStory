@@ -30,6 +30,9 @@ twin/test_loader
 twin/test_vm
 twin/test_world
 twin/test_boot
+twin/test_surface
+twin/test_list_alloc
+twin/test_z_value
 twin/*.dSYM
 
 # The game executable itself: never committed (see the header above)

@@ -38,7 +38,13 @@ void FUN_0053f44c(void *a, void *b) { (void)a; (void)b; }              /* 0x0053
 
 /* --- the Delphi string/list layer's seam (the owning wave completes
  * these; each cites its decompiled function) --- */                                   /* 0x00405934 */                          /* 0x00405bf4 */        /* 0x00405d44 */                                      /* 0x00405de8 */
-void FUN_00405df8(void) { }                                                /* 0x00405df8 */                          /* 0x00406d64 */ /* 0x00406f20 */
+/* FUN_00405df8 @ 0x00405df8 (11 B): the runner's "non-null string"
+ * helper. A NULL name is replaced by its own tail sentinel.
+ * (0x00406d64/0x00406f20 are nearby call sites, not this body.) */
+static char DAT_00405dfd = 0;
+void *FUN_00405df8(void *s) {
+    return s != 0 ? s : &DAT_00405dfd;
+}
 int  FUN_0041b260(void *a, void *b) { (void)a; (void)b; return 0; }        /* 0x0041b260 */                            /* 0x004afcc4 */                            /* 0x004afdb0 */
 /* FUN_0040360c: the real transcription lives in w7_collision_a.c. */
 int  FUN_00403b50(void *a) { (void)a; return 0; }                          /* 0x00403b50 */

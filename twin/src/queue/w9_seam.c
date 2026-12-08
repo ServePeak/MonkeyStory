@@ -6,6 +6,7 @@
  * font/pen/brush caches (decompile data rows).
  */
 #include <stdint.h>
+#include <string.h>
 
 /* --- GDI boundary (host shims; each cites its w9 call site) --------- */
 void *CreateBrushIndirect(const void *lb) { (void)lb; return 0; }
@@ -79,20 +80,72 @@ void *PTR_vmt_TIconImage_00429710;
 void *PTR_vmt_TMemoryStream_00419580;
 
 /* --- out-of-batch callees (each cites its decompile address) --------- */
-void FUN_00403914(void) {}
-void FUN_0040438c(void) {}
-void FUN_00404be0(void) {}
+/* FUN_00403914 @ 0x00403914 (25 B): bounded copy of a counted string;
+ * n is clamped to the source's count byte, then the remainder is moved
+ * by FUN_004030a8 (source first, destination second). */
+extern void FUN_004030a8(void *src, void *dst, uint32_t n);
+void FUN_00403914(uint8_t *dst, uint8_t *src, uint8_t n) {
+    if (*src < n) n = *src;
+    *dst = n;
+    FUN_004030a8(src + 1, dst + 1, n);
+}
+/* FUN_0040438c @ 0x0040438c (35 B): copy a C string into a Pascal
+ * string, capped at 255. The decompile writes the first character at
+ * dst+1 and stores the resulting length in dst[0]. */
+void FUN_0040438c(char *dst, char *src, uint32_t max) {
+    char *out = dst;
+    if (max > 255) max = 255;
+    do {
+        char c = *src++;
+        if (c == 0) break;
+        ++out;
+        *out = c;
+        --max;
+    } while (max != 0);
+    *dst = (char)(out - dst);
+}
+/* FUN_00404be0 @ 0x00404be0 (27 B): walk a runner list node chain until
+ * the value is found; a missing tail raises error 10. */
+extern void FUN_00402ee8(int32_t code);
+void FUN_00404be0(int32_t *item, int32_t value) {
+    if (item != 0) {
+        while (*item != value) {
+            item = *(int32_t **)((uint8_t *)*item - 0x24);
+            if (item == 0) {
+                FUN_00402ee8(10);
+                return;
+            }
+        }
+    }
+}
 void FUN_004052a4(void) {}
 void FUN_00406674(void) {}
-void FUN_0040a2e0(void) {}
+/* FUN_0040a2e0 @ 0x0040a2e0 (145 B): compare `n` bytes of two buffers.
+ * The decompile walks dwords, then a short, then a byte; memcmp is the same
+ * equality test and the caller only consumes the boolean result. */
+int8_t FUN_0040a2e0(const void *a, const void *b, uint32_t n) {
+    return memcmp(a, b, n) == 0 ? 1 : 0;
+}
 void FUN_0040b578(void) {}
 void FUN_0040eee0(void) {}
 void FUN_0040ef9c(void) {}
-void FUN_00411040(void) {}
-void FUN_0042c27c(void) {}
+/* FUN_00411040 @ 0x00411040 (14 B): clear the slot and release it. */
+extern void FUN_00404a30(void *obj);
+void FUN_00411040(void **slot) {
+    void *old = *slot;
+    *slot = 0;
+    FUN_00404a30(old);
+}
+/* FUN_0042c27c @ 0x0042c27c (29 B): round a product up to a power of
+ * two boundary and convert to bytes. */
+int32_t FUN_0042c27c(int32_t a, int32_t b, uint32_t align) {
+    uint32_t mask = align - 1u;
+    return (int32_t)((((uint32_t)a * (uint32_t)b + mask) & ~mask) / 8u);
+}
 void FUN_0042c7e4(void) {}
 void FUN_0042f8c0(void) {}
-void FUN_0042fa4c(void) {}
+/* FUN_0042fa4c @ 0x0042fa4c (4 B): bump the retain count at +4. */
+void FUN_0042fa4c(uint32_t *obj) { obj[1] += 1; }
 void FUN_0042fa50(void) {}
 void FUN_005156dc(void) {}
 void FUN_00516ca4(void) {}

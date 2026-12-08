@@ -2,8 +2,18 @@
  * cites its decompiled source; the bodies are the owning wave's to
  * complete (the twin links against these until then). */
 #include <stdint.h>
+#include <stdlib.h>
 
-int  FUN_00402d98(int a) { (void)a; return 0; }              /* 0x00402d98 */
+/* FUN_00402d98 @ 0x00402d98 (27 B): the runner's GetMem entry. The
+ * decompile calls PTR_FUN_0058972c (the memory manager) and returns its
+ * block, raising an error when it is null. The twin's host allocator is
+ * calloc: every caller of this seam (list resize, bitmap buffers) needs
+ * real writable memory, not the old stub's zero. */
+void *FUN_00402d98(int n)                                      /* 0x00402d98 */
+{
+    if (n < 1) return 0;
+    return calloc(1, (size_t)n);
+}
 void FUN_00404c2c(void *a, void *b, void *c) { (void)a;(void)b;(void)c; }  /* 0x00404c2c */
 void FUN_00405958(void *a, int b) { (void)a; (void)b; }      /* 0x00405958 */
 void FUN_00407b0c(void *a, void *b) { (void)a; (void)b; }    /* 0x00407b0c */
