@@ -34,6 +34,18 @@ fn the_table_has_forty_six_sounds_classified_by_extension() {
     assert_eq!(t.get("HenesysBGM").unwrap().bytes.len(), 1_284_306);
 }
 
+/// The real backend clears its MCI channel on `stop(name)`. The recorder must
+/// do the same or the next `play_music` emits a spurious second Stop.
+#[test]
+fn stopping_named_music_clears_the_music_channel() {
+    let mut backend = NullBackend::new();
+    backend.play_music("HenesysBGM", "/tmp/henesis.mp3", true);
+    backend.stop("HenesysBGM");
+    backend.play_music("DungeonBGM", "/tmp/dungeon.mp3", true);
+    let stops = backend.calls().iter().filter(|c| matches!(c, Call::Stop { .. })).count();
+    assert_eq!(stops, 1, "one Stop, not two: {:?}", backend.calls());
+}
+
 #[test]
 fn music_is_extracted_to_a_file_and_handed_to_the_backend() {
     let list = sounds().expect("fixture present (G1: no vacuous skips)");
@@ -112,4 +124,27 @@ fn an_unknown_sound_is_missing_not_an_error() {
         player.play(&Table::default(), &mut backend, "Nope", false, &std::env::temp_dir()),
         Outcome::Missing
     );
+}
+
+
+/// A deleted cache file must be re-extracted on the next play, not reused as
+/// a path to nothing.
+#[test]
+fn a_deleted_music_cache_is_re_extracted() {
+    let list = sounds().expect("fixture present (G1: no vacuous skips)");
+    let table = Table::from_sounds(&list);
+    let dir = std::env::temp_dir().join("gmsnd-reextract-test");
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut backend = NullBackend::new();
+    let mut player = MusicPlayer::default();
+    let first = player.play(&table, &mut backend, "HenesysBGM", true, &dir);
+    let path = match first {
+        Outcome::Playing { path } => std::path::PathBuf::from(path),
+        other => panic!("first play: {other:?}"),
+    };
+    assert!(path.is_file());
+    std::fs::remove_file(&path).expect("delete cached sample");
+    let second = player.play(&table, &mut backend, "HenesysBGM", true, &dir);
+    assert!(matches!(second, Outcome::Playing { .. }), "second play: {second:?}");
+    assert!(path.is_file(), "the sample was written again");
 }

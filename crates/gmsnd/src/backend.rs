@@ -149,6 +149,12 @@ impl Backend for NullBackend {
     fn stop(&mut self, name: &str) {
         self.calls.lock().unwrap().push(Call::Stop { name: name.to_string() });
         self.playing.lock().unwrap().remove(name);
+        // The real backend drops the MCI channel here. Leaving `music` set
+        // made the next `play_music` emit a second Stop for the same name.
+        let mut music = self.music.lock().unwrap();
+        if music.as_deref() == Some(name) {
+            *music = None;
+        }
     }
 
     fn stop_all(&mut self) {

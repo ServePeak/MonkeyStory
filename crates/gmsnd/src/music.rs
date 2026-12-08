@@ -42,9 +42,16 @@ impl MusicPlayer {
             // An effect asked to play as music still goes through the file path
             // in the runner; keeping that shape here is deliberate.
         }
-        let path = match self.paths.get(name) {
-            Some(p) => p.clone(),
+        // The cache remembers where the sample was written, not that it is
+        // still there: a cleaned cache directory used to leave every later
+        // play of that track failing with no attempt to re-extract it.
+        let cached = self.paths.get(name).filter(|p| std::path::Path::new(p).is_file()).cloned();
+        let path = match cached {
+            Some(p) => p,
             None => {
+                if std::fs::create_dir_all(dir).is_err() {
+                    return Outcome::Refused { path: dir.display().to_string() };
+                }
                 let file = dir.join(format!("{}{}", entry.name, entry.extension));
                 if std::fs::write(&file, &entry.bytes).is_err() {
                     return Outcome::Refused { path: file.display().to_string() };
