@@ -1031,13 +1031,14 @@ fn every_directional_sprite_pair_is_indexed_not_only_walk_names() {
     assert_eq!(world.facing_pairs.get(&right), Some(&(left, right)));
 }
 
-/// Kills: leaving room-authored enemies embedded in their platform. The cage's
-/// NUB records sit at `platform_top - 64`, but their mask is 68px tall, so the
-/// bottom four rows start inside the solid. The collision event then reverses
-/// hspeed every frame, which the facing pass turns into a visible left/right
-/// spin. `mkboot::start` settles moving spawns onto the first free row.
+/// The runner has no spawn settling: its constructor keeps the room record's
+/// coordinates verbatim. The cage's NUB records sit at `platform_top - 64`
+/// while their mask is 68px tall, so the bottom four rows start inside the
+/// solid — an overlap the game itself leaves alone. An earlier port heuristic
+/// lifted them on room entry and invented a runner behaviour. Room entry must
+/// preserve the authored y, yprevious and ystart of every enemy.
 #[test]
-fn enemies_start_on_top_of_the_platform_not_inside_it() {
+fn enemies_keep_their_authored_coordinates_on_room_entry() {
     let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
     let cage = game
         .rooms
@@ -1046,22 +1047,19 @@ fn enemies_start_on_top_of_the_platform_not_inside_it() {
         .expect("the cage");
     let room = game.rooms[cage].as_ref().unwrap();
     let mut world = mkboot::booted_world(&game, room).expect("a world");
-    world.current_room = Some(cage as i32);
-    mkboot::start(&mut world, room).expect("the room starts");
-    let nubs: Vec<i32> = world
+    let nub_rows: Vec<(i32, f64, f64, f64)> = world
         .live()
         .filter(|i| world.objects[i.object].name.starts_with("NUB"))
-        .map(|i| i.id)
+        .map(|i| (i.id, i.y, i.yprevious, i.ystart))
         .collect();
-    assert!(!nubs.is_empty(), "the cage has NUB enemies");
-    for id in nubs {
+    assert!(!nub_rows.is_empty(), "the cage has NUB enemies");
+    world.current_room = Some(cage as i32);
+    mkboot::start(&mut world, room).expect("the room starts");
+    for (id, y, yprevious, ystart) in nub_rows {
         let inst = world.get_ref(id).expect("the NUB is alive");
-        assert!(
-            !world.collides_at(id, inst.x, inst.y, false),
-            "NUB {id} at ({}, {}) still overlaps a solid",
-            inst.x,
-            inst.y
-        );
+        assert_eq!(inst.y, y, "NUB {id} was lifted off its authored row");
+        assert_eq!(inst.yprevious, yprevious, "NUB {id}'s yprevious changed");
+        assert_eq!(inst.ystart, ystart, "NUB {id}'s ystart changed");
     }
 }
 

@@ -74,10 +74,22 @@ fn read_section<T>(
                 if decoded.name.is_none() {
                     out.push(None);
                 } else {
-                    out.push(read(&decoded).ok());
+                    // A named record that fails to decode is not an empty
+                    // slot: losing it quietly breaks rooms/objects with no
+                    // diagnostic, against the repo's ground rule (G1).
+                    match read(&decoded) {
+                        Ok(value) => out.push(Some(value)),
+                        Err(e) => {
+                            eprintln!("mkboot: section {section} record {:?} failed to decode: {e}", decoded.name);
+                            out.push(None);
+                        }
+                    }
                 }
             }
-            Err(_) => out.push(None),
+            Err(e) => {
+                eprintln!("mkboot: section {section} record failed to decode: {e}");
+                out.push(None);
+            }
         }
     }
     out
@@ -387,6 +399,10 @@ pub fn start_with(
     room: &Room,
     game_start: bool,
 ) -> Result<(), gmvm::error::Error> {
+    // The runner's room loader clears the keyboard and mouse tables first
+    // (`FUN_0053dcf8` -> `FUN_00513eb8`), before any Create or Room Start
+    // event runs.
+    world.reset_input();
     // Persistent instances carried in from the previous room do not run
     // Create again: FUN_0053dcf8 only runs it for entries whose +0x108 flag is
     // clear, and it sets that flag on everything the carried list matched.
@@ -418,11 +434,8 @@ pub fn start_with(
             world.dispatch_event(id, 7, 4)?;
         }
     }
-    // A room's monster records are authored a few pixels into the platform
-    // (the 68px enemy at the marker's top-64). Settlement must happen after
-    // Create/Room Start because NUB only gets its hspeed there; before that it
-    // is indistinguishable from a static prop.
-    world.settle_spawned_actors();
+    // No spawn settling: the runner keeps the room records' authored
+    // coordinates even when a monster mask overlaps the platform.
     Ok(())
 }
 
