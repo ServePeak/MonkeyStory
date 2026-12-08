@@ -350,6 +350,8 @@ impl Parser {
         Some(match op {
             "||" => (1, BinOp::Or),
             "&&" => (2, BinOp::And),
+            // `xor` is the word form: logical, distinct from bitwise `^`.
+            "xor" => (2, BinOp::Xor),
             "|" => (3, BinOp::BOr),
             "^" => (4, BinOp::BXor),
             "&" => (5, BinOp::BAnd),

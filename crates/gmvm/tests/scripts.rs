@@ -74,6 +74,16 @@ fn a_script_reads_its_arguments_and_missing_ones_are_zero() {
 }
 
 #[test]
+fn argument_count_comes_from_the_call_site() {
+    let (host, res) = run_with(
+        &[("counted", "return argument_count;")],
+        "__n = counted(1, 2, 3);",
+    );
+    res.unwrap();
+    assert_eq!(host.vars["__n"], r(3.0));
+}
+
+#[test]
 fn scripts_call_scripts_and_recursion_terminates() {
     let (host, res) = run_with(
         &[

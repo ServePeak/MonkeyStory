@@ -25,6 +25,15 @@ fn the_keyword_table_is_complete() {
     assert_eq!((keywords, word_ops), (18, 6), "{all:?}");
 }
 
+/// `xor` and `^` mean different things in GML (logical vs bitwise); they
+/// must not collapse onto one operator token.
+#[test]
+fn word_xor_and_caret_are_distinct_operators() {
+    assert_ne!(kinds("xor")[0], kinds("^")[0]);
+    assert_eq!(kinds("xor")[0], TokKind::Op("xor".into()));
+    assert_eq!(kinds("^")[0], TokKind::Op("^".into()));
+}
+
 #[test]
 fn two_char_operators_are_single_tokens() {
     for op in [":=", "+=", "-=", "*=", "/=", "|=", "&=", "^=", "<<", ">>", "&&", "||", "<=", "==", "!=", "<>", ">="] {
@@ -74,9 +83,11 @@ fn true_and_false_are_the_numeric_literals_one_and_zero() {
 }
 
 #[test]
-fn strings_keep_their_escapes_and_their_bytes() {
-    assert_eq!(kinds(r#""a\"b""#), vec![TokKind::Str("a\"b".into())]);
-    assert_eq!(kinds(r#""x\ny""#), vec![TokKind::Str("x\ny".into())]);
+fn strings_keep_their_bytes_verbatim() {
+    // The runner's lexer (FUN_0053f994) appends raw bytes; "\\n" is a
+    // backslash and an n, not a newline.
+    assert_eq!(kinds(r#""x\ny""#), vec![TokKind::Str("x\\ny".into())]);
+    assert_eq!(kinds(r#""a\#b""#), vec![TokKind::Str("a\\#b".into())]);
 }
 
 #[test]

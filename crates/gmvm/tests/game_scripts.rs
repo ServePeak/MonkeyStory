@@ -111,9 +111,11 @@ fn every_shipped_script_runs_without_error() {
     // the interpreter reaches the end (or a typed error), never a panic.
     let list = scripts().expect("fixture present (G1: no vacuous skips)"); // the fixture is absent
     for s in &list {
+        // G1: a parse failure is a defect, not a silent skip. The runner
+        // compiles every shipped script when it loads the game.
         let body = match parse(&s.source) {
             Ok(b) => b,
-            Err(_) => continue,
+            Err(e) => panic!("script {} does not parse: {e}", s.name),
         };
         let mut host = Recording::default();
         let mut interp = Interp::new(&mut host);

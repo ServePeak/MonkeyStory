@@ -51,7 +51,8 @@ const WORD_OPS: &[(&str, &str)] = &[
     ("not", "!"),
     ("div", "div"),
     ("mod", "mod"),
-    ("xor", "^"),
+    // GML's `xor` is a logical operator on truth values; `^` is bitwise.
+    ("xor", "xor"),
 ];
 
 /// Two-character operators, longest match first.
@@ -154,20 +155,8 @@ impl<'a> Lexer<'a> {
                 // GM stores strings as bytes; keep the escapes the data uses.
                 return Ok(String::from_utf8_lossy(&out).into_owned());
             }
-            if c == b'\\' && self.pos + 1 < self.src.len() {
-                let n = self.src[self.pos + 1];
-                out.push(match n {
-                    b'n' => b'\n',
-                    b'r' => b'\r',
-                    b't' => b'\t',
-                    b'"' => b'"',
-                    b'\'' => b'\'',
-                    b'\\' => b'\\',
-                    other => other,
-                });
-                self.pos += 2;
-                continue;
-            }
+            // FUN_0053f994 copies bytes verbatim up to the closing quote:
+            // there is no escape expansion in the runner's string lexer.
             out.push(c);
             self.pos += 1;
         }

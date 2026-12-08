@@ -27,6 +27,26 @@ fn arithmetic_is_real_and_plus_concatenates_strings() {
 }
 
 #[test]
+fn comparisons_use_the_runners_epsilon_and_nan_rules() {
+    let nan = Value::Real(f64::NAN);
+    assert_eq!(r(1.0).equal(&r(1.0 + 1e-14)).unwrap(), r(1.0), "within epsilon is equal");
+    assert_eq!(r(1.0).equal(&r(1.0 + 1e-11)).unwrap(), r(0.0));
+    assert_eq!(r(1.0).less(&r(1.0 + 1e-11)).unwrap(), r(1.0));
+    assert_eq!(nan.equal(&r(0.0)).unwrap(), r(0.0));
+    assert_eq!(nan.less(&r(0.0)).unwrap(), r(0.0));
+    assert_eq!(nan.greater(&r(0.0)).unwrap(), r(0.0));
+    assert_eq!(nan.not_equal(&r(0.0)).unwrap(), r(1.0));
+}
+
+#[test]
+fn real_division_by_zero_is_a_typed_error() {
+    assert_eq!(r(1.0).div_real(&r(0.0)), Err(gmvm::error::Error::DivisionByZero));
+    assert_eq!(r(1.0).div(&r(0.0)), Err(gmvm::error::Error::DivisionByZero));
+    assert_eq!(r(1.0).modulo(&r(0.0)), Err(gmvm::error::Error::DivisionByZero));
+    assert_eq!(r(1.0).div_real(&r(4.0)), Ok(r(0.25)));
+}
+
+#[test]
 fn div_truncates_toward_zero_and_mod_keeps_the_dividend_sign() {
     assert_eq!(r(3.0).div(&r(2.0)).unwrap(), r(1.0));
     assert_eq!(r(-3.0).div(&r(2.0)).unwrap(), r(-1.0));
@@ -53,6 +73,17 @@ fn logical_operators_are_arithmetic_on_reals() {
     assert_eq!(r(2.0).and_(&r(3.0)).unwrap(), r(1.0));
     assert_eq!(r(0.0).or_(&r(0.0)).unwrap(), r(0.0));
     assert_eq!(r(0.0).or_(&r(5.0)).unwrap(), r(1.0));
+}
+
+#[test]
+/// The word `xor` is logical; `^` is the bitwise form. Using bxor for both
+/// made `1 xor 2` answer 3 instead of 0.
+#[test]
+fn word_xor_is_logical_and_caret_is_bitwise() {
+    assert_eq!(r(1.0).xor(&r(2.0)).unwrap(), r(0.0));
+    assert_eq!(r(1.0).xor(&r(0.0)).unwrap(), r(1.0));
+    assert_eq!(r(0.25).xor(&r(0.75)).unwrap(), r(1.0));
+    assert_eq!(r(11.0).bxor(&r(3.0)).unwrap(), r(8.0));
 }
 
 #[test]

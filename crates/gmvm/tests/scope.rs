@@ -123,3 +123,20 @@ fn indexed_instance_variables_round_trip() {
     let other = Scope::encode_index(&[r(5.0)]).unwrap();
     assert_eq!(s.get("arr", other, Who::Self_, &mut host).unwrap(), r(0.0));
 }
+
+
+/// `other.x` must read the other instance even when a local named `x` is
+/// alive: the runner resolves the prefix before the name.
+#[test]
+fn a_local_does_not_shadow_other_dot_x() {
+    let mut s = Scope::new();
+    let mut host = Fake::default();
+    host.x = 42.0;
+    s.declare_local(&["x".into()]);
+    s.set("x", None, Who::Self_, &mut host, r(7.0)).unwrap();
+    assert_eq!(s.get("x", None, Who::Self_, &mut host), Ok(r(7.0)));
+    assert_eq!(s.get("x", None, Who::Other, &mut host), Ok(r(42.0)));
+    s.set("x", None, Who::Other, &mut host, r(99.0)).unwrap();
+    assert_eq!(host.x, 99.0, "the write hit the other instance");
+    assert_eq!(s.get("x", None, Who::Self_, &mut host), Ok(r(7.0)), "local still intact");
+}

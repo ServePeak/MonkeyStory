@@ -69,11 +69,9 @@ impl Scope {
             _ => {
                 let row = Self::one(&idx[0])?;
                 let col = Self::one(&idx[1])?;
-                let total = row.saturating_mul(MAX_INDEX).saturating_add(col);
-                if total >= MAX_INDEX * MAX_INDEX {
-                    return Err(Error::ArrayIndexLarge);
-                }
-                Some(total)
+                // `one` already rejects every component >= MAX_INDEX, so the
+                // packed value cannot reach MAX_INDEX * MAX_INDEX.
+                Some(row.saturating_mul(MAX_INDEX).saturating_add(col))
             }
         })
     }
@@ -108,8 +106,11 @@ impl Scope {
         if self.global_names.contains(name) {
             return Ok(self.globals.get(name).cloned().unwrap_or(Value::Real(0.0)));
         }
-        for frame in self.locals.iter().rev() {
-            if index.is_none() {
+        // Only a bare name consults locals. `other.x` and `global.x`
+        // resolve their prefix first (FUN_00527280), so a local named `x`
+        // must not shadow the other instance's field.
+        if who == Who::Self_ && index.is_none() {
+            for frame in self.locals.iter().rev() {
                 if let Some(v) = frame.get(name) {
                     return Ok(v.clone());
                 }
@@ -139,7 +140,7 @@ impl Scope {
             self.globals.insert(name.to_string(), value);
             return Ok(());
         }
-        if index.is_none() {
+        if who == Who::Self_ && index.is_none() {
             for frame in self.locals.iter_mut().rev() {
                 if let Some(slot) = frame.get_mut(name) {
                     *slot = value;

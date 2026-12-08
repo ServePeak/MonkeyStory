@@ -69,9 +69,14 @@ impl Value {
         Ok(Value::Real(a * b))
     }
 
-    /// `/`: the real quotient.
+    /// `/`: the real quotient. FUN_005265a4 checks the divisor before
+    /// dividing and raises "Division by 0."; an unchecked IEEE division
+    /// poisoned later comparisons with inf/NaN instead.
     pub fn div_real(&self, other: &Value) -> Result<Value, Error> {
         let (a, b) = self.both_real(other)?;
+        if b == 0.0 {
+            return Err(Error::DivisionByZero);
+        }
         Ok(Value::Real(a / b))
     }
 
@@ -93,28 +98,54 @@ impl Value {
         Ok(Value::Real(a % b))
     }
 
+    // FUN_005265a4 compares `a - b` against an x87 epsilon (±1e-13), and
+    // every comparison with an unordered (NaN) difference is false except
+    // `!=`. The old exact comparison took different branches for near-zero
+    // computed reals and for NaN (which used to read as Equal).
+    const CMP_EPS: f64 = 1e-13;
+
+    fn condition_cmp(&self, other: &Value) -> Result<Option<std::cmp::Ordering>, Error> {
+        use std::cmp::Ordering;
+        match (self, other) {
+            (Value::Real(a), Value::Real(b)) => {
+                let d = *a - *b;
+                if d.is_nan() {
+                    Ok(None)
+                } else if d > Self::CMP_EPS {
+                    Ok(Some(Ordering::Greater))
+                } else if d < -Self::CMP_EPS {
+                    Ok(Some(Ordering::Less))
+                } else {
+                    Ok(Some(Ordering::Equal))
+                }
+            }
+            (Value::Str(a), Value::Str(b)) => Ok(Some(a.as_bytes().cmp(b.as_bytes()))),
+            _ => Err(Error::Type),
+        }
+    }
+
     pub fn less(&self, other: &Value) -> Result<Value, Error> {
-        self.compare(other).map(|o| bool_value(o == std::cmp::Ordering::Less))
+        Ok(bool_value(self.condition_cmp(other)? == Some(std::cmp::Ordering::Less)))
     }
 
     pub fn less_eq(&self, other: &Value) -> Result<Value, Error> {
-        self.compare(other).map(|o| bool_value(o != std::cmp::Ordering::Greater))
+        Ok(bool_value(matches!(self.condition_cmp(other)?, Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal))))
     }
 
     pub fn greater(&self, other: &Value) -> Result<Value, Error> {
-        self.compare(other).map(|o| bool_value(o == std::cmp::Ordering::Greater))
+        Ok(bool_value(self.condition_cmp(other)? == Some(std::cmp::Ordering::Greater)))
     }
 
     pub fn greater_eq(&self, other: &Value) -> Result<Value, Error> {
-        self.compare(other).map(|o| bool_value(o != std::cmp::Ordering::Less))
+        Ok(bool_value(matches!(self.condition_cmp(other)?, Some(std::cmp::Ordering::Greater | std::cmp::Ordering::Equal))))
     }
 
     pub fn equal(&self, other: &Value) -> Result<Value, Error> {
-        self.compare(other).map(|o| bool_value(o == std::cmp::Ordering::Equal))
+        Ok(bool_value(self.condition_cmp(other)? == Some(std::cmp::Ordering::Equal)))
     }
 
     pub fn not_equal(&self, other: &Value) -> Result<Value, Error> {
-        self.compare(other).map(|o| bool_value(o != std::cmp::Ordering::Equal))
+        Ok(bool_value(self.condition_cmp(other)? != Some(std::cmp::Ordering::Equal)))
     }
 
     /// Levenshtein-free ordering: reals by value, strings by bytes.
@@ -135,6 +166,13 @@ impl Value {
     pub fn or_(&self, other: &Value) -> Result<Value, Error> {
         let (a, b) = self.both_real(other)?;
         Ok(bool_value(a >= 0.5 || b >= 0.5))
+    }
+
+    /// GML's word `xor`: logical exclusive-or on the operands' truth values.
+    /// The `^` operator is the bitwise form (`bxor`).
+    pub fn xor(&self, other: &Value) -> Result<Value, Error> {
+        let (a, b) = self.both_real(other)?;
+        Ok(bool_value((a >= 0.5) ^ (b >= 0.5)))
     }
 
     fn both_int(&self, other: &Value) -> Result<(i64, i64), Error> {

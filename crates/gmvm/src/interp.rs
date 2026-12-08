@@ -347,6 +347,13 @@ impl<'h> Interp<'h> {
                 if let Some(body) = self.scripts.get(name).cloned() {
                     return self.call_script(name, &body, &vals);
                 }
+                // Enforce the runner's arity/Pro contract for names in its
+                // builtin table. Names outside it (the runtime's DnD action
+                // handlers) still resolve through the host without a table
+                // verdict, so this cannot reject an action the game uses.
+                if crate::registry::lookup(name).is_some() {
+                    crate::registry::check_call(name, vals.len(), false)?;
+                }
                 self.host.call(name, &vals)
             }
         }
@@ -371,6 +378,8 @@ impl<'h> Interp<'h> {
                 args.get(i).cloned().unwrap_or(Value::Real(0.0)),
             );
         }
+        // The runner's 384-byte argument buffer also backs argument_count.
+        frame.insert("argument_count".into(), Value::Real(args.len() as f64));
         self.depth += 1;
         self.vars.push_frame(frame);
         let result = self.exec_block(body);
@@ -397,7 +406,8 @@ fn apply(op: BinOp, a: &Value, b: &Value) -> Result<Value, Error> {
         BinOp::Mod => a.modulo(b),
         BinOp::And => a.and_(b),
         BinOp::Or => a.or_(b),
-        BinOp::Xor | BinOp::BXor => a.bxor(b),
+        BinOp::Xor => a.xor(b),
+        BinOp::BXor => a.bxor(b),
         BinOp::BAnd => a.band(b),
         BinOp::BOr => a.bor(b),
         BinOp::Shl => a.shl(b),
