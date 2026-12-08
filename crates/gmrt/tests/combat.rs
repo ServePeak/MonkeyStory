@@ -348,9 +348,15 @@ fn the_direction_pad_picks_a_marked_direction() {
         assert_eq!(world.get_ref(id).unwrap().speed(), 3.0, "at the asked speed");
     }
 
-    // A pad with no mark is the runner's error, message and all.
-    let err = move_with(&mut world, "000000000", 3.0).unwrap_err();
-    assert!(err.contains("Wrong argument to action_move"), "{err}");
+    // A pad with no mark is a no-op: after the length check, the runner finds
+    // no '1' and jumps to the epilogue before it writes the speed.
+    if let Ok(inst) = world.get(id) {
+        inst.set_speed_direction(2.0, 33.0);
+    }
+    let angle = move_with(&mut world, "000000000", 9.0).expect("an unmarked pad is accepted");
+    let inst = world.get_ref(id).unwrap();
+    assert!((angle - 33.0).abs() < 1e-9, "the direction is unchanged: {angle}");
+    assert!((inst.speed() - 2.0).abs() < 1e-9, "the speed is unchanged: {}", inst.speed());
 }
 
 /// `action_if_dice`, which the game uses 512 times: the parameter is a "one in N"
@@ -512,11 +518,14 @@ fn a_bounce_reverses_the_axis_that_hit() {
         inst.hspeed = 4.0;
         inst.vspeed = 0.0;
     }
-    // Put it inside the wall, which is where a bounce finds it.
+    // Put it inside the wall, which is where a bounce finds it. The instance
+    // was placed by hand, so the previous-position field that a real step
+    // would have written has to be carried too: the runner backs up to it.
     let wall_left = world.bbox_of(wall).expect("a box").left;
     if let Ok(inst) = world.get(mover) {
         inst.x = x + 58.0;
-        let _ = wall_left;
+        inst.xprevious = x + 30.0;
+        inst.yprevious = y;
     }
     // precise=1 (back out), against_all=0 (solid instances only) — the
     // parameter order every `action_bounce(1,0)` record in this game uses.
@@ -692,9 +701,148 @@ fn a_bounce_against_solid_only_ignores_a_non_solid_instance() {
         inst.vspeed = 0.0;
     }
     world.get(wall).unwrap().solid = true;
+    // The collision event sees the position the instance had before this
+    // step; the hand-placed mover needs that field carried explicitly.
+    let (px, py) = if world.place_free_at(mover, x + 20.0, y) {
+        (x + 20.0, y)
+    } else if world.place_free_at(mover, x - 20.0, y) {
+        (x - 20.0, y)
+    } else {
+        (x, y)
+    };
+    if let Ok(inst) = world.get(mover) {
+        inst.xprevious = px;
+        inst.yprevious = py;
+    }
     gmrt::builtins::call(&mut world, "action_bounce", &[Value::Real(1.0), Value::Real(1.0)])
         .expect("the bounce runs");
     assert!(world.get_ref(mover).unwrap().hspeed < 0.0, "solid counted");
+}
+
+/// `FUN_004e4ec0`'s non-precise branch probes at the caller's full
+/// `hspeed`/`vspeed`, not one pixel along their sign. A wall a few pixels
+/// ahead is invisible to a one-pixel probe, so a Banana that was about to
+/// enter it never reversed.
+///
+/// Kills: `x + hspeed.signum()` probes in `action_bounce`.
+#[test]
+fn a_bounce_probes_the_full_motion_vector() {
+    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
+    let cage = game
+        .rooms
+        .iter()
+        .position(|r| r.as_ref().map(|r| r.name == "Monkey Cage").unwrap_or(false))
+        .expect("the cage");
+    let room = game.rooms[cage].as_ref().unwrap();
+    let mut world = mkboot::booted_world(&game, room).expect("a world");
+    world.current_room = Some(cage as i32);
+    mkboot::start(&mut world, room).expect("the room starts");
+
+    let mover = world.live().next().expect("an instance").id;
+    world.self_id = mover;
+    let (w, h) = (world.room_width as i32, world.room_height as i32);
+    let mut runway = None;
+    'search: for y in (0..h).step_by(4) {
+        for x in (0..w - 80).step_by(4) {
+            let clear = (0..60).all(|d| !world.collides_at(mover, x as f64 + d as f64, y as f64, false));
+            if clear {
+                runway = Some((x as f64, y as f64));
+                break 'search;
+            }
+        }
+    }
+    let (x, y) = runway.expect("fixture present (G1: no vacuous skips)");
+    let wall = world.create(3);
+    if let Ok(inst) = world.get(wall) {
+        inst.x = x + 60.0;
+        inst.y = y;
+        inst.solid = true;
+    }
+    let wall_left = world.bbox_of(wall).expect("a box").left;
+    if let Ok(inst) = world.get(mover) {
+        inst.x = x + 20.0;
+        inst.y = y;
+        inst.xprevious = inst.x;
+        inst.yprevious = inst.y;
+    }
+    let right = world.bbox_of(mover).expect("a box").right;
+    let gap = wall_left - right;
+    assert!(gap >= 2.0, "the mover needs a gap before the wall, got {gap}");
+    let speed = gap + 4.0;
+    if let Ok(inst) = world.get(mover) {
+        inst.hspeed = speed;
+        inst.vspeed = 0.0;
+    }
+
+    // precise=0, against_all=0: the next full step ends four pixels inside
+    // the wall, so the horizontal probe alone must find it.
+    gmrt::builtins::call(&mut world, "action_bounce", &[Value::Real(0.0), Value::Real(0.0)])
+        .expect("the bounce runs");
+    let inst = world.get_ref(mover).expect("the mover");
+    assert_eq!(inst.hspeed, -speed, "the full-vector probe hits the wall");
+    assert_eq!(inst.vspeed, 0.0, "and the vertical is untouched");
+}
+
+/// `FUN_004e4ec0` restores xprevious/yprevious when the caller is still
+/// inside the wall, and a precise bounce writes the heading even when the
+/// sweep is entirely free: the result is the reverse of the blocked arc. With
+/// speed 0 every candidate is the restored position, so the first probe each
+/// way is free and the heading is exactly the old one plus 180.
+///
+/// Kills: backing out one pixel along the sign of the motion, which never
+/// restores the previous position or turns a stationary instance.
+#[test]
+fn a_precise_bounce_restores_the_previous_position_and_reverses_the_heading() {
+    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
+    let cage = game
+        .rooms
+        .iter()
+        .position(|r| r.as_ref().map(|r| r.name == "Monkey Cage").unwrap_or(false))
+        .expect("the cage");
+    let room = game.rooms[cage].as_ref().unwrap();
+    let mut world = mkboot::booted_world(&game, room).expect("a world");
+    world.current_room = Some(cage as i32);
+    mkboot::start(&mut world, room).expect("the room starts");
+
+    let mover = world.live().next().expect("an instance").id;
+    world.self_id = mover;
+    let (w, h) = (world.room_width as i32, world.room_height as i32);
+    let mut runway = None;
+    'search: for y in (0..h).step_by(4) {
+        for x in (0..w - 80).step_by(4) {
+            let clear = (0..60).all(|d| !world.collides_at(mover, x as f64 + d as f64, y as f64, false));
+            if clear {
+                runway = Some((x as f64, y as f64));
+                break 'search;
+            }
+        }
+    }
+    let (x, y) = runway.expect("fixture present (G1: no vacuous skips)");
+    let wall = world.create(3);
+    if let Ok(inst) = world.get(wall) {
+        inst.x = x + 60.0;
+        inst.y = y;
+        inst.solid = true;
+    }
+    if let Ok(inst) = world.get(mover) {
+        // Inside the wall now, with a free previous position 28 pixels back.
+        inst.x = x + 58.0;
+        inst.y = y;
+        inst.xprevious = x + 30.0;
+        inst.yprevious = y;
+        inst.set_speed_direction(0.0, 0.0);
+    }
+
+    gmrt::builtins::call(&mut world, "action_bounce", &[Value::Real(1.0), Value::Real(0.0)])
+        .expect("the bounce runs");
+    let inst = world.get_ref(mover).expect("the mover");
+    assert_eq!(
+        (inst.x, inst.y),
+        (x + 30.0, y),
+        "the collision backs up to the last free position"
+    );
+    assert_eq!(inst.direction(), 180.0, "the blocked arc reverses the heading");
+    assert_eq!((inst.hspeed, inst.vspeed), (0.0, 0.0), "speed is unchanged");
 }
 
 /// Contact damage, through NUB's own Step event rather than by calling

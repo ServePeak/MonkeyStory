@@ -70,6 +70,45 @@ fn masks_reject_a_box_overlap_without_a_pixel_overlap() {
     assert!(w.collides(a, b), "the pixels now share a cell");
 }
 
+/// FUN_004aa958 subtracts the sprite origin from every mask bbox edge before
+/// rounding. Skipping that in the precise phase shifts the scan window away
+/// from the opaque pixels whenever a sprite has a non-zero origin, so two
+/// instances whose real ink overlaps test as non-colliding. The broad-phase
+/// box is origin-normalised, so this gap hides behind a passing `bbox`
+/// overlap assertion.
+#[test]
+fn precise_mask_collision_normalises_the_sprite_origin() {
+    let mut w = World::default();
+    // 8x8 sprite, origin (4,4); its opaque ink is the bottom-right quadrant,
+    // i.e. bbox offsets 4..7 in sprite pixel-array coordinates.
+    let mut pixels = vec![0u8; 64];
+    for y in 4..8 {
+        for x in 4..8 {
+            pixels[y * 8 + x] = 1;
+        }
+    }
+    let mut info = sprite(8.0, 8.0, 4.0, 4.0);
+    info.masks = vec![MaskData {
+        width: 8,
+        height: 8,
+        left: 4.0,
+        top: 4.0,
+        right: 7.0,
+        bottom: 7.0,
+        pixels,
+    }];
+    w.sprites.insert(0, info);
+    w.objects.push(obj("a", 0, -1));
+    let a = w.create(0);
+    let b = w.create(0);
+    // True ink of A: x/y 0..3. True ink of B at (2,2): x/y 2..5. They share
+    // the cell (2,2)..(3,3).
+    w.get(b).unwrap().x = 2.0;
+    w.get(b).unwrap().y = 2.0;
+    assert!(w.bbox_of(a).unwrap().overlaps(&w.bbox_of(b).unwrap()));
+    assert!(w.collides(a, b));
+}
+
 #[test]
 fn the_mask_frame_is_the_floor_of_the_image_index() {
     let mut w = World::default();
@@ -114,6 +153,86 @@ fn act(name: &str, field72: u32, relative: bool) -> Action {
         field36: 0, int_params: vec![], field72, relative, negate: false,
         str_params: vec![],
     }
+}
+
+/// `FUN_00539878` (the pair-list writer) walks object indices A=0..n-1 and,
+/// for each, object indices B=A..n-1, appending the pair when either object
+/// has a Collision event naming the other. `FUN_00539bb4` then walks instances
+/// of A in creation order and, inside each, instances of B in creation order.
+/// The port's `BTreeSet` of global instance slots instead walks creation order
+/// across all objects, so interleaved spawns of two object types fire the same
+/// pairs in a different order. This records the order of one object's event
+/// through a global, which is observable GML state.
+#[test]
+fn collision_events_fire_in_the_runners_object_grouped_pair_order() {
+    use gmvm::value::Value;
+
+    let record_other = Action {
+        f0c: 7,
+        str_params: vec!["global.seq = global.seq * 10 + other.tag;".into()],
+        ..act("", 0, false)
+    };
+    let mut a = obj("a", 0, -1);
+    a.events = vec![Event { group: 4, kind: 1, actions: vec![record_other] }];
+    let mut w = World::default();
+    w.objects.push(a);          // object 0
+    w.objects.push(obj("b", 0, -1)); // object 1
+    w.sprites.insert(0, sprite(16.0, 16.0, 0.0, 0.0));
+
+    // Creation order interleaves the two object types: b3(0), a1(1), b4(2),
+    // a2(3), b5(4). All five boxes overlap.
+    let b3 = w.create(1);
+    let a1 = w.create(0);
+    let b4 = w.create(1);
+    let a2 = w.create(0);
+    let b5 = w.create(1);
+    for (id, tag) in [(b3, 3), (a1, 1), (b4, 4), (a2, 2), (b5, 5)] {
+        w.get(id).unwrap().vars.insert("tag".into(), Value::Real(tag as f64));
+    }
+
+    phase(&mut w).expect("the collision phase runs");
+    let seq = match w.globals.get("seq") {
+        Some(Value::Real(n)) => *n as u64,
+        other => panic!("expected a recorded sequence, got {other:?}"),
+    };
+    // Runner: all of a1's b instances (3,4,5), then all of a2's (3,4,5).
+    assert_eq!(seq, 345345, "the runner groups instances by object; global-slot order gives 334545");
+}
+
+/// FUN_00539bb4 tests each pair at its own turn, so an event that moves an
+/// actor can create a new overlap later in the SAME phase. A pair list built
+/// once from the frame's initial boxes could never see it.
+#[test]
+fn a_pair_created_by_an_earlier_collision_event_is_dispatched() {
+    let mut w = World::default();
+    // a's collision with object 1 (b) moves every b to c's position.
+    let mut a = obj("a", 0, -1);
+    let move_b = Action {
+        f0c: 7,
+        str_params: vec!["other.x = 100; other.y = 100;".into()],
+        ..act("", 0, false)
+    };
+    a.events = vec![Event { group: 4, kind: 1, actions: vec![move_b] }];
+    w.objects.push(a);
+    w.objects.push(obj("b", 0, -1));
+    // c's collision with object 1 (b) creates a probe.
+    let mut c = obj("c", 0, -1);
+    c.events = vec![Event { group: 4, kind: 1, actions: vec![Action {
+        name: "action_create_object".into(), int_params: vec![3], ..act("", 0, false)
+    }] }];
+    w.objects.push(c);
+    w.objects.push(obj("probe", 0, -1));
+    w.sprites.insert(0, sprite(8.0, 8.0, 0.0, 0.0));
+    let (a_id, b_id, c_id) = (w.create(0), w.create(1), w.create(2));
+    for (id, x, y) in [(a_id, 0.0, 0.0), (b_id, 0.0, 0.0), (c_id, 100.0, 100.0)] {
+        let inst = w.get(id).unwrap();
+        inst.x = x;
+        inst.y = y;
+    }
+    w.invalidate_boxes();
+    let pairs = phase(&mut w).expect("the collision phase runs");
+    assert!(pairs.contains(&(b_id, c_id)), "the new overlap was tested: {pairs:?}");
+    assert!(w.live().any(|i| i.object == 3), "c's collision event ran");
 }
 
 /// The runner tests a pair and dispatches both directions without checking
@@ -405,12 +524,11 @@ fn solid_actors_without_a_mutual_collision_event_do_not_pair() {
     assert_eq!(w.get(a).unwrap().x, 2.0, "the mover was not reset or pushed");
 }
 
-/// Kills: skipping spawn settling for a solid actor. Nubv2 is `solid` in the
-/// shipped object table, so the old `if inst.solid { return; }` left every
-/// Nubv2 spawn buried in the platform it was placed on, and the collision
-/// response could only flip it back and forth.
+/// The runner does not lift solid spawns either. Nubv2 is `solid` in the
+/// shipped object table, but the game's constructor still keeps the authored
+/// y (and yprevious/ystart) even when its mask overlaps the platform.
 #[test]
-fn a_solid_enemy_spawn_is_lifted_out_of_the_platform() {
+fn a_solid_enemy_spawn_keeps_its_platform_overlap() {
     let mut w = World::default();
     let mut mover = obj("Nubv2", 0, -1);
     mover.solid = true;
@@ -427,12 +545,58 @@ fn a_solid_enemy_spawn_is_lifted_out_of_the_platform() {
         inst.y = y;
         inst.xprevious = x;
         inst.yprevious = y;
+        inst.ystart = y;
     }
     w.get(a).unwrap().hspeed = 5.0;
     assert!(w.collides(a, b), "the spawn starts inside the platform");
     w.settle_spawned_actor(a);
-    assert!(!w.collides(a, b), "the solid enemy was lifted clear");
-    assert!(w.get(a).unwrap().y < 0.0, "it moved up, not through the platform");
+    let inst = w.get(a).unwrap();
+    assert_eq!(inst.y, 0.0, "a solid spawn keeps its authored y");
+    assert_eq!(inst.yprevious, 0.0, "a solid spawn keeps yprevious");
+    assert_eq!(inst.ystart, 0.0, "a solid spawn keeps ystart");
+    assert!(w.collides(a, b), "the overlap is unchanged");
+}
+
+/// The runner has NO spawn settling: its instance constructor only copies the
+/// spawn x/y, zeroes the speeds, computes the bbox and marks the instance
+/// alive (004ab45c). The only `move_contact` sites in the GML dump are
+/// Collision/Step events, never Create (0/0); `place_free`,
+/// `move_contact_solid` and `move_contact_all` never appear at all. An enemy
+/// placed overlapping a solid must therefore keep the exact coordinates the
+/// data gave it.
+///
+/// Surface: this calls `settle_spawned_actor` directly — the narrowest public
+/// entry point. The full spawn path (`mkboot::start` / `instance_create`)
+/// requires the shipped executable fixture and a room full of unrelated
+/// instances, which would hide whether the lift itself happened.
+#[test]
+fn an_enemy_spawned_inside_a_solid_keeps_its_spawn_coordinates() {
+    let mut w = World::default();
+    let mut enemy = obj("Nubv2", 0, -1);
+    enemy.solid = true;
+    let mut platform = obj("wall", 0, -1);
+    platform.solid = true;
+    w.objects.push(enemy);
+    w.objects.push(platform);
+    w.sprites.insert(0, sprite(8.0, 8.0, 0.0, 0.0));
+    let a = w.create(0);
+    let b = w.create(1);
+    for (id, x, y) in [(a, 0.0, 0.0), (b, 0.0, 4.0)] {
+        let inst = w.get(id).unwrap();
+        inst.x = x;
+        inst.y = y;
+        inst.xprevious = x;
+        inst.yprevious = y;
+        inst.ystart = y;
+    }
+    w.get(a).unwrap().hspeed = 5.0;
+    assert!(w.collides(a, b), "the spawn starts inside the platform");
+    w.settle_spawned_actor(a);
+    let inst = w.get(a).unwrap();
+    assert_eq!(inst.y, 0.0, "the runner does not lift a spawn out of a solid");
+    assert_eq!(inst.yprevious, 0.0, "yprevious must stay at the spawn row");
+    assert_eq!(inst.ystart, 0.0, "ystart must stay at the spawn row");
+    assert!(w.collides(a, b), "the spawn overlap is unchanged");
 }
 
 /// Kills: classifying enemies by an ad-hoc per-object exception, or letting
@@ -587,11 +751,10 @@ fn the_real_town_rope_reaches_its_platform() {
     );
 }
 
-/// Kills: running the enemy spawn-settlement heuristic on projectiles. A
-/// Banana is created at `Monkey.y + 9`; that overlaps the platform the player
-/// is standing on, so the old "lift any moving spawn out of a solid" branch
-/// moved it 35px up and the banana appeared over the player's head instead of
-/// in front of the body. Projectiles must keep the exact create position.
+/// Projectiles keep the exact create position too. The old enemy-only
+/// settlement was narrowed to exempt a Banana created at `Monkey.y + 9`, but
+/// the runner has no spawn settlement at all, so no moving spawn may be
+/// shifted out of a solid.
 #[test]
 fn a_projectile_spawn_is_not_lifted_out_of_the_platform() {
     let mut w = World::default();
@@ -615,4 +778,35 @@ fn a_projectile_spawn_is_not_lifted_out_of_the_platform() {
     let (x0, y0) = (w.get(a).unwrap().x, w.get(a).unwrap().y);
     w.settle_spawned_actor(a);
     assert_eq!((w.get(a).unwrap().x, w.get(a).unwrap().y), (x0, y0));
+}
+
+/// `collides_at`/`place_meeting` now read the per-frame id->box cache.
+/// Warming that cache (as the collision phase does) must not change any
+/// probe's answer compared with the freshly computed boxes.
+#[test]
+fn collision_probes_agree_before_and_after_warming_the_box_cache() {
+    let mut w = World::default();
+    w.objects.push(obj("solid", 0, -1));
+    w.sprites.insert(0, sprite(16.0, 16.0, 8.0, 8.0));
+    let player = w.create(0);
+    w.get(player).unwrap().x = 8.0;
+    w.get(player).unwrap().y = 8.0;
+    let block = w.create(0);
+    w.get(block).unwrap().x = 16.0;
+    w.get(block).unwrap().y = 8.0;
+    w.get(block).unwrap().solid = true;
+
+    let probes = [(7.0, 8.0), (8.0, 8.0), (15.0, 8.0), (16.0, 8.0), (24.0, 8.0)];
+    let sample = |w: &World| -> Vec<(bool, bool)> {
+        probes
+            .iter()
+            .map(|&(x, y)| (w.place_free_at(player, x, y), w.place_empty_at(player, x, y)))
+            .collect()
+    };
+    let cold = sample(&w);
+    let _ = w.boxes(); // populate the id -> box map
+    let warm = sample(&w);
+    assert_eq!(cold, warm, "the cached boxes must be the freshly computed ones");
+    w.invalidate_boxes();
+    assert_eq!(cold, sample(&w), "invalidating restores the same answers");
 }

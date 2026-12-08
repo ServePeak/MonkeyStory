@@ -34,11 +34,13 @@ pub fn bbox(x: f64, y: f64, w: f64, h: f64, xorigin: f64, yorigin: f64) -> Box2 
     }
 }
 
-/// Candidate pairs whose bounding boxes overlap, in the same order the old
-/// all-pairs walk produced (lower instance slot first, then the higher slot).
+/// Candidate pairs whose bounding boxes overlap, in lower-global-slot-first
+/// order, for the grid-vs-brute-force equivalence test. The phase itself walks
+/// the runner's object-grouped order (`PairKey`), not this slot order.
 /// A uniform grid keeps the cost near the number of nearby instances instead
 /// of the room's square: the cage has 615 instances and the old walk tested
 /// ~189k pairs every frame, which was the enemy-count lag.
+#[cfg(test)]
 fn overlapping_pairs(boxes: &[(i32, Box2)]) -> Vec<(usize, usize)> {
     const CELL: f64 = 128.0;
     use std::collections::HashMap;
@@ -55,56 +57,247 @@ fn overlapping_pairs(boxes: &[(i32, Box2)]) -> Vec<(usize, usize)> {
         }
     }
     let mut pairs = Vec::new();
+    // A bitset deduplicates the cell members in place and yields them in
+    // ascending slot order, which is exactly what sort_unstable + dedup did,
+    // without a Vec allocation (and its growth) for every one of the room's
+    // ~600 boxes. The pair order the events dispatch in is unchanged.
+    let mut seen = vec![0u64; (boxes.len() + 63) / 64];
     for (a, (_, box_a)) in boxes.iter().enumerate() {
+        for word in &mut seen {
+            *word = 0;
+        }
         let x0 = (box_a.left / CELL).floor() as i32;
         let x1 = (box_a.right / CELL).floor() as i32;
         let y0 = (box_a.top / CELL).floor() as i32;
         let y1 = (box_a.bottom / CELL).floor() as i32;
-        let mut candidates = Vec::new();
         for x in x0..=x1 {
             for y in y0..=y1 {
                 if let Some(cell) = grid.get(&(x, y)) {
-                    candidates.extend(cell.iter().copied().filter(|b| *b > a));
+                    for &b in cell {
+                        if b > a {
+                            seen[b / 64] |= 1u64 << (b % 64);
+                        }
+                    }
                 }
             }
         }
-        candidates.sort_unstable();
-        candidates.dedup();
-        for b in candidates {
-            if box_a.overlaps(&boxes[b].1) {
-                pairs.push((a, b));
+        for (word_index, word) in seen.iter().enumerate() {
+            let mut bits = *word;
+            while bits != 0 {
+                let b = word_index * 64 + bits.trailing_zeros() as usize;
+                if box_a.overlaps(&boxes[b].1) {
+                    pairs.push((a, b));
+                }
+                bits &= bits - 1;
             }
         }
     }
     pairs
 }
 
-/// Run the collision phase: every instance against every other, dispatching the
-/// collision event (def 4) once per overlapping pair in slot order. The
-/// sub-event is the *other object's index* (the Monkey's collision with the
+/// The sub-event is the *other object's index* (the Monkey's collision with the
 /// Wall is 4/3), which is also what makes the pair filter cheap: a pair whose
-/// objects register no matching event never reaches the mask test.
+/// objects register no matching event never reaches the mask test. The object
+/// pairs themselves come from the game's 4/<object> events
+/// (`CollisionTable::from_defs`), the same records `FUN_00539878` reads.
+const CELL: f64 = 128.0;
+
+fn cells_of(b: &Box2) -> Vec<(i32, i32)> {
+    let x0 = (b.left / CELL).floor() as i32;
+    let x1 = (b.right / CELL).floor() as i32;
+    let y0 = (b.top / CELL).floor() as i32;
+    let y1 = (b.bottom / CELL).floor() as i32;
+    let mut cells = Vec::new();
+    for x in x0..=x1 {
+        for y in y0..=y1 {
+            cells.push((x, y));
+        }
+    }
+    cells
+}
+
+/// Candidate slots in any of `a`'s cells, deduplicated, ascending.
+/// The bitset and output buffer are caller-owned scratch space: rebuilding
+/// both for each of the room's ~600 boxes was a per-frame allocation storm.
+fn cell_candidates(
+    grid: &std::collections::HashMap<(i32, i32), Vec<usize>>,
+    a: usize,
+    boxes: &[(i32, Box2)],
+    seen: &mut [u64],
+    out: &mut Vec<usize>,
+) {
+    seen.fill(0);
+    out.clear();
+    let b = &boxes[a].1;
+    let x0 = (b.left / CELL).floor() as i32;
+    let x1 = (b.right / CELL).floor() as i32;
+    let y0 = (b.top / CELL).floor() as i32;
+    let y1 = (b.bottom / CELL).floor() as i32;
+    for x in x0..=x1 {
+        for y in y0..=y1 {
+            if let Some(members) = grid.get(&(x, y)) {
+                for &other in members {
+                    if other != a {
+                        seen[other / 64] |= 1u64 << (other % 64);
+                    }
+                }
+            }
+        }
+    }
+    for (wi, word) in seen.iter().enumerate() {
+        let mut bits = *word;
+        while bits != 0 {
+            let other = wi * 64 + bits.trailing_zeros() as usize;
+            if b.overlaps(&boxes[other].1) {
+                out.push(other);
+            }
+            bits &= bits - 1;
+        }
+    }
+}
+
+/// The runner's pair order, from `FUN_00539878` (the pair-list writer) and
+/// `FUN_00539bb4` (the phase): object index A ascending, then object index
+/// B >= A ascending, then instance slot within A, then within B. The object
+/// pair is the outer loop, so global instance-slot order is NOT the same walk
+/// when a room's instances of two object types are interleaved in creation
+/// order. `(objA, objB, slotA, slotB)`, with objA <= objB.
+type PairKey = (usize, usize, usize, usize);
+
+fn pair_key(
+    world: &World,
+    local_slot: &std::collections::HashMap<i32, usize>,
+    boxes: &[(i32, Box2)],
+    a: usize,
+    b: usize,
+) -> Option<PairKey> {
+    let ida = boxes[a].0;
+    let idb = boxes[b].0;
+    let oa = world.get_ref(ida)?.object;
+    let ob = world.get_ref(idb)?.object;
+    let local = |id: i32, object: usize| {
+        local_slot.get(&id).copied().unwrap_or_else(|| {
+            world
+                .ids_of_object(object)
+                .iter()
+                .position(|x| *x == id)
+                .unwrap_or(usize::MAX)
+        })
+    };
+    if oa <= ob {
+        Some((oa, ob, local(ida, oa), local(idb, ob)))
+    } else {
+        Some((ob, oa, local(idb, ob), local(ida, oa)))
+    }
+}
+
+fn enqueue(
+    world: &World,
+    local_slot: &std::collections::HashMap<i32, usize>,
+    boxes: &[(i32, Box2)],
+    pending: &mut std::collections::BTreeMap<PairKey, (usize, usize)>,
+    processed: &std::collections::HashSet<PairKey>,
+    a: usize,
+    b: usize,
+) {
+    if let Some(key) = pair_key(world, local_slot, boxes, a, b) {
+        if !processed.contains(&key) {
+            let (lo, hi) = if a < b { (a, b) } else { (b, a) };
+            pending.entry(key).or_insert((lo, hi));
+        }
+    }
+}
+
+/// Run the collision phase: every overlapping pair, in the runner's
+/// object-grouped order, tested at its own turn like `FUN_00539bb4`. A uniform
+/// grid keeps the candidate walk local; instances moved by an earlier event
+/// are refreshed in the grid and can create new pairs for later turns.
 pub fn phase(world: &mut World) -> Result<Vec<(i32, i32)>, Error> {
-    // One global reference table per world, built from the object records.
-    // Hand-built test worlds have no table yet; build it once before the phase
-    // so they follow the same rule as the game.
     if world.collision_table.is_none() {
         world.collision_table = Some(std::sync::Arc::new(
             crate::collision_table::CollisionTable::from_defs(&world.objects),
         ));
     }
-    let boxes = world.boxes();
-    let objects: Vec<usize> = boxes
-        .iter()
-        .filter_map(|(id, _)| world.get_ref(*id).map(|i| i.object))
-        .collect();
+    let mut boxes = (*world.boxes()).clone();
+    let mut grid: std::collections::HashMap<(i32, i32), Vec<usize>> = std::collections::HashMap::new();
+    for (slot, (_, b)) in boxes.iter().enumerate() {
+        for cell in cells_of(b) {
+            grid.entry(cell).or_default().push(slot);
+        }
+    }
+    // A creation slot inside an object, not the global instance slot: the
+    // runner's instance list is per object (`room+0x78[obj][slot]`).
+    let mut local_slot: std::collections::HashMap<i32, usize> = std::collections::HashMap::new();
+    for object in 0..world.objects.len() {
+        for (slot, id) in world.ids_of_object(object).iter().enumerate() {
+            local_slot.insert(*id, slot);
+        }
+    }
+    let mut dirty: std::collections::HashSet<i32> = std::collections::HashSet::new();
+    let mut pending: std::collections::BTreeMap<PairKey, (usize, usize)> =
+        std::collections::BTreeMap::new();
+    let mut seen = vec![0u64; (boxes.len() + 63) / 64];
+    let mut candidates: Vec<usize> = Vec::new();
+    let mut processed: std::collections::HashSet<PairKey> = std::collections::HashSet::new();
+    for a in 0..boxes.len() {
+        cell_candidates(&grid, a, &boxes, &mut seen, &mut candidates);
+        for &b in &candidates {
+            if b > a {
+                enqueue(world, &local_slot, &boxes, &mut pending, &processed, a, b);
+            }
+        }
+    }
+    let slot_of: std::collections::HashMap<i32, usize> =
+        boxes.iter().enumerate().map(|(i, (id, _))| (*id, i)).collect();
     let mut pairs = Vec::new();
-    for (a, b) in overlapping_pairs(&boxes) {
-        let (ida, idb) = (boxes[a].0, boxes[b].0);
-        let (oa, ob) = (objects[a], objects[b]);
-        // Look the object pair up in the global reference table. The table
-        // already includes the runner's event pairs and the enemy base-class
-        // exclusions (Enemy<->Enemy, Enemy<->Player).
+
+    // Refresh one instance in the grid after an event moved it.
+    fn refresh(
+        world: &World,
+        id: i32,
+        boxes: &mut [(i32, Box2)],
+        grid: &mut std::collections::HashMap<(i32, i32), Vec<usize>>,
+        dirty: &mut std::collections::HashSet<i32>,
+        slot_of: &std::collections::HashMap<i32, usize>,
+    ) -> Option<usize> {
+        if !dirty.remove(&id) {
+            return slot_of.get(&id).copied();
+        }
+        let slot = *slot_of.get(&id)?;
+        for cell in cells_of(&boxes[slot].1) {
+            if let Some(members) = grid.get_mut(&cell) {
+                members.retain(|s| *s != slot);
+            }
+        }
+        if let Some(fresh) = world.bbox_of(id) {
+            boxes[slot].1 = fresh;
+        }
+        for cell in cells_of(&boxes[slot].1) {
+            grid.entry(cell).or_default().push(slot);
+        }
+        Some(slot)
+    }
+
+    while let Some((key, (a, b))) = pending.iter().next().map(|(k, v)| (*k, *v)) {
+        pending.remove(&key);
+        processed.insert(key);
+        let mut ida = boxes[a].0;
+        let mut idb = boxes[b].0;
+        refresh(world, ida, &mut boxes, &mut grid, &mut dirty, &slot_of);
+        refresh(world, idb, &mut boxes, &mut grid, &mut dirty, &slot_of);
+        if !boxes[a].1.overlaps(&boxes[b].1) {
+            continue;
+        }
+        let (Some((mut oa, _)), Some((mut ob, _))) =
+            (world.object_and_slot(ida), world.object_and_slot(idb))
+        else { continue };
+        // `FUN_00539bb4` takes instA from objA and instB from objB, with
+        // objA being the lower object index in the pair table. It fires
+        // A's event before B's, so bind self in that order.
+        if oa > ob {
+            std::mem::swap(&mut ida, &mut idb);
+            std::mem::swap(&mut oa, &mut ob);
+        }
         let allowed = world
             .collision_table
             .as_ref()
@@ -113,75 +306,60 @@ pub fn phase(world: &mut World) -> Result<Vec<(i32, i32)>, Error> {
         if !allowed {
             continue;
         }
-        if world.collides(ida, idb) {
-            if crate::debug::flags().coll_trace {
-                let pa = world.get_ref(ida).map(|i| (i.x, i.y, i.vspeed)).unwrap_or_default();
-                let pb = world.get_ref(idb).map(|i| (i.x, i.y)).unwrap_or_default();
-                eprintln!("[COLL] pair {} obj{} {:?} vs {} obj{} {:?}", ida, oa, pa, idb, ob, pb);
-            }
-            pairs.push((ida, idb));
-        }
-    }
-    // `FUN_00539bb4` tests each pair once and then dispatches in both
-    // directions unconditionally. It does not re-test the pair and does not
-    // check the destroyed flag between the two events. That is observable:
-    // Piercing Banana's event destroys the banana on the first enemy, and the
-    // same frame's remaining pairs still have to damage their enemies.
-    let object_of = |world: &World, id: i32| {
-        world
-            .instances
-            .iter()
-            .find(|i| i.id == id)
-            .map(|i| i.object as u32)
-            .unwrap_or(u32::MAX)
-    };
-    for (a, b) in &pairs {
-        // The runner tests each instance pair immediately before dispatching
-        // it, so an earlier solid reset can hide a later tile. A pair whose
-        // instance died during this phase keeps the box it had at test time
-        // (destroying an instance does not move it), and the runner still
-        // dispatches to it. That is what lets Piercing Banana damage every
-        // enemy it overlapped before its own event destroyed it.
-        let a_alive = world.get_ref(*a).map(|i| i.alive).unwrap_or(false);
-        let b_alive = world.get_ref(*b).map(|i| i.alive).unwrap_or(false);
-        if a_alive && b_alive && !world.collides(*a, *b) {
+        let a_alive = world.get_ref(ida).map(|i| i.alive).unwrap_or(false);
+        let b_alive = world.get_ref(idb).map(|i| i.alive).unwrap_or(false);
+        if a_alive && b_alive && !world.collides(ida, idb) {
             continue;
         }
-        // The runner's `9bb4`: for a solid pair, `FUN_004abf7c(inst)` copies
-        // xprevious/yprevious back into x/y before the Collision events. It is
-        // a full reset, not a per-axis one: the event's own move_contact is
-        // what turns the reset into a landing.
-        let solid = world.get_ref(*a).map(|i| i.solid).unwrap_or(false)
-            || world.get_ref(*b).map(|i| i.solid).unwrap_or(false);
+        if crate::debug::flags().coll_trace {
+            let pa = world.get_ref(ida).map(|i| (i.x, i.y, i.vspeed)).unwrap_or_default();
+            let pb = world.get_ref(idb).map(|i| (i.x, i.y)).unwrap_or_default();
+            eprintln!("[COLL] pair {} obj{} {:?} vs {} obj{} {:?}", ida, oa, pa, idb, ob, pb);
+        }
+        pairs.push((ida, idb));
+        // Only actors whose transform actually changed need their grid cells
+        // and pairs recomputed. Most pairs do not move either actor.
+        let state_of = |w: &World, id: i32| {
+            w.get_ref(id).map(|i| (i.x, i.y, i.sprite_index, i.image_index.floor() as i64, i.object))
+        };
+        let before_a = state_of(world, ida);
+        let before_b = state_of(world, idb);
+        let solid = world.get_ref(ida).map(|i| i.solid).unwrap_or(false)
+            || world.get_ref(idb).map(|i| i.solid).unwrap_or(false);
         if solid {
-            world.revert_to_previous(*a);
-            world.revert_to_previous(*b);
+            world.revert_to_previous(ida);
+            world.revert_to_previous(idb);
         }
-        let ob = object_of(world, *b);
-        world.other_id = *b;
-        dispatch_dead(world, *a, 4, ob)?;
+        world.other_id = idb;
+        dispatch_dead(world, ida, 4, ob as u32)?;
         world.other_id = 0;
-        let oa = object_of(world, *a);
-        world.other_id = *a;
-        dispatch_dead(world, *b, 4, oa)?;
+        world.other_id = ida;
+        dispatch_dead(world, idb, 4, oa as u32)?;
         world.other_id = 0;
-        if !solid || !a_alive || !b_alive || !world.collides(*a, *b) {
-            continue;
+        if !solid || !a_alive || !b_alive || !world.collides(ida, idb) {
+            // fall through to the dirty-pair regeneration below
+        } else {
+            world.move_from_previous(ida);
+            world.move_from_previous(idb);
+            if world.collides(ida, idb) {
+                world.revert_to_previous(ida);
+                world.revert_to_previous(idb);
+            }
         }
-        // Still solid-overlapping after the events. `FUN_004ac2d4` updates a
-        // path position (the game's enemies are not on paths), then `9bb4`
-        // re-applies exactly one frame of motion from the previous position:
-        //     x = xprevious + hspeed, y = yprevious + vspeed
-        // and re-tests. If that still overlaps, the full previous position is
-        // restored again. The runner does NOT search for a free cell or push
-        // either actor out by its bbox; the earlier push-out was the source of
-        // the player being shoved by invisible solid actors and of monsters
-        // climbing around geometry.
-        world.move_from_previous(*a);
-        world.move_from_previous(*b);
-        if world.collides(*a, *b) {
-            world.revert_to_previous(*a);
-            world.revert_to_previous(*b);
+        if state_of(world, ida) != before_a {
+            dirty.insert(ida);
+        }
+        if state_of(world, idb) != before_b {
+            dirty.insert(idb);
+        }
+        let moved: Vec<i32> = dirty.iter().copied().collect();
+        for id in moved {
+            let Some(slot) = refresh(world, id, &mut boxes, &mut grid, &mut dirty, &slot_of) else { continue };
+            cell_candidates(&grid, slot, &boxes, &mut seen, &mut candidates);
+            for &other in &candidates {
+                let (lo, hi) = if other < slot { (other, slot) } else { (slot, other) };
+                enqueue(world, &local_slot, &boxes, &mut pending, &processed, lo, hi);
+            }
         }
     }
     Ok(pairs)
@@ -196,7 +374,7 @@ mod tests {
     }
 
     /// Kills: a grid that drops pairs whose boxes only touch at a cell
-    /// boundary, or that reorders the runner's lower-slot-first pair walk.
+    /// boundary, or that reorders the brute-force helper's slot walk.
     #[test]
     fn the_grid_finds_exactly_the_pairs_the_brute_force_walk_finds() {
         let boxes = vec![
