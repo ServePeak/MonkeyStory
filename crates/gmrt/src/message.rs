@@ -13,6 +13,7 @@
 //! the game asked.
 
 use parking_lot::Mutex;
+use std::collections::VecDeque;
 use std::sync::Arc;
 
 /// What the game asked to show.
@@ -110,12 +111,28 @@ impl MessageHost for AutoHost {
 #[derive(Debug, Default, Clone)]
 pub struct ScriptedHost {
     answers: Arc<Mutex<Vec<i32>>>,
+    /// Text a scripted player types into an input prompt, in prompt order.
+    /// A prompt's own default is not suitable for this: the game asks for a
+    /// username with `get_string('Username:', Monkey)`, whose default is an
+    /// object constant and therefore correctly renders empty. A flow that
+    /// needs a non-empty answer (a save file name) supplies it here.
+    texts: Arc<Mutex<VecDeque<String>>>,
     seen: Arc<Mutex<Vec<Message>>>,
 }
 
 impl ScriptedHost {
     pub fn new(answers: Vec<i32>) -> Self {
-        ScriptedHost { answers: Arc::new(Mutex::new(answers)), seen: Arc::new(Mutex::new(Vec::new())) }
+        ScriptedHost {
+            answers: Arc::new(Mutex::new(answers)),
+            texts: Arc::new(Mutex::new(VecDeque::new())),
+            seen: Arc::new(Mutex::new(Vec::new())),
+        }
+    }
+
+    /// Queue the text returned by the next prompt that asks for input.
+    pub fn with_text(self, text: impl Into<String>) -> Self {
+        self.texts.lock().push_back(text.into());
+        self
     }
 
     pub fn seen(&self) -> Vec<Message> {
@@ -128,7 +145,15 @@ impl MessageHost for ScriptedHost {
         self.seen.lock().push(message.clone());
         let mut answers = self.answers.lock();
         let button = if answers.is_empty() { 1 } else { answers.remove(0) };
-        let text = if matches!(message.input, Some(_)) && button == 0 { String::new() } else { message.default.clone() };
+        let mut texts = self.texts.lock();
+        let typed = texts.pop_front();
+        let text = if matches!(message.input, Some(_)) {
+            typed.unwrap_or_else(|| {
+                if button == 0 { String::new() } else { message.default.clone() }
+            })
+        } else {
+            message.default.clone()
+        };
         Answer { button, text }
     }
 }

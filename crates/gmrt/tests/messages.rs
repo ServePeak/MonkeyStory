@@ -233,3 +233,44 @@ fn clicking_an_npc_opens_its_chat() {
     assert!(seen[0].text.starts_with("Hello. Good day"), "the chat text: {:?}", seen[0].text);
     assert_eq!(seen[0].buttons, vec!["HP", "MP", "None"]);
 }
+
+/// The runner clears its key and mouse tables when a modal message box or
+/// question closes: `FUN_004e32ec`'s callers (`table_0056392c`,
+/// `table_00563a10`, `table_00564040`, `table_0054c918`) all call
+/// `FUN_00513eb8`, the same clear a room entry performs. A direction key
+/// held while a merchant's purchase question is up is therefore not held
+/// afterwards, and it must not read as a fresh press until it is released
+/// and pressed again.
+#[test]
+fn a_closed_message_box_drops_the_keys_that_were_held() {
+    use gmrt::frame::Input;
+    let mut world = World::default();
+    world.messages = Box::new(AutoHost::new());
+    world.set_input(Input { keys: vec![39], ..Input::empty() });
+    assert_eq!(call(&mut world, "keyboard_check", &[r(39.0)]), r(1.0), "Right is held");
+    call(&mut world, "show_question", &[s("Do you want to buy 1 for 50?")]);
+    assert_eq!(
+        call(&mut world, "keyboard_check", &[r(39.0)]),
+        r(0.0),
+        "the question closed and the runner cleared its key table"
+    );
+    // The window still reports Right down on the next frame; the cleared
+    // table must not turn that into a press edge.
+    world.set_input(Input { keys: vec![39], ..Input::empty() });
+    assert_eq!(call(&mut world, "keyboard_check", &[r(39.0)]), r(0.0));
+    assert_eq!(call(&mut world, "keyboard_check_pressed", &[r(39.0)]), r(0.0));
+    // Releasing and pressing again is a real press.
+    world.set_input(Input::empty());
+    world.set_input(Input { keys: vec![39], pressed: vec![39], ..Input::empty() });
+    assert_eq!(call(&mut world, "keyboard_check_pressed", &[r(39.0)]), r(1.0));
+
+    // The text prompt's handler (`FUN_005647f0`) is the one input dialog
+    // that calls `FUN_00513eb8` after its form closes; `get_integer`'s
+    // (`table_00564714`) does not.
+    call(&mut world, "get_string", &[s("Name:"), s("Monkey")]);
+    assert_eq!(
+        call(&mut world, "keyboard_check", &[r(39.0)]),
+        r(0.0),
+        "the text prompt also cleared the tables"
+    );
+}
