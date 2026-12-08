@@ -396,10 +396,12 @@ impl WindowHost {
         let (w, h) = *self.shared.size.lock();
         // The game says how big its box is and what to draw it with.
         let style = self.shared.style.lock().clone();
-        let box_w = style.width.min(w.saturating_sub(20)).max(40);
-        let box_h = style.height.min(h).max(40);
-        let x0 = (w - box_w) / 2;
-        let y0 = (h - box_h) / 2;
+        // Clamp to the surface after the minimum, or a tiny window makes
+        // `w - box_w` underflow (and `draw_box` indexes past the buffer).
+        let box_w = style.width.max(40).min(w.saturating_sub(20)).max(1);
+        let box_h = style.height.max(40).min(h).max(1);
+        let x0 = w.saturating_sub(box_w) / 2;
+        let y0 = h.saturating_sub(box_h) / 2;
         let mut typed = message.default.clone();
         {
             let mut buffer = self.shared.buffer.lock();
@@ -423,6 +425,7 @@ impl WindowHost {
 
         let window = window.as_mut()?;
         let _ = window.update_with_buffer(&self.shared.buffer.lock(), w as usize, h as usize);
+        crate::metal_view_draw(window);
 
         // Wait for the player, as the runner's modal loop does: a click answers
         // the button it landed on, and a prompt takes what is typed.
@@ -441,8 +444,17 @@ impl WindowHost {
             // old loop polled keys without pumping, so a prompt (Load's
             // username, get_string) never saw a keystroke at all.
             {
-                let buffer = self.shared.buffer.lock();
-                let _ = window.update_with_buffer(&buffer, w as usize, h as usize);
+                // Pump events only. `update` runs the platform's input pump
+                // without handing the window a buffer, so nothing is
+                // re-uploaded and nothing is redrawn: the box on screen is
+                // already this loop's picture. `update_with_buffer` here (the
+                // obvious call) restaged the whole surface on every pass of a
+                // loop that spins thousands of times a second.
+                window.update();
+                // Yield the CPU between polls. The box only changes on a
+                // keystroke or a click, both of which arrive on their own
+                // schedule; without the sleep this loop is a hard spin.
+                std::thread::sleep(std::time::Duration::from_millis(1));
             }
             let keys = window.get_keys_pressed(minifb::KeyRepeat::No);
             let clicked = click_gate.update(window.get_mouse_down(MouseButton::Left));
@@ -493,6 +505,7 @@ impl WindowHost {
                         Some(&typed),
                     );
                     let _ = window.update_with_buffer(&buffer, w as usize, h as usize);
+                    crate::metal_view_draw(window);
                 }
                 if clicked {
                     let (mx, my) = window

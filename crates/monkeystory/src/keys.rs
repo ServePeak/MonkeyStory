@@ -121,7 +121,14 @@ pub fn vk_code(key: Key) -> Option<u32> {
 pub fn typed_char(key: Key, shift: bool) -> Option<char> {
     let code = vk_code(key)?;
     match code {
-        48..=57 => Some(code as u8 as char),
+        // WM_CHAR follows the layout and Shift: the VK code alone is not the
+        // typed character.
+        48..=57 => Some(if shift {
+            ")!@#$%^&*(".as_bytes()[(code - 48) as usize] as char
+        } else {
+            code as u8 as char
+        }),
+        96..=105 => Some(((code - 96 + 48) as u8) as char),
         65..=90 => {
             let c = code as u8 as char;
             Some(if shift { c } else { c.to_ascii_lowercase() })
@@ -144,7 +151,8 @@ mod tests {
         assert_eq!(typed_char(Key::A, false), Some('a'));
         assert_eq!(typed_char(Key::A, true), Some('A'));
         assert_eq!(typed_char(Key::Key7, false), Some('7'));
-        assert_eq!(typed_char(Key::Key7, true), Some('7'));
+        assert_eq!(typed_char(Key::Key7, true), Some('&'));
+        assert_eq!(typed_char(Key::NumPad7, false), Some('7'));
         assert_eq!(typed_char(Key::Space, false), Some(' '));
         assert_eq!(typed_char(Key::Up, true), None);
     }

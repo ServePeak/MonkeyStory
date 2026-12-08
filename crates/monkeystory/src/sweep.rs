@@ -23,7 +23,7 @@ pub fn sweep(game: &Game, frames: u32) -> Vec<RoomRun> {
     let mut out = Vec::with_capacity(game.rooms.len());
     for room in game.rooms.iter().flatten() {
         let (w, h) = (room.width, room.height);
-        let mut world: World = match mkboot::world(game, room) {
+        let mut world: World = match mkboot::booted_world(game, room) {
             Ok(w) => w,
             Err(e) => {
                 out.push(RoomRun {
