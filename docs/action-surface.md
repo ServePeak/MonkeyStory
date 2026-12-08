@@ -38,8 +38,9 @@ gate of `docs/parity-plan.md`. The verification evidence:
   `action_move_contact`'s y sign (was +sin — direction 90 moved down);
   compound assignment on qualified targets (wrote the bare RHS — every
   `Monkey.x += v` in the game's GML lost its accumulation); Set-Variable and
-  code actions bypassing the applies-to qualifier. One unresolved: `if_number`'s
-  op 2 — see the handler's comment and `dnd_ops.rs`.
+  code actions bypassing the applies-to qualifier. `if_number`'s op 2 was also
+  settled from `FUN_0054c7e0` and Banana's Create: it is `value < count`, not
+  equality (`builtins.rs` handler, `dnd_ops.rs`, `docs/parity-plan.md`).
 
 ## Actions the objects use
 

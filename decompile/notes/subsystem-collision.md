@@ -49,7 +49,7 @@ Visit order: pair 0..N-1, then instA slot 0..n-1, then instB slot 0..m-1. Same-o
 
 Event-type enum (from `FUN_0051c160` switch, `def` arg of `b1e34`/`b20b0`): 0 Create, 1 Destroy, 2 Alarm, 3 Step(+/Begin/End), 4 **Collision**, 5 Mouse, 6 Other, 7 Draw, 8 Trigger, 9/10/11 internal. `FUN_004a8b4` (the lifecycle runner) is called `(1),(0),(2)` = Begin/End/EndOfDraw timed in `e53c`; `def 11` is the internal "conditional/if-else action", not a GML event.
 
-**Pair-list builder:** NOT found in the decompiled function set — `PTR_DAT_0058f550` / `0x58fc00` are referenced only by `9bb4`. Per-object collision-pair defs live on `CClass` (Delphi class `TClass`, 104 B in `delphi_classes.json`), and the pair table is populated by the room/resource loader outside the exported `.text` functions. (Verified: `grep -rln "58f550\|58fc00" decompiled/*.c` → only `00539bb4`.)
+**Pair-list builder:** `FUN_00539878` (0x00539878), documented in `execution-model.md` §8: after `FUN_00539a98` builds the 12-entry event table, `FUN_00539878` populates the collision-pair list into `DAT_006d2fa8`. Per-object collision-pair defs live on `CClass` (Delphi class `TClass`, 104 B in `delphi_classes.json`); `FUN_00539bb4` (the phase) walks the built list object-grouped — object index A ascending, then object index B >= A, then instance slot within A, then within B — and dispatches the lower-object instance first. The earlier "NOT found" verdict here was wrong.
 
 ## §2 — Collision test `FUN_004ad1a0` (0x4ad1a0, 363 B)
 

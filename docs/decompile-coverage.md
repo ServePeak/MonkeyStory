@@ -15,6 +15,13 @@ the notes in `decompile/notes/` to identify one without writing it.
 | thunks and imports | 2402 | |
 | unnamed engine code, unexamined | 5580 | 918378 |
 
+"Unexamined" here means only *no assignment row and no subsystem-note citation*.
+It is not a claim that those functions lack a gate verdict: the committed
+reachability proof (`docs/ledger/reachability-proof.tsv`) closes the ones the
+game's call graph cannot reach as `unreachable`, imports/thunks/VCL vtable
+methods are exempt, and `python3 tools/check_ledger.py` verifies that all
+13,170 analysed functions carry one of those verdicts.
+
 ## Assigned to a module
 
 | module | functions |

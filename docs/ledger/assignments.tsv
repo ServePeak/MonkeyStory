@@ -81,7 +81,7 @@
 00405bf4	twin/queue/strings	transcribed (twin)
 00405d44	twin/queue/strings	transcribed (twin)
 00405de8	twin/queue/w2_collision_1	transcribed (twin)
-00405df8	twin/queue/w2_collision_1	transcribed (twin)
+00405df8	twin/queue/bridge	transcribed in the twin (00405df8_FUN_00405df8.c)
 004061a4	twin/queue/strings	transcribed (twin)
 00406418	twin/queue/dnd_params	transcribed (twin)
 00406448	twin/queue/dnd_params	transcribed (twin)
@@ -99,13 +99,13 @@
 0041b14c	twin/queue/w2_collision_1	transcribed (twin)
 0041b1ec	twin/queue/w2_collision_1	transcribed (twin)
 0041b260	twin/queue/w2_collision_1	transcribed (twin)
-0041df6c	twin/loader	transcribed (twin)
+0041df6c	twin/loader	seam stub — not transcribed
 0041dfdc	twin/loader	transcribed (twin)
 004238b0	twin/vm	transcribed (twin)
 004238e8	twin/vm	transcribed (twin)
 0047b204	twin/loader	transcribed (twin)
 004812f0	twin/loader	transcribed (twin)
-0048132c	twin/loader	transcribed (twin)
+0048132c	twin/loader	seam stub — not transcribed
 004813b8	twin/loader	transcribed (twin)
 004814fc	twin/loader	transcribed (twin)
 00481884	twin/loader	transcribed (twin)
@@ -119,7 +119,7 @@
 004a8a30	twin/vm	transcribed (twin)
 004aa3b4	twin/loader	transcribed (twin)
 004ab3e8	twin/world	transcribed (twin)
-004ab45c	twin/world	transcribed (twin)
+004ab45c	twin/world	seam stub — not transcribed
 004abf7c	twin/world	transcribed (twin)
 004ac034	twin/world	transcribed (twin)
 004ac2d4	twin/world	transcribed (twin)
@@ -154,7 +154,7 @@
 004b1a60	twin/queue/dnd_core	transcribed (twin)
 004b1c0c	twin/queue/dnd_core	transcribed (twin)
 004b1d30	twin/queue/dnd_core	transcribed (twin)
-004b1d8c	twin/world	transcribed (twin)
+004b1d8c	twin/world	seam stub — not transcribed
 004b1f34	twin/queue/dnd_core	transcribed (twin)
 004b1ffc	twin/world	transcribed (twin)
 004b20b0	twin/world	transcribed (twin)
@@ -169,7 +169,7 @@
 00524450	twin/world	transcribed (twin)
 00525d88	twin/queue/gml_interp_small	transcribed (twin)
 00526384	twin/queue/gml_interp_small	transcribed (twin)
-0052649c	twin/vm	transcribed (twin)
+0052649c	twin/vm	seam stub — not transcribed
 005265a4	twin/vm	transcribed (twin)
 00526fc0	twin/vm	transcribed (twin)
 00527280	twin/vm	transcribed (twin)
@@ -209,7 +209,7 @@
 0053b184	twin/world	transcribed (twin)
 0053dcf8	twin/world	transcribed (twin)
 0053e53c	twin/world	transcribed (twin)
-0053ee54	twin/vm	transcribed (twin)
+0053ee54	twin/vm	seam stub — not transcribed
 0053f44c	twin/world	transcribed (twin)
 00543b38	twin/test_vm	transcribed (twin)
 00543cb0	twin/queue/runner_error	transcribed (twin)
@@ -3880,39 +3880,39 @@
 00588449	platform	thunk into an import
 00588695	platform	thunk into an import
 0058871d	platform	thunk into an import
-00402d80	twin/queue/w4_engine_c	transcribed in the twin
+00402d80	twin/queue/w4_engine_c	seam stub — not transcribed
 00402d98	twin/queue/engine_seam	transcribed in the twin
 00404a00	twin/queue/bridge	transcribed in the twin
 00404a30	twin/queue/bridge	transcribed in the twin
 00404c2c	twin/queue/engine_seam	transcribed in the twin
 00404f10	twin/queue/save	transcribed in the twin
-00405350	twin/queue/w4_engine_c	transcribed in the twin
+00405350	twin/queue/w4_engine_c	seam stub — not transcribed
 00405958	twin/queue/engine_seam	transcribed in the twin
 00405b2c	twin/queue/engine_seam	transcribed in the twin
 00405c44	twin/queue/bridge	transcribed in the twin
 00405f3c	twin/queue/bridge	transcribed in the twin
 00407b0c	twin/queue/engine_seam	transcribed in the twin
 00419e08	twin/queue/engine_seam	transcribed in the twin
-0041b2dc	twin/queue/w4_engine_c	transcribed in the twin
+0041b2dc	twin/queue/w4_engine_c	seam stub — not transcribed
 0041e45c	twin/queue/bridge	transcribed in the twin
 0042a1b8	twin/queue/w4_engine_c	transcribed in the twin
 0042a6c4	twin/queue/w4_engine_c	transcribed in the twin
-0042b06c	twin/queue/w4_engine_c	transcribed in the twin
+0042b06c	twin/queue/globals	transcribed in the twin (0042b06c_FUN_0042b06c.c)
 0042b808	twin/queue/w4_engine_c	transcribed in the twin
 0042bbb4	twin/queue/w4_engine_c	transcribed in the twin
 0042bbdc	twin/queue/engine_seam	transcribed in the twin
-0042bbf8	twin/queue/w4_engine_c	transcribed in the twin
+0042bbf8	twin/queue/w4_engine_c	seam stub — not transcribed
 0042bce8	twin/queue/engine_seam	transcribed in the twin
 0042bd70	twin/queue/w4_engine_c	transcribed in the twin
 0042bfcc	twin/queue/engine_seam	transcribed in the twin
-0042c044	twin/queue/engine_seam	transcribed in the twin
+0042c044	twin/queue/engine_seam	seam stub — not transcribed
 0042c0ec	twin/queue/engine_seam	transcribed in the twin
-0042c888	twin/queue/engine_seam	transcribed in the twin
+0042c888	twin/queue/engine_seam	seam stub — not transcribed
 0042dd70	twin/queue/engine_seam	transcribed in the twin
 0042f7dc	twin/queue/engine_seam	transcribed in the twin
 0042fbd4	twin/queue/engine_seam	transcribed in the twin
 0042fc20	twin/queue/w3_engine_a	transcribed in the twin
-0042ff7f	twin/queue/engine_seam	transcribed in the twin
+0042ff7f	twin/queue/engine_seam	seam stub — not transcribed
 00430275	twin/queue/w3_engine_a	transcribed in the twin
 00432600	twin/queue/vcl_seam	transcribed in the twin
 00437394	twin/queue/vcl_seam	transcribed in the twin
@@ -3926,7 +3926,7 @@
 00453000	twin/queue/vcl_seam	transcribed in the twin
 0045303c	twin/queue/vcl_seam	transcribed in the twin
 00453700	twin/queue/vcl_seam	transcribed in the twin
-00454990	twin/queue/w4_engine_c	transcribed in the twin
+00454990	twin/queue/w4_engine_c	seam stub — not transcribed
 0045605c	twin/queue/vcl_seam	transcribed in the twin
 00469094	twin/queue/vcl_seam	transcribed in the twin
 004690c8	twin/queue/vcl_seam	transcribed in the twin
@@ -3955,20 +3955,20 @@
 004aea0c	twin/queue/bridge	transcribed in the twin
 004b0234	twin/queue/render	transcribed in the twin
 004b1e34	twin/queue/render	transcribed in the twin
-004bf774	twin/queue/bridge	transcribed in the twin
+004bf774	twin/queue/bridge	seam stub — not transcribed
 004c4124	twin/queue/w4_engine_c	transcribed in the twin
-004c7f7c	twin/queue/w4_engine_c	transcribed in the twin
-004c9610	twin/queue/w4_engine_c	transcribed in the twin
+004c7f7c	twin/queue/w4_engine_c	seam stub — not transcribed
+004c9610	twin/queue/globals	transcribed in the twin (004c9610_FUN_004c9610.c)
 004caff8	twin/queue/w4_engine_c	transcribed in the twin
-004cb9ac	twin/queue/w4_engine_c	transcribed in the twin
+004cb9ac	twin/queue/w4_engine_c	seam stub — not transcribed
 004ccdf4	twin/queue/w4_engine_c	transcribed in the twin
-004cd544	twin/queue/w4_engine_c	transcribed in the twin
-004cd7b0	twin/queue/w4_engine_c	transcribed in the twin
+004cd544	twin/queue/w4_engine_c	seam stub — not transcribed
+004cd7b0	twin/queue/globals	transcribed in the twin (004cd7b0_FUN_004cd7b0.c)
 004e58c5	twin/queue/save	transcribed in the twin
 004e5b10	twin/queue/save	transcribed in the twin
-004e5d00	twin/queue/bridge	transcribed in the twin
-004f1cd8	twin/queue/w4_engine_c	transcribed in the twin
-004f1df0	twin/queue/w4_engine_c	transcribed in the twin
+004e5d00	twin/queue/bridge	seam stub — not transcribed
+004f1cd8	twin/queue/w4_engine_c	seam stub — not transcribed
+004f1df0	twin/queue/w4_engine_c	seam stub — not transcribed
 004f2240	twin/queue/engine_seam	transcribed in the twin
 004f2274	twin/queue/w4_engine_c	transcribed in the twin
 004f360b	twin/queue/w4_engine_c	transcribed in the twin
@@ -4658,3 +4658,49 @@ fun_00545620	twin/loader	transcribed in the twin
 0x0040706c	twin/queue/w10_tail_a.c	transcribed in w10_tail_a.c
 0x00402dcc	twin/queue/w7_collision_c.c	transcribed in w7_collision_c.c
 0x0040704c	twin/queue/w10_seam.c	transcribed in w10_seam.c
+004014b8	twin/queue/w7_seam	transcribed in the twin (004014b8_FUN_004014b8.c)
+0040704c	twin/queue/globals	transcribed in the twin (0040704c_FUN_0040704c.c)
+00403914	twin/queue/w9_seam	transcribed in the twin (00403914_FUN_00403914.c)
+0040438c	twin/queue/w9_seam	transcribed in the twin (0040438c_FUN_0040438c.c)
+0045b3f4	twin/queue/w10_seam	transcribed in the twin (0045b3f4_FUN_0045b3f4.c)
+0042fa4c	twin/queue/w9_seam	transcribed in the twin (0042fa4c_FUN_0042fa4c.c)
+00405b98	twin/queue/w8_seam	transcribed in the twin (00405b98_FUN_00405b98.c)
+00403488	twin/queue/globals	transcribed in the twin (00403488_FUN_00403488.c) — no-op body
+00411040	twin/queue/w9_seam	transcribed in the twin (00411040_FUN_00411040.c)
+00405b1c	twin/queue/w8_seam	transcribed in the twin (00405b1c_FUN_00405b1c.c)
+0041b628	twin/queue/w7_seam	transcribed in the twin (0041b628_FUN_0041b628.c)
+0041b68c	twin/queue/w7_seam	transcribed in the twin (0041b68c_FUN_0041b68c.c)
+004ad5c0	twin/queue/globals	transcribed in the twin (004ad5c0_FUN_004ad5c0.c)
+004ad5e8	twin/queue/globals	transcribed in the twin (004ad5e8_FUN_004ad5e8.c)
+00487c90	twin/queue/w8_seam	transcribed in the twin (00487c90_FUN_00487c90.c)
+00487cf0	twin/queue/w8_seam	transcribed in the twin (00487cf0_FUN_00487cf0.c)
+005439d0	twin/queue/w8_seam	transcribed in the twin (005439d0_FUN_005439d0.c)
+0042c27c	twin/queue/w9_seam	transcribed in the twin (0042c27c_FUN_0042c27c.c)
+004ad5d4	twin/queue/globals	transcribed in the twin (004ad5d4_FUN_004ad5d4.c)
+00487600	twin/queue/w8_seam	transcribed in the twin (00487600_FUN_00487600.c)
+00487eb8	twin/queue/w8_seam	transcribed in the twin (00487eb8_FUN_00487eb8.c)
+0040f8d8	twin/queue/w8_seam	transcribed in the twin (0040f8d8_FUN_0040f8d8.c)
+0052c908	twin/queue/w8_seam	transcribed in the twin (0052c908_FUN_0052c908.c)
+00405e58	twin/queue/w8_seam	transcribed in the twin (00405e58_FUN_00405e58.c)
+0048104c	twin/queue/w8_seam	transcribed in the twin (0048104c_FUN_0048104c.c)
+004690fc	twin/queue/w10_seam	transcribed in the twin (004690fc_FUN_004690fc.c)
+00480fd8	twin/queue/w8_seam	transcribed in the twin (00480fd8_FUN_00480fd8.c)
+00402e90	twin/queue/w7_seam	transcribed in the twin (00402e90_FUN_00402e90.c)
+00406d74	twin/queue/globals	transcribed in the twin (00406d74_FUN_00406d74.c)
+00406d8c	twin/queue/globals	transcribed in the twin (00406d8c_FUN_00406d8c.c)
+00543394	twin/queue/w8_seam	transcribed in the twin (00543394_FUN_00543394.c)
+00404be0	twin/queue/w9_seam	transcribed in the twin (00404be0_FUN_00404be0.c)
+00402f14	twin/queue/w7_seam	transcribed in the twin (00402f14_FUN_00402f14.c)
+00407c44	twin/queue/w7_seam	transcribed in the twin (00407c44_FUN_00407c44.c) — TLS context slot
+004a6458	twin/queue/globals	transcribed in the twin (004a6458_FUN_004a6458.c)
+004a7c3c	twin/queue/globals	transcribed in the twin (004a7c3c_FUN_004a7c3c.c)
+0040a2e0	twin/queue/w9_seam	transcribed in the twin (0040a2e0_FUN_0040a2e0.c)
+004a7d28	twin/queue/globals	transcribed in the twin (004a7d28_FUN_004a7d28.c)
+00405c00	twin/queue/w8_seam	transcribed in the twin (00405c00_FUN_00405c00.c)
+0041dd40	twin/queue/w8_seam	platform shim (append-only twin stream; TStream seek is inert)
+0041dd60	twin/queue/w8_seam	platform shim (append-only twin stream; TStream seek is inert)
+0049b984	twin/queue/globals	transcribed in the twin (0049b984_FUN_0049b984.c)
+0049b8b4	twin/queue/globals	transcribed in the twin (0049b8b4_FUN_0049b8b4.c)
+0040695c	twin/queue/w8_seam\ttranscribed in the twin (0040695c_FUN_0040695c.c; typed init is the no-op bridge)
+0049b9b0	twin/queue/globals	transcribed in the twin (0049b9b0_FUN_0049b9b0.c)
+0049e774	twin/queue/globals	transcribed in the twin (0049e774_FUN_0049e774.c; constants read from raw bytes)
