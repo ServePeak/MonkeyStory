@@ -47,6 +47,8 @@ static HRESULT      (WINAPI *real_ValidateVertexShader)(const DWORD *, const DWO
 static unsigned g_every = 1;     /* dump every Nth frame          */
 static unsigned g_max   = 100000;/* stop after this many files    */
 static unsigned g_seq;           /* total Present calls seen      */
+static int g_drive;              /* in-process input driver (test) */
+static DWORD WINAPI drive_thread(LPVOID arg);
 static unsigned g_tex_seq;       /* texture dumps written so far  */
 static unsigned g_written;       /* files written so far          */
 static char     g_dir[MAX_PATH] = ".";
@@ -719,6 +721,180 @@ __declspec(dllexport) HRESULT WINAPI ValidateVertexShader(
 /* DLL lifetime                                                        */
 /* ------------------------------------------------------------------ */
 
+/* Drive the title's Load button from INSIDE the game process: input sent
+ * from a second Wine process is not delivered to the game window, so the
+ * only reliable synthetic events are the ones the hook itself generates. */
+static DWORD WINAPI drive_thread(LPVOID arg)
+{
+    (void)arg;
+    {
+        /* Room jump: FUN_004e5668 writes the target room index into the
+         * room-state word at 0x006c73cc (PTR_DAT_0058f604) and the transition
+         * kind at 0x0058d47c. Setting them directly warps without needing a
+         * save the original will accept. */
+        const char *room_env = getenv("D3D8_HOOK_ROOM");
+        if (room_env && *room_env && !getenv("D3D8_HOOK_PLAY")) {
+            int target = atoi(room_env);
+            for (unsigned tries = 0; tries < 100; tries++) {
+                HWND w = FindWindow("TRunnerForm", NULL);
+                RECT r;
+                if (w && GetWindowRect(w, &r) && r.right - r.left > 300) break;
+                Sleep(200);
+            }
+            Sleep(1500);
+            *(volatile int *)0x006c73cc = target;
+            *(volatile int *)0x0058d47c = 0;
+            fprintf(stderr, "d3d8_hook: jumped to room %d\n", target);
+            {
+                void *room0 = *(void **)0x006c73c4;
+                if (room0) {
+                    void *views = *(void **)((char *)room0 + 0x44);
+                    if (views) {
+                        int *v = (int *)views;
+                        fprintf(stderr, "d3d8_hook: view0 x=%d y=%d w=%d h=%d\n", v[2], v[3], v[4], v[5]);
+                    }
+                }
+            }
+            const char *xy = getenv("D3D8_HOOK_PLAYER");
+            if (xy && *xy) {
+                double x = 0.0, y = 0.0;
+                sscanf(xy, "%lf,%lf", &x, &y);
+                /* Wait for the destination room's instance lists to be built,
+                 * then place the first instance of object slot 0 (Monkey). */
+                Sleep(4000);
+                void *room = *(void **)0x006c73c4;
+                fprintf(stderr, "d3d8_hook: room ptr %p\n", room);
+                void *inst = NULL;
+                if (room) {
+                    /* FUN_004aeee0: room+0x80 holds the per-object instance
+                     * pointer arrays; room+0x84 the matching count lists. */
+                    void *arrays = *(void **)((char *)room + 0x80);
+                    void *counts = *(void **)((char *)room + 0x84);
+                    fprintf(stderr, "d3d8_hook: arrays=%p counts=%p\n", arrays, counts);
+                    if (!arrays || !counts) return 0;
+                    void *arr = *(void **)((char *)arrays + 0);
+                    fprintf(stderr, "d3d8_hook: arr=%p\n", arr);
+                    if (!arr) return 0;
+                    void *cntlist = *(void **)((char *)counts + 0);
+                    fprintf(stderr, "d3d8_hook: cntlist=%p\n", cntlist);
+                    if (!cntlist) return 0;
+                    int count = *(int *)cntlist;
+                    inst = *(void **)arr;
+                    fprintf(stderr, "d3d8_hook: room=%p arrays=%p count=%d inst=%p\n", room, arrays, count, inst);
+                }
+                if (inst) {
+                    *(volatile double *)((char *)inst + 0x50) = x;
+                    *(volatile double *)((char *)inst + 0x58) = y;
+                    *(volatile double *)((char *)inst + 0x70) = x;
+                    *(volatile double *)((char *)inst + 0x78) = y;
+                    fprintf(stderr, "d3d8_hook: placed player at %.1f,%.1f\n", x, y);
+                }
+            }
+            Sleep(9000);
+            {
+                void *rl = *(void **)0x006c73c4;
+                if (rl) {
+                    void *vl = *(void **)((char *)rl + 0x44);
+                    if (vl) {
+                        int *v = (int *)vl;
+                        fprintf(stderr, "d3d8_hook: late view0 x=%d y=%d w=%d h=%d\n", v[2], v[3], v[4], v[5]);
+                    }
+                }
+            }
+            return 0;
+        }
+        {
+            HWND w = NULL;
+            RECT r; POINT pt;
+            for (unsigned tries = 0; tries < 100; tries++) {
+                w = FindWindow("TRunnerForm", NULL);
+                if (w && GetWindowRect(w, &r) && r.right - r.left > 300) break;
+                Sleep(200);
+            }
+            if (w && GetWindowRect(w, &r)) {
+                fprintf(stderr, "d3d8_hook: window %ld,%ld-%ld,%ld\n", r.left, r.top, r.right, r.bottom);
+            }
+            Sleep(700);
+            pt.x = 0; pt.y = 0;
+            if (w) ClientToScreen(w, &pt);
+            fprintf(stderr, "d3d8_hook: client origin %ld,%ld\n", pt.x, pt.y);
+            {
+                const char *play = getenv("D3D8_HOOK_PLAY");
+                int cx = play ? 160 : 435, cy = 272;
+                SetCursorPos(pt.x + cx, pt.y + cy);
+            }
+        }
+        SetForegroundWindow(FindWindow("TRunnerForm", NULL));
+        Sleep(120);
+        mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0);
+        Sleep(150);
+        mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0);
+        fprintf(stderr, "d3d8_hook: click Load\n");
+    }
+    Sleep(1800);
+    {
+        const char *name = getenv("D3D8_HOOK_SAVE");
+        if (getenv("D3D8_HOOK_PLAY")) {
+            const char *room_env = getenv("D3D8_HOOK_ROOM");
+            /* Click the edit field on the name screen before typing. */
+            Sleep(2500);
+            {
+                HWND w = FindWindow("TRunnerForm", NULL);
+                POINT pt = {0, 0};
+                if (w) ClientToScreen(w, &pt);
+                SetCursorPos(pt.x + 430, pt.y + 110);
+                Sleep(150);
+                mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0);
+                Sleep(120);
+                mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0);
+            }
+            const char *name = getenv("D3D8_HOOK_SAVE");
+            if (!name) name = "TESTER";
+            for (const char *p = name; *p; p++) {
+                short vk = VkKeyScan((unsigned char)*p);
+                if (vk != -1) {
+                    keybd_event((BYTE)vk, 0, 0, 0);
+                    Sleep(40);
+                    keybd_event((BYTE)vk, 0, KEYEVENTF_KEYUP, 0);
+                    Sleep(60);
+                }
+            }
+            /* The name screen's Play button is at client (306,390). */
+            HWND w = FindWindow("TRunnerForm", NULL);
+            POINT pt = {0, 0};
+            if (w) ClientToScreen(w, &pt);
+            SetCursorPos(pt.x + 306, pt.y + 390);
+            Sleep(150);
+            mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0);
+            Sleep(120);
+            mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0);
+            fprintf(stderr, "d3d8_hook: play flow typed %s and pressed Play\n", name);
+            if (room_env && *room_env) {
+                Sleep(9000);
+                *(volatile int *)0x006c73cc = atoi(room_env);
+                *(volatile int *)0x0058d47c = 0;
+                fprintf(stderr, "d3d8_hook: carried player jumped to room %s\n", room_env);
+            }
+            return 0;
+        }
+        if (!name) name = "tes";
+        for (const char *p = name; *p; p++) {
+            short vk = VkKeyScan((unsigned char)*p);
+            if (vk != -1) {
+                keybd_event((BYTE)vk, 0, 0, 0);
+                Sleep(40);
+                keybd_event((BYTE)vk, 0, KEYEVENTF_KEYUP, 0);
+                Sleep(60);
+            }
+        }
+        keybd_event(VK_RETURN, 0, 0, 0);
+        Sleep(60);
+        keybd_event(VK_RETURN, 0, KEYEVENTF_KEYUP, 0);
+        fprintf(stderr, "d3d8_hook: typed %s and confirmed\n", name);
+    }
+    return 0;
+}
+
 static void read_env(void)
 {
     const char *s;
@@ -735,6 +911,8 @@ static void read_env(void)
         g_max = (unsigned)strtoul(s, NULL, 0);
     if (g_max == 0)
         g_max = 1;
+    g_drive = getenv("D3D8_HOOK_DRIVE") != NULL;
+    if (g_drive) CreateThread(NULL, 0, drive_thread, NULL, 0, NULL);
 }
 
 BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)

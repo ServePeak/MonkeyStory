@@ -107,3 +107,24 @@ ls frames/   # frame_000001.bmp … frame_000005.bmp
 Verified 2026-10-26 on Wine 11.0 / macOS (MoltenVK backend): 5 BMPs
 captured, 312×206×32, center-pixel BGRA `(255, i, 0, 255)` for
 `i = 0..4` — exactly the probe's clear colors, one per frame.
+
+## Experimental in-process input driver
+
+Set `D3D8_HOOK_DRIVE=1` to have the hook create a worker thread that waits for
+the game window, clicks the title's Load button and types `D3D8_HOOK_SAVE`
+(default `tes`) followed by Return. Input sent from a second Wine process is
+not delivered to the game window; input generated inside the game process is
+(the Load button visibly highlights). The crafted MSAV used in the experiment
+was still rejected by the original's loader, so this is a driver, not a
+working late-map oracle yet.
+
+## Room jump (no save needed)
+
+Set `D3D8_HOOK_ROOM=<room slot>` with `D3D8_HOOK_DRIVE=1`. The worker thread
+writes the target slot into the runner's room-state word at `0x006c73cc`
+(`PTR_DAT_0058f604`, written by `FUN_004e5668`) and the transition kind at
+`0x0058d47c`, warping the original directly into a late room. This produced
+real oracle captures of BossMD7 (44), SuperBossMD8 (49), TreeDungeon (60),
+YurisRealm (61), MLeafreDeep3 (72), MLeafreHoF5 (79) and DefendMinigame (83)
+in this session. The player carried into the room is the title's, so a fair
+pixel diff needs the same player state on both sides.

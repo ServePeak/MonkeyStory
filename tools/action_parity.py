@@ -41,10 +41,11 @@ def implemented():
         if not os.path.exists(path):
             continue
         text = open(path).read()
+        # Only a dispatch arm counts as an implementation. Sweeping every
+        # quoted identifier in the file also counts names that appear in
+        # comments or as string values, which let the check pass on a name
+        # the runtime never actually dispatches.
         names.update(re.findall(r'"([a-z_][a-z0-9_]*)"\s*(?:\||=>)', text))
-        for line in text.splitlines():
-            for quoted in re.findall(r'"([a-z_][a-z0-9_]*)"', line):
-                names.add(quoted)
     return names
 
 

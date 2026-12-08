@@ -24,6 +24,26 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import function_ledger as fl  # noqa: E402
 
 SAMPLE = 15
+
+
+def load_unreachable_proof(path):
+    """Only rows explicitly marked `unreachable` satisfy the gate.
+
+    A reachable row is evidence that the function needs a real port verdict;
+    treating its presence in the proof file as a verdict would let every
+    reachable, unexamined function pass the gate.
+    """
+    if not os.path.exists(path):
+        return set()
+    result = set()
+    with open(path) as fh:
+        for line in fh:
+            parts = line.rstrip('\n').split('\t')
+            if len(parts) >= 2 and parts[1] == 'unreachable':
+                result.add(parts[0])
+    return result
+
+
 # Kinds that can never carry a port verdict and are not "unexamined work".
 EXEMPT = ('thunk', 'external', 'named-library', 'vcl-vtable-method')
 EXAMINED_KINDS = ('unnamed', 'swept', 'claimed-unexamined')
@@ -54,13 +74,7 @@ def main():
     # gate 3 requires exactly this proof, committed with the verdict.
     proof_path = os.path.join(repo, 'docs', 'ledger',
                               'reachability-proof.tsv')
-    unreachable_proof = {}
-    if os.path.exists(proof_path):
-        with open(proof_path) as fh:
-            for line in fh:
-                parts = line.rstrip('\n').split('\t')
-                if len(parts) >= 2 and parts[1] == 'unreachable':
-                    unreachable_proof[parts[0]] = True
+    unreachable_proof = load_unreachable_proof(proof_path)
 
     unexamined = []
     for row in functions:
