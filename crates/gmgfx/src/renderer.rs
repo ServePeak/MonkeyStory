@@ -48,8 +48,11 @@ impl ViewRect {
 pub struct FrameRenderer {
     pub items: BTreeMap<i32, DrawItem>,
     pub canvas: Canvas,
-    /// Sprites by index; missing entries draw nothing.
-    pub textures: BTreeMap<i32, Vec<Texture>>,
+    /// Sprites by index; missing entries draw nothing. Shared with the caller
+    /// rather than copied: the map holds every sub-image of every sprite
+    /// (121 MB in MonkeyStory's data), and a room change used to duplicate all
+    /// of it for the new renderer.
+    pub textures: std::sync::Arc<BTreeMap<i32, Vec<Texture>>>,
     /// The room's view, when it has one: the world layer is drawn through it.
     /// The overlay layer is presented with this cleared, because its
     /// coordinates are already physical screen coordinates.
@@ -58,8 +61,9 @@ pub struct FrameRenderer {
     pub origins: BTreeMap<i32, (f64, f64)>,
     /// Fonts by slot, with their atlases.
     pub fonts: BTreeMap<i32, gmdata::font::Font>,
-    /// Background textures by slot, for tiles and background layers.
-    pub backgrounds: BTreeMap<u32, Texture>,
+    /// Background textures by slot, for tiles and background layers. Shared
+    /// for the same reason as `textures`.
+    pub backgrounds: std::sync::Arc<BTreeMap<u32, Texture>>,
     /// Per background-layer scroll offset, in pixels. The room record's
     /// `hspeed`/`vspeed` are real parallax layers (the city and Luon rooms have
     /// them); the renderer used to draw every layer at its fixed `x`/`y`, so
@@ -73,11 +77,11 @@ impl FrameRenderer {
         FrameRenderer {
             items: BTreeMap::new(),
             canvas: Canvas::new(width, height),
-            textures: BTreeMap::new(),
+            textures: Default::default(),
             view: None,
             origins: BTreeMap::new(),
             fonts: BTreeMap::new(),
-            backgrounds: BTreeMap::new(),
+            backgrounds: Default::default(),
             background_offsets: Vec::new(),
         }
     }
@@ -123,13 +127,13 @@ impl FrameRenderer {
     /// Fill the room's clear colour and take the background textures. The
     /// tiles themselves are drawn by the draw pass (`Op::Tile`), depth-sorted
     /// with the instances the way the runner's own draw list is.
-    pub fn room(&mut self, colour: u32, backgrounds: &BTreeMap<u32, Texture>) {
+    pub fn room(&mut self, colour: u32, backgrounds: &std::sync::Arc<BTreeMap<u32, Texture>>) {
         self.canvas.fill_gm_colour(colour);
         // The caller repeats this every frame to clear the canvas. The
         // background map is large (every texture's pixels), so cloning it
         // per frame dominated the frame time; the first call is enough.
         if self.backgrounds.is_empty() {
-            self.backgrounds = backgrounds.clone();
+            self.backgrounds = std::sync::Arc::clone(backgrounds);
         }
     }
 
@@ -237,9 +241,8 @@ impl Renderer for FrameRenderer {
         // `layers` borrows the texture map too. Move it out for the call so the
         // renderer is not borrowed both mutably (canvas/offsets) and
         // immutably (textures); a BTreeMap move is constant time.
-        let backgrounds = std::mem::take(&mut self.backgrounds);
+        let backgrounds = std::sync::Arc::clone(&self.backgrounds);
         self.layers(true, layers, &backgrounds, room);
-        self.backgrounds = backgrounds;
     }
     fn begin(&mut self, _w: u32, _h: u32) {
         // The room's colour is the caller's job (it knows the room record).
@@ -349,7 +352,9 @@ impl FrameRenderer {
                 // count*height/2, bottom: count*height), then per line measure
                 // and shift x (center/right), draw, and advance y by the line
                 // height.
-                let lines: Vec<&str> = text.split('\n').collect();
+                // FUN_005493e4 turns \n into \r, coalesces \r\n into one
+                // separator and does NOT emit a trailing empty line.
+                let lines = text_lines(text);
                 let line_height = crate::text::line_height(f);
                 let mut pen_y = dy;
                 match *valign {
@@ -357,7 +362,7 @@ impl FrameRenderer {
                     2 => pen_y -= lines.len() as f64 * line_height,
                     _ => {}
                 }
-                for line in &lines {
+                for line in lines {
                     let line_x = match *halign {
                         1 => {
                             let width = draw_text_opt(&mut self.canvas, f, line, dx, pen_y, rgba, false) - dx;
@@ -398,6 +403,30 @@ fn crop(tex: &Texture, left: u32, top: u32, w: u32, h: u32) -> Vec<u8> {
 
 /// GM stores colours as 0x00BBGGRR (`c_red` is 255). The canvas and every
 /// texture are BGRA byte order, so the red byte must stay in slot 2.
+/// Split text the way the runner's `FUN_005493e4` does: both \r and \n
+/// separate lines, a trailing \r\n is one separator, and a separator at the
+/// end does not create an extra empty line.
+fn text_lines(text: &str) -> Vec<&str> {
+    let bytes = text.as_bytes();
+    let mut lines = Vec::new();
+    let mut start = 0;
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'\r' || bytes[i] == b'\n' {
+            lines.push(&text[start..i]);
+            if bytes[i] == b'\r' && i + 1 < bytes.len() && bytes[i + 1] == b'\n' {
+                i += 1;
+            }
+            start = i + 1;
+        }
+        i += 1;
+    }
+    if start < bytes.len() {
+        lines.push(&text[start..]);
+    }
+    lines
+}
+
 fn bgr_to_bgra(colour: u32, alpha: f64) -> [u8; 4] {
     let r = (colour & 0xFF) as u8;
     let g = ((colour >> 8) & 0xFF) as u8;
@@ -439,12 +468,15 @@ fn blit_rotated(dst: &mut Canvas, tex: &Texture, x: f64, y: f64, xs: f64, ys: f6
                 if p[3] == 0 {
                     continue;
                 }
-                let a = (p[3] as f64 / 255.0) * (tint[3] as f64 / 255.0);
+                // Integer composite, as the twin's render core does:
+                // floating-point multiplication drifted one LSB for 154 of
+                // the 256x256 alpha pairs.
+                let a = (p[3] as u32 * tint[3] as u32 / 255) as u8;
                 blend(dst, dx, dy, [
                     (p[0] as f64 * tint[0] as f64 / 255.0) as u8,
                     (p[1] as f64 * tint[1] as f64 / 255.0) as u8,
                     (p[2] as f64 * tint[2] as f64 / 255.0) as u8,
-                    (a * 255.0) as u8,
+                    a,
                 ]);
             }
         }
@@ -493,12 +525,12 @@ fn blit_rotated(dst: &mut Canvas, tex: &Texture, x: f64, y: f64, xs: f64, ys: f6
             if p[3] == 0 {
                 continue;
             }
-            let a = (p[3] as f64 / 255.0) * (tint[3] as f64 / 255.0);
+            let a = (p[3] as u32 * tint[3] as u32 / 255) as u8;
             blend(dst, px, py, [
                 (p[0] as f64 * tint[0] as f64 / 255.0) as u8,
                 (p[1] as f64 * tint[1] as f64 / 255.0) as u8,
                 (p[2] as f64 * tint[2] as f64 / 255.0) as u8,
-                (a * 255.0) as u8,
+                a,
             ]);
         }
     }
@@ -546,15 +578,31 @@ fn draw_rect(dst: &mut Canvas, x1: f64, y1: f64, x2: f64, y2: f64, filled: bool,
             }
         }
     } else {
-        // An outline keeps its edges where they are: only the parts of them that
-        // are on the canvas are drawn.
-        for x in lx..=rx {
-            blend(dst, x, ty, rgba);
-            blend(dst, x, by, rgba);
+        // An outline keeps its edges at the authored coordinates: clipping
+        // shortens each edge, it does not move a partly off-canvas edge onto
+        // the canvas border (which used to add phantom top/left lines).
+        let (x1i, y1i) = (x1.round() as i64, y1.round() as i64);
+        let (x2i, y2i) = (x2.round() as i64, y2.round() as i64);
+        let (w, h) = (dst.width as i64, dst.height as i64);
+        if (0..h).contains(&y1i) {
+            for x in lx..=rx {
+                blend(dst, x, y1i, rgba);
+            }
         }
-        for y in ty..=by {
-            blend(dst, lx, y, rgba);
-            blend(dst, rx, y, rgba);
+        if (0..h).contains(&y2i) {
+            for x in lx..=rx {
+                blend(dst, x, y2i, rgba);
+            }
+        }
+        if (0..w).contains(&x1i) {
+            for y in ty..=by {
+                blend(dst, x1i, y, rgba);
+            }
+        }
+        if (0..w).contains(&x2i) {
+            for y in ty..=by {
+                blend(dst, x2i, y, rgba);
+            }
         }
     }
 }

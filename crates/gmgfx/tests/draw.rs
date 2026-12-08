@@ -105,7 +105,7 @@ fn an_instance_draws_its_sub_image_at_its_position() {
     w.get(id).unwrap().y = 8.0;
 
     let mut r = FrameRenderer::capture(&w, 16, 16);
-    r.textures.insert(0, vec![tex(2, 2, [7, 8, 9, 255])]);
+    std::sync::Arc::make_mut(&mut r.textures).insert(0, vec![tex(2, 2, [7, 8, 9, 255])]);
     r.begin(16, 16);
     r.ops(&[gmrt::draw::Op::Sprite { sprite: 0, subimg: 0.0, x: 8.0, y: 8.0, xscale: 1.0, yscale: 1.0, rot: 0.0, colour: 0xFFFFFF, alpha: 1.0 }]);
     r.end();
@@ -134,6 +134,23 @@ fn an_instance_without_a_sprite_draws_nothing() {
 ///
 /// Kills: `bgr_to_rgba` returning RGB bytes into a BGRA canvas. That swapped
 /// red and blue for every rectangle, ellipse, line, text and coloured sprite
+/// The unrotated tint path composites alpha with integer arithmetic, as the
+/// twin's render core does. A floating-point product lost one LSB for many
+/// byte pairs (85 * 153 / 255 = 51, the old f64 path produced 50).
+#[test]
+fn tinted_sprite_composites_alpha_like_the_twin() {
+    let mut r = FrameRenderer::new(2, 2);
+    r.textures = std::sync::Arc::new(BTreeMap::from([(1, vec![tex(2, 2, [255, 255, 255, 85])])]));
+    r.origins = BTreeMap::from([(1, (0.0, 0.0))]);
+    r.ops(&[gmrt::draw::Op::Sprite {
+        sprite: 1, subimg: 0.0, x: 0.0, y: 0.0,
+        xscale: 1.0, yscale: 1.0, rot: 0.0,
+        colour: 0xFFFFFF, alpha: 0.6,
+    }]);
+    let got = r.canvas.get(0, 0);
+    assert_eq!(got[3], 51, "85 * (0.6 * 255) / 255, integer: {got:?}");
+}
+
 /// tint — the HP bar (draw_rectangle with c_red) rendered blue.
 #[test]
 fn gm_red_and_blue_reach_the_channels_they_name() {
@@ -152,7 +169,7 @@ fn gm_red_and_blue_reach_the_channels_they_name() {
     // The sprite tint path uses the same conversion: a white texture tinted red
     // must be red, not blue.
     let mut tinted = FrameRenderer::new(2, 2);
-    tinted.textures = BTreeMap::from([(1, vec![tex(2, 2, [255, 255, 255, 255])])]);
+    tinted.textures = std::sync::Arc::new(BTreeMap::from([(1, vec![tex(2, 2, [255, 255, 255, 255])])]));
     tinted.origins = BTreeMap::from([(1, (0.0, 0.0))]);
     tinted.ops(&[gmrt::draw::Op::Sprite {
         sprite: 1, subimg: 0.0, x: 0.0, y: 0.0, xscale: 1.0, yscale: 1.0,

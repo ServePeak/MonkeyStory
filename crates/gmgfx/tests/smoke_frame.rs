@@ -14,9 +14,9 @@ fn sixty_frames_of_the_cage_render_a_plausible_frame() {
     mkboot::start(&mut w, cage).expect("the room starts");
 
     let mut r = FrameRenderer::new(640, 480);
-    r.textures = mkboot::textures(&game);
+    r.textures = std::sync::Arc::new(mkboot::textures(&game));
     r.fonts = mkboot::fonts(&game);
-    r.backgrounds = mkboot::backgrounds(&game);
+    r.backgrounds = std::sync::Arc::new(mkboot::backgrounds(&game));
     let views = gmrt::view::Views::from_room(cage);
     r.view = views.draw_rect().map(|_| gmgfx::renderer::ViewRect::of(&views.list[0]));
 

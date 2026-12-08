@@ -55,6 +55,12 @@ impl Canvas {
         if !self.in_bounds(x, y) || src[3] == 0 {
             return;
         }
+        if src[3] == 255 {
+            // mix(s, d) with ia = 0 is exactly s, and out_a is 255, so the
+            // general path is a pointless get/mix for a fully opaque pixel.
+            self.set(x, y, src);
+            return;
+        }
         let under = self.get(x, y);
         let a = src[3] as u32;
         let ia = 255u32 - a;

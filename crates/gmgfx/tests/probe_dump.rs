@@ -20,7 +20,7 @@ fn boot_room_probe() {
     let views = gmrt::view::Views::from_room(room);
     let (sw, sh) = views.surface(room.width, room.height);
     let mut r = FrameRenderer::capture(&w, sw, sh);
-    r.textures = mkboot::textures(&game);
+    r.textures = std::sync::Arc::new(mkboot::textures(&game));
     for inst in w.live() {
         let spr = w.sprite_of(inst);
         let has_draw = w
