@@ -102,18 +102,13 @@ fn overlapping_pairs(boxes: &[(i32, Box2)]) -> Vec<(usize, usize)> {
 /// (`CollisionTable::from_defs`), the same records `FUN_00539878` reads.
 const CELL: f64 = 128.0;
 
-fn cells_of(b: &Box2) -> Vec<(i32, i32)> {
-    let x0 = (b.left / CELL).floor() as i32;
-    let x1 = (b.right / CELL).floor() as i32;
-    let y0 = (b.top / CELL).floor() as i32;
-    let y1 = (b.bottom / CELL).floor() as i32;
-    let mut cells = Vec::new();
-    for x in x0..=x1 {
-        for y in y0..=y1 {
-            cells.push((x, y));
-        }
-    }
-    cells
+fn cell_bounds(b: &Box2) -> (i32, i32, i32, i32) {
+    (
+        (b.left / CELL).floor() as i32,
+        (b.right / CELL).floor() as i32,
+        (b.top / CELL).floor() as i32,
+        (b.bottom / CELL).floor() as i32,
+    )
 }
 
 /// Candidate slots in any of `a`'s cells, deduplicated, ascending.
@@ -164,6 +159,44 @@ fn cell_candidates(
 /// order. `(objA, objB, slotA, slotB)`, with objA <= objB.
 type PairKey = (usize, usize, usize, usize);
 
+/// Per-world collision buffers, cleared rather than dropped each frame.
+/// `phase` used to allocate the box copy, the grid, three hash maps, the
+/// pending/processed sets and two temporary vectors every frame, plus one
+/// `Vec` per box for `cells_of`. `HashMap::clear`/`Vec::clear` keep capacity,
+/// so after the first frame the phase allocates only for new grid cells.
+#[derive(Debug, Default)]
+pub struct CollisionScratch {
+    boxes: Vec<(i32, Box2)>,
+    grid: std::collections::HashMap<(i32, i32), Vec<usize>>,
+    local_slot: std::collections::HashMap<i32, usize>,
+    slot_of: std::collections::HashMap<i32, usize>,
+    dirty: std::collections::HashSet<i32>,
+    pending: std::collections::BTreeMap<PairKey, (usize, usize)>,
+    processed: std::collections::HashSet<PairKey>,
+    seen: Vec<u64>,
+    candidates: Vec<usize>,
+    moved: Vec<i32>,
+    pairs: Vec<(i32, i32)>,
+}
+
+impl CollisionScratch {
+    fn reset(&mut self) {
+        // Empty the cells but keep each member vector's capacity: dropping
+        // the map's values would reallocate every cell every frame.
+        for members in self.grid.values_mut() {
+            members.clear();
+        }
+        self.local_slot.clear();
+        self.slot_of.clear();
+        self.dirty.clear();
+        self.pending.clear();
+        self.processed.clear();
+        self.candidates.clear();
+        self.moved.clear();
+        self.pairs.clear();
+    }
+}
+
 fn pair_key(
     world: &World,
     local_slot: &std::collections::HashMap<i32, usize>,
@@ -200,6 +233,22 @@ fn enqueue(
     a: usize,
     b: usize,
 ) {
+    // The object-pair rule is symmetric (bits are set both ways and the
+    // class policy is symmetric), so a disallowed pair can be dropped here
+    // instead of costing a PairKey build, a BTreeMap insert and a later
+    // `allows` check in the main loop for every overlapping pair.
+    let oa = world.get_ref(boxes[a].0).map(|i| i.object);
+    let ob = world.get_ref(boxes[b].0).map(|i| i.object);
+    if let (Some(oa), Some(ob)) = (oa, ob) {
+        let allowed = world
+            .collision_table
+            .as_ref()
+            .map(|t| t.allows(oa, ob))
+            .unwrap_or(false);
+        if !allowed {
+            return;
+        }
+    }
     if let Some(key) = pair_key(world, local_slot, boxes, a, b) {
         if !processed.contains(&key) {
             let (lo, hi) = if a < b { (a, b) } else { (b, a) };
@@ -218,38 +267,50 @@ pub fn phase(world: &mut World) -> Result<Vec<(i32, i32)>, Error> {
             crate::collision_table::CollisionTable::from_defs(&world.objects),
         ));
     }
-    let mut boxes = (*world.boxes()).clone();
-    let mut grid: std::collections::HashMap<(i32, i32), Vec<usize>> = std::collections::HashMap::new();
-    for (slot, (_, b)) in boxes.iter().enumerate() {
-        for cell in cells_of(b) {
-            grid.entry(cell).or_default().push(slot);
+    let mut s = world.collision_scratch.replace(CollisionScratch::default());
+    s.reset();
+    {
+        let cached = world.boxes();
+        s.boxes.clear();
+        s.boxes.extend_from_slice(&cached);
+    }
+    for slot in 0..s.boxes.len() {
+        let (x0, x1, y0, y1) = cell_bounds(&s.boxes[slot].1);
+        for x in x0..=x1 {
+            for y in y0..=y1 {
+                s.grid.entry((x, y)).or_default().push(slot);
+            }
         }
     }
     // A creation slot inside an object, not the global instance slot: the
     // runner's instance list is per object (`room+0x78[obj][slot]`).
-    let mut local_slot: std::collections::HashMap<i32, usize> = std::collections::HashMap::new();
     for object in 0..world.objects.len() {
         for (slot, id) in world.ids_of_object(object).iter().enumerate() {
-            local_slot.insert(*id, slot);
+            s.local_slot.insert(*id, slot);
         }
     }
-    let mut dirty: std::collections::HashSet<i32> = std::collections::HashSet::new();
-    let mut pending: std::collections::BTreeMap<PairKey, (usize, usize)> =
-        std::collections::BTreeMap::new();
-    let mut seen = vec![0u64; (boxes.len() + 63) / 64];
-    let mut candidates: Vec<usize> = Vec::new();
-    let mut processed: std::collections::HashSet<PairKey> = std::collections::HashSet::new();
-    for a in 0..boxes.len() {
-        cell_candidates(&grid, a, &boxes, &mut seen, &mut candidates);
-        for &b in &candidates {
+    s.seen.clear();
+    s.seen.resize((s.boxes.len() + 63) / 64, 0);
+    for a in 0..s.boxes.len() {
+        cell_candidates(&s.grid, a, &s.boxes, &mut s.seen, &mut s.candidates);
+        for index in 0..s.candidates.len() {
+            let b = s.candidates[index];
             if b > a {
-                enqueue(world, &local_slot, &boxes, &mut pending, &processed, a, b);
+                enqueue(
+                    world,
+                    &s.local_slot,
+                    &s.boxes,
+                    &mut s.pending,
+                    &s.processed,
+                    a,
+                    b,
+                );
             }
         }
     }
-    let slot_of: std::collections::HashMap<i32, usize> =
-        boxes.iter().enumerate().map(|(i, (id, _))| (*id, i)).collect();
-    let mut pairs = Vec::new();
+    s.slot_of.clear();
+    s.slot_of
+        .extend(s.boxes.iter().enumerate().map(|(i, (id, _))| (*id, i)));
 
     // Refresh one instance in the grid after an event moved it.
     fn refresh(
@@ -264,28 +325,34 @@ pub fn phase(world: &mut World) -> Result<Vec<(i32, i32)>, Error> {
             return slot_of.get(&id).copied();
         }
         let slot = *slot_of.get(&id)?;
-        for cell in cells_of(&boxes[slot].1) {
-            if let Some(members) = grid.get_mut(&cell) {
-                members.retain(|s| *s != slot);
+        let (x0, x1, y0, y1) = cell_bounds(&boxes[slot].1);
+        for x in x0..=x1 {
+            for y in y0..=y1 {
+                if let Some(members) = grid.get_mut(&(x, y)) {
+                    members.retain(|s| *s != slot);
+                }
             }
         }
         if let Some(fresh) = world.bbox_of(id) {
             boxes[slot].1 = fresh;
         }
-        for cell in cells_of(&boxes[slot].1) {
-            grid.entry(cell).or_default().push(slot);
+        let (x0, x1, y0, y1) = cell_bounds(&boxes[slot].1);
+        for x in x0..=x1 {
+            for y in y0..=y1 {
+                grid.entry((x, y)).or_default().push(slot);
+            }
         }
         Some(slot)
     }
 
-    while let Some((key, (a, b))) = pending.iter().next().map(|(k, v)| (*k, *v)) {
-        pending.remove(&key);
-        processed.insert(key);
-        let mut ida = boxes[a].0;
-        let mut idb = boxes[b].0;
-        refresh(world, ida, &mut boxes, &mut grid, &mut dirty, &slot_of);
-        refresh(world, idb, &mut boxes, &mut grid, &mut dirty, &slot_of);
-        if !boxes[a].1.overlaps(&boxes[b].1) {
+    while let Some((key, (a, b))) = s.pending.iter().next().map(|(k, v)| (*k, *v)) {
+        s.pending.remove(&key);
+        s.processed.insert(key);
+        let mut ida = s.boxes[a].0;
+        let mut idb = s.boxes[b].0;
+        refresh(world, ida, &mut s.boxes, &mut s.grid, &mut s.dirty, &s.slot_of);
+        refresh(world, idb, &mut s.boxes, &mut s.grid, &mut s.dirty, &s.slot_of);
+        if !s.boxes[a].1.overlaps(&s.boxes[b].1) {
             continue;
         }
         let (Some((mut oa, _)), Some((mut ob, _))) =
@@ -308,7 +375,17 @@ pub fn phase(world: &mut World) -> Result<Vec<(i32, i32)>, Error> {
         }
         let a_alive = world.get_ref(ida).map(|i| i.alive).unwrap_or(false);
         let b_alive = world.get_ref(idb).map(|i| i.alive).unwrap_or(false);
-        if a_alive && b_alive && !world.collides(ida, idb) {
+        // `FUN_004ad1a0` re-tests both instances' alive flags on every pair,
+        // so a banana destroyed by the first enemy's handler fails the test
+        // for every later pair in the same frame: only the first enemy is
+        // hit. The port used to bypass the precise test when either was dead
+        // and dispatched anyway, so one banana damaged every enemy it
+        // overlapped that frame. Pairs that were queued while both were
+        // alive but died since are skipped here; a pair that passes this
+        // test still dispatches both directions even if the first event
+        // destroys one of them (`FUN_00539bb4` never re-checks between the
+        // two `FUN_004b20b0` calls).
+        if !a_alive || !b_alive || !world.collides(ida, idb) {
             continue;
         }
         if crate::debug::flags().coll_trace {
@@ -316,7 +393,7 @@ pub fn phase(world: &mut World) -> Result<Vec<(i32, i32)>, Error> {
             let pb = world.get_ref(idb).map(|i| (i.x, i.y)).unwrap_or_default();
             eprintln!("[COLL] pair {} obj{} {:?} vs {} obj{} {:?}", ida, oa, pa, idb, ob, pb);
         }
-        pairs.push((ida, idb));
+        s.pairs.push((ida, idb));
         // Only actors whose transform actually changed need their grid cells
         // and pairs recomputed. Most pairs do not move either actor.
         let state_of = |w: &World, id: i32| {
@@ -347,21 +424,37 @@ pub fn phase(world: &mut World) -> Result<Vec<(i32, i32)>, Error> {
             }
         }
         if state_of(world, ida) != before_a {
-            dirty.insert(ida);
+            s.dirty.insert(ida);
         }
         if state_of(world, idb) != before_b {
-            dirty.insert(idb);
+            s.dirty.insert(idb);
         }
-        let moved: Vec<i32> = dirty.iter().copied().collect();
-        for id in moved {
-            let Some(slot) = refresh(world, id, &mut boxes, &mut grid, &mut dirty, &slot_of) else { continue };
-            cell_candidates(&grid, slot, &boxes, &mut seen, &mut candidates);
-            for &other in &candidates {
+        s.moved.clear();
+        s.moved.extend(s.dirty.iter().copied());
+        for index in 0..s.moved.len() {
+            let id = s.moved[index];
+            let Some(slot) = refresh(world, id, &mut s.boxes, &mut s.grid, &mut s.dirty, &s.slot_of)
+            else {
+                continue;
+            };
+            cell_candidates(&s.grid, slot, &s.boxes, &mut s.seen, &mut s.candidates);
+            for index in 0..s.candidates.len() {
+                let other = s.candidates[index];
                 let (lo, hi) = if other < slot { (other, slot) } else { (slot, other) };
-                enqueue(world, &local_slot, &boxes, &mut pending, &processed, lo, hi);
+                enqueue(
+                    world,
+                    &s.local_slot,
+                    &s.boxes,
+                    &mut s.pending,
+                    &s.processed,
+                    lo,
+                    hi,
+                );
             }
         }
     }
+    let pairs = std::mem::take(&mut s.pairs);
+    world.collision_scratch.replace(s);
     Ok(pairs)
 }
 

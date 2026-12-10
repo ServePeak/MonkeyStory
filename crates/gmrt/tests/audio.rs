@@ -18,7 +18,7 @@ fn world_with_sounds() -> World {
         extension: ext.into(),
         original_file: format!("{name}{ext}"),
         embedded: true,
-        audio: Some(bytes),
+        audio: Some(bytes.into()),
         field18: 0,
         volume: 1.0,
         pan: 0.0,
@@ -30,7 +30,7 @@ fn world_with_sounds() -> World {
         mk("ElliniaBGM", ".mp3", mp3),
     ];
     let mut w = World::default();
-    w.sounds = gmsnd::table::Table::from_sounds(&sounds);
+    w.sounds = std::sync::Arc::new(gmsnd::table::Table::from_sounds(&sounds));
     w
 }
 

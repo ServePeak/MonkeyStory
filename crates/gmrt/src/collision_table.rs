@@ -205,7 +205,8 @@ mod tests {
             events: events
                 .into_iter()
                 .map(|(group, kind)| Event { group, kind, actions: vec![] })
-                .collect(),
+                .collect::<Vec<_>>()
+                .into(),
         }
     }
 

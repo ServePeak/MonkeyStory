@@ -89,7 +89,7 @@ fn move_start_returns_to_the_rooms_position() {
     }, "the start position is where the room put it");
 
     world.self_id = id;
-    if let Ok(inst) = world.get(id) {
+    if let Ok(mut inst) = world.get(id) {
         inst.x += 100.0;
         inst.y += 50.0;
     }
@@ -111,7 +111,7 @@ fn change_object_carries_the_state() {
     // records change it into 508 (Monkeypartner).
     let id = world.create(509);
     world.self_id = id;
-    if let Ok(inst) = world.get(id) {
+    if let Ok(mut inst) = world.get(id) {
         inst.x = 41.0;
         inst.y = 42.0;
         inst.last_direction = 90.0;
@@ -206,13 +206,13 @@ fn move_contact_stops_at_a_solid() {
     let Some((x, y)) = runway else {
         panic!("the room has no clear runway to walk");
     };
-    if let Ok(inst) = world.get(me) {
+    if let Ok(mut inst) = world.get(me) {
         inst.x = x;
         inst.y = y;
     }
     // A solid to walk into, 40 pixels along the runway.
     let wall = world.create(3);
-    if let Ok(inst) = world.get(wall) {
+    if let Ok(mut inst) = world.get(wall) {
         inst.x = x + 40.0;
         inst.y = y;
         inst.solid = true;
@@ -263,12 +263,12 @@ fn move_contact_direction_ninety_moves_up_toward_a_solid() {
     let Some((x, y)) = runway else {
         panic!("the room has no clear vertical runway");
     };
-    if let Ok(inst) = world.get(me) {
+    if let Ok(mut inst) = world.get(me) {
         inst.x = x;
         inst.y = y;
     }
     let wall = world.create(3);
-    if let Ok(inst) = world.get(wall) {
+    if let Ok(mut inst) = world.get(wall) {
         inst.x = x;
         inst.y = y - 40.0;
         inst.solid = true;
@@ -331,7 +331,7 @@ fn move_contact_does_not_move_when_already_in_contact() {
     let Some((x, y)) = runway else {
         panic!("the room has no clear runway to walk");
     };
-    if let Ok(inst) = world.get(me) {
+    if let Ok(mut inst) = world.get(me) {
         inst.x = x;
         inst.y = y;
     }
@@ -340,7 +340,7 @@ fn move_contact_does_not_move_when_already_in_contact() {
     // contact but its first one-pixel step to the right is free. That is the
     // only placement where the current-position probe changes the answer.
     let wall = world.create(3);
-    if let Ok(inst) = world.get(wall) {
+    if let Ok(mut inst) = world.get(wall) {
         inst.solid = true;
     }
     let mut found = None;
@@ -574,7 +574,7 @@ fn a_teleporter_goes_to_the_next_room_in_the_order() {
         def.mask = 173;
     }
     for (id, x, y) in [(player, tx, ty), (teleporter, tx, ty)] {
-        if let Ok(inst) = world.get(id) {
+        if let Ok(mut inst) = world.get(id) {
             inst.x = x;
             inst.y = y;
         }
@@ -615,7 +615,7 @@ fn the_potion_key_heals_and_spends_the_potion() {
     // `health` is one of the runner's globals (a monster's damage writes it from
     // its own instance), and `redpot` is the player's own variable.
     world.health = 10.0;
-    if let Ok(inst) = world.get(player) {
+    if let Ok(mut inst) = world.get(player) {
         inst.vars.insert("redpot".into(), Value::Real(2.0));
     }
 

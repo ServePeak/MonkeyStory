@@ -37,10 +37,24 @@ fn edit_rect(rect: (u32, u32, u32, u32)) -> (u32, u32, u32, u32) {
     (x0 + TEXT_PAD_X, top, w.saturating_sub(TEXT_PAD_X * 2), EDIT_HEIGHT)
 }
 
+/// The surface a box is composed on, kept between draws (D15). It is resized
+/// and refilled in place, so a box that opens and then repaints on every
+/// keystroke of a prompt allocates nothing after the first draw.
+#[derive(Debug)]
+pub(crate) struct Scratch {
+    canvas: gmgfx::canvas::Canvas,
+}
+
+impl Scratch {
+    pub(crate) fn new() -> Self {
+        Scratch { canvas: gmgfx::canvas::Canvas::new(0, 0) }
+    }
+}
+
 /// Draw the game's box over whatever the frame last put in the buffer: the
 /// panel it asked for (`message_background`), its text in the game's own font,
 /// and one strip per button.
-fn draw_box(
+pub(crate) fn draw_box(
     buffer: &mut [u32],
     w: u32,
     h: u32,
@@ -49,34 +63,55 @@ fn draw_box(
     style: &gmrt::message::Style,
     shared: &Shared,
     typed: Option<&str>,
+    scratch: &mut Scratch,
 ) {
     const BORDER: u32 = 0x0020_2020;
     const BUTTON_FACE: u32 = 0x00D8_D8D8;
-    let mut panel: Vec<u32> = vec![0x00F0_F0F0; (box_w * box_h) as usize];
+    // One surface for the panel, its text and its buttons, resized in place and
+    // kept between draws. The old path allocated a `Vec<u32>` panel, converted
+    // it into a box-sized canvas, converted back, then allocated a whole-window
+    // canvas and round-tripped the entire frame buffer through it — about
+    // 1.4 MB of transient allocation per keystroke of a prompt.
+    let canvas = &mut scratch.canvas;
+    canvas.resize(box_w, box_h);
+    canvas.fill_gm_colour(0x00F0_F0F0);
     // The panel the game asked for, scaled to its own size when it named a
-    // background it has.
+    // background it has. A `Canvas` is BGRA and so is the texture, so the
+    // bytes are copied straight into the surface.
     if let Some(slot) = style.background {
         if let Some(tex) = shared.backgrounds.get(&(slot as u32)) {
-            for y in 0..box_h {
-                for x in 0..box_w {
-                    let tx = (x as f64 / box_w as f64 * tex.width as f64) as u32;
-                    let ty = (y as f64 / box_h as f64 * tex.height as f64) as u32;
-                    let p = tex.pixel(
-                        tx.min(tex.width.saturating_sub(1)),
-                        ty.min(tex.height.saturating_sub(1)),
-                    );
-                    panel[(y * box_w + x) as usize] =
-                        ((p[2] as u32) << 16) | ((p[1] as u32) << 8) | p[0] as u32;
+            let stride = tex.width as usize * 4;
+            let px = tex.pixels();
+            if tex.width > 0 && tex.height > 0 && px.len() >= tex.height as usize * stride
+            {
+                let row_bytes = box_w as usize * 4;
+                for y in 0..box_h as usize {
+                    let ty = ((y as f64 / box_h as f64 * tex.height as f64) as u32)
+                        .min(tex.height.saturating_sub(1)) as usize;
+                    let src = &px[ty * stride..ty * stride + stride];
+                    let dst = &mut canvas.pixels[y * row_bytes..(y + 1) * row_bytes];
+                    for x in 0..box_w as usize {
+                        let tx = ((x as f64 / box_w as f64 * tex.width as f64) as u32)
+                            .min(tex.width.saturating_sub(1)) as usize;
+                        dst[x * 4..x * 4 + 4].copy_from_slice(&src[tx * 4..tx * 4 + 4]);
+                    }
                 }
             }
         }
     }
     // A border so the box reads against any map.
+    let border = [
+        (BORDER & 0xFF) as u8,
+        ((BORDER >> 8) & 0xFF) as u8,
+        ((BORDER >> 16) & 0xFF) as u8,
+        255,
+    ];
     for y in 0..box_h {
         for x in 0..box_w {
             let edge = x < 2 || y < 2 || x + 2 >= box_w || y + 2 >= box_h;
             if edge {
-                panel[(y * box_w + x) as usize] = BORDER;
+                let at = ((y * box_w + x) * 4) as usize;
+                canvas.pixels[at..at + 4].copy_from_slice(&border);
             }
         }
     }
@@ -86,14 +121,6 @@ fn draw_box(
     // prompt (`Username:0`). Draw the label at the form's 24/16 inset and, for
     // a prompt, put the value in its own edit control above the buttons.
     if let Some(font) = select_font(shared, &style.text_font.0) {
-        let mut canvas = gmgfx::canvas::Canvas::new(box_w, box_h);
-        for (i, px) in panel.iter().enumerate() {
-            let at = i * 4;
-            canvas.pixels[at] = (*px & 0xFF) as u8;
-            canvas.pixels[at + 1] = ((*px >> 8) & 0xFF) as u8;
-            canvas.pixels[at + 2] = ((*px >> 16) & 0xFF) as u8;
-            canvas.pixels[at + 3] = 255;
-        }
         let rgba = colour(style.text_font.2);
         let (tx, ty) = text_origin((x0, y0, box_w, box_h));
         let line_h = gmgfx::text::line_height(font);
@@ -113,7 +140,7 @@ fn draw_box(
             if y + step > text_bottom {
                 break;
             }
-            gmgfx::text::draw_text(&mut canvas, font, &line, tx - x0 as f64, y, rgba);
+            gmgfx::text::draw_text(canvas, font, &line, tx - x0 as f64, y, rgba);
             y += step;
         }
         if let Some(value) = typed {
@@ -136,7 +163,7 @@ fn draw_box(
             }
             let ty = ry as f64 + (eh as f64 - line_h) / 2.0;
             gmgfx::text::draw_text(
-                &mut canvas,
+                canvas,
                 font,
                 value,
                 rx as f64 + 6.0,
@@ -144,63 +171,54 @@ fn draw_box(
                 rgba,
             );
         }
-        for (i, px) in canvas.pixels.chunks_exact(4).enumerate() {
-            panel[i] = ((px[2] as u32) << 16) | ((px[1] as u32) << 8) | px[0] as u32;
-        }
-    }
-    for y in 0..box_h.min(h - y0) {
-        for x in 0..box_w.min(w - x0) {
-            buffer[((y0 + y) * w + x0 + x) as usize] = panel[(y * box_w + x) as usize];
-        }
     }
 
     // Buttons are real controls, not just hit-test outlines. A plain
     // show_message/get_string has one implicit OK; show_message_ext supplies
-    // its own captions (with GM's `&` mnemonic marker removed). The old code
-    // drew only the black strip, so every button looked empty and a get_string
-    // click had no visible target.
+    // its own captions (with GM's `&` mnemonic marker removed). They are drawn
+    // into the same surface as the panel, in box coordinates.
     let labels = button_labels(message);
     let rects = button_rects((x0, y0, box_w, box_h), labels.len() as u32);
-    let mut canvas = gmgfx::canvas::Canvas::new(w, h);
-    for (i, px) in buffer.iter().enumerate() {
-        let at = i * 4;
-        canvas.pixels[at] = (*px & 0xFF) as u8;
-        canvas.pixels[at + 1] = ((*px >> 8) & 0xFF) as u8;
-        canvas.pixels[at + 2] = ((*px >> 16) & 0xFF) as u8;
-        canvas.pixels[at + 3] = 255;
-    }
-    let font = select_font(shared, &style.button_font.0).or_else(|| select_font(shared, &style.text_font.0));
+    let font = select_font(shared, &style.button_font.0)
+        .or_else(|| select_font(shared, &style.text_font.0));
     let ink = colour(style.button_font.2);
+    let face = [
+        (BUTTON_FACE & 0xFF) as u8,
+        ((BUTTON_FACE >> 8) & 0xFF) as u8,
+        ((BUTTON_FACE >> 16) & 0xFF) as u8,
+        255,
+    ];
     for ((bx, by, bw, bh), caption) in rects.iter().zip(labels.iter()) {
-        for y in *by..(*by + *bh).min(h) {
-            for x in *bx..(*bx + *bw).min(w) {
+        // The rects are in surface coordinates; this canvas starts at the box.
+        let (bx, by) = (bx.saturating_sub(x0), by.saturating_sub(y0));
+        for y in by..(by + bh).min(box_h) {
+            for x in bx..(bx + bw).min(box_w) {
                 let edge = x < bx + 2 || y < by + 2 || x + 2 >= bx + bw || y + 2 >= by + bh;
-                let at = (y * w + x) as usize * 4;
-                let colour = if edge { BORDER } else { BUTTON_FACE };
-                canvas.pixels[at] = (colour & 0xFF) as u8;
-                canvas.pixels[at + 1] = ((colour >> 8) & 0xFF) as u8;
-                canvas.pixels[at + 2] = ((colour >> 16) & 0xFF) as u8;
-                canvas.pixels[at + 3] = 255;
+                let at = ((y * box_w + x) * 4) as usize;
+                let px = if edge { border } else { face };
+                canvas.pixels[at..at + 4].copy_from_slice(&px);
             }
         }
         if let Some(font) = font {
-            let text_w = gmgfx::text::draw_text_opt(
-                &mut canvas,
-                font,
-                caption,
-                0.0,
-                0.0,
-                [0, 0, 0, 0],
-                false,
-            );
+            // The measure walk alone; drawing a caption into a throwaway
+            // canvas just to read its width walked the same glyphs twice.
+            let text_w = gmgfx::text::text_width(font, caption);
             let line_h = gmgfx::text::line_height(font);
-            let tx = *bx as f64 + (*bw as f64 - text_w) / 2.0;
-            let ty = *by as f64 + (*bh as f64 - line_h) / 2.0;
-            gmgfx::text::draw_text(&mut canvas, font, caption, tx, ty, ink);
+            let tx = bx as f64 + (*bw as f64 - text_w) / 2.0;
+            let ty = by as f64 + (*bh as f64 - line_h) / 2.0;
+            gmgfx::text::draw_text(canvas, font, caption, tx, ty, ink);
         }
     }
-    for (i, px) in canvas.pixels.chunks_exact(4).enumerate() {
-        buffer[i] = ((px[2] as u32) << 16) | ((px[1] as u32) << 8) | px[0] as u32;
+    // Only the box rectangle reaches the window buffer; the rest of the frame
+    // is untouched, as it was when the whole buffer was round-tripped.
+    for y in 0..box_h.min(h - y0) {
+        let src_start = (y * box_w * 4) as usize;
+        let src_end = src_start + (box_w.min(w - x0) * 4) as usize;
+        let dst_start = ((y0 + y) * w + x0) as usize;
+        for (i, px) in canvas.pixels[src_start..src_end].chunks_exact(4).enumerate() {
+            buffer[dst_start + i] =
+                ((px[2] as u32) << 16) | ((px[1] as u32) << 8) | px[0] as u32;
+        }
     }
 }
 
@@ -220,14 +238,15 @@ fn button_labels(message: &Message) -> Vec<String> {
 
 /// Pick the font the style names, or the first font the game has when the name
 /// is a Windows face that has no glyphs in the data.
-fn select_font<'a>(shared: &'a Shared, wanted: &str) -> Option<&'a gmdata::font::Font> {
-    let slot = shared
+pub(crate) fn select_font<'a>(shared: &'a Shared, wanted: &str) -> Option<&'a gmdata::font::Font> {
+    // Compare against the borrowed name; the old lookup cloned every font's
+    // name `String` once per candidate on each box draw.
+    shared
         .fonts
-        .keys()
-        .copied()
-        .find(|slot| wanted.eq_ignore_ascii_case(&font_name(*slot, shared)))
-        .or_else(|| shared.fonts.keys().copied().next())?;
-    shared.fonts.get(&slot)
+        .values()
+        .find(|font| wanted.eq_ignore_ascii_case(&font.name))
+        .or_else(|| shared.fonts.values().next())
+        .map(|font| &**font)
 }
 
 /// GM stores colours as 0x00BBGGRR; the canvas is BGRA.
@@ -239,7 +258,10 @@ fn colour(value: u32) -> [u8; 4] {
 /// The rectangle of each button, in the order they are shown. The host hit-tests
 /// a click against these, so the layout is not duplicated between drawing and
 /// answering.
-fn button_rects(box_rect: (u32, u32, u32, u32), count: u32) -> Vec<(u32, u32, u32, u32)> {
+pub(crate) fn button_rects(
+    box_rect: (u32, u32, u32, u32),
+    count: u32,
+) -> Vec<(u32, u32, u32, u32)> {
     let (x0, y0, box_w, box_h) = box_rect;
     let strip = 90u32.min(box_w / (count + 1)).max(24);
     let total = count * strip + count.saturating_sub(1) * 10;
@@ -269,11 +291,10 @@ fn button_at(box_rect: (u32, u32, u32, u32), count: u32, x: f64, y: f64) -> i32 
 /// Break a message into lines that fit `max_width` in the game's font,
 /// preserving the game's explicit line breaks and words. The measure pass is
 /// the same glyph-advance walk `draw_text` uses, so the wrap and the ink agree.
-fn wrap_text(font: &gmdata::font::Font, text: &str, max_width: f64) -> Vec<String> {
-    let mut measure = gmgfx::canvas::Canvas::new(1, 1);
-    let mut width = |s: &str| {
-        gmgfx::text::draw_text_opt(&mut measure, font, s, 0.0, 0.0, [0, 0, 0, 0], false)
-    };
+pub(crate) fn wrap_text(font: &gmdata::font::Font, text: &str, max_width: f64) -> Vec<String> {
+    // Glyph advances are additive, so a candidate measures as the line plus a
+    // space plus the word: no formatted `String` per word, and no canvas.
+    let space = gmgfx::text::text_width(font, " ");
     let mut out = Vec::new();
     for paragraph in text.split('\n') {
         if paragraph.is_empty() {
@@ -281,31 +302,25 @@ fn wrap_text(font: &gmdata::font::Font, text: &str, max_width: f64) -> Vec<Strin
             continue;
         }
         let mut line = String::new();
+        let mut width = 0.0;
         for word in paragraph.split(' ') {
-            let candidate = if line.is_empty() {
-                word.to_string()
-            } else {
-                format!("{line} {word}")
-            };
-            if line.is_empty() || width(&candidate) <= max_width {
-                line = candidate;
+            let word_width = gmgfx::text::text_width(font, word);
+            let candidate = if line.is_empty() { word_width } else { width + space + word_width };
+            if line.is_empty() || candidate <= max_width {
+                if !line.is_empty() {
+                    line.push(' ');
+                }
+                line.push_str(word);
+                width = candidate;
             } else {
                 out.push(std::mem::take(&mut line));
-                line = word.to_string();
+                line.push_str(word);
+                width = word_width;
             }
         }
         out.push(line);
     }
     out
-}
-
-/// The name the game's font table gives a slot, for matching `message_text_font`.
-fn font_name(slot: i32, shared: &Shared) -> String {
-    shared
-        .fonts
-        .get(&slot)
-        .map(|f| f.name.clone())
-        .unwrap_or_default()
 }
 
 /// Write the buffer out as a PNG, which is `gmgfx`'s writer: the box may have to
@@ -336,10 +351,10 @@ pub struct Shared {
     /// is how the drawing is verified without a player to click.
     pub shot: Arc<Mutex<Option<String>>>,
     /// The game's fonts, so the message's own text is drawn with real glyphs.
-    pub fonts: Arc<std::collections::BTreeMap<i32, gmdata::font::Font>>,
+    pub fonts: Arc<std::collections::BTreeMap<i32, std::sync::Arc<gmdata::font::Font>>>,
     /// The game's backgrounds, for the panel the game asked for
     /// (`message_background(Dialoger)`).
-    pub backgrounds: Arc<std::collections::BTreeMap<u32, gmgfx::texture::Texture>>,
+    pub backgrounds: Arc<gmgfx::texture::BackgroundTable>,
     /// The panel and the fonts the game set, as `message_background`,
     /// `message_size` and `message_text_font` last left them.
     pub style: Arc<Mutex<gmrt::message::Style>>,
@@ -377,6 +392,8 @@ pub struct WindowHost {
     shared: Shared,
     /// The messages shown so far, for a run that wants to say what was asked.
     pub seen: Vec<String>,
+    /// The surface the last box was composed on, reused by the next draw.
+    scratch: Scratch,
 }
 
 impl WindowHost {
@@ -384,6 +401,7 @@ impl WindowHost {
         WindowHost {
             shared,
             seen: Vec::new(),
+            scratch: Scratch::new(),
         }
     }
 
@@ -417,6 +435,7 @@ impl WindowHost {
                 &style,
                 &self.shared,
                 message.input.map(|_| typed.as_str()),
+                &mut self.scratch,
             );
         }
         if let Some(path) = self.shared.shot.lock().take() {
@@ -503,6 +522,7 @@ impl WindowHost {
                         &style,
                         &self.shared,
                         Some(&typed),
+                        &mut self.scratch,
                     );
                     let _ = window.update_with_buffer(&buffer, w as usize, h as usize);
                     crate::metal_view_draw(window);

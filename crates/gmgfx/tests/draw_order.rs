@@ -21,16 +21,13 @@ use std::collections::BTreeMap;
 
 /// A uniform texture of the given size and raw BGRA pixel.
 fn tex(w: u32, h: u32, px: [u8; 4]) -> Texture {
-    Texture {
-        width: w,
-        height: h,
-        pixels: px
+    Texture::raw(w, h, px
             .iter()
             .cycle()
             .take((w * h * 4) as usize)
             .copied()
-            .collect(),
-    }
+            .collect::<Vec<u8>>()
+            .into(),)
 }
 
 /// GM stores colours as 0x00BBGGRR: the low byte is red, the high byte is
@@ -55,11 +52,14 @@ fn behind_layer(bg: u32) -> BackgroundLayer {
 }
 
 /// Textures for the tests: index 0 is green, index 1 is red (BGRA bytes).
-fn textures() -> std::sync::Arc<BTreeMap<u32, Texture>> {
-    std::sync::Arc::new(BTreeMap::from([
-        (0, tex(8, 8, [0, 255, 0, 255])),
-        (1, tex(8, 8, [0, 0, 255, 255])),
-    ]))
+fn textures() -> std::sync::Arc<gmgfx::texture::BackgroundTable> {
+    std::sync::Arc::new(
+        BTreeMap::from([
+            (0, tex(8, 8, [0, 255, 0, 255])),
+            (1, tex(8, 8, [0, 0, 255, 255])),
+        ])
+        .into(),
+    )
 }
 
 #[test]
@@ -107,7 +107,7 @@ fn sprite_draws_on_top_of_behind_layers() {
     let mut r = FrameRenderer::new(32, 32);
     r.room(ROOM_RED, &textures());
     r.layers(true, &[behind_layer(0)], &textures(), (32, 32));
-    r.textures = std::sync::Arc::new(BTreeMap::from([(7, vec![tex(4, 4, [0, 0, 255, 255])])]));
+    r.textures = std::sync::Arc::new(BTreeMap::from([(7, vec![tex(4, 4, [0, 0, 255, 255])])]).into());
     r.origins = BTreeMap::from([(7, (0.0, 0.0))]);
     r.op(&Op::Sprite {
         sprite: 7,
@@ -131,7 +131,7 @@ fn foreground_layers_draw_after_sprites() {
     let mut r = FrameRenderer::new(32, 32);
     r.room(ROOM_RED, &textures());
     r.layers(true, &[behind_layer(0)], &textures(), (32, 32));
-    r.textures = std::sync::Arc::new(BTreeMap::from([(7, vec![tex(4, 4, [0, 0, 255, 255])])]));
+    r.textures = std::sync::Arc::new(BTreeMap::from([(7, vec![tex(4, 4, [0, 0, 255, 255])])]).into());
     r.origins = BTreeMap::from([(7, (0.0, 0.0))]);
     r.op(&Op::Sprite {
         sprite: 7,

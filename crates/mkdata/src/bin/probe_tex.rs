@@ -10,7 +10,7 @@ fn main() {
     // the sprite at y = 62-56+origin_y - origin... print the top rows' alpha
     // pattern instead: the alpha histogram of the whole texture.
     let mut hist = [0u32; 8];
-    for px in t.pixels.chunks_exact(4) {
+    for px in t.pixels().chunks_exact(4) {
         hist[(px[3] >> 5) as usize] += 1;
     }
     println!("alpha histogram (per 32): {:?}", hist);

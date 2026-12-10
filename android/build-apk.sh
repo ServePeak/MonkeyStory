@@ -15,6 +15,7 @@ SDK="${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}"
 BT="$SDK/build-tools/34.0.0"
 JAR="$SDK/platforms/android-34/android.jar"
 EXE="${MONKEYSTORY_EXE:-../MonkeyStoryv400.exe}"
+case "$EXE" in /*) ;; *) EXE="$PWD/$EXE" ;; esac
 SO="../target/aarch64-linux-android/release/libmonkeystory_mobile.so"
 
 [ -f "$BT/aapt2" ] || { echo "aapt2 not found at $BT — install the Android build-tools"; exit 1; }
@@ -36,11 +37,19 @@ trap 'rm -rf "$WORK"' EXIT
 #    are no resources to compile.
 "$BT/aapt2" link -I "$JAR" --manifest AndroidManifest.xml -o "$WORK/base.apk"
 
-# 2. The native library and the game's own data.
+# 2. The native library and the game's own data. Prefer the extracted tree
+# (docs/gamedata-tree.md) when ./gamedata (workspace root) exists.
 mkdir -p "$WORK/lib/arm64-v8a" "$WORK/assets"
 cp "$SO" "$WORK/lib/arm64-v8a/"
-cp "$EXE" "$WORK/assets/MonkeyStoryv400.exe"
-(cd "$WORK" && zip -q base.apk lib/arm64-v8a/libmonkeystory_mobile.so assets/MonkeyStoryv400.exe)
+cd ..
+if [ -d gamedata ] && [ -f gamedata/index.bin ]; then
+  cp -R gamedata "$WORK/assets/gamedata"
+  (cd "$WORK" && zip -q -r base.apk lib/arm64-v8a/libmonkeystory_mobile.so assets/gamedata)
+  echo "packaged extracted tree from ./gamedata"
+else
+  cp "$EXE" "$WORK/assets/MonkeyStoryv400.exe"
+  (cd "$WORK" && zip -q base.apk lib/arm64-v8a/libmonkeystory_mobile.so assets/MonkeyStoryv400.exe)
+fi
 
 # 3. Align and sign.
 "$BT/zipalign" -f 4 "$WORK/base.apk" "$WORK/aligned.apk"

@@ -52,7 +52,11 @@ fn snapshot(w: &World) -> String {
     lines.join("\n")
 }
 
-fn follow_warp(w: &mut World, game: &mkboot::Game, target: i32) -> Result<gmdata::room::Room, String> {
+fn follow_warp(
+    w: &mut World,
+    game: &mkboot::Game,
+    target: i32,
+) -> Result<std::sync::Arc<gmdata::room::Room>, String> {
     let slot = target.max(0) as usize;
     let next = game
         .rooms
@@ -83,7 +87,16 @@ fn follow_warp(w: &mut World, game: &mkboot::Game, target: i32) -> Result<gmdata
     Ok(next)
 }
 
-fn drive(w: &mut World, game: &mkboot::Game, mut room: gmdata::room::Room, frames: u32, keys: &[u32], verbose: bool) -> Result<(), String> {
+// The room record is shared now (E3), so the probe holds an `Arc` of it
+// instead of taking a copy of the record per scenario.
+fn drive(
+    w: &mut World,
+    game: &mkboot::Game,
+    mut room: std::sync::Arc<gmdata::room::Room>,
+    frames: u32,
+    keys: &[u32],
+    verbose: bool,
+) -> Result<(), String> {
     for f in 0..frames {
         let mut input = Input::empty();
         if !keys.is_empty() {

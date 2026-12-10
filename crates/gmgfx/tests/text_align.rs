@@ -29,7 +29,7 @@ fn font0() -> Font {
 /// Render one Text op on a blank canvas and return the ink bounding box.
 fn ink_box(text: &str, x: f64, y: f64, halign: i32, valign: i32) -> Option<(i64, i64, i64, i64)> {
     let mut r = FrameRenderer::new(400, 200);
-    r.fonts.insert(0, font0());
+    r.fonts.insert(0, std::sync::Arc::new(font0()));
     r.begin(400, 200);
     r.ops(&[Op::Text {
         font: 0,
@@ -149,7 +149,7 @@ fn a_rotated_sprite_pivots_about_its_origin() {
     let draw = |rot: f64| {
         let mut r = FrameRenderer::new(40, 40);
         std::sync::Arc::make_mut(&mut r.textures)
-            .insert(0, vec![gmgfx::texture::Texture { width: 8, height: 2, pixels: vec![255; 8 * 2 * 4] }]);
+            .insert(0, vec![gmgfx::texture::Texture::raw(8, 2, vec![255; 8 * 2 * 4].into())]);
         r.origins.insert(0, (0.0, 0.0));
         r.begin(40, 40);
         r.ops(&[Op::Sprite {

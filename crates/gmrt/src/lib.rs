@@ -19,6 +19,7 @@ pub mod instance;
 pub mod message;
 pub mod motion;
 pub mod view;
+pub mod timing;
 pub mod world;
 pub use world::World;
 pub use gmsnd; // the audio surface the tests drive

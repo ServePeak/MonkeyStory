@@ -61,7 +61,7 @@ fn move_point_aims_at_the_point_without_moving() {
     let mut w = world();
     let id = w.live().next().expect("an instance").id;
     w.self_id = id;
-    if let Ok(inst) = w.get(id) {
+    if let Ok(mut inst) = w.get(id) {
         inst.hspeed = 0.0;
         inst.vspeed = 0.0;
         inst.x = 100.0;
@@ -89,7 +89,7 @@ fn move_point_to_the_current_position_resets_the_heading() {
     let mut w = world();
     let id = w.live().next().expect("an instance").id;
     w.self_id = id;
-    if let Ok(inst) = w.get(id) {
+    if let Ok(mut inst) = w.get(id) {
         inst.x = 100.0;
         inst.y = 100.0;
         // Face up: hspeed 0, vspeed -10, stored direction 90.
@@ -112,7 +112,7 @@ fn move_point_keeps_raw_components_when_the_speed_is_unchanged() {
     let mut w = world();
     let id = w.live().next().expect("an instance").id;
     w.self_id = id;
-    if let Ok(inst) = w.get(id) {
+    if let Ok(mut inst) = w.get(id) {
         inst.x = 0.0;
         inst.y = 0.0;
         inst.hspeed = 10.0;
@@ -133,7 +133,7 @@ fn reverse_ydir_flips_only_the_vertical_speed() {
     let mut w = world();
     let id = w.live().next().expect("an instance").id;
     w.self_id = id;
-    if let Ok(inst) = w.get(id) {
+    if let Ok(mut inst) = w.get(id) {
         inst.hspeed = 3.0;
         inst.vspeed = 5.0;
     }
@@ -228,7 +228,7 @@ fn draw_life_draws_the_lives_count_as_text() {
     let mut w = world();
     let id = w.live().next().expect("an instance").id;
     w.self_id = id;
-    if let Ok(inst) = w.get(id) {
+    if let Ok(mut inst) = w.get(id) {
         inst.x = 100.0;
         inst.y = 200.0;
     }
@@ -261,7 +261,7 @@ fn relative_draw_actions_add_the_callers_position() {
     let mut w = world();
     let id = w.live().next().expect("an instance").id;
     w.self_id = id;
-    if let Ok(inst) = w.get(id) {
+    if let Ok(mut inst) = w.get(id) {
         inst.x = 100.0;
         inst.y = 200.0;
     }
@@ -399,7 +399,7 @@ fn an_empty_text_parameter_is_empty_text_not_zero() {
                     "0".into(),
                 ],
             }],
-        }],
+        }].into(),
     });
     let id = w.create(w.objects.len() - 1);
     w.get(id).unwrap().x = 100.0;

@@ -10,6 +10,91 @@ use gmvm::value::Value;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
+/// An object's event tree behind a shared handle (C4). Every world used to
+/// deep-clone all 878 objects' events (actions, GML strings and parameters) on
+/// each room change; the trees are immutable after boot, so worlds share them.
+/// `DerefMut` is copy-on-write: the rare test that edits a tree clones it then.
+#[derive(Debug, Clone, Default)]
+pub struct SharedEvents(std::sync::Arc<Vec<gmdata::object::Event>>);
+
+impl SharedEvents {
+    pub fn new(events: Vec<gmdata::object::Event>) -> Self {
+        Self(std::sync::Arc::new(events))
+    }
+
+    pub fn shared(events: std::sync::Arc<Vec<gmdata::object::Event>>) -> Self {
+        Self(events)
+    }
+
+    pub fn as_slice(&self) -> &[gmdata::object::Event] {
+        &self.0
+    }
+}
+
+impl From<Vec<gmdata::object::Event>> for SharedEvents {
+    fn from(events: Vec<gmdata::object::Event>) -> Self {
+        Self::new(events)
+    }
+}
+
+impl std::ops::Deref for SharedEvents {
+    type Target = Vec<gmdata::object::Event>;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for SharedEvents {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        std::sync::Arc::make_mut(&mut self.0)
+    }
+}
+
+/// A table shared between worlds (C8): a room change bumps a refcount instead
+/// of cloning every entry. `DerefMut` is copy-on-write, so the handful of
+/// names a world does add stay local to that world.
+#[derive(Debug, Clone)]
+pub struct Shared<M>(std::sync::Arc<M>);
+
+impl<M> Shared<M> {
+    pub fn new(table: M) -> Self {
+        Self(std::sync::Arc::new(table))
+    }
+
+    pub fn shared(table: std::sync::Arc<M>) -> Self {
+        Self(table)
+    }
+
+    pub fn arc(&self) -> &std::sync::Arc<M> {
+        &self.0
+    }
+}
+
+impl<M: Default> Default for Shared<M> {
+    fn default() -> Self {
+        Self::new(M::default())
+    }
+}
+
+impl<M> From<M> for Shared<M> {
+    fn from(table: M) -> Self {
+        Self::new(table)
+    }
+}
+
+impl<M> std::ops::Deref for Shared<M> {
+    type Target = M;
+    fn deref(&self) -> &M {
+        &self.0
+    }
+}
+
+impl<M: Clone> std::ops::DerefMut for Shared<M> {
+    fn deref_mut(&mut self) -> &mut M {
+        std::sync::Arc::make_mut(&mut self.0)
+    }
+}
+
 /// One object's definition as the runtime needs it: identity, inheritance, the
 /// sprite it draws with, and its event/action tree.
 #[derive(Debug, Clone)]
@@ -23,8 +108,9 @@ pub struct ObjectDef {
     pub solid: bool,
     pub visible: bool,
     pub persistent: bool,
-    /// The object's event tree, as the data file carries it.
-    pub events: Vec<gmdata::object::Event>,
+    /// The object's event tree, as the data file carries it, shared between
+    /// worlds (C4) and cloned only if something writes to it.
+    pub events: SharedEvents,
 }
 
 impl ObjectDef {
@@ -44,7 +130,27 @@ impl ObjectDef {
             solid: rec.f08,
             visible: rec.f09,
             persistent: rec.f10,
-            events: rec.events.clone(),
+            events: SharedEvents::new(rec.events.clone()),
+        }
+    }
+
+    /// Build from a record and an event tree the game already shares, so a
+    /// room's world only bumps a refcount (C4).
+    pub fn from_shared_events(
+        name: String,
+        rec: &gmdata::object::Object,
+        events: std::sync::Arc<Vec<gmdata::object::Event>>,
+    ) -> Self {
+        ObjectDef {
+            name,
+            parent: rec.f14 as i32,
+            sprite: rec.f04 as i32,
+            mask: rec.f18 as i32,
+            depth: rec.f0c as f64,
+            solid: rec.f08,
+            visible: rec.f09,
+            persistent: rec.f10,
+            events: SharedEvents::shared(events),
         }
     }
 
@@ -85,7 +191,9 @@ pub struct MaskData {
     pub top: f64,
     pub right: f64,
     pub bottom: f64,
-    pub pixels: Vec<u8>,
+    /// Shared with the sprite record (C5) and bit-packed (C7): a world copy
+    /// bumps the refcount, and the mask is one bit per pixel.
+    pub pixels: gmdata::sprite::MaskPixels,
 }
 
 /// Where extracted music and the game's own MSAV saves live. This must survive
@@ -127,7 +235,25 @@ pub struct World {
     /// event phases iterate one object's ids at a time; scanning all 600+
     /// instances for each of the game's 878 objects was quadratic.
     object_ids: Vec<Vec<i32>>,
+    /// Like `object_ids`, but an id is filed under every object in its
+    /// instance's parent chain. `of_object` used to scan every live instance
+    /// and walk the chain for each one, which made each applies-to lookup
+    /// linear in room size; the bucket is now the answer, filtered for liveness.
+    /// The slot travels beside the id in `tree_slots`: liveness is an
+    /// `instances[slot].alive` read, where filtering through `get_ref` would
+    /// cost a hash lookup per id (measured slower than the scan the bucket
+    /// removes). While `dead_records` is false the ids can be copied straight
+    /// out, which keeps the common no-death frame from walking the bucket.
+    tree_ids: Vec<Vec<i32>>,
+    tree_slots: Vec<Vec<u32>>,
+    /// Set by `destroy`; cleared when a purge drops the dead records. Only a
+    /// cleared flag lets `of_object` skip the liveness filter.
+    dead_records: bool,
     pub objects: Vec<ObjectDef>,
+    /// For each alarm slot, the objects (ascending) that register that alarm.
+    /// Built once when the world is created; `alarms::phase` used to rescan
+    /// all 957 objects and walk each parent chain twelve times per frame.
+    pub alarm_objects: Vec<Vec<usize>>,
     /// The object-pair reference table, built once from `objects`. `None`
     /// until the first collision phase (hand-built test worlds), so tests can
     /// fill `objects` before asking it to build.
@@ -184,7 +310,7 @@ pub struct World {
     pub tiles: Vec<(i64, i64, u32, u32, u32, u32, u32, f64)>,
     /// Resource name to slot, as the runner's compiler resolves a bare
     /// identifier (`HenesysBGM`, `objMonkey`) to an index.
-    pub resources: HashMap<String, f64>,
+    pub resources: Shared<HashMap<String, f64>>,
     /// Globals written by room creation code (GM's `global.x` aside, a bare
     /// assignment outside an instance is one of these).
     pub globals: HashMap<String, Value>,
@@ -197,14 +323,99 @@ pub struct World {
     /// on first run and reused after that.
     code_cache:
         std::cell::RefCell<HashMap<String, std::rc::Rc<Vec<gmvm::ast::Stmt>>>>,
+    /// The last code/expression text resolved, with its tree. Dispatch is
+    /// object-grouped, so one object's instances run the same action back
+    /// to back — the previous text almost always matches, and a content
+    /// comparison against the stored copy is far cheaper than hashing the
+    /// whole text into the map above (a GML program can be a kilobyte).
+    last_code: std::cell::RefCell<Option<(String, std::rc::Rc<Vec<gmvm::ast::Stmt>>)>>,
+    /// Parsed action-parameter expressions, keyed by their exact text. The
+    /// text never changes after load, so the same tree was re-parsed on every
+    /// dispatch (room 1's Step events do that hundreds of times a frame).
+    expr_cache: std::cell::RefCell<HashMap<String, std::rc::Rc<gmvm::ast::Expr>>>,
+    /// The last parameter-expression text evaluated, with its tree — the
+    /// same one-entry memo as `last_code`, for the map below.
+    last_expr: std::cell::RefCell<Option<(String, std::rc::Rc<gmvm::ast::Expr>)>>,
+    /// Reused op buffers for the present layers (world, screen, strip, menu,
+    /// keys, cursor). The partition used to allocate all six every frame and
+    /// drop their capacity at the end.
+    pub draw_scratch: [Vec<crate::draw::Op>; 6],
+    /// Reused id buffer for the boundary-event scans (Outside Room / View).
+    pub boundary_scratch: Vec<i32>,
+    /// Reused id snapshot for the object-grouped dispatch phases. Every phase,
+    /// and every object inside it, used to copy its id list into a new `Vec`
+    /// before dispatching; the phases run one at a time, so one buffer serves
+    /// them all.
+    pub(crate) dispatch_ids_scratch: Vec<i32>,
+    /// Reused `(slot, id, frame count)` buffer for the animation advance. The
+    /// per-frame `collect()` reallocated it as the room grew.
+    pub(crate) animation_scratch: Vec<(usize, i32, f64)>,
+    /// Pooled interpreter scopes: an action-parameter expression or code
+    /// action used to construct a fresh `Scope` (locals vec, globals map,
+    /// global-name set) per dispatch. The `Interp` shell itself borrows the
+    /// host, so only its `vars` travels through the pool.
+    pub(crate) interp_pool: Vec<gmvm::scope::Scope>,
+    /// Recycled action-argument buffer: `action_args` built a fresh
+    /// `Vec<Value>` per action execution.
+    pub(crate) action_args_scratch: Vec<Value>,
+    /// True while `events::action_args` holds `action_args_scratch`.
+    pub(crate) action_args_in_use: bool,
+    /// Resolved action lists by `(object, group, kind)`. The event lookup
+    /// walked the parent chain and deep-cloned every `Action` (with its
+    /// strings) once per dispatched instance; a room dispatches the same
+    /// `(object, event)` hundreds of times a frame. The entry is shared, so a
+    /// hit is two refcount bumps.
+    action_lists_cache: std::cell::RefCell<
+        HashMap<
+            (usize, u32, u32),
+            std::rc::Rc<Vec<(std::rc::Rc<Vec<gmdata::object::Action>>, Vec<u32>)>>,
+        >,
+    >,
+    /// Reused collision-phase buffers: the box copy, the cell grid, the
+    /// local-slot maps and the pending sets, all cleared instead of dropped.
+    pub(crate) collision_scratch: std::cell::RefCell<crate::collision::CollisionScratch>,
+    /// Reused Draw-classification buffers: the five op-range vectors, the UI
+    /// root map and the sort buffer. `present` hands the ranges back.
+    pub(crate) draw_plan_scratch: std::cell::RefCell<crate::frame::DrawPlanScratch>,
+    /// Reused window-root buffers: `window_roots` runs twice per frame and
+    /// each call used to allocate a vector (the settle pass also built a tree).
+    pub(crate) window_roots_scratch: std::cell::RefCell<Vec<(u32, i32, f64, f64)>>,
+    pub(crate) window_current_scratch: std::cell::RefCell<Vec<(u32, i32, f64, f64)>>,
+    pub(crate) window_shifts_scratch: std::cell::RefCell<Vec<(u32, i32, f64, f64, f64, f64)>>,
     /// The frame's bounding boxes, computed once per frame and reused by every
     /// collision and distance query. The instances only move through the event
     /// runner, so a box computed after the motion phase is good for the frame.
     boxes_cache: std::cell::RefCell<Option<std::rc::Rc<Vec<(i32, crate::collision::Box2)>>>>,
+    /// Capacity reused by the next `boxes()` rebuild. Taking the cache on
+    /// invalidation kept the allocation alive across frames.
+    boxes_scratch: std::cell::RefCell<Vec<(i32, crate::collision::Box2)>>,
     /// id -> cached box, rebuilt with `boxes_cache`. Collision probes walk
     /// every live instance, so looking the box up beats recomputing the
     /// origin-adjusted, rounded mask edges hundreds of times per frame.
     box_by_id: std::cell::RefCell<std::collections::HashMap<i32, crate::collision::Box2>>,
+    /// `set_input` edge computation scratch: previous-frame sorted tables
+    /// and the running pressed set, kept so a frame's input pass does not
+    /// allocate four vectors. run_instance_code / program lookups also route
+    /// through here indirectly via `code_cache`.
+    pub(crate) input_scratch: [Vec<u32>; 4],
+    /// Reused `(slot, wanted sprite)` buffer for the facing flip pass.
+    pub(crate) face_scratch: Vec<(usize, i32)>,
+    /// Reused visible-view snapshot for the boundary pass.
+    pub(crate) boundary_views: Vec<(usize, i32, i32, i32, i32)>,
+    /// Memoised `has_actions` answers by `(object, group, kind)`. Draw checks
+    /// this per visible instance per frame; the parent-chain scan of
+    /// `def.events` was repeated for every instance of an object.
+    has_actions_cache: std::cell::RefCell<std::collections::HashMap<(usize, u32, u32), bool>>,
+    /// Memoised per-phase object lists: the ascending objects that run a
+    /// Step-family `(group, kind)` phase (own or inherited event). A phase
+    /// used to hash `(object, group, kind)` for all 957 objects every frame;
+    /// the list is rebuilt only when `clear_action_lists` runs.
+    phase_objects_cache:
+        std::cell::RefCell<std::collections::HashMap<(u32, u32), std::rc::Rc<Vec<usize>>>>,
+    /// Slot of `self_id`, refreshed whenever `self_id` is assigned or the
+    /// instance vector is rebuilt, so the dozens of `get_ref(self_id)` calls
+    /// per event skip the hash lookup.
+    self_slot: std::cell::Cell<Option<usize>>,
     /// GM's `keyboard_string`: typed characters since the game cleared it.
     pub keyboard_string: String,
     /// The key that is down (`keyboard_key`, the runner's `DAT_006c8670`): the
@@ -216,20 +427,23 @@ pub struct World {
     /// The last mouse button the runner saw (`mouse_lastbutton`).
     pub mouse_lastbutton: Option<u32>,
     /// Sprite slot to name, for `sprite_get_name`.
-    pub sprite_names: BTreeMap<i32, String>,
+    pub sprite_names: Shared<BTreeMap<i32, String>>,
+    /// Object name to slot. `with("Name")`, `Object.field` and the resource
+    /// reference all used to scan the 957-entry object table comparing strings.
+    pub object_by_name: HashMap<String, usize>,
     /// Directional sprite pairs, filled by `index_facing_sprites`: sprite slot
     /// -> (left-facing, right-facing). The game swaps facing by hand in each
     /// object's own events (for NUBs, Alarm 2 sets sprite 16/19 toward the
     /// Monkey); there is no engine-level facing pass. The table is kept as
     /// indexed resource data — a frame must not overwrite a sprite an object
     /// selected in its own event.
-    pub facing_pairs: BTreeMap<i32, (i32, i32)>,
+    pub facing_pairs: std::sync::Arc<BTreeMap<i32, (i32, i32)>>,
     /// Sound slot to name: the DnD actions address sounds by index, the audio
     /// seam by name.
-    pub sound_names: BTreeMap<i32, String>,
+    pub sound_names: Shared<BTreeMap<i32, String>>,
     /// The runner's built-in constants: `c_red`, `vk_left`, `ev_draw`, ...
     /// They are values in the runner's name table, not variables.
-    pub constants: HashMap<String, f64>,
+    pub constants: Shared<HashMap<String, f64>>,
     /// This frame's drawing, in the order the Draw events asked for it.
     pub draw: crate::draw::DrawList,
     /// Set by action_restart_game; the frame loop's caller decides what to do.
@@ -267,8 +481,9 @@ pub struct World {
     /// The audio backend. The null one records calls, so a headless run proves
     /// the behaviour without a device.
     pub audio: Box<dyn crate::audio::Backend>,
-    /// Sound resources, classified the runner's way.
-    pub sounds: gmsnd::table::Table,
+    /// Sound resources, classified the runner's way. Shared by every world:
+    /// each room used to rebuild the table, copying every embedded sample.
+    pub sounds: std::sync::Arc<gmsnd::table::Table>,
     /// Music extraction state: the file written per name.
     pub music: gmsnd::music::MusicPlayer,
     /// Where extracted music goes.
@@ -295,6 +510,9 @@ impl Default for World {
             instances: Vec::new(),
             id_index: HashMap::new(),
             object_ids: Vec::new(),
+            tree_ids: Vec::new(),
+            tree_slots: Vec::new(),
+            dead_records: false,
             objects: Vec::new(),
             collision_table: None,
             // The runner's counter starts at 100000 and PRE-increments
@@ -309,6 +527,7 @@ impl Default for World {
             event_depth: 0,
             scripts: std::rc::Rc::new(HashMap::new()),
             sprites: BTreeMap::new(),
+            alarm_objects: Vec::new(),
             current_room: None,
             room_order: Vec::new(),
             persistent: Vec::new(),
@@ -317,7 +536,7 @@ impl Default for World {
             room_height: 0,
             views: crate::view::Views::default(),
             tiles: Vec::new(),
-            resources: HashMap::new(),
+            resources: Shared::new(HashMap::new()),
             globals: HashMap::new(),
             keyboard_string: String::new(),
             keyboard_key: 0,
@@ -326,13 +545,38 @@ impl Default for World {
             mouse_over: std::collections::BTreeSet::new(),
             current_event: (0, -1),
             boxes_cache: std::cell::RefCell::new(None),
+            boxes_scratch: std::cell::RefCell::new(Vec::new()),
             box_by_id: std::cell::RefCell::new(std::collections::HashMap::new()),
+            input_scratch: Default::default(),
+            face_scratch: Vec::new(),
+            boundary_views: Vec::new(),
+            has_actions_cache: std::cell::RefCell::new(std::collections::HashMap::new()),
+            phase_objects_cache: std::cell::RefCell::new(std::collections::HashMap::new()),
+            self_slot: std::cell::Cell::new(None),
             code_cache: std::cell::RefCell::new(HashMap::new()),
+            last_code: std::cell::RefCell::new(None),
+            expr_cache: std::cell::RefCell::new(HashMap::new()),
+            last_expr: std::cell::RefCell::new(None),
+            draw_scratch: Default::default(),
+            boundary_scratch: Vec::new(),
+            dispatch_ids_scratch: Vec::new(),
+            animation_scratch: Vec::new(),
+            interp_pool: Vec::new(),
+            // (Scopes are pooled lazily on first use.)
+            action_args_scratch: Vec::new(),
+            action_args_in_use: false,
+            action_lists_cache: std::cell::RefCell::new(HashMap::new()),
+            collision_scratch: Default::default(),
+            draw_plan_scratch: Default::default(),
+            window_roots_scratch: Default::default(),
+            window_current_scratch: Default::default(),
+            window_shifts_scratch: Default::default(),
             mouse_lastbutton: None,
-            sprite_names: BTreeMap::new(),
-            facing_pairs: BTreeMap::new(),
-            sound_names: BTreeMap::new(),
-            constants: crate::constants::table(),
+            sprite_names: Shared::new(BTreeMap::new()),
+            object_by_name: HashMap::new(),
+            facing_pairs: std::sync::Arc::new(BTreeMap::new()),
+            sound_names: Shared::new(BTreeMap::new()),
+            constants: Shared::new(crate::constants::table()),
             draw: crate::draw::DrawList::default(),
             restart: false,
             quit: false,
@@ -347,13 +591,82 @@ impl Default for World {
             messages: Box::new(crate::message::AutoHost::new()),
             message_style: crate::message::Style::default(),
             audio: Box::new(gmsnd::backend::NullBackend::new()),
-            sounds: gmsnd::table::Table::default(),
+            sounds: std::sync::Arc::new(gmsnd::table::Table::default()),
             music: gmsnd::music::MusicPlayer::default(),
             audio_dir: persistent_data_dir(),
             input: crate::frame::Input::empty(),
             released: Vec::new(),
             stale_keys: std::collections::BTreeSet::new(),
             stale_mouse: std::collections::BTreeSet::new(),
+        }
+    }
+}
+
+/// Mutable borrow of one instance through [`World::get`]. The box cache is
+/// keyed on `x`, `y`, `sprite_index`, `image_xscale`, `image_yscale` and
+/// `image_index`; `get` used to drop the whole cache on every borrow, and
+/// ~25 builtins fetch `self` through here after touching only
+/// hspeed/vspeed/alarms/vars (in the cage that reached 286 drops/frame and
+/// ~89k box recomputes/frame). The guard snapshots those six fields on entry
+/// and drops the cache on drop only if the caller actually changed one, so
+/// every existing caller — including tests that write `x` through `get` —
+/// keeps the old correctness with none of the churn.
+pub struct MutInstance<'w> {
+    world: *mut World,
+    slot: usize,
+    id: i32,
+    snap: (f64, f64, i32, f64, f64, f64),
+    _borrow: std::marker::PhantomData<&'w mut World>,
+}
+
+impl<'w> MutInstance<'w> {
+    fn record(&self) -> &Instance {
+        // Sound while the guard is in active use: the phantom borrow keeps
+        // `World` and its instance vector unmoved, so `slot` still holds this
+        // instance. Drop (below) re-validates the id instead, because the
+        // borrow's last *use* can precede later world mutations in the same
+        // scope, which may grow or compact the vector before the guard drops.
+        // SAFETY (rustc 2024 raw-pointer autoref): address the vector through
+        // a raw pointer to the field, then index without forming a place-ref
+        // on `*self.world`.
+        let base = unsafe { std::ptr::addr_of!((*self.world).instances) };
+        // SAFETY: same as `record` — slot-valid for the guard's active use.
+        let vec_ref: &Vec<Instance> = unsafe { &*base };
+        &vec_ref[self.slot]
+    }
+}
+
+impl<'w> std::ops::Deref for MutInstance<'w> {
+    type Target = Instance;
+    fn deref(&self) -> &Instance {
+        self.record()
+    }
+}
+
+impl<'w> std::ops::DerefMut for MutInstance<'w> {
+    fn deref_mut(&mut self) -> &mut Instance {
+        let base = unsafe { std::ptr::addr_of_mut!((*self.world).instances) };
+        // SAFETY: same as `record` — slot-valid for the guard's active use.
+        let vec_ref: &mut Vec<Instance> = unsafe { &mut *base };
+        &mut vec_ref[self.slot]
+    }
+}
+
+impl<'w> Drop for MutInstance<'w> {
+    fn drop(&mut self) {
+        let world = unsafe { &*self.world };
+        let changed = match world.instances.get(self.slot) {
+            // The slot still holds our record: compare the box fields.
+            // NaN != NaN, so a NaN write invalidates too — the safe direction.
+            Some(i) if i.id == self.id => {
+                (i.x, i.y, i.sprite_index, i.image_xscale, i.image_yscale, i.image_index) != self.snap
+            }
+            // The vector moved under us (compaction after the last use):
+            // invalidate conservatively rather than trust a stale snapshot.
+            _ => true,
+        };
+        if changed {
+            world.invalidate_box(self.id);
         }
     }
 }
@@ -366,6 +679,7 @@ impl World {
     /// is data-driven: no object list is involved, so a new NPC only needs the
     /// game's usual L/R suffix to be handled.
     pub fn index_facing_sprites(&mut self) {
+        let mut pairs: BTreeMap<i32, (i32, i32)> = BTreeMap::new();
         // Sprite names are NOT unique: the data has several resources named
         // `WalkL`/`WalkR` (Warrior 49x64, slime 41x34, ...). A name-only map
         // paired Warrior's 60 with the slime's 500, so walking flipped its
@@ -374,7 +688,7 @@ impl World {
         // by the sprite's own size instead; an ambiguous same-size candidate
         // is left unpaired rather than guessed.
         let mut by_name: BTreeMap<String, Vec<i32>> = BTreeMap::new();
-        for (slot, name) in &self.sprite_names {
+        for (slot, name) in self.sprite_names.iter() {
             by_name.entry(name.clone()).or_default().push(*slot);
         }
         let size = |slot: i32| {
@@ -438,7 +752,7 @@ impl World {
                 }
             };
             if left != right {
-                self.facing_pairs.insert(slot, (left, right));
+                pairs.insert(slot, (left, right));
             }
         }
         // Some NPCs do not follow the L/R suffix convention: the town's blue
@@ -449,7 +763,7 @@ impl World {
         for def in &self.objects {
             let mut left = None;
             let mut right = None;
-            for event in &def.events {
+            for event in def.events.iter() {
                 for action in &event.actions {
                     if action.name != "action_sprite_set" {
                         continue;
@@ -473,11 +787,12 @@ impl World {
             }
             if let (Some(left), Some(right)) = (left, right) {
                 if left != right && size(left) == size(right) {
-                    self.facing_pairs.insert(left, (left, right));
-                    self.facing_pairs.insert(right, (left, right));
+                    pairs.insert(left, (left, right));
+                    pairs.insert(right, (left, right));
                 }
             }
         }
+        self.facing_pairs = std::sync::Arc::new(pairs);
     }
 
     /// Whether an object belongs to the runner's Enemy collision class. This
@@ -559,10 +874,15 @@ impl World {
     /// never wraps (the runner skips the advance).
     pub fn sprite_frame_count(&self, id: i32) -> f64 {
         let Some(inst) = self.get_ref(id) else { return 0.0 };
-        // An instance whose own `sprite_index` is -1 draws its parent's
-        // sprite (`sprite_of`). Reading the raw field here returned 0 frames,
-        // so an inherited-sprite child never advanced its image or fired
-        // Animation End, even though it was visibly animating.
+        self.sprite_frame_count_for(inst)
+    }
+
+    /// `sprite_frame_count` for an instance already in hand (the animation
+    /// pass iterates the instance vector, so it should not re-resolve the id).
+    /// An instance whose own `sprite_index` is -1 draws its parent's sprite
+    /// (`sprite_of`), so an inherited-sprite child still advances and fires
+    /// Animation End.
+    pub fn sprite_frame_count_for(&self, inst: &Instance) -> f64 {
         let sprite = self.sprite_of(inst);
         self.frames_of_sprite(sprite)
     }
@@ -591,14 +911,43 @@ impl World {
             // and the game sets it constantly: facing, attacking, animating.
             inst.sprite_index = def.sprite;
         }
-        self.invalidate_box_cache();
+        self.invalidate_box(id);
         self.id_index.insert(id, self.instances.len());
         if self.object_ids.len() <= object {
             self.object_ids.resize(object + 1, Vec::new());
         }
         self.object_ids[object].push(id);
+        self.index_tree_id(id, object, self.instances.len() as u32);
         self.instances.push(inst);
         id
+    }
+
+    /// File `id` under `object` and every ancestor object, so a query for a
+    /// parent is one bucket read. The parent chain is the same one
+    /// `object_matches` walks; guards against a malformed cyclic hierarchy.
+    fn index_tree_id(&mut self, id: i32, object: usize, slot: u32) {
+        if self.tree_ids.len() <= object {
+            self.tree_ids.resize(object + 1, Vec::new());
+            self.tree_slots.resize(object + 1, Vec::new());
+        }
+        self.tree_ids[object].push(id);
+        self.tree_slots[object].push(slot);
+        let mut o = self.objects.get(object).map(|d| d.parent).unwrap_or(-1);
+        let mut guard = 0;
+        while o >= 0 && guard < 64 {
+            guard += 1;
+            let parent = o as usize;
+            if parent >= self.objects.len() {
+                break;
+            }
+            if self.tree_ids.len() <= parent {
+                self.tree_ids.resize(parent + 1, Vec::new());
+                self.tree_slots.resize(parent + 1, Vec::new());
+            }
+            self.tree_ids[parent].push(id);
+            self.tree_slots[parent].push(slot);
+            o = self.objects[parent].parent;
+        }
     }
 
     /// Rebuild the id → slot lookup after the instance vector is reordered or
@@ -606,13 +955,23 @@ impl World {
     fn rebuild_id_index(&mut self) {
         self.id_index.clear();
         self.object_ids.clear();
+        self.tree_ids.clear();
+        self.tree_slots.clear();
+        // The tree buckets are filled after the loop: `index_tree_id` needs
+        // `&mut self` while `self.instances` is borrowed here.
+        let mut tree = Vec::with_capacity(self.instances.len());
         for (slot, inst) in self.instances.iter().enumerate() {
             self.id_index.insert(inst.id, slot);
             if self.object_ids.len() <= inst.object {
                 self.object_ids.resize(inst.object + 1, Vec::new());
             }
             self.object_ids[inst.object].push(inst.id);
+            tree.push((inst.id, inst.object, slot as u32));
         }
+        for (id, object, slot) in tree {
+            self.index_tree_id(id, object, slot);
+        }
+        self.self_slot.set(self.id_index.get(&self.self_id).copied());
     }
 
     /// Create an instance and give it the creator's UI plane. A window root
@@ -634,7 +993,7 @@ impl World {
         };
         let id = self.create(object);
         if group != 0 {
-            if let Ok(inst) = self.get(id) {
+            if let Ok(mut inst) = self.get(id) {
                 inst.ui_group = group;
             }
         }
@@ -666,18 +1025,29 @@ impl World {
     /// window object is created before its components). Used to carry the whole
     /// window along when the root moves in End Step.
     pub fn window_roots(&self) -> Vec<(u32, i32, f64, f64)> {
-        let mut roots: BTreeMap<u32, (i32, f64, f64)> = BTreeMap::new();
+        let mut roots = Vec::new();
+        self.window_roots_into(&mut roots);
+        roots
+    }
+
+    /// `window_roots` into a caller-owned buffer: called twice per frame, and
+    /// a frame's handful of windows does not need a fresh tree and vector.
+    pub fn window_roots_into(&self, out: &mut Vec<(u32, i32, f64, f64)>) {
+        out.clear();
         for i in self.instances.iter().filter(|i| i.alive && i.ui_group != 0) {
-            roots
-                .entry(i.ui_group)
-                .and_modify(|r| {
-                    if i.id < r.0 {
-                        *r = (i.id, i.x, i.y);
+            match out.iter_mut().find(|r| r.0 == i.ui_group) {
+                Some(r) => {
+                    if i.id < r.1 {
+                        r.1 = i.id;
+                        r.2 = i.x;
+                        r.3 = i.y;
                     }
-                })
-                .or_insert((i.id, i.x, i.y));
+                }
+                None => out.push((i.ui_group, i.id, i.x, i.y)),
+            }
         }
-        roots.into_iter().map(|(g, (id, x, y))| (g, id, x, y)).collect()
+        // The tree walked groups ascending; the dispatch order must not change.
+        out.sort_by_key(|r| r.0);
     }
 
     /// Carry a window's components with its root when the root moves during
@@ -689,11 +1059,13 @@ impl World {
     /// instance already at the new root (the drag handle that moved it) is not
     /// shifted again; its own Step puts it back at the root next frame anyway.
     pub fn settle_window_children(&mut self, before: &[(u32, i32, f64, f64)]) {
-        let current: BTreeMap<u32, (i32, f64, f64)> =
-            self.window_roots().into_iter().map(|(g, id, x, y)| (g, (id, x, y))).collect();
-        let mut shifts: Vec<(u32, i32, f64, f64, f64, f64)> = Vec::new();
+        let mut current = self.window_current_scratch.borrow_mut();
+        current.clear();
+        self.window_roots_into(&mut current);
+        let mut shifts = std::mem::take(&mut *self.window_shifts_scratch.borrow_mut());
+        shifts.clear();
         for &(group, root, old_x, old_y) in before {
-            let Some(&(id, new_x, new_y)) = current.get(&group) else {
+            let Some(&(_, id, new_x, new_y)) = current.iter().find(|r| r.0 == group) else {
                 continue;
             };
             if id != root {
@@ -704,7 +1076,9 @@ impl World {
                 shifts.push((group, root, new_x, new_y, dx, dy));
             }
         }
+        drop(current);
         if shifts.is_empty() {
+            *self.window_shifts_scratch.borrow_mut() = shifts;
             return;
         }
         self.invalidate_box_cache();
@@ -721,6 +1095,7 @@ impl World {
                 inst.y += dy;
             }
         }
+        *self.window_shifts_scratch.borrow_mut() = shifts;
     }
 
     /// Finish a `game_load` once the target room exists. `game_load` can only
@@ -792,7 +1167,7 @@ impl World {
                 None => self.create(*object),
             };
             let default_sprite = self.objects.get(*object).map(|o| o.sprite).unwrap_or(-1);
-            let Ok(inst) = self.get(id) else { continue };
+            let Ok(mut inst) = self.get(id) else { continue };
             inst.x = *x;
             inst.y = *y;
             if let Some(s) = save.instance_state.get(index) {
@@ -857,24 +1232,54 @@ impl World {
         true
     }
 
-    pub fn get(&mut self, id: i32) -> Result<&mut Instance, Error> {
-        // A mutable instance is about to change (position, sprite, scale), and
-        // the bbox cache is keyed on exactly those fields. Dropping it here
-        // covers every caller that moves an instance through `get`; the frame's
-        // direct motion loop invalidates separately.
-        self.invalidate_box_cache();
-        let slot = *self.id_index.get(&id).ok_or(Error::Message("no such instance"))?;
-        let inst = self.instances.get_mut(slot).ok_or(Error::Message("no such instance"))?;
-        // The index can be one behind a freshly destroyed record until the
-        // frame's purge; only the dead self stays addressable during an event.
-        if inst.id != id || (!inst.alive && !(self.event_depth > 0 && id == self.self_id)) {
-            return Err(Error::Message("no such instance"));
+    /// The slot of an id, with a fast path for `self_id`: dozens of
+    /// `get_ref(self_id)` calls per event used to hash-lookup the same id.
+    /// The cached slot is validated by id, so a stale entry (after a purge
+    /// compaction) falls back to the hash index and refreshes itself.
+    fn slot_of(&self, id: i32) -> Option<usize> {
+        if id == self.self_id {
+            if let Some(slot) = self.self_slot.get() {
+                if self.instances.get(slot).map(|i| i.id) == Some(id) {
+                    return Some(slot);
+                }
+            }
+            let slot = self.id_index.get(&id).copied()?;
+            self.self_slot.set(Some(slot));
+            return Some(slot);
         }
-        Ok(inst)
+        self.id_index.get(&id).copied()
+    }
+
+    pub fn get(&mut self, id: i32) -> Result<MutInstance<'_>, Error> {
+        // The box cache is no longer dropped here (pass 14): the returned
+        // guard snapshots the box-affecting fields and invalidates on drop
+        // only if the caller changed one. Callers that move an instance
+        // through `get` keep the old correctness; callers that only touch
+        // hspeed/vspeed/alarms/vars — most of them — stop nuking the cache.
+        let slot = self.slot_of(id).ok_or(Error::Message("no such instance"))?;
+        // Snapshot the box fields before building the guard: the guard
+        // re-reads them through `slot` on drop, so no live `&mut Instance`
+        // may alias the `*mut World` it stores.
+        let snap = {
+            let inst = self.instances.get(slot).ok_or(Error::Message("no such instance"))?;
+            // The index can be one behind a freshly destroyed record until the
+            // frame's purge; only the dead self stays addressable during an event.
+            if inst.id != id || (!inst.alive && !(self.event_depth > 0 && id == self.self_id)) {
+                return Err(Error::Message("no such instance"));
+            }
+            (inst.x, inst.y, inst.sprite_index, inst.image_xscale, inst.image_yscale, inst.image_index)
+        };
+        Ok(MutInstance {
+            world: self as *mut World,
+            slot,
+            id,
+            snap,
+            _borrow: std::marker::PhantomData,
+        })
     }
 
     pub fn get_ref(&self, id: i32) -> Option<&Instance> {
-        let slot = *self.id_index.get(&id)?;
+        let slot = self.slot_of(id)?;
         let inst = self.instances.get(slot)?;
         if inst.id != id || (!inst.alive && !(self.event_depth > 0 && id == self.self_id)) {
             return None;
@@ -887,7 +1292,7 @@ impl World {
     pub fn is_dead_self(&self, id: i32) -> bool {
         self.event_depth > 0
             && id == self.self_id
-            && self.id_index.get(&id).and_then(|s| self.instances.get(*s))
+            && self.slot_of(id).and_then(|s| self.instances.get(s))
                 .map(|i| i.id == id && !i.alive).unwrap_or(false)
     }
 
@@ -897,28 +1302,49 @@ impl World {
     /// the corpse even after `action_kill_object`. `purge_dead` drops those
     /// records at the end of the frame, so lookups and draws never see them.
     pub fn destroy(&mut self, id: i32) {
-        self.invalidate_box_cache();
+        self.invalidate_box(id);
         if let Some(slot) = self.id_index.get(&id).copied() {
             if let Some(inst) = self.instances.get_mut(slot) {
                 if inst.id == id {
                     inst.alive = false;
+                    self.dead_records = true;
                 }
             }
         }
     }
 
     /// Drop the dead records `destroy` kept for the rest of the current frame.
+    ///
+    /// The index entries go immediately, so a lookup never resolves a dead id;
+    /// the records themselves stay as tombstones until a quarter of the vector
+    /// is dead. Compacting (and rebuilding the index) on every frame with a
+    /// death re-inserted every surviving id in a combat room.
     pub fn purge_dead(&mut self) {
-        if self.instances.iter().any(|i| !i.alive) {
+        let mut dead = 0usize;
+        for inst in &self.instances {
+            if !inst.alive {
+                self.id_index.remove(&inst.id);
+                dead += 1;
+            }
+        }
+        if dead == 0 {
+            return;
+        }
+        // `destroy` already removed each dead id's box; only a compaction
+        // (which renumbers nothing but drops the tombstones) needs the
+        // wholesale clear, because it rebuilds the slot layout.
+        if dead * 4 >= self.instances.len() {
             self.invalidate_box_cache();
             self.instances.retain(|i| i.alive);
             self.rebuild_id_index();
+            // Every dead record is gone, so the filter can be skipped again.
+            self.dead_records = false;
         }
     }
 
     /// The object slot and creation slot of an id, in O(1).
     pub fn object_and_slot(&self, id: i32) -> Option<(usize, usize)> {
-        let slot = *self.id_index.get(&id)?;
+        let slot = self.slot_of(id)?;
         self.instances.get(slot).map(|i| (i.object, slot))
     }
 
@@ -1017,7 +1443,15 @@ impl World {
         if object.is_empty() || field.is_empty() || object.contains(|c: char| c.is_ascii_digit()) {
             return None;
         }
-        if !self.objects.iter().any(|d| d.name == object) {
+        // The name index mkboot builds at boot answers in one hash probe;
+        // a linear scan over all 957 object names per call made every
+        // qualified action parameter (`Monkey.x`, `Monkeydirection.direction`)
+        // pay O(objects) — NUB"""""s Step alone made several per instance.
+        // The scan stays as the fallback for worlds built without the index
+        // (tests), where the result is identical.
+        if self.object_by_name.get(object).is_none()
+            && !self.objects.iter().any(|d| d.name == object)
+        {
             return None;
         }
         // An object with no live instance reads 0, which is what GameMaker does
@@ -1178,20 +1612,49 @@ impl World {
     pub fn meeting_at(&self, caller: i32, x: f64, y: f64, object: i32) -> bool {
         let Some(inst) = self.get_ref(caller) else { return false };
         let Some(mine) = self.mask_box_at(inst, x, y) else { return false };
-        for other in self.live() {
-            if other.id == caller {
+        // Candidate ids: the ancestor bucket for an object query (creation
+        // order, descendants included — the same set `object_matches`
+        // walked for, without scanning every live instance per call), the
+        // cached box list for -3, and the single id for a concrete
+        // instance-id query (>= 100000). Other negatives select nothing.
+        if object >= 100_000 {
+            if object == caller {
+                return false;
+            }
+            let Some(b) = self.bbox_of(object) else { return false };
+            if !mine.overlaps(&b) {
+                return false;
+            }
+            let Some(other) = self.get_ref(object) else { return false };
+            return self.masks_overlap_at(inst, x, y, other, other.x, other.y);
+        }
+        if object == -3 {
+            for (oid, b) in self.boxes().iter() {
+                let oid = *oid;
+                if oid == caller || !mine.overlaps(b) {
+                    continue;
+                }
+                if let Some(other) = self.get_ref(oid) {
+                    if other.alive && self.masks_overlap_at(inst, x, y, other, other.x, other.y) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+        if object < 0 {
+            return false;
+        }
+        let Some(bucket) = self.tree_ids.get(object as usize) else { return false };
+        for &oid in bucket {
+            if oid == caller {
                 continue;
             }
-            // A GML object argument can be an object index (and then a parent
-            // includes its children), a concrete instance id (>= 100000, the
-            // runner's id space), or -3 for every instance. Other negatives
-            // select nothing, exactly as the runner's object table does.
-            if !self.object_matches(other.object, object)
-                && !(object >= 100_000 && other.id == object)
-            {
+            let Some(other) = self.get_ref(oid) else { continue };
+            if !other.alive {
                 continue;
             }
-            let Some(b) = self.bbox_of(other.id) else { continue };
+            let Some(b) = self.box_of(oid).or_else(|| self.bbox_of(oid)) else { continue };
             if mine.overlaps(&b) && self.masks_overlap_at(inst, x, y, other, other.x, other.y) {
                 return true;
             }
@@ -1219,8 +1682,10 @@ impl World {
     /// `FUN_004ac734(inst, 1, ..., mouse_x, mouse_y)` takes the bbox branch and
     /// then tests the current frame's mask; the port used to stop at the bbox,
     /// so clicks in a sprite's transparent corner still hit the instance.
-    fn point_in_instance(&self, inst: &Instance, x: f64, y: f64) -> bool {
-        let Some(box2) = self.bbox_of_inst(inst) else { return false };
+    /// Is `(x, y)` inside this instance's precise mouse mask? The cached
+    /// broad-phase box arrives with the call; a sprite with no mask record
+    /// keeps the box answer, matching the runner's fallback.
+    fn point_in_instance_box(&self, inst: &Instance, x: f64, y: f64, box2: &crate::collision::Box2) -> bool {
         if x < box2.left || x > box2.right || y < box2.top || y > box2.bottom {
             return false;
         }
@@ -1249,7 +1714,7 @@ impl World {
         }
         let ix = px.floor() as usize;
         let iy = py.floor() as usize;
-        mask.pixels[iy * mask.width + ix] != 0
+        mask.pixels.has(iy * mask.width + ix)
     }
 
     /// The pixel half of a collision test: `a` is placed at `(ax, ay)`.
@@ -1313,18 +1778,22 @@ impl World {
         }
         let mut y = y0;
         while y <= y1 {
+            // Row terms are constant across the row: hoisting them out of
+            // the pixel loop drops two divisions and two floors per pixel.
+            // The arithmetic is identical (same operands, same order), so
+            // the tested pixels are unchanged.
+            let row_a = ((y - ay) / ays + ma.yorigin).floor() as i64 * ka.width as i64;
+            let row_b = ((y - by) / bys + mb.yorigin).floor() as i64 * kb.width as i64;
             let mut x = x0;
             while x <= x1 {
-                let ia = (((y - ay) / ays + ma.yorigin).floor() as i64 * ka.width as i64
-                    + ((x - ax) / axs + ma.xorigin).floor() as i64) as isize;
-                let ib = (((y - by) / bys + mb.yorigin).floor() as i64 * kb.width as i64
-                    + ((x - bx) / bxs + mb.xorigin).floor() as i64) as isize;
+                let ia = (row_a + ((x - ax) / axs + ma.xorigin).floor() as i64) as isize;
+                let ib = (row_b + ((x - bx) / bxs + mb.xorigin).floor() as i64) as isize;
                 if ia >= 0
                     && ib >= 0
                     && (ia as usize) < ka.pixels.len()
                     && (ib as usize) < kb.pixels.len()
-                    && ka.pixels[ia as usize] != 0
-                    && kb.pixels[ib as usize] != 0
+                    && ka.pixels.has(ia as usize)
+                    && kb.pixels.has(ib as usize)
                 {
                     return true;
                 }
@@ -1458,25 +1927,234 @@ impl World {
         let found = if object >= 100_000 {
             self.live().find(|i| i.id == object)
         } else {
-            self.live().find(|i| self.object_matches(i.object, object))
+            // The tree bucket already holds this object's instances in
+            // creation order, so its first live entry is exactly the
+            // instance the live scan found — without walking the room.
+            self.first_of_object(object as usize)
+                .and_then(|id| self.get_ref(id))
         };
         found.map(|i| (i.x, i.y))
+    }
+
+    /// The action lists for `(object, group, kind)`, resolved once and shared.
+    /// Same lookup as [`crate::events::action_lists`], without copying the
+    /// action tree on every call.
+    pub fn action_lists(
+        &self,
+        object: usize,
+        group: u32,
+        kind: u32,
+    ) -> std::rc::Rc<Vec<(std::rc::Rc<Vec<gmdata::object::Action>>, Vec<u32>)>> {
+        let key = (object, group, kind);
+        if let Some(hit) = self.action_lists_cache.borrow().get(&key) {
+            return std::rc::Rc::clone(hit);
+        }
+        let resolved = crate::events::action_lists(self, object, group, kind)
+            .into_iter()
+            .map(|l| {
+                let jumps = crate::events::block_jumps(&l);
+                (std::rc::Rc::new(l), jumps)
+            })
+            .collect::<Vec<_>>();
+        let cached = std::rc::Rc::new(resolved);
+        self.action_lists_cache
+            .borrow_mut()
+            .insert(key, std::rc::Rc::clone(&cached));
+        cached
     }
 
     pub fn of_object(&self, object: usize) -> Vec<i32> {
         // FUN_004e40f0's >= 100000 branch counts the one instance with that
         // id; object_matches works on object slots, so this branch belongs
-        // here, not in a comparison of the slot with the id.
+        // here, not in a comparison of the slot with the id. `id_index` makes
+        // it a direct lookup instead of a room scan.
         if object >= 100_000 {
-            return self.live().filter(|i| i.id == object as i32).map(|i| i.id).collect();
+            let id = object as i32;
+            return match self.get_ref(id) {
+                Some(inst) if inst.alive => vec![id],
+                _ => Vec::new(),
+            };
         }
-        let mut out = Vec::new();
-        for inst in self.live() {
-            if self.object_matches(inst.object, object as i32) {
-                out.push(inst.id);
+        // The ancestor bucket already holds the answer in creation order;
+        // only instances destroyed since the last rebuild have to be dropped.
+        // This replaces a scan of every live instance plus a parent-chain walk
+        // for each one.
+        let Some(ids) = self.tree_ids.get(object) else {
+            return Vec::new();
+        };
+        if !self.dead_records {
+            return ids.clone();
+        }
+        let slots = self.tree_slots.get(object).map(Vec::as_slice).unwrap_or(&[]);
+        let mut out = Vec::with_capacity(ids.len());
+        for (&id, &slot) in ids.iter().zip(slots) {
+            if let Some(inst) = self.instances.get(slot as usize) {
+                if inst.id == id && inst.alive {
+                    out.push(id);
+                }
             }
         }
         out
+    }
+
+    /// First live id in `of_object(object)` without cloning the bucket.
+    /// `Obj.field` reads and the view target ask only for that one id:
+    /// cloning a 600-id bucket to keep element 0 was pure waste on every
+    /// such read (NUB""s Step reads `Monkey.direction` and friends
+    /// constantly). Same liveness rule as `of_object`.
+    pub(crate) fn first_of_object(&self, object: usize) -> Option<i32> {
+        if object >= 100_000 {
+            let id = object as i32;
+            return match self.get_ref(id) {
+                Some(inst) if inst.alive => Some(id),
+                _ => None,
+            };
+        }
+        let ids = self.tree_ids.get(object)?;
+        if !self.dead_records {
+            return ids.first().copied();
+        }
+        let slots = self.tree_slots.get(object).map(Vec::as_slice).unwrap_or(&[]);
+        for (&id, &slot) in ids.iter().zip(slots.iter()) {
+            if let Some(inst) = self.instances.get(slot as usize) {
+                if inst.id == id && inst.alive {
+                    return Some(id);
+                }
+            }
+        }
+        None
+    }
+
+    /// `of_object` into a caller-owned buffer. The applies-to loops in
+    /// `events` dispatch to every target while mutating the world (and can
+    /// re-enter through a nested applies-to), so they take
+    /// `dispatch_ids_scratch` out, fill it here, iterate by index, and put
+    /// it back — the same pattern the frame phases use. A re-entrant fill
+    /// finds the buffer already taken and simply allocates its own.
+    pub(crate) fn of_object_into(&self, object: usize, out: &mut Vec<i32>) {
+        out.clear();
+        if object >= 100_000 {
+            let id = object as i32;
+            if let Some(inst) = self.get_ref(id) {
+                if inst.alive {
+                    out.push(id);
+                }
+            }
+            return;
+        }
+        let Some(ids) = self.tree_ids.get(object) else { return };
+        if !self.dead_records {
+            out.extend_from_slice(ids);
+            return;
+        }
+        let slots = self.tree_slots.get(object).map(Vec::as_slice).unwrap_or(&[]);
+        for (&id, &slot) in ids.iter().zip(slots) {
+            if let Some(inst) = self.instances.get(slot as usize) {
+                if inst.id == id && inst.alive {
+                    out.push(id);
+                }
+            }
+        }
+    }
+
+    /// `of_object(object).len()` without the clone. `instance_count` and
+    /// `instance_number` ask only for the count, and they run inside hot
+    /// Step events; copying the whole bucket to count it was pure waste.
+    /// Mirrors `of_object` exactly: an id (>= 100000) counts 1 when alive,
+    /// otherwise the live ids in the object's tree bucket.
+    /// Minimum box-to-box distance from `caller` to any instance the query
+    /// selects: `-3` all, `-2` the collision `other`, `>= 100000` that exact
+    /// instance, otherwise the ancestor bucket for the object slot (the same
+    /// set `object_matches` walked for). `None` where the runner's sentinel
+    /// applies (no self box, or `-2` with no other): the caller prints -1.
+    /// The bucket makes an object query cost O(bucket), not O(room):
+    /// `boxes()` plus a `get_ref` hash lookup and a parent-chain walk per
+    /// live instance made `distance_to_object(Monkey)` from 14 NotSolidjump
+    /// steps cost ~35 µs each in a 620-instance room — measured ~0.5 ms of
+    /// STEP per frame, the single largest Step cost in the cage room.
+    pub fn min_distance_to(&self, caller: i32, object: i32) -> Option<f64> {
+        let mine = self.bbox_of(caller)?;
+        let gap = |b: &crate::collision::Box2| -> f64 {
+            let dx = (b.left - mine.right).max(mine.left - b.right).max(0.0);
+            let dy = (b.top - mine.bottom).max(mine.top - b.bottom).max(0.0);
+            (dx * dx + dy * dy).sqrt()
+        };
+        if object == -2 {
+            if self.other_id == 0 {
+                return None;
+            }
+            if self.other_id == caller {
+                return Some(f64::INFINITY);
+            }
+            return self.bbox_of(self.other_id).map(|b| gap(&b));
+        }
+        if object >= 100_000 {
+            if object == caller {
+                return Some(f64::INFINITY);
+            }
+            return match self.box_of(object).or_else(|| self.bbox_of(object)) {
+                Some(b) => Some(gap(&b)),
+                None => Some(f64::INFINITY),
+            };
+        }
+        if object == -3 {
+            let mut best = f64::INFINITY;
+            for (other, b) in self.boxes().iter() {
+                if *other == caller {
+                    continue;
+                }
+                best = best.min(gap(b));
+            }
+            return Some(best);
+        }
+        if object < 0 {
+            return Some(f64::INFINITY);
+        }
+        let mut best = f64::INFINITY;
+        let Some(bucket) = self.tree_ids.get(object as usize) else {
+            return Some(f64::INFINITY);
+        };
+        let slots = self.tree_slots.get(object as usize).map(Vec::as_slice).unwrap_or(&[]);
+        for (&oid, &slot) in bucket.iter().zip(slots.iter()) {
+            if oid == caller {
+                continue;
+            }
+            if self.dead_records {
+                match self.instances.get(slot as usize) {
+                    Some(inst) if inst.id == oid && inst.alive => {}
+                    _ => continue,
+                }
+            }
+            if let Some(b) = self.box_of(oid).or_else(|| self.bbox_of(oid)) {
+                best = best.min(gap(&b));
+            }
+        }
+        Some(best)
+    }
+
+    pub fn count_of_object(&self, object: usize) -> usize {
+        if object >= 100_000 {
+            return match self.get_ref(object as i32) {
+                Some(inst) if inst.alive => 1,
+                _ => 0,
+            };
+        }
+        let Some(ids) = self.tree_ids.get(object) else {
+            return 0;
+        };
+        if !self.dead_records {
+            return ids.len();
+        }
+        let slots = self.tree_slots.get(object).map(Vec::as_slice).unwrap_or(&[]);
+        let mut n = 0;
+        for (&id, &slot) in ids.iter().zip(slots) {
+            if let Some(inst) = self.instances.get(slot as usize) {
+                if inst.id == id && inst.alive {
+                    n += 1;
+                }
+            }
+        }
+        n
     }
 
     /// Does an instance of `actual` answer a query for `wanted`? The runner
@@ -1561,11 +2239,11 @@ impl World {
             Some(inst) => (inst.xprevious + inst.hspeed, inst.yprevious + inst.vspeed),
             None => return,
         };
-        if let Ok(inst) = self.get(id) {
+        if let Ok(mut inst) = self.get(id) {
             inst.x = x;
             inst.y = y;
         }
-        self.invalidate_box_cache();
+        self.invalidate_box(id);
     }
 
     /// The runner's `FUN_004abf7c`: put the instance back where it was before
@@ -1576,23 +2254,30 @@ impl World {
             Some(inst) => (inst.xprevious, inst.yprevious),
             None => return,
         };
-        if let Ok(inst) = self.get(id) {
+        if let Ok(mut inst) = self.get(id) {
             inst.x = x;
             inst.y = y;
         }
-        self.invalidate_box_cache();
+        self.invalidate_box(id);
     }
 
-    /// The bounding box of a live instance, when it has a sprite.
+    /// The bounding box of a live instance, when it has a sprite. A miss
+    /// is computed once and memoised in `box_by_id` (until the next
+    /// invalidation), so the hundreds of per-frame probes against one
+    /// instance are hash hits instead of recomputed mask edges.
     pub fn bbox_of(&self, id: i32) -> Option<crate::collision::Box2> {
         if let Some(b) = self.box_by_id.borrow().get(&id).copied() {
             return Some(b);
         }
-        let inst = self.get_ref(id)?;
-        if !inst.alive {
-            return None;
-        }
-        self.bbox_of_inst(inst)
+        let b = {
+            let inst = self.get_ref(id)?;
+            if !inst.alive {
+                return None;
+            }
+            self.bbox_of_inst(inst)
+        }?;
+        self.box_by_id.borrow_mut().insert(id, b);
+        Some(b)
     }
 
     /// The same box for an instance already in hand. The collision probes walk
@@ -1655,9 +2340,44 @@ impl World {
         })
     }
 
-    /// Drop the frame's box cache and its id lookup together.
+    /// Builtin fields a cached box depends on (position, sprite, scale,
+    /// frame). Writing any other variable — the overwhelming majority of
+    /// GML assignments — cannot change a mask box, so the per-frame cache
+    /// survives it instead of being dropped on every write.
+    fn box_affecting(name: &str) -> bool {
+        matches!(
+            name,
+            "x" | "y" | "sprite_index" | "image_xscale" | "image_yscale" | "image_index"
+        )
+    }
+
+    /// Drop only the named instance's cached box. A create, a destroy, or a
+    /// box-affecting write to one instance used to drop the whole room's box
+    /// cache, so in the cage (hundreds of creates/destroys a frame) the next
+    /// `boxes()` recomputed every live box over and over. The shared `boxes()`
+    /// vector is dropped too, because a caller holding it would read a stale
+    /// entry for this id; its capacity survives for the rebuild. The other
+    /// ids' entries stay in `box_by_id`, which the rebuild reuses instead of
+    /// recomputing them.
+    fn invalidate_box(&self, id: i32) {
+        self.box_by_id.borrow_mut().remove(&id);
+        if let Some(rc) = self.boxes_cache.borrow_mut().take() {
+            if let Ok(vec) = std::rc::Rc::try_unwrap(rc) {
+                *self.boxes_scratch.borrow_mut() = vec;
+            }
+        }
+    }
+
+    /// Drop the frame's box cache and its id lookup together. For the
+    /// wholesale moves that touch most instances at once (the motion pass,
+    /// a purge/compaction, a load): per-instance removal would cost more
+    /// than the full clear there.
     fn invalidate_box_cache(&self) {
-        self.boxes_cache.borrow_mut().take();
+        if let Some(rc) = self.boxes_cache.borrow_mut().take() {
+            if let Ok(vec) = std::rc::Rc::try_unwrap(rc) {
+                *self.boxes_scratch.borrow_mut() = vec;
+            }
+        }
         self.box_by_id.borrow_mut().clear();
     }
 
@@ -1668,24 +2388,78 @@ impl World {
         if let Some(cached) = self.boxes_cache.borrow().as_ref() {
             return std::rc::Rc::clone(cached);
         }
-        let ids: Vec<i32> = self.live().map(|i| i.id).collect();
-        let out: Vec<(i32, crate::collision::Box2)> = ids
-            .into_iter()
-            .filter_map(|id| self.bbox_of(id).map(|b| (id, b)))
-            .collect();
-        self.box_by_id.borrow_mut().clear();
-        for (id, b) in &out {
-            self.box_by_id.borrow_mut().insert(*id, *b);
+        // The capacity retained by `invalidate_box_cache`. A new `Vec` (and a
+        // new `Rc`) every frame was one allocation per rebuild.
+        let mut out = std::mem::take(&mut *self.boxes_scratch.borrow_mut());
+        out.clear();
+        // Entries a per-instance invalidation left behind are hits here, so
+        // a rebuild after one create/destroy recomputes only the boxes that
+        // actually changed instead of the whole room's.
+        for inst in self.live() {
+            if let Some(b) = self.bbox_of(inst.id) {
+                out.push((inst.id, b));
+            }
         }
         let boxed = std::rc::Rc::new(out);
         self.boxes_cache.borrow_mut().replace(std::rc::Rc::clone(&boxed));
         boxed
     }
 
+    /// The cached box of one instance, when `boxes()` has filled the cache.
+    /// Saves the linear scan that every distance query used to do over the
+    /// whole box vector to find its own entry.
+    pub fn box_of(&self, id: i32) -> Option<crate::collision::Box2> {
+        self.box_by_id.borrow().get(&id).copied()
+    }
+
     /// Drop the per-frame bbox cache. Anything that moves instances outside
     /// the world's own mutators (the frame's motion pass) must call this, or
     /// the collision phase pairs against stale positions — a frame late,
     /// which strands a mover inside the solid it should have landed on.
+    /// Drop the resolved action-list cache. The game never edits an object's
+    /// events after boot, so a world's cache is valid for its lifetime; only
+    /// tests that build a definition and then change it between dispatches
+    /// need to refresh it.
+    /// Memoised `events::has_actions`: the parent-chain event scan was
+    /// repeated for every visible instance of an object on every Draw.
+    pub fn has_actions_cached(&self, object: usize, group: u32, kind: u32) -> bool {
+        let key = (object, group, kind);
+        if let Some(v) = self.has_actions_cache.borrow().get(&key) {
+            return *v;
+        }
+        let v = crate::events::has_actions(self, object, group, kind);
+        self.has_actions_cache.borrow_mut().insert(key, v);
+        v
+    }
+
+    /// The objects (ascending) that run `(group, kind)` in a Step-family
+    /// phase: those with an own or inherited event for it. Memoised on the
+    /// world — a phase used to probe `has_actions_cached` for all 957
+    /// objects (a hash lookup each) every frame.
+    pub fn phase_objects(&self, group: u32, kind: u32) -> std::rc::Rc<Vec<usize>> {
+        let key = (group, kind);
+        if let Some(v) = self.phase_objects_cache.borrow().get(&key) {
+            return std::rc::Rc::clone(v);
+        }
+        let mut objects = Vec::new();
+        for object in 0..self.objects.len() {
+            if self.has_actions_cached(object, group, kind) {
+                objects.push(object);
+            }
+        }
+        let objects = std::rc::Rc::new(objects);
+        self.phase_objects_cache
+            .borrow_mut()
+            .insert(key, std::rc::Rc::clone(&objects));
+        objects
+    }
+
+    pub fn clear_action_lists(&self) {
+        self.action_lists_cache.borrow_mut().clear();
+        self.has_actions_cache.borrow_mut().clear();
+        self.phase_objects_cache.borrow_mut().clear();
+    }
+
     pub fn invalidate_boxes(&self) {
         self.invalidate_box_cache();
     }
@@ -1759,7 +2533,7 @@ impl World {
                 return false;
             };
             def.name.to_ascii_lowercase().contains("close")
-                && crate::events::has_actions(self, inst.object, 6, 4)
+                && self.has_actions_cached(inst.object, 6, 4)
         });
         let Some(id) = closer else {
             return Ok(false);
@@ -1778,13 +2552,31 @@ impl World {
         // drag handle (object 873, `statsbarthi`) is deliberately invisible and
         // receives the mouse events that move the window. Filtering it out
         // left the window locked at its initial view position.
-        let mut hits: Vec<(f64, i32)> = self
-            .live()
-            .filter(|i| self.point_in_instance(i, x, y))
-            .map(|i| (i.depth, i.id))
-            .collect();
-        hits.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal).then(b.1.cmp(&a.1)));
-        hits.into_iter().map(|(_, id)| id).collect()
+        let boxes = self.boxes();
+        let mut hits: Vec<i32> = Vec::new();
+        for (id, b) in boxes.iter() {
+            if x < b.left || x > b.right || y < b.top || y > b.bottom {
+                continue;
+            }
+            if let Some(inst) = self.get_ref(*id) {
+                if self.point_in_instance_box(inst, x, y, b) {
+                    hits.push(*id);
+                }
+            }
+        }
+        // Topmost first: depth descending, then id ascending. Hits are few,
+        // so resolving depth per comparison is cheaper than a second
+        // `(depth, id)` vector plus its collecting `map` (two allocations
+        // per hit test, every frame).
+        hits.sort_by(|a, b| {
+            let da = self.get_ref(*a).map(|i| i.depth).unwrap_or(0.0);
+            let db = self.get_ref(*b).map(|i| i.depth).unwrap_or(0.0);
+            // Same tie-break as before: equal depth, higher id first (the
+            // draw order reversed draws the later-created instance last,
+            // so the hit test delivers to it first).
+            db.partial_cmp(&da).unwrap_or(std::cmp::Ordering::Equal).then(b.cmp(a))
+        });
+        hits
     }
 
     /// The runner empties its keyboard and mouse tables when a room is entered
@@ -1840,38 +2632,57 @@ impl World {
         self.stale_mouse.retain(|button| new.mouse.contains(button));
         new.keys.retain(|key| !self.stale_keys.contains(key));
         new.mouse.retain(|button| !self.stale_mouse.contains(button));
-        let previous: std::collections::BTreeSet<u32> = self.input.keys.iter().copied().collect();
-        let now: std::collections::BTreeSet<u32> = new.keys.iter().copied().collect();
+        // Sorted, deduplicated held tables. The old code built four
+        // `BTreeSet`s to take differences, allocating a tree node per key;
+        // a two-pointer merge over sorted slices is the same set algebra
+        // without the trees, and the output vectors keep their capacity.
+        let mut scratch = std::mem::take(&mut self.input_scratch);
+        let mut previous = std::mem::take(&mut scratch[0]);
+        previous.clear();
+        previous.extend_from_slice(&self.input.keys);
+        previous.sort_unstable();
+        previous.dedup();
+        let mut now = std::mem::take(&mut scratch[1]);
+        now.clear();
+        now.extend_from_slice(&new.keys);
+        now.sort_unstable();
+        now.dedup();
         // A window loop reports the edges it saw, so the caller's lists are
         // honoured; a caller that only reports held keys gets the edges derived
         // from the change since the previous frame.
-        let mut released: std::collections::BTreeSet<u32> = previous.difference(&now).copied().collect();
-        released.extend(new.released.iter().copied());
-        let mut released: Vec<u32> = released.into_iter().collect();
-        released.sort_unstable();
+        let mut released = std::mem::take(&mut self.released);
+        released.clear();
+        merge_difference(&previous, &now, &mut released);
+        merge_edges(&mut released, &mut new.released);
         self.released = released.clone();
-        let mut pressed: std::collections::BTreeSet<u32> = now.difference(&previous).copied().collect();
-        pressed.extend(new.pressed.iter().copied());
-        let mut pressed: Vec<u32> = pressed.into_iter().collect();
-        pressed.sort_unstable();
-        let previous_mouse: std::collections::BTreeSet<u32> = self.input.mouse.iter().copied().collect();
-        let now_mouse: std::collections::BTreeSet<u32> = new.mouse.iter().copied().collect();
+        let mut pressed = std::mem::take(&mut self.input.pressed);
+        pressed.clear();
+        merge_difference(&now, &previous, &mut pressed);
+        merge_edges(&mut pressed, &mut new.pressed);
+        let mut previous_mouse = std::mem::take(&mut scratch[2]);
+        previous_mouse.clear();
+        previous_mouse.extend_from_slice(&self.input.mouse);
+        previous_mouse.sort_unstable();
+        previous_mouse.dedup();
+        let mut now_mouse = std::mem::take(&mut scratch[3]);
+        now_mouse.clear();
+        now_mouse.extend_from_slice(&new.mouse);
+        now_mouse.sort_unstable();
+        now_mouse.dedup();
         // The window reports mouse edges too, and a scripted trace may report
         // an edge without the held list; keep both sources, deduplicated.
-        let mut mouse_pressed: std::collections::BTreeSet<u32> =
-            now_mouse.difference(&previous_mouse).copied().collect();
-        mouse_pressed.extend(new.mouse_pressed.iter().copied());
-        let mut mouse_pressed: Vec<u32> = mouse_pressed.into_iter().collect();
-        mouse_pressed.sort_unstable();
-        let mut mouse_released: std::collections::BTreeSet<u32> =
-            previous_mouse.difference(&now_mouse).copied().collect();
-        mouse_released.extend(new.mouse_released.iter().copied());
-        let mut mouse_released: Vec<u32> = mouse_released.into_iter().collect();
-        mouse_released.sort_unstable();
+        let mut mouse_pressed = std::mem::take(&mut self.input.mouse_pressed);
+        mouse_pressed.clear();
+        merge_difference(&now_mouse, &previous_mouse, &mut mouse_pressed);
+        merge_edges(&mut mouse_pressed, &mut new.mouse_pressed);
+        let mut mouse_released = std::mem::take(&mut self.input.mouse_released);
+        mouse_released.clear();
+        merge_difference(&previous_mouse, &now_mouse, &mut mouse_released);
+        merge_edges(&mut mouse_released, &mut new.mouse_released);
         // This runs *before* `self.input` is replaced, so reading the old
         // vector made `mouse_lastbutton` one frame behind the click. The
-        // runner's mouse table is ordered by button, hence the sorted set.
-        self.mouse_lastbutton = now_mouse.iter().next().copied().or(self.mouse_lastbutton);
+        // runner's mouse table is ordered by button.
+        self.mouse_lastbutton = now_mouse.first().copied().or(self.mouse_lastbutton);
         // Typed characters go through the key table: backspace deletes, and
         // every other key appends when it is a printable character.
         for ch in &new.chars {
@@ -1898,7 +2709,7 @@ impl World {
             self.keyboard_string.pop();
         }
         for key in new.keys.iter() {
-            if !previous.contains(key) {
+            if previous.binary_search(key).is_err() {
                 self.keyboard_lastkey = *key;
             }
         }
@@ -1907,17 +2718,24 @@ impl World {
         if let Some(key) = pressed.last() {
             self.keyboard_key = *key;
         }
-        if released.contains(&self.keyboard_key) {
+        if released.binary_search(&self.keyboard_key).is_ok() {
             self.keyboard_key = 0;
         }
+        scratch[0] = previous;
+        scratch[2] = previous_mouse;
+        // Recycle last frame's held tables into the scratch slots `now` and
+        // `now_mouse` vacated, so no input vector allocates per frame.
+        scratch[1] = std::mem::take(&mut self.input.keys);
+        scratch[3] = std::mem::take(&mut self.input.mouse);
+        self.input_scratch = scratch;
         self.input = crate::frame::Input {
             // The runner dispatches keyboard and mouse events in key/button
             // order, not in whatever order the window reported them; a
             // scripted trace or minifb's key vector can carry either.
-            keys: now.iter().copied().collect(),
+            keys: now,
             pressed,
             released,
-            mouse: now_mouse.iter().copied().collect(),
+            mouse: now_mouse,
             chars: new.chars,
             mouse_x: new.mouse_x,
             mouse_y: new.mouse_y,
@@ -1998,26 +2816,101 @@ impl World {
     /// `action_if_object`: is there an instance of `object` (an object index, an
     /// instance id, or -3 for any) whose mask collides with the caller's?
     pub fn object_colliding_with(&self, caller: i32, object: i32) -> bool {
-        let candidates: Vec<i32> = if object == -3 {
-            self.live().map(|i| i.id).collect()
-        } else if object < 100000 {
-            self.of_object(object as usize)
-        } else {
-            vec![object]
-        };
-        candidates
-            .into_iter()
-            .any(|id| id != caller && self.collides(caller, id))
+        // Iterate the candidates in place instead of collecting them first:
+        // `any` usually answers on an early hit, and the full-room `-3`
+        // case used to copy every live id just to test the first.
+        if object == -3 {
+            return self
+                .live()
+                .any(|i| i.id != caller && self.collides(caller, i.id));
+        }
+        if object < 100000 {
+            // In place over the bucket (dead records filtered by slot),
+            // not a clone: `action_if_object` runs inside Step events,
+            // and `any` usually stops on the first hit.
+            let bucket = self.tree_ids.get(object as usize);
+            let slots = self.tree_slots.get(object as usize);
+            let Some(bucket) = bucket else { return false };
+            let slots: &[u32] = slots.map(|v| v.as_slice()).unwrap_or(&[]);
+            if self.dead_records {
+                for (&id, &slot) in bucket.iter().zip(slots.iter()) {
+                    if id == caller {
+                        continue;
+                    }
+                    if let Some(inst) = self.instances.get(slot as usize) {
+                        if inst.id == id && inst.alive && self.collides(caller, id) {
+                            return true;
+                        }
+                    }
+                }
+                return false;
+            }
+            return bucket.iter().any(|&id| id != caller && self.collides(caller, id));
+        }
+        object != caller && self.collides(caller, object)
     }
 
     /// Evaluate one GML expression in the current instance's scope. This is
     /// what the runner does to an action's parameter text before dispatch.
     pub fn eval_expression(&mut self, source: &str) -> Result<Value, Error> {
-        let expr = gmvm::parser::parse_expression(source)?;
+        // Parse once per distinct text. The runner compiles an action's
+        // parameter when it loads the room; the port reads GML text, so this
+        // is the equivalent cache (the same shape as `code_cache`).
+        let key = source.trim();
+        // The one-entry memo first: an object's instances evaluate the same
+        // parameter text back to back, so the stored copy usually compares
+        // equal without hashing into the map.
+        let last = self.last_expr.borrow().as_ref()
+            .filter(|(text, _)| text == key)
+            .map(|(_, expr)| std::rc::Rc::clone(expr));
+        // Bound before the match: a scrutinee temporary would keep the
+        // borrow alive into the arms and panic on the insert below.
+        let cached = self.expr_cache.borrow().get(key).cloned();
+        let expr = match last {
+            Some(expr) => expr,
+            None => match cached {
+                Some(expr) => {
+                    *self.last_expr.borrow_mut() =
+                        Some((key.to_string(), std::rc::Rc::clone(&expr)));
+                    expr
+                }
+                None => {
+                    let expr = std::rc::Rc::new(gmvm::parser::parse_expression(key)?);
+                    self.expr_cache
+                        .borrow_mut()
+                        .insert(key.to_string(), std::rc::Rc::clone(&expr));
+                    *self.last_expr.borrow_mut() =
+                        Some((key.to_string(), std::rc::Rc::clone(&expr)));
+                    expr
+                }
+            },
+        };
         let scripts = self.scripts.clone();
+        let scope = self.take_scope();
         let mut interp = gmvm::interp::Interp::new(self);
         interp.scripts = scripts;
-        interp.eval(&expr)
+        interp.vars = scope;
+        let result = interp.eval(&expr);
+        let mut scope = std::mem::replace(&mut interp.vars, gmvm::scope::Scope::new());
+        self.return_scope(&mut scope);
+        result
+    }
+
+    /// A pooled interpreter scope, reset to fresh state, or a new one.
+    fn take_scope(&mut self) -> gmvm::scope::Scope {
+        match self.interp_pool.pop() {
+            Some(mut scope) => {
+                scope.reset();
+                scope
+            }
+            None => gmvm::scope::Scope::new(),
+        }
+    }
+
+    fn return_scope(&mut self, scope: &mut gmvm::scope::Scope) {
+        if self.interp_pool.len() < 8 {
+            self.interp_pool.push(std::mem::replace(scope, gmvm::scope::Scope::new()));
+        }
     }
 
     /// Dispatch one event family/sub-event to one instance, restoring `self`
@@ -2049,23 +2942,33 @@ impl World {
         // exactly like every other `draw_text` the game makes.
         let program = self.program_for(source)?;
         let scripts = self.scripts.clone();
+        let scope = self.take_scope();
         let mut interp = gmvm::interp::Interp::new(self);
         interp.scripts = scripts;
+        interp.vars = scope;
         if !args.is_empty() {
-            let mut frame = std::collections::BTreeMap::new();
-            for (i, v) in args.iter().enumerate().take(gmvm::interp::ARGUMENT_SLOTS) {
-                frame.insert(format!("argument{i}"), v.clone());
-            }
-            frame.insert("argument_count".into(), Value::Real(args.len() as f64));
-            interp.vars.push_frame(frame);
+            interp.vars.push_frame(gmvm::interp::argument_frame(args));
         }
-        interp.run(&program)
+        let result = interp.run(&program);
+        let mut scope = std::mem::replace(&mut interp.vars, gmvm::scope::Scope::new());
+        self.return_scope(&mut scope);
+        result
     }
 
     /// The parsed program for a piece of GML, parsing it on first use.
     fn program_for(&self, source: &str) -> Result<std::rc::Rc<Vec<gmvm::ast::Stmt>>, Error> {
+        // The one-entry memo first (see `last_code`): a code action runs for
+        // every instance of its object in a row, and hashing a whole
+        // program's text per instance was the map's main cost.
+        if let Some((text, program)) = self.last_code.borrow().as_ref() {
+            if text == source {
+                return Ok(std::rc::Rc::clone(program));
+            }
+        }
         if let Some(hit) = self.code_cache.borrow().get(source) {
-            return Ok(std::rc::Rc::clone(hit));
+            let hit = std::rc::Rc::clone(hit);
+            *self.last_code.borrow_mut() = Some((source.to_string(), std::rc::Rc::clone(&hit)));
+            return Ok(hit);
         }
         // A malformed GML fragment is a typed runner error, not a panic that
         // takes down the whole frame (G1: no silent skips, no aborts).
@@ -2073,6 +2976,7 @@ impl World {
         self.code_cache
             .borrow_mut()
             .insert(source.to_string(), std::rc::Rc::clone(&parsed));
+        *self.last_code.borrow_mut() = Some((source.to_string(), std::rc::Rc::clone(&parsed)));
         Ok(parsed)
     }
 
@@ -2085,9 +2989,14 @@ impl World {
         let saved = self.self_id;
         self.self_id = 0;
         let result = {
+            let scope = self.take_scope();
             let mut interp = gmvm::interp::Interp::new(self);
             interp.scripts = scripts;
-            interp.run(&program)
+            interp.vars = scope;
+            let r = interp.run(&program);
+            let mut scope = std::mem::replace(&mut interp.vars, gmvm::scope::Scope::new());
+            self.return_scope(&mut scope);
+            r
         };
         self.self_id = saved;
         result
@@ -2100,15 +3009,68 @@ impl World {
             .get(name)
             .cloned()
             .ok_or(Error::Message("no such script"))?;
+        self.run_script_body(name, body, args)
+    }
+
+    /// Run an already-resolved script body. `call` resolves the name once
+    /// and hands the body straight here, instead of hashing it in
+    /// `contains_key` and again in `run_script`'s `get`.
+    fn run_script_body(
+        &mut self,
+        name: &str,
+        body: std::rc::Rc<Vec<gmvm::ast::Stmt>>,
+        args: &[Value],
+    ) -> Result<Value, Error> {
         let saved = self.self_id;
         let scripts = self.scripts.clone();
         let result = {
+            let scope = self.take_scope();
             let mut interp = gmvm::interp::Interp::new(self);
             interp.scripts = scripts;
-            interp.call_script(name, &body, args)
+            interp.vars = scope;
+            let r = interp.call_script(name, &body, args);
+            let mut scope = std::mem::replace(&mut interp.vars, gmvm::scope::Scope::new());
+            self.return_scope(&mut scope);
+            r
         };
         self.self_id = saved;
         result
+    }
+}
+
+/// Object name -> slot. Loaded worlds carry the prebuilt index; hand-built
+/// worlds (tests, probes) only fill `objects`, so the index is an accelerator
+/// with a scan fallback, not a requirement.
+fn object_slot(world: &World, name: &str) -> Option<usize> {
+    world
+        .object_by_name
+        .get(name)
+        .copied()
+        .or_else(|| world.objects.iter().position(|d| d.name == name))
+}
+
+/// Elements of `sorted` that are not in `other`, both sorted ascending.
+fn merge_difference(sorted: &[u32], other: &[u32], out: &mut Vec<u32>) {
+    let (mut i, mut j) = (0, 0);
+    while i < sorted.len() {
+        while j < other.len() && other[j] < sorted[i] {
+            j += 1;
+        }
+        if j >= other.len() || other[j] != sorted[i] {
+            out.push(sorted[i]);
+        }
+        i += 1;
+    }
+}
+
+/// Add the caller-reported edges to a sorted, deduplicated list.
+fn merge_edges(out: &mut Vec<u32>, extra: &mut Vec<u32>) {
+    extra.sort_unstable();
+    extra.dedup();
+    for &value in extra.iter() {
+        if let Err(at) = out.binary_search(&value) {
+            out.insert(at, value);
+        }
     }
 }
 
@@ -2129,9 +3091,13 @@ impl Host for World {
                     return Ok(Some(v));
                 }
             }
-            return Ok(Some(
-                self.globals.get(&key(name, index)).cloned().unwrap_or(Value::Real(0.0)),
-            ));
+            // A bare name is looked up as borrowed: building `name[index]`
+            // allocated a `String` on every global read (D23).
+            let stored = match index {
+                None => self.globals.get(name),
+                Some(i) => self.globals.get(&key(name, Some(i))),
+            };
+            return Ok(Some(stored.cloned().unwrap_or(Value::Real(0.0))));
         }
         // Room globals and the view array are not instance variables: the
         // runner resolves them before it looks at an instance.
@@ -2173,7 +3139,11 @@ impl Host for World {
             // Room creation code runs with no instance bound: only resources and
             // room globals resolve, everything else is unset.
             if id == 0 {
-                if let Some(v) = self.globals.get(&key(name, index)) {
+                let stored = match index {
+                    None => self.globals.get(name),
+                    Some(i) => self.globals.get(&key(name, Some(i))),
+                };
+                if let Some(v) = stored {
                     return Ok(Some(v.clone()));
                 }
                 return Ok(Some(
@@ -2209,16 +3179,16 @@ impl Host for World {
                 return Ok(Some(Value::Real(*v)));
             }
         }
-        Ok(Some(inst.vars.get(&key(name, index)).cloned().unwrap_or(Value::Real(0.0))))
+        let stored = match index {
+            None => inst.vars.get(name),
+            Some(i) => inst.vars.get(&key(name, Some(i))),
+        };
+        Ok(Some(stored.cloned().unwrap_or(Value::Real(0.0))))
     }
 
     fn instance_set(&mut self, who: Who, name: &str, index: Option<u32>, value: Value) -> Result<bool, Error> {
-        // A GML assignment can move an instance or change its sprite/scale.
-        // This path writes the instance record directly (it does not go through
-        // `get`), so it must drop the cached collision boxes itself; otherwise
-        // the collision phase after a Step that did `x += ...` tests last
-        // frame's box and lets the mover sink into a solid.
-        self.invalidate_box_cache();
+        // No box-cache drop here: it happens below, only for a write that
+        // can actually change a box (see `box_affecting`).
         if who == Who::Global {
             if index.is_none() && self.set_world_variable(name, &value)? {
                 return Ok(true);
@@ -2240,7 +3210,14 @@ impl Host for World {
                 return Ok(true);
             }
         }
+        // A GML assignment can move an instance or change its sprite/scale.
+        // This path writes the record directly (it does not go through
+        // `get`), so a box-affecting write must drop the cached boxes
+        // itself; user variables and other builtins leave the cache intact.
         let id = self.who(who);
+        if index.is_none() && Self::box_affecting(name) {
+            self.invalidate_box(id);
+        }
         let slot = self.id_index.get(&id).copied();
         let Some(inst) = slot.and_then(|s| self.instances.get_mut(s)) else {
             if id == 0 {
@@ -2257,7 +3234,13 @@ impl Host for World {
             }
             return Ok(false);
         }
-        if index.is_none() && inst.set(name, &value) {
+        if index.is_none() {
+            // A builtin field (x, y, depth, ...) is written in place; a user
+            // variable is then overwritten without rebuilding its name (D23).
+            if inst.set(name, &value) {
+                return Ok(true);
+            }
+            inst.vars.set(name, value);
             return Ok(true);
         }
         inst.vars.insert(key(name, index), value);
@@ -2266,9 +3249,11 @@ impl Host for World {
 
     fn call(&mut self, name: &str, args: &[Value]) -> Result<Value, Error> {
         // A DnD "execute script" action names the script directly, so the
-        // script table is consulted before the builtin table.
-        if self.scripts.contains_key(name) {
-            return self.run_script(name, args);
+        // script table is consulted before the builtin table. One lookup:
+        // the body rides straight into `run_script_body` instead of being
+        // hashed again by a second table read.
+        if let Some(body) = self.scripts.get(name).cloned() {
+            return self.run_script_body(name, body, args);
         }
         crate::builtins::call(self, name, args)
     }
@@ -2286,7 +3271,7 @@ impl Host for World {
             Value::Real(o) if *o < 0.0 => Ok(Vec::new()),
             Value::Real(o) => Ok(self.of_object(*o as usize)),
             Value::Str(s) => {
-                let idx = self.objects.iter().position(|d| d.name == **s);
+                let idx = object_slot(self, s);
                 Ok(idx.map(|o| self.of_object(o)).unwrap_or_default())
             }
         }
@@ -2303,14 +3288,11 @@ impl Host for World {
     }
 
     fn object_get(&mut self, object: &str, field: &str, index: Option<u32>) -> Result<Value, Error> {
-        let idx = self
-            .objects
-            .iter()
-            .position(|d| d.name == object)
-            .ok_or(Error::Message("no such object"))?;
-        let ids = self.of_object(idx);
+        let idx = object_slot(self, object).ok_or(Error::Message("no such object"))?;
         // GM reads 0 from an object with no live instances instead of failing.
-        let Some(first) = ids.first().copied() else {
+        // First live id only: cloning the whole bucket to keep element 0
+        // charged every `Obj.field` read in a 600-instance room.
+        let Some(first) = self.first_of_object(idx) else {
             return Ok(Value::Real(0.0));
         };
         if index.is_none() {
@@ -2333,21 +3315,26 @@ impl Host for World {
                 return Ok(v);
             }
         }
-        Ok(inst.vars.get(&key(field, index)).cloned().unwrap_or(Value::Real(0.0)))
+        let stored = match index {
+            None => inst.vars.get(field),
+            Some(i) => inst.vars.get(&key(field, Some(i))),
+        };
+        Ok(stored.cloned().unwrap_or(Value::Real(0.0)))
     }
 
     fn object_set(&mut self, object: &str, field: &str, index: Option<u32>, value: Value) -> Result<(), Error> {
-        // Same as instance_set: `Monkey.x = ...` bypasses `get`.
-        self.invalidate_box_cache();
         if index.is_none() && self.set_world_variable(field, &value)? {
             return Ok(());
         }
-        let idx = self
-            .objects
-            .iter()
-            .position(|d| d.name == object)
-            .ok_or(Error::Message("no such object"))?;
+        let idx = object_slot(self, object).ok_or(Error::Message("no such object"))?;
         let ids = self.of_object(idx);
+        // Same as instance_set: `Monkey.x = ...` bypasses `get`, so a
+        // box-affecting field drops those instances' cached boxes.
+        if index.is_none() && Self::box_affecting(field) {
+            for id in &ids {
+                self.invalidate_box(*id);
+            }
+        }
         for id in ids {
             let slot = self.id_index[&id];
             let inst = self.instances.get_mut(slot).expect("live");
@@ -2362,7 +3349,11 @@ impl Host for World {
                 }
                 continue;
             }
-            if index.is_none() && inst.set(field, &value) {
+            if index.is_none() {
+                if inst.set(field, &value) {
+                    continue;
+                }
+                inst.vars.set(field, value.clone());
                 continue;
             }
             inst.vars.insert(key(field, index), value.clone());

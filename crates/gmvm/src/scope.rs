@@ -10,30 +10,44 @@ use crate::error::Error;
 use crate::host::{Host, Who};
 use crate::value::Value;
 use std::collections::{BTreeMap, HashSet};
+use std::rc::Rc;
 
 /// Largest array index the runner accepts on either axis.
 pub const MAX_INDEX: u32 = 32000;
 
 #[derive(Debug, Default)]
 pub struct Scope {
-    globals: BTreeMap<String, Value>,
-    /// One map per open block; a `var` lives in the innermost.
-    locals: Vec<BTreeMap<String, Value>>,
+    globals: BTreeMap<Rc<str>, Value>,
+    /// One frame per open block; a `var` lives in the innermost. Frames are
+    /// small vectors searched linearly rather than `BTreeMap`s: a block holds
+    /// a handful of locals, so a vector avoids a node allocation per `var`
+    /// and a tree walk per access. Keys are shared handles, so a script's
+    /// `argumentN` frame is a refcount per key rather than seventeen
+    /// formatted `String`s per call.
+    locals: Vec<Vec<(Rc<str>, Value)>>,
     /// Names declared `globalvar`: a bare read or write goes to the globals.
-    global_names: HashSet<String>,
+    global_names: HashSet<Rc<str>>,
+    /// Retired frame vectors kept for reuse: script calls push one frame
+    /// per call, and allocating it each time dominated small-script cost.
+    pool: Vec<Vec<(Rc<str>, Value)>>,
 }
 
 impl Scope {
     pub fn new() -> Self {
         Scope {
             globals: BTreeMap::new(),
-            locals: vec![BTreeMap::new()],
+            // One capacity-1 outer vec, so constructing a fresh scope never
+            // allocates; the frame slot itself comes from the pool on
+            // `reset`/`push_block`. The pooled-scope path calls this on
+            // every return, so this must stay allocation-free.
+            locals: Vec::from([Vec::new()]),
             global_names: HashSet::new(),
+            pool: Vec::new(),
         }
     }
 
     pub fn push_block(&mut self) {
-        self.locals.push(BTreeMap::new());
+        self.locals.push(Vec::new());
     }
 
     pub fn pop_block(&mut self) {
@@ -42,22 +56,63 @@ impl Scope {
         }
     }
 
+    /// Reset to the fresh state `Scope::new` gives, keeping every vector's
+    /// capacity (locals frames, retired-frame pool) so a pooled scope
+    /// re-enters service without allocating again.
+    pub fn reset(&mut self) {
+        self.globals.clear();
+        self.global_names.clear();
+        // Drain frames into the pool, keeping `locals`' own capacity: the
+        // old `mem::take` left an empty vec behind and pushed a fresh frame
+        // into it, allocating the outer vec again on every pooled reuse.
+        for mut frame in self.locals.drain(..) {
+            frame.clear();
+            self.pool.push(frame);
+        }
+        // Reuse a pooled frame as the base frame when one is available.
+        let base = self.pool.pop().unwrap_or_default();
+        self.locals.push(base);
+    }
+
     /// Push a frame with pre-bound values; script calls use it for `argumentN`.
-    pub fn push_frame(&mut self, values: BTreeMap<String, Value>) {
+    pub fn push_frame(&mut self, values: Vec<(Rc<str>, Value)>) {
         self.locals.push(values);
+    }
+
+    /// Take a spare frame vector from the pool, or allocate one.
+    pub fn take_pooled_frame(&mut self) -> Vec<(Rc<str>, Value)> {
+        self.pool.pop().unwrap_or_default()
+    }
+
+    /// Return a frame's capacity to the pool for the next script call.
+    pub fn return_frame(&mut self, mut frame: Vec<(Rc<str>, Value)>) {
+        frame.clear();
+        self.pool.push(frame);
+    }
+
+    /// Pop the top frame and hand it back, restoring the pool entry.
+    pub fn pop_block_to_pool(&mut self) {
+        if self.locals.len() > 1 {
+            let frame = self.locals.pop().unwrap();
+            self.return_frame(frame);
+        }
     }
 
     pub fn declare_local(&mut self, names: &[String]) {
         let top = self.locals.last_mut().expect("a scope");
         for n in names {
-            top.insert(n.clone(), Value::Real(0.0));
+            match top.iter_mut().find(|(key, _)| &**key == n.as_str()) {
+                Some((_, slot)) => *slot = Value::Real(0.0),
+                None => top.push((Rc::from(n.as_str()), Value::Real(0.0))),
+            }
         }
     }
 
     pub fn declare_global(&mut self, names: &[String]) {
         for n in names {
-            self.global_names.insert(n.clone());
-            self.globals.entry(n.clone()).or_insert(Value::Real(0.0));
+            let key = Rc::from(n.as_str());
+            self.global_names.insert(Rc::clone(&key));
+            self.globals.entry(key).or_insert(Value::Real(0.0));
         }
     }
 
@@ -103,7 +158,9 @@ impl Scope {
                 None => Ok(Value::Real(0.0)),
             };
         }
-        if self.global_names.contains(name) {
+        // The empty check first: most scopes declare no `globalvar` names,
+        // and hashing every variable access into an empty set was pure cost.
+        if !self.global_names.is_empty() && self.global_names.contains(name) {
             return Ok(self.globals.get(name).cloned().unwrap_or(Value::Real(0.0)));
         }
         // Only a bare name consults locals. `other.x` and `global.x`
@@ -111,7 +168,7 @@ impl Scope {
         // must not shadow the other instance's field.
         if who == Who::Self_ && index.is_none() {
             for frame in self.locals.iter().rev() {
-                if let Some(v) = frame.get(name) {
+                if let Some((_, v)) = frame.iter().find(|(key, _)| &**key == name) {
                     return Ok(v.clone());
                 }
             }
@@ -136,13 +193,23 @@ impl Scope {
             }
             return Ok(());
         }
-        if self.global_names.contains(name) {
-            self.globals.insert(name.to_string(), value);
+        // The empty check first: most scopes declare no `globalvar` names,
+        // and hashing every variable access into an empty set was pure cost.
+        if !self.global_names.is_empty() && self.global_names.contains(name) {
+            // Update in place when the key exists: `Rc::from(name)` per write
+            // allocated a fresh key buffer even for an overwrite. Only the
+            // first insert allocates.
+            match self.globals.get_mut(name) {
+                Some(slot) => *slot = value,
+                None => {
+                    self.globals.insert(Rc::from(name), value);
+                }
+            }
             return Ok(());
         }
         if who == Who::Self_ && index.is_none() {
             for frame in self.locals.iter_mut().rev() {
-                if let Some(slot) = frame.get_mut(name) {
+                if let Some((_, slot)) = frame.iter_mut().find(|(key, _)| &**key == name) {
                     *slot = value;
                     return Ok(());
                 }

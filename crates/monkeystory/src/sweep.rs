@@ -21,9 +21,25 @@ pub struct RoomRun {
 /// Run every room in `game` for `frames` frames.
 pub fn sweep(game: &Game, frames: u32) -> Vec<RoomRun> {
     let mut out = Vec::with_capacity(game.rooms.len());
+    // The head room's Game Start writes the game-wide globals; every room used
+    // to re-run it (78 times per sweep). Run it once and reuse the state (E5).
+    let boot = match mkboot::boot_once(game) {
+        Ok(boot) => boot,
+        Err(e) => {
+            for room in game.rooms.iter().flatten() {
+                out.push(RoomRun {
+                    name: room.name.clone(),
+                    frames: 0,
+                    instances: 0,
+                    error: Some(format!("boot: {e}")),
+                });
+            }
+            return out;
+        }
+    };
     for room in game.rooms.iter().flatten() {
         let (w, h) = (room.width, room.height);
-        let mut world: World = match mkboot::booted_world(game, room) {
+        let mut world: World = match mkboot::booted_world_with(game, room, &boot) {
             Ok(w) => w,
             Err(e) => {
                 out.push(RoomRun {

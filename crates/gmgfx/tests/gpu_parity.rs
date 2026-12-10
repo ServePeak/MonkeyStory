@@ -13,7 +13,7 @@ fn checker(size: u32) -> Texture {
             px.extend_from_slice(if on { &[40, 120, 200, 255] } else { &[200, 80, 40, 255] });
         }
     }
-    Texture { width: size, height: size, pixels: px }
+    Texture::raw(size, size, px.into())
 }
 
 #[test]
@@ -30,7 +30,7 @@ fn the_gpu_draws_what_the_rasterizer_draws() {
     };
     let mut cpu = start.clone();
     blit(&mut cpu, &tex, 2.0, 2.0, 1.0, 1.0, Blend::Normal);
-    let gpu_px = gpu.draw_quad(&start, &tex.pixels, (4, 4), (2.0, 2.0), (1.0, 1.0));
+    let gpu_px = gpu.draw_quad(&start, &tex.pixels(), (4, 4), (2.0, 2.0), (1.0, 1.0));
     assert_eq!(gpu_px.len(), cpu.pixels.len(), "the readback is the whole frame");
     let mut mismatches = 0;
     for (i, (a, b)) in gpu_px.iter().zip(cpu.pixels.iter()).enumerate() {
@@ -63,7 +63,7 @@ fn the_gpu_samples_the_same_texels_when_scaled() {
     for scale in [(1.5f32, 1.5f32), (2.0, 2.0), (0.75, 0.75), (1.25, 0.5)] {
         let mut cpu = start.clone();
         blit(&mut cpu, &tex, 2.0, 2.0, scale.0 as f64, scale.1 as f64, Blend::Normal);
-        let gpu_px = gpu.draw_quad(&start, &tex.pixels, (4, 4), (2.0, 2.0), scale);
+        let gpu_px = gpu.draw_quad(&start, &tex.pixels(), (4, 4), (2.0, 2.0), scale);
         let mismatches = gpu_px.iter().zip(cpu.pixels.iter())
             .filter(|(a, b)| a != b).count();
         assert_eq!(mismatches, 0, "scale {scale:?}: GPU and rasterizer disagree");
@@ -79,11 +79,7 @@ fn the_gpu_alpha_blend_floors_like_the_rasterizer() {
         return;
     };
     let start = Canvas::new(4, 4);
-    let tex = Texture {
-        width: 1,
-        height: 1,
-        pixels: vec![1, 1, 1, 128],
-    };
-    let gpu_px = gpu.draw_quad(&start, &tex.pixels, (1, 1), (0.0, 0.0), (1.0, 1.0));
+    let tex = Texture::raw(1, 1, vec![1u8, 1, 1, 128].into(),);
+    let gpu_px = gpu.draw_quad(&start, &tex.pixels(), (1, 1), (0.0, 0.0), (1.0, 1.0));
     assert_eq!(gpu_px[0..4], [0, 0, 0, 128], "GPU pixel {:#x?}", &gpu_px[0..4]);
 }

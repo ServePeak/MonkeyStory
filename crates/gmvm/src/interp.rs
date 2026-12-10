@@ -22,11 +22,32 @@ pub enum Signal {
 pub struct Interp<'h> {
     pub vars: Vars,
     pub host: &'h mut dyn Host,
+    /// Recycled argument/index buffers for `Expr::Call` and index
+    /// evaluation. A stack (not a single slot) because evaluating one
+    /// call's arguments can itself evaluate nested calls; each nested
+    /// eval pops its own buffer and returns it before the outer fills
+    /// further. Host calls get a fresh `Interp`, so a buffer can never
+    /// be borrowed across a host dispatch.
+    args_scratch: Vec<Vec<Value>>,
     /// Nesting limit for script recursion; the runner's stack is finite too.
     pub depth: usize,
     /// Scripts by name. The runner resolves a name against the script table
     /// before the builtin table, so a script wins over a builtin of that name.
     pub scripts: std::rc::Rc<std::collections::HashMap<String, std::rc::Rc<Vec<Stmt>>>>,
+}
+
+thread_local! {
+    /// The shared empty script table. `Interp::new` used to allocate a fresh
+    /// empty `HashMap` (and its `Rc`) on every construction — every
+    /// `eval_expression` — only for the world layer to overwrite it with the
+    /// game's real table. Tests that call `add_script` copy-on-write via
+    /// `Rc::make_mut`, so sharing the empty table is safe.
+    static EMPTY_SCRIPTS: std::rc::Rc<std::collections::HashMap<String, std::rc::Rc<Vec<Stmt>>>> =
+        std::rc::Rc::new(std::collections::HashMap::new());
+}
+
+fn empty_scripts() -> std::rc::Rc<std::collections::HashMap<String, std::rc::Rc<Vec<Stmt>>>> {
+    EMPTY_SCRIPTS.with(std::rc::Rc::clone)
 }
 
 /// The runner's argument registers.
@@ -39,8 +60,9 @@ impl<'h> Interp<'h> {
         Interp {
             vars: Vars::new(),
             host,
+            args_scratch: Vec::new(),
             depth: 0,
-            scripts: std::rc::Rc::new(std::collections::HashMap::new()),
+            scripts: empty_scripts(),
         }
     }
 
@@ -77,6 +99,19 @@ impl<'h> Interp<'h> {
         }
         self.vars.pop_block();
         Ok(out)
+    }
+
+    /// Take a recycled buffer for evaluating `exprs` into call arguments
+    /// or an index list; `put_vals` returns it emptied. On error paths the
+    /// buffer is simply dropped — correctness over recycling.
+    fn take_vals(&mut self) -> Vec<Value> {
+        let mut v = self.args_scratch.pop().unwrap_or_default();
+        v.clear();
+        v
+    }
+
+    fn put_vals(&mut self, v: Vec<Value>) {
+        self.args_scratch.push(v);
     }
 
     fn truth(&mut self, e: &Expr) -> Result<bool, Error> {
@@ -232,11 +267,12 @@ impl<'h> Interp<'h> {
                         // same qualified path first — `Monkey.fakehp += 1` is
                         // `Monkey.fakehp = Monkey.fakehp + 1`; writing the bare
                         // RHS loses the accumulation (the stuck fakehp bug).
-                        let mut vals = Vec::with_capacity(index.len());
+                        let mut vals = self.take_vals();
                         for e in index {
                             vals.push(self.eval(e)?);
                         }
                         let idx = Vars::encode_index(&vals)?;
+                        self.put_vals(vals);
                         let final_value = match op {
                             None => v,
                             Some(bin) => {
@@ -252,11 +288,13 @@ impl<'h> Interp<'h> {
                 let idx = if idx_exprs.is_empty() {
                     None
                 } else {
-                    let mut vals = Vec::with_capacity(idx_exprs.len());
+                    let mut vals = self.take_vals();
                     for e in idx_exprs {
                         vals.push(self.eval(e)?);
                     }
-                    Vars::encode_index(&vals)?
+                    let idx = Vars::encode_index(&vals)?;
+                    self.put_vals(vals);
+                    idx
                 };
                 let who = match scope {
                     crate::ast::Scope::Other => Who::Other,
@@ -293,16 +331,18 @@ impl<'h> Interp<'h> {
     pub fn eval(&mut self, e: &Expr) -> Result<Value, Error> {
         match e {
             Expr::Num(n) => Ok(Value::Real(*n)),
-            Expr::Str(s) => Ok(Value::Str(s.as_str().into())),
+            Expr::Str(s) => Ok(Value::Str(std::rc::Rc::clone(s))),
             Expr::Var { name, scope, index } => {
                 let idx = if index.is_empty() {
                     None
                 } else {
-                    let mut vals = Vec::with_capacity(index.len());
+                    let mut vals = self.take_vals();
                     for i in index {
                         vals.push(self.eval(i)?);
                     }
-                    Vars::encode_index(&vals)?
+                    let idx = Vars::encode_index(&vals)?;
+                    self.put_vals(vals);
+                    idx
                 };
                 let who = match scope {
                     Scope::Other => Who::Other,
@@ -330,31 +370,39 @@ impl<'h> Interp<'h> {
                 let idx = if index.is_empty() {
                     None
                 } else {
-                    let mut vals = Vec::with_capacity(index.len());
+                    let mut vals = self.take_vals();
                     for i in index {
                         vals.push(self.eval(i)?);
                     }
-                    Vars::encode_index(&vals)?
+                    let idx = Vars::encode_index(&vals)?;
+                    self.put_vals(vals);
+                    idx
                 };
                 self.host.object_get(object, field, idx)
             }
             Expr::Call { name, args } => {
-                let mut vals = Vec::with_capacity(args.len());
+                let mut vals = self.take_vals();
                 for a in args {
                     vals.push(self.eval(a)?);
                 }
                 // Scripts resolve before builtins, as FUN_005294cc does.
                 if let Some(body) = self.scripts.get(name).cloned() {
-                    return self.call_script(name, &body, &vals);
+                    let r = self.call_script(name, &body, &vals);
+                    self.put_vals(vals);
+                    return r;
                 }
                 // Enforce the runner's arity/Pro contract for names in its
                 // builtin table. Names outside it (the runtime's DnD action
                 // handlers) still resolve through the host without a table
                 // verdict, so this cannot reject an action the game uses.
                 if crate::registry::lookup(name).is_some() {
-                    crate::registry::check_call(name, vals.len(), false)?;
+                    let r = crate::registry::check_call(name, vals.len(), false).and_then(|()| self.host.call(name, &vals));
+                    self.put_vals(vals);
+                    return r;
                 }
-                self.host.call(name, &vals)
+                let r = self.host.call(name, &vals);
+                self.put_vals(vals);
+                r
             }
         }
     }
@@ -371,19 +419,12 @@ impl<'h> Interp<'h> {
         if self.depth >= MAX_DEPTH {
             return Err(Error::Message("script recursion too deep"));
         }
-        let mut frame = std::collections::BTreeMap::new();
-        for i in 0..ARGUMENT_SLOTS {
-            frame.insert(
-                format!("argument{i}"),
-                args.get(i).cloned().unwrap_or(Value::Real(0.0)),
-            );
-        }
-        // The runner's 384-byte argument buffer also backs argument_count.
-        frame.insert("argument_count".into(), Value::Real(args.len() as f64));
         self.depth += 1;
+        let mut frame = self.vars.take_pooled_frame();
+        fill_argument_frame(&mut frame, args);
         self.vars.push_frame(frame);
         let result = self.exec_block(body);
-        self.vars.pop_block();
+        self.vars.pop_block_to_pool();
         self.depth -= 1;
         match result {
             Ok(Signal::Return(v)) => Ok(v),
@@ -423,4 +464,45 @@ fn apply(op: BinOp, a: &Value, b: &Value) -> Result<Value, Error> {
 
 fn leak(s: String) -> &'static str {
     Box::leak(s.into_boxed_str())
+}
+
+thread_local! {
+    /// The seventeen register names, interned once per thread. A script call
+    /// used to `format!` all of them on every dispatch.
+    static ARGUMENT_KEYS: [std::rc::Rc<str>; ARGUMENT_SLOTS + 1] = std::array::from_fn(|i| {
+        if i == ARGUMENT_SLOTS {
+            std::rc::Rc::from("argument_count")
+        } else {
+            std::rc::Rc::from(format!("argument{i}").as_str())
+        }
+    });
+}
+
+/// The `argument0..15` + `argument_count` frame a script call runs in. Keys are
+/// shared handles, and missing arguments read 0 exactly as the runner's
+/// zeroed buffer does.
+pub fn argument_frame(args: &[Value]) -> Vec<(std::rc::Rc<str>, Value)> {
+    let mut frame = Vec::with_capacity(ARGUMENT_SLOTS + 4);
+    fill_argument_frame(&mut frame, args);
+    frame
+}
+
+/// Fill `frame` (cleared first) with the argument registers for `args`.
+/// Callers pass a pooled vector so a script call allocates nothing.
+fn fill_argument_frame(frame: &mut Vec<(std::rc::Rc<str>, Value)>, args: &[Value]) {
+    frame.clear();
+    ARGUMENT_KEYS.with(|keys| {
+        for i in 0..ARGUMENT_SLOTS {
+            frame.push((
+                std::rc::Rc::clone(&keys[i]),
+                args.get(i).cloned().unwrap_or(Value::Real(0.0)),
+            ));
+        }
+        frame.push((
+            std::rc::Rc::clone(&keys[ARGUMENT_SLOTS]),
+            Value::Real(args.len() as f64),
+        ));
+    });
+    // Room for the locals a small script declares in the same frame.
+    frame.reserve(ARGUMENT_SLOTS + 4 - frame.len());
 }

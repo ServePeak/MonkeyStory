@@ -10,12 +10,12 @@ fn dump_sprite26() {
     let frames = texs.get(&26).expect("sprite 26");
     let t = &frames[0];
     let mut out = format!("P6\n{} {}\n255\n", t.width, t.height).into_bytes();
-    for px in t.pixels.chunks_exact(4) {
+    for px in t.pixels().chunks_exact(4) {
         out.push(px[2]);
         out.push(px[1]);
         out.push(px[0]);
     }
-    for px in t.pixels.chunks_exact(4) {
+    for px in t.pixels().chunks_exact(4) {
         out.push(px[3]);
     }
     std::fs::write("/tmp/port_s26.ppm", out).unwrap();

@@ -44,7 +44,7 @@ fn there_are_three_fonts_with_the_recorded_atlas_shapes() {
     let f0 = by_name("font0");
     assert_eq!((f0.face.as_str(), f0.size, f0.first_char, f0.last_char), ("Arial", 12, 32, 127));
     assert_eq!((f0.atlas.width, f0.atlas.height), (256, 76));
-    assert_eq!(f0.atlas.pixels.len(), 256 * 76, "one byte per atlas pixel");
+    assert_eq!(f0.atlas.pixels().len(), 256 * 76, "one byte per atlas pixel");
     let lvl = by_name("leveldrawer");
     assert_eq!((lvl.size, lvl.atlas.width, lvl.atlas.height), (14, 256, 115));
     let desc = by_name("Discriptionfont");

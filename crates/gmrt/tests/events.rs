@@ -216,7 +216,7 @@ fn action_if_compares_the_variable_with_its_second_parameter() {
         ));
         w.objects.push(def("b", vec![], -1));
         let id = w.create(0);
-        if let Ok(inst) = w.get(id) {
+        if let Ok(mut inst) = w.get(id) {
             inst.hspeed = value;
         }
         w.self_id = id;
@@ -262,6 +262,7 @@ fn the_relative_flag_is_gated_by_bool16() {
     // With the gate set the same record is an offset; the fix must not turn
     // the flag off.
     w.objects[0].events[0].actions[0].bool16 = true;
+    w.clear_action_lists();
     w.get(id).unwrap().x = 100.0;
     w.get(id).unwrap().y = 50.0;
     dispatch(&mut w, id, 0, 0).expect("the event runs");
@@ -401,6 +402,7 @@ fn set_variable_applies_to_reaches_a_parent_and_an_instance_id() {
     by_id.field72 = child as u32;
     by_id.str_params = vec!["idseen".into(), "9".into()];
     w.objects[0].events[0].actions = vec![by_id];
+    w.clear_action_lists();
     dispatch(&mut w, exec, 0, 0).unwrap();
     assert_eq!(
         w.get_ref(child).unwrap().vars.get("idseen"),

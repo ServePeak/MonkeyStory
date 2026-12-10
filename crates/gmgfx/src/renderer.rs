@@ -1,9 +1,9 @@
 //! The runtime's Renderer over a canvas: depth order, visibility, sub-images.
 
 use crate::canvas::Canvas;
-use crate::draw::{blit, blit_part, Blend};
+use crate::draw::{blit, blit_part, blit_part_ext, blit_tiled, Blend};
 use crate::text::{draw_text, draw_text_opt};
-use crate::texture::Texture;
+use crate::texture::{BackgroundTable, SpriteTable, Texture};
 use gmrt::render::Renderer;
 use gmrt::world::World;
 use std::collections::BTreeMap;
@@ -52,18 +52,19 @@ pub struct FrameRenderer {
     /// rather than copied: the map holds every sub-image of every sprite
     /// (121 MB in MonkeyStory's data), and a room change used to duplicate all
     /// of it for the new renderer.
-    pub textures: std::sync::Arc<BTreeMap<i32, Vec<Texture>>>,
+    pub textures: std::sync::Arc<SpriteTable>,
     /// The room's view, when it has one: the world layer is drawn through it.
     /// The overlay layer is presented with this cleared, because its
     /// coordinates are already physical screen coordinates.
     pub view: Option<ViewRect>,
     /// Sprite origins, so a drawn sprite lands where the runner puts it.
     pub origins: BTreeMap<i32, (f64, f64)>,
-    /// Fonts by slot, with their atlases.
-    pub fonts: BTreeMap<i32, gmdata::font::Font>,
+    /// Fonts by slot. Shared handles, so a room change clones pointers rather
+    /// than every font's six glyph tables and atlas.
+    pub fonts: BTreeMap<i32, std::sync::Arc<gmdata::font::Font>>,
     /// Background textures by slot, for tiles and background layers. Shared
     /// for the same reason as `textures`.
-    pub backgrounds: std::sync::Arc<BTreeMap<u32, Texture>>,
+    pub backgrounds: std::sync::Arc<BackgroundTable>,
     /// Per background-layer scroll offset, in pixels. The room record's
     /// `hspeed`/`vspeed` are real parallax layers (the city and Luon rooms have
     /// them); the renderer used to draw every layer at its fixed `x`/`y`, so
@@ -90,22 +91,48 @@ impl FrameRenderer {
     /// runner draws (depth descending, creation order breaking ties).
     pub fn capture(world: &World, width: u32, height: u32) -> Self {
         let mut r = FrameRenderer::new(width, height);
+        r.snapshot(world);
+        r
+    }
+
+    /// A renderer with no surface yet, so a room change can hand
+    /// `capture_into` the outgoing canvas instead of allocating another one.
+    pub fn blank() -> Self {
+        FrameRenderer::new(0, 0)
+    }
+
+    /// Take a new room's snapshot into an existing renderer, resizing its
+    /// canvas in place (E2). A door between two rooms used to build a whole
+    /// new renderer, and with it another 1.17 MB zeroed surface.
+    pub fn capture_into(&mut self, world: &World, width: u32, height: u32) {
+        self.canvas.resize(width, height);
+        self.view = None;
+        // Per-layer scroll offsets belong to the room being left.
+        self.background_offsets.clear();
+        self.snapshot(world);
+    }
+
+    fn snapshot(&mut self, world: &World) {
         let mut ordered: Vec<(f64, i32)> = world
             .live()
             .filter(|i| i.visible)
             .map(|i| (i.depth, i.id))
             .collect();
         ordered.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal).then(a.1.cmp(&b.1)));
-        r.origins = world
-            .sprites
-            .iter()
-            .map(|(i, s)| (*i, (s.xorigin, s.yorigin)))
-            .collect();
+        self.items.clear();
+        // Refresh origins in place on a reused renderer (capture_into):
+        // collect() built a whole new BTreeMap per room change and dropped
+        // the old one's nodes. Insert overwrites in place; only a sprite
+        // that disappeared from the new world's table needs a retain pass.
+        for (i, s) in world.sprites.iter() {
+            self.origins.insert(*i, (s.xorigin, s.yorigin));
+        }
+        self.origins.retain(|k, _| world.sprites.contains_key(k));
         for (_, id) in ordered {
             let Some(inst) = world.get_ref(id) else { continue };
             let sprite = world.sprite_of(inst);
             let origin = world.sprites.get(&sprite).map(|s| (s.xorigin, s.yorigin)).unwrap_or((0.0, 0.0));
-            r.items.insert(
+            self.items.insert(
                 id,
                 DrawItem {
                     id,
@@ -119,7 +146,6 @@ impl FrameRenderer {
                 },
             );
         }
-        r
     }
 }
 
@@ -127,7 +153,7 @@ impl FrameRenderer {
     /// Fill the room's clear colour and take the background textures. The
     /// tiles themselves are drawn by the draw pass (`Op::Tile`), depth-sorted
     /// with the instances the way the runner's own draw list is.
-    pub fn room(&mut self, colour: u32, backgrounds: &std::sync::Arc<BTreeMap<u32, Texture>>) {
+    pub fn room(&mut self, colour: u32, backgrounds: &std::sync::Arc<BackgroundTable>) {
         self.canvas.fill_gm_colour(colour);
         // The caller repeats this every frame to clear the canvas. The
         // background map is large (every texture's pixels), so cloning it
@@ -155,7 +181,7 @@ impl FrameRenderer {
         &mut self,
         behind: bool,
         layers: &[gmdata::room::BackgroundLayer],
-        backgrounds: &BTreeMap<u32, Texture>,
+        backgrounds: &BackgroundTable,
         room: (u32, u32),
     ) {
         // The behind pass runs once per frame, before the draw list; advance
@@ -214,14 +240,24 @@ impl FrameRenderer {
             };
             let first_x = if layer.tile_h && ox != 0.0 { base_x - tw } else { base_x };
             let first_y = if layer.tile_v && oy != 0.0 { base_y - th } else { base_y };
-            for ty in 0..rows {
-                for tx in 0..cols {
-                    let wx = first_x + tx as f64 * tw;
-                    let wy = first_y + ty as f64 * th;
-                    let (dx, dy) = self.map(wx, wy);
-                    let scale_x = self.view.map(|v| v.sx).unwrap_or(1.0);
-                    let scale_y = self.view.map(|v| v.sy).unwrap_or(1.0);
-                    blit(&mut self.canvas, tex, dx, dy, scale_x, scale_y, Blend::Normal);
+            // B7: one pass for the whole grid. The view mapping is affine, so
+            // at a unit scale the grid is the same integer steps the per-tile
+            // loop produced, and the clip and set-up happen once per layer
+            // instead of once per tile (a tiled room drew hundreds of them a
+            // frame). A non-unit view scale keeps the per-tile calls.
+            let scale_x = self.view.map(|v| v.sx).unwrap_or(1.0);
+            let scale_y = self.view.map(|v| v.sy).unwrap_or(1.0);
+            let (bx, by) = self.map(first_x, first_y);
+            if scale_x == 1.0 && scale_y == 1.0 {
+                blit_tiled(&mut self.canvas, tex, bx, by, 1.0, 1.0, cols, rows, Blend::Normal);
+            } else {
+                for ty in 0..rows {
+                    for tx in 0..cols {
+                        let wx = first_x + tx as f64 * tw;
+                        let wy = first_y + ty as f64 * th;
+                        let (dx, dy) = self.map(wx, wy);
+                        blit(&mut self.canvas, tex, dx, dy, scale_x, scale_y, Blend::Normal);
+                    }
                 }
             }
         }
@@ -316,12 +352,23 @@ impl FrameRenderer {
                     return;
                 }
                 let (dx, dy) = self.map(*x, *y);
-                let part = Texture {
-                    width: w as u32,
-                    height: h as u32,
-                    pixels: crop(tex, left, top, w as u32, h as u32),
-                };
-                blit_tinted(&mut self.canvas, &part, dx, dy, xscale * sx, yscale * sy, *colour, *alpha);
+                // Draw the sub-rectangle straight out of the source texture:
+                // cropping it into a fresh `Texture` first allocated and
+                // copied the bar every frame (the HP/MP/EXP bars and ghosts).
+                blit_part_ext(
+                    &mut self.canvas,
+                    tex,
+                    left,
+                    top,
+                    w as u32,
+                    h as u32,
+                    dx,
+                    dy,
+                    xscale * sx,
+                    yscale * sy,
+                    *colour,
+                    *alpha,
+                );
             }
             Op::Rectangle { x1, y1, x2, y2, filled, colour, alpha } => {
                 let (dx1, dy1) = self.map(*x1, *y1);
@@ -354,15 +401,15 @@ impl FrameRenderer {
                 // height.
                 // FUN_005493e4 turns \n into \r, coalesces \r\n into one
                 // separator and does NOT emit a trailing empty line.
-                let lines = text_lines(text);
+                let line_count = text_line_count(text);
                 let line_height = crate::text::line_height(f);
                 let mut pen_y = dy;
                 match *valign {
-                    1 => pen_y -= (lines.len() as f64 * line_height / 2.0).floor(),
-                    2 => pen_y -= lines.len() as f64 * line_height,
+                    1 => pen_y -= (line_count as f64 * line_height / 2.0).floor(),
+                    2 => pen_y -= line_count as f64 * line_height,
                     _ => {}
                 }
-                for line in lines {
+                for line in text_lines(text) {
                     let line_x = match *halign {
                         1 => {
                             let width = draw_text_opt(&mut self.canvas, f, line, dx, pen_y, rgba, false) - dx;
@@ -388,43 +435,64 @@ fn blend(dst: &mut Canvas, x: i64, y: i64, src: [u8; 4]) {
     dst.blend_pixel(x, y, src);
 }
 
-fn crop(tex: &Texture, left: u32, top: u32, w: u32, h: u32) -> Vec<u8> {
-    let mut out = Vec::with_capacity((w * h * 4) as usize);
-    for y in 0..h {
-        for x in 0..w {
-            let sx = (left + x).min(tex.width.saturating_sub(1));
-            let sy = (top + y).min(tex.height.saturating_sub(1));
-            let i = ((sy * tex.width + sx) * 4) as usize;
-            out.extend_from_slice(&tex.pixels[i..i + 4]);
-        }
-    }
-    out
-}
-
 /// GM stores colours as 0x00BBGGRR (`c_red` is 255). The canvas and every
 /// texture are BGRA byte order, so the red byte must stay in slot 2.
 /// Split text the way the runner's `FUN_005493e4` does: both \r and \n
 /// separate lines, a trailing \r\n is one separator, and a separator at the
 /// end does not create an extra empty line.
-fn text_lines(text: &str) -> Vec<&str> {
+///
+/// Lazy (B6): a text op used to collect the split into a `Vec<&str>` every
+/// frame just to read its length for vertical alignment and then walk it; the
+/// walk is now the only pass. Callers that need the count first use
+/// `text_line_count`, which does the same scan without allocating.
+fn text_lines(text: &str) -> impl Iterator<Item = &str> {
     let bytes = text.as_bytes();
-    let mut lines = Vec::new();
     let mut start = 0;
+    let mut i = 0;
+    let mut done = false;
+    std::iter::from_fn(move || {
+        if done {
+            return None;
+        }
+        while i < bytes.len() {
+            if bytes[i] == b'\r' || bytes[i] == b'\n' {
+                let line = &text[start..i];
+                if bytes[i] == b'\r' && i + 1 < bytes.len() && bytes[i + 1] == b'\n' {
+                    i += 1;
+                }
+                i += 1;
+                start = i;
+                return Some(line);
+            }
+            i += 1;
+        }
+        done = true;
+        if start < bytes.len() {
+            Some(&text[start..])
+        } else {
+            None
+        }
+    })
+}
+
+/// How many lines `text_lines` yields, without building them.
+fn text_line_count(text: &str) -> usize {
+    let bytes = text.as_bytes();
+    let mut count = 0;
     let mut i = 0;
     while i < bytes.len() {
         if bytes[i] == b'\r' || bytes[i] == b'\n' {
-            lines.push(&text[start..i]);
+            count += 1;
             if bytes[i] == b'\r' && i + 1 < bytes.len() && bytes[i + 1] == b'\n' {
                 i += 1;
             }
-            start = i + 1;
         }
         i += 1;
     }
-    if start < bytes.len() {
-        lines.push(&text[start..]);
+    if !bytes.is_empty() && bytes[bytes.len() - 1] != b'\r' && bytes[bytes.len() - 1] != b'\n' {
+        count += 1;
     }
-    lines
+    count
 }
 
 fn bgr_to_bgra(colour: u32, alpha: f64) -> [u8; 4] {

@@ -20,8 +20,12 @@ pub struct Sound {
     pub original_file: String,
     /// Whether the sample is embedded (raw_flag). Every record examined has 1.
     pub embedded: bool,
-    /// The sample bytes exactly as stored, when embedded.
-    pub audio: Option<Vec<u8>>,
+    /// The sample bytes exactly as stored, when embedded. Shared rather than
+    /// owned per consumer: the sound table holds the same bytes a sound
+    /// record does, and duplicating them made the whole sound set exist
+    /// twice (35.2 MB in MonkeyStory's data) — the same sharing the sprite
+    /// bitmaps already use (C5/D12).
+    pub audio: Option<std::sync::Arc<[u8]>>,
     /// Class field +0x18.
     pub field18: u32,
     /// Class field +0x20: 0.92 and 1.0 across the records examined, so a
@@ -62,7 +66,7 @@ pub fn read(decoded: &Decoded) -> Result<Sound, Error> {
         let len = u32_at(p, at) as usize;
         at += 4;
         need(p, at, len)?;
-        audio = Some(p[at..at + len].to_vec());
+        audio = Some(p[at..at + len].into());
         at += len;
     }
     need(p, at, 4 + 8 + 8 + 4)?;

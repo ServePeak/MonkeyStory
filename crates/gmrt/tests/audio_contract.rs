@@ -39,16 +39,16 @@ fn world_with_sounds() -> World {
         extension: ext.to_string(),
         original_file: format!("{name}{ext}"),
         embedded: true,
-        audio: Some(bytes),
+        audio: Some(bytes.into()),
         field18: 0,
         volume: 1.0,
         pan: 0.0,
         field14: 0,
     };
-    w.sounds = Table::from_sounds(&[
+    w.sounds = std::sync::Arc::new(Table::from_sounds(&[
         mk("HenesysBGM", ".mp3", gmsnd_src_music()),
         mk("Jump", ".wav", gmsnd_src_effect()),
-    ]);
+    ]));
     w
 }
 

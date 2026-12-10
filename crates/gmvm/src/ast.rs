@@ -23,7 +23,9 @@ pub enum UnOp {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Expr {
     Num(f64),
-    Str(String),
+    /// The literal already owns the value it evaluates to, so a string
+    /// literal is a refcount bump per evaluation, not a fresh copy.
+    Str(std::rc::Rc<str>),
     Var {
         name: String,
         scope: Scope,

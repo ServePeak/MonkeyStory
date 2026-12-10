@@ -40,7 +40,7 @@ fn standing_on_the_teleporter_plate_and_pressing_up_changes_room() {
     // The plate's ink begins at mask top 122; the player's hit box begins at
     // its own mask top 12, so this puts the two ink rows on top of each other.
     {
-        let p = w.get(player).unwrap();
+        let mut p = w.get(player).unwrap();
         p.x = tx;
         p.y = ty + 110.0;
         p.vspeed = 0.0;
@@ -90,7 +90,7 @@ fn the_portal_enters_the_next_room_not_the_same_one() {
         .expect("TeleportNEXT");
     let (tx, ty) = w.get_ref(tele).map(|i| (i.x, i.y)).expect("teleporter");
     {
-        let p = w.get(player).unwrap();
+        let mut p = w.get(player).unwrap();
         p.x = tx;
         p.y = ty + 110.0;
         p.vspeed = 0.0;
@@ -162,7 +162,7 @@ fn the_key_that_entered_the_portal_is_not_held_after_the_room_change() {
         .expect("TeleportNEXT");
     let (tx, ty) = w.get_ref(tele).map(|i| (i.x, i.y)).expect("teleporter");
     {
-        let p = w.get(player).unwrap();
+        let mut p = w.get(player).unwrap();
         p.x = tx;
         p.y = ty + 110.0;
         p.vspeed = 0.0;

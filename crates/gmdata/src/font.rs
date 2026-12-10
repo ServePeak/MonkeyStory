@@ -87,11 +87,7 @@ pub fn read(decoded: &Decoded) -> Result<Font, Error> {
     need(p, at, len)?;
     let pixels = p[at..at + len].to_vec();
     at += len;
-    let atlas = Bitmap {
-        width,
-        height,
-        pixels,
-    };
+    let atlas = Bitmap::raw(width, height, pixels.into());
     if at != p.len() {
         return Err(Error::Length(p.len(), at));
     }

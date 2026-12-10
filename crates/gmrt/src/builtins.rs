@@ -121,7 +121,7 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
                 .unwrap_or((0.0, 0.0));
             let relative = world.action_relative && !world.action_param_resource;
             let id = world.create_from(object, parent);
-            let inst = world.get(id)?;
+            let mut inst = world.get(id)?;
             inst.x = match x {
                 Some(v) if relative => px + v,
                 Some(v) => v,
@@ -137,10 +137,14 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
                 Some(v) => v,
                 None => py,
             };
-            place(inst, nx, ny);
+            place(&mut inst, nx, ny);
+            let placed = (inst.x, inst.y);
+            // End the borrow before the Create event runs (the MutInstance
+            // guard holds the world borrow until it drops).
+            drop(inst);
             // GM runs the Create event before the action returns.
             if crate::debug::flags().trace_create {
-                eprintln!("  create pos: rel={relative} px=({px},{py}) x={x:?} y={y:?} -> inst=({},{})", inst.x, inst.y);
+                eprintln!("  create pos: rel={relative} px=({px},{py}) x={x:?} y={y:?} -> inst=({},{})", placed.0, placed.1);
             }
             world.dispatch_event(id, 0, 0)?;
             // The alarm that opens Stats creates it at `mouse_x, mouse_y`
@@ -168,7 +172,7 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
                     .unwrap_or((0.0, 0.0));
                 let monkey = world.live().find(|i| i.object == 0).map(|i| i.id);
                 if let Some(monkey) = monkey {
-                    if let Ok(m) = world.get(monkey) {
+                    if let Ok(mut m) = world.get(monkey) {
                         m.vars.insert("xper".into(), Value::Real(sx - vx));
                         m.vars.insert("yper".into(), Value::Real(sy - vy));
                     }
@@ -195,7 +199,7 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
                 eprintln!("set-alarm: self {} ({}) slot {} steps {} from event {}/{}", world.self_id, oname, slot, value, world.current_event.0, world.current_event.1);
             }
             let id = world.self_id;
-            if let Ok(inst) = world.get(id) {
+            if let Ok(mut inst) = world.get(id) {
                 if (0..12).contains(&slot) {
                     inst.set_alarm(slot as usize, value);
                 }
@@ -204,7 +208,10 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
         }
         // Conditions: read the variable, compare, answer 1 or 0.
         // Comparison codes for these are the runner's own (0x0054cd2c,
-        // 0x0054c7e0): 0 equal, 1 left < right, 2 right < left.
+        // 0x0054c7e0): 0 equal, 1 left < right, 2 right < left. The game's
+        // records only ever carry those three (`dump_conditions`: the third
+        // parameter is "0", "1" or "2" in every record), so this is the whole
+        // table `compare` also spells out.
         "action_if_variable" => {
             let lhs = num_arg(args, 0);
             let rhs = num_arg(args, 1);
@@ -235,7 +242,7 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             } else if object < 0 {
                 0.0
             } else {
-                world.of_object(object as usize).len() as f64
+                world.count_of_object(object as usize) as f64
             };
             let truth = match op {
                 1 => count < value,
@@ -473,7 +480,7 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             let gravity = num_arg(args, 1);
             let relative = world.action_relative;
             let id = world.self_id;
-            if let Ok(inst) = world.get(id) {
+            if let Ok(mut inst) = world.get(id) {
                 // FUN_0054af68's relative branch adds direction to +0x98 and
                 // magnitude to +0xa0; only the absolute branch replaces both.
                 if relative {
@@ -503,7 +510,7 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             let exists = world.sprites.contains_key(&sprite);
             let subimage = num_arg(args, 1);
             let id = world.self_id;
-            if let Ok(inst) = world.get(id) {
+            if let Ok(mut inst) = world.get(id) {
                 if exists {
                     inst.sprite_index = sprite;
                 }
@@ -553,7 +560,7 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             // flag set.
             let relative = world.action_relative && !world.action_param_resource;
             let id = world.self_id;
-            if let Ok(inst) = world.get(id) {
+            if let Ok(mut inst) = world.get(id) {
                 let (x, y) = (num_arg(args, 0), num_arg(args, 1));
                 if relative {
                     inst.x += x;
@@ -598,7 +605,7 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             }
             let id = world.self_id;
             let relative = world.action_relative;
-            if let Ok(inst) = world.get(id) {
+            if let Ok(mut inst) = world.get(id) {
                 let speed = if relative { inst.speed() + speed } else { speed };
                 match marked.get(pick).copied().flatten() {
                     // The centre of the pad is the runner's stop case: it clears
@@ -624,7 +631,7 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             let (mut x, mut y) = (num_arg(args, 0), num_arg(args, 1));
             let speed = num_arg(args, 2);
             let id = world.self_id;
-            if let Ok(inst) = world.get(id) {
+            if let Ok(mut inst) = world.get(id) {
                 if relative {
                     x += inst.x;
                     y += inst.y;
@@ -657,7 +664,7 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             let speed = num_arg(args, 1);
             let relative = world.action_relative;
             let id = world.self_id;
-            if let Ok(inst) = world.get(id) {
+            if let Ok(mut inst) = world.get(id) {
                 if relative {
                     let rad = direction.to_radians();
                     inst.hspeed += rad.cos() * speed;
@@ -671,14 +678,14 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
         }
         "action_reverse_xdir" => {
             let id = world.self_id;
-            if let Ok(inst) = world.get(id) {
+            if let Ok(mut inst) = world.get(id) {
                 inst.hspeed = -inst.hspeed;
             }
             Ok(Value::Real(0.0))
         }
         "action_reverse_ydir" => {
             let id = world.self_id;
-            if let Ok(inst) = world.get(id) {
+            if let Ok(mut inst) = world.get(id) {
                 inst.vspeed = -inst.vspeed;
             }
             Ok(Value::Real(0.0))
@@ -722,7 +729,7 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             if world.collides_at(id, x, y, against_all) {
                 x = xp;
                 y = yp;
-                if let Ok(inst) = world.get(id) {
+                if let Ok(mut inst) = world.get(id) {
                     inst.x = x;
                     inst.y = y;
                 }
@@ -739,7 +746,7 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
                 } else {
                     (blocked_x, blocked_y)
                 };
-                if let Ok(inst) = world.get(id) {
+                if let Ok(mut inst) = world.get(id) {
                     let mut changed = false;
                     if reverse_x && inst.hspeed != -inst.hspeed {
                         inst.hspeed = -inst.hspeed;
@@ -780,7 +787,7 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             }
             if remembered {
                 let heading = (back + forward + 180.0 - init).rem_euclid(360.0);
-                if let Ok(inst) = world.get(id) {
+                if let Ok(mut inst) = world.get(id) {
                     if inst.direction() != heading {
                         inst.set_speed_direction(speed, heading);
                     }
@@ -838,7 +845,7 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
         // the instance had when the room started (fields +0x60/+0x68).
         "action_move_start" => {
             let id = world.self_id;
-            if let Ok(inst) = world.get(id) {
+            if let Ok(mut inst) = world.get(id) {
                 let (x, y) = (inst.xstart, inst.ystart);
                 inst.x = x;
                 inst.y = y;
@@ -866,8 +873,8 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
                 world.dispatch_event(id, 1, 0)?;
             }
             let new = world.create_from(object, id);
-            if let (Some(old), Ok(fresh)) = (world.get_ref(id).cloned(), world.get(new)) {
-                carry_instance_state(&old, fresh);
+            if let (Some(old), Ok(mut fresh)) = (world.get_ref(id).cloned(), world.get(new)) {
+                carry_instance_state(&old, &mut fresh);
             }
             world.destroy(id);
             if performs_events {
@@ -899,8 +906,8 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             let (x, y) = (num_arg(args, 1), num_arg(args, 2));
             let (x, y) = if relative { (ox + x, oy + y) } else { (x, y) };
             let new = world.create_from(object as usize, id);
-            if let Ok(inst) = world.get(new) {
-                place(inst, x, y);
+            if let Ok(mut inst) = world.get(new) {
+                place(&mut inst, x, y);
                 inst.set_speed_direction(num_arg(args, 3), num_arg(args, 4));
             }
             world.dispatch_event(new, 0, 0)?;
@@ -943,7 +950,7 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
                 if hit {
                     break;
                 }
-                if let Ok(inst) = world.get(id) {
+                if let Ok(mut inst) = world.get(id) {
                     inst.x = nx;
                     inst.y = ny;
                 }
@@ -1060,8 +1067,8 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             // DnD create actions have a relative checkbox.
             let (x, y) = (num_arg(args, 0), num_arg(args, 1));
             let id = world.create_from(object, world.self_id);
-            if let Ok(inst) = world.get(id) {
-                place(inst, x, y);
+            if let Ok(mut inst) = world.get(id) {
+                place(&mut inst, x, y);
             }
             // GM runs the Create event (group 0) before instance_create returns.
             world.dispatch_event(id, 0, 0)?;
@@ -1091,7 +1098,7 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
                 // `all` is -3 in GM's object constants.
                 Ok(Value::Real(world.count() as f64))
             } else {
-                let n = world.of_object(object.max(0) as usize).len();
+                let n = world.count_of_object(object.max(0) as usize);
                 Ok(Value::Real(if object < 0 { 0.0 } else { n as f64 }))
             }
         }
@@ -1119,8 +1126,8 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             }
             let new = world.create_from(object, old);
             if let Some(prev) = world.get_ref(old).cloned() {
-                if let Ok(inst) = world.get(new) {
-                    carry_instance_state(&prev, inst);
+                if let Ok(mut inst) = world.get(new) {
+                    carry_instance_state(&prev, &mut inst);
                 }
             }
             world.destroy(old);
@@ -1154,7 +1161,7 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
         "move_towards_point" => {
             let (x, y, sp) = (num_arg(args, 0), num_arg(args, 1), num_arg(args, 2));
             let id = world.self_id;
-            if let Ok(inst) = world.get(id) {
+            if let Ok(mut inst) = world.get(id) {
                 let dx = x - inst.x;
                 let dy = y - inst.y;
                 let len = (dx * dx + dy * dy).sqrt();
@@ -1333,7 +1340,7 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
                     .find(|i| world.objects.get(i.object).map(|o| o.name == "cursorobject").unwrap_or(false))
                     .map(|i| i.id);
                 if let Some(cursor) = cursor {
-                    if let Ok(inst) = world.get(cursor) {
+                    if let Ok(mut inst) = world.get(cursor) {
                         inst.vars.insert("name".into(), Value::Str(name.as_str().into()));
                     }
                 }
@@ -1371,32 +1378,36 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
         // host and waits the same way; a headless host answers the first button
         // (or the game's own default for a prompt) and records it.
         "show_message" => {
-            let text = runner_text(&str_arg(args, 0));
-            world.messages.set_style(&world.message_style.clone());
+            let text = runner_text_owned(str_arg(args, 0));
+            // Two disjoint world fields: no clone of the font names and colours.
+            world.messages.set_style(&world.message_style);
             let answer = world.messages.ask(&crate::message::Message::message(text));
             world.dialog_closed();
             Ok(Value::Real(answer.button as f64))
         }
         "show_message_ext" => {
-            let text = runner_text(&str_arg(args, 0));
+            let text = runner_text_owned(str_arg(args, 0));
             let buttons: Vec<String> = (1..=3).map(|i| str_arg(args, i)).filter(|b| !b.is_empty()).collect();
-            world.messages.set_style(&world.message_style.clone());
+            // Two disjoint world fields: no clone of the font names and colours.
+            world.messages.set_style(&world.message_style);
             let answer = world.messages.ask(&crate::message::Message::extended(text, buttons));
             world.dialog_closed();
             Ok(Value::Real(answer.button as f64))
         }
         "show_question" => {
             let text = str_arg(args, 0);
-            world.messages.set_style(&world.message_style.clone());
+            // Two disjoint world fields: no clone of the font names and colours.
+            world.messages.set_style(&world.message_style);
             let answer = world.messages.ask(&crate::message::Message::question(text));
             world.dialog_closed();
             // The runner's form returns the button, and GML sees 1 for the first.
             Ok(Value::Real(if answer.button == 1 { 1.0 } else { 0.0 }))
         }
         "get_string" => {
-            let prompt = runner_text(&str_arg(args, 0));
+            let prompt = runner_text_owned(str_arg(args, 0));
             let default = string_default(args, 1);
-            world.messages.set_style(&world.message_style.clone());
+            // Two disjoint world fields: no clone of the font names and colours.
+            world.messages.set_style(&world.message_style);
             let answer = world
                 .messages
                 .ask(&crate::message::Message::input(prompt, default, crate::message::Input::Text));
@@ -1409,7 +1420,8 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
         "get_integer" => {
             let prompt = str_arg(args, 0);
             let default = str_arg(args, 1);
-            world.messages.set_style(&world.message_style.clone());
+            // Two disjoint world fields: no clone of the font names and colours.
+            world.messages.set_style(&world.message_style);
             let answer = world
                 .messages
                 .ask(&crate::message::Message::input(prompt, default.clone(), crate::message::Input::Number));
@@ -1467,42 +1479,19 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             // is slot 2, and a tie rounds to even.
             let object = num_arg(args, 0).round_ties_even() as i32;
             let id = world.self_id;
-            let boxes = world.boxes();
-            let me = boxes.iter().find(|(i, _)| *i == id).map(|(_, b)| *b);
-            let Some(mine) = me else { return Ok(Value::Real(-1.0)) };
-            let mut best = f64::INFINITY;
-            for (other, b) in boxes.iter() {
-                let (other, b) = (*other, *b);
-                if other == id {
-                    continue;
-                }
-                let Some(inst) = world.get_ref(other) else { continue };
-                // `FUN_0055b538`'s -2 branch passes the event's `other`
-                // instance straight to the distance routine (`FUN_0055b438`);
-                // the self skip above covers `other == self`, and a null
-                // `other` answers the sentinel. -3 is all, an object slot
-                // includes its filed children (`FUN_004ad930`), an odd
-                // negative selects nothing, and an id >= 100000 is that
-                // exact instance.
-                let matched = if object == -2 {
-                    world.other_id != 0 && other == world.other_id
-                } else if object >= 100_000 {
-                    other == object
-                } else {
-                    world.object_matches(inst.object, object)
-                };
-                if !matched {
-                    continue;
-                }
-                // Box-to-box distance: the gap on each axis, zero when they
-                // overlap on that axis.
-                let dx = (b.left - mine.right).max(mine.left - b.right).max(0.0);
-                let dy = (b.top - mine.bottom).max(mine.top - b.bottom).max(0.0);
-                // FUN_0055b438 squares both box gaps and calls the x87 sqrt
-                // (FUN_00403488), so the gap is Euclidean, not Manhattan.
-                best = best.min((dx * dx + dy * dy).sqrt());
+            // `FUN_0055b538`'s -2 branch passes the event's `other`
+            // instance straight to the distance routine (`FUN_0055b438`);
+            // a null `other` answers the -1 sentinel. -3 is all, an object
+            // slot includes its filed children (`FUN_004ad930`), an odd
+            // negative selects nothing, and an id >= 100000 is that exact
+            // instance. The bucket query keeps an object lookup at
+            // O(bucket): scanning every box with a hash-resolved
+            // parent-chain walk per candidate cost ~35 µs per
+            // NotSolidjump Step in the cage (14 instances, 1 Monkey).
+            match world.min_distance_to(id, object) {
+                None => Ok(Value::Real(-1.0)),
+                Some(best) => Ok(Value::Real(if best.is_finite() { best } else { 1000000.0 })),
             }
-            Ok(Value::Real(if best.is_finite() { best } else { 1000000.0 }))
         }
         "execute_string" => {
             let source = str_arg(args, 0);
@@ -1711,7 +1700,7 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             } else {
                 (str_arg(args, 2), num_arg(args, 0), num_arg(args, 1))
             };
-            let text = runner_text(&text);
+            let text = runner_text_owned(text);
             let (ox, oy) = relative_offset(world);
             x += ox;
             y += oy;
@@ -1878,8 +1867,9 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
         }
         // The DnD "show a message" action: the first parameter is the text.
         "action_message" => {
-            let text = runner_text(&str_arg(args, 0));
-            world.messages.set_style(&world.message_style.clone());
+            let text = runner_text_owned(str_arg(args, 0));
+            // Two disjoint world fields: no clone of the font names and colours.
+            world.messages.set_style(&world.message_style);
             let answer = world.messages.ask(&crate::message::Message::message(text));
             Ok(Value::Real(answer.button as f64))
         }
@@ -1999,7 +1989,7 @@ fn relative_offset(world: &World) -> (f64, f64) {
 
 fn set_field(world: &mut World, field: &str, value: f64) -> Result<Value, Error> {
     let id = world.self_id;
-    if let Ok(inst) = world.get(id) {
+    if let Ok(mut inst) = world.get(id) {
         inst.set(field, &Value::Real(value));
     }
     Ok(Value::Real(0.0))
@@ -2029,9 +2019,16 @@ fn sound_key(world: &World, args: &[Value], i: usize) -> Option<String> {
 /// runner's MCI model), an effect goes out as bytes. Returns whether anything is
 /// now playing, which is what `sound_loop` answers.
 fn start_sound(world: &mut World, name: &str, looping: bool) -> bool {
-    let Some(entry) = world.sounds.get(name).cloned() else { return false };
+    // Borrow the entry. `.cloned()` copied the whole sample on every play (a
+    // machine-gun hit copied its WAV per shot), and the music branch cloned
+    // the entire sound table to work around the double borrow.
+    let Some(entry) = world.sounds.get(name) else { return false };
     if entry.kind == gmsnd::table::Kind::Effect {
-        world.audio.play_effect(name, &entry.bytes, looping);
+        // The sample is shared with the table, so this is a refcount bump; the
+        // rodio backend decodes straight out of the shared bytes. D12.
+        world
+            .audio
+            .play_effect_shared(name, std::sync::Arc::clone(&entry.bytes), looping);
         return true;
     }
     // The runner's music device is single: a new track closes the old one
@@ -2039,11 +2036,13 @@ fn start_sound(world: &mut World, name: &str, looping: bool) -> bool {
     world.audio.stop_music();
     let _ = std::fs::create_dir_all(&world.audio_dir);
     let dir = world.audio_dir.clone();
-    let sounds = world.sounds.clone();
+    // Split the world borrow: the table, the player and the device are
+    // different fields, so nothing has to be copied to satisfy the compiler.
+    let sounds: &gmsnd::table::Table = &world.sounds;
     let audio = &mut *world.audio;
     let music = &mut world.music;
     matches!(
-        music.play(&sounds, audio, name, looping, &dir),
+        music.play(sounds, audio, name, looping, &dir),
         gmsnd::music::Outcome::Playing { .. }
     )
 }
@@ -2081,7 +2080,21 @@ fn round_mouse_button(v: f64) -> Option<i32> {
 
 /// The runner's text conversion (`FUN_0049a704`): an unescaped `#` is a
 /// line break in message and draw text, while `\#` is a literal `#`.
-fn runner_text(text: &str) -> String {
+pub fn runner_text(text: &str) -> String {
+    runner_text_owned(text.to_string())
+}
+
+/// The same conversion, on a string the caller already owns.
+///
+/// B6: the text builtins used to make their string (`str_arg` copies it out of
+/// the value) and then hand it to `runner_text`, which always allocated a
+/// second copy — one allocation per drawn or shown line per frame. Most text
+/// has no `#` and no `\`, so the owned form now returns it untouched and only
+/// builds a new string when the conversion actually changes something.
+pub fn runner_text_owned(text: String) -> String {
+    if !text.as_bytes().contains(&b'#') && !text.as_bytes().contains(&b'\\') {
+        return text;
+    }
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
     while let Some(ch) = chars.next() {

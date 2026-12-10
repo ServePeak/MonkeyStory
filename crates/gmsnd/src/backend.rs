@@ -23,6 +23,12 @@ pub trait Backend: std::fmt::Debug {
     /// A audible underneath it.
     fn stop_music(&mut self) {}
     fn play_effect(&mut self, name: &str, bytes: &[u8], looping: bool);
+    /// Play an effect whose bytes belong to the shared sound table. A backend
+    /// that needs an owning source overrides this to keep the refcount; the
+    /// default is the borrowed form. D12.
+    fn play_effect_shared(&mut self, name: &str, bytes: Arc<[u8]>, looping: bool) {
+        self.play_effect(name, &bytes, looping);
+    }
     fn stop(&mut self, name: &str);
     fn stop_all(&mut self);
     fn is_playing(&self, name: &str) -> bool;

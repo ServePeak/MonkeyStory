@@ -77,12 +77,13 @@ pub fn dispatch(world: &mut World, id: i32, group: u32, kind: u32) -> Result<(),
     dispatch_inner(world, id, group, kind, false)
 }
 
-/// Run a collision event even when the instance was destroyed earlier in the
-/// same collision phase. `FUN_00539bb4` tests the pair once and then calls
-/// `FUN_004b20b0` in both directions unconditionally; it never re-checks the
-/// destroyed flag between the two events. Piercing Banana depends on this: its
-/// event destroys the banana on the first enemy, and the remaining pairs in the
-/// same frame still have to damage their enemies.
+/// Run a collision event even when the instance was destroyed earlier in
+/// the same collision phase. `FUN_00539bb4` tests the pair once and then
+/// calls `FUN_004b20b0` in both directions unconditionally; it never
+/// re-checks the destroyed flag between the two events of one pair, so the
+/// second direction still runs if the first event destroyed its instance.
+/// This does NOT carry to later pairs: `FUN_004ad1a0` re-tests both alive
+/// flags per pair, and the phase skips pairs involving a dead instance.
 pub(crate) fn dispatch_dead(world: &mut World, id: i32, group: u32, kind: u32) -> Result<(), Error> {
     dispatch_inner(world, id, group, kind, true)
 }
@@ -111,7 +112,9 @@ fn dispatch_inner(
     let saved = world.self_id;
     world.self_id = id;
     world.event_depth += 1;
-    let mut lists = action_lists(world, object, group, kind);
+    // Shared, resolved once per `(object, group, kind)`: the deep clone of the
+    // action tree used to happen for every instance every event.
+    let mut lists = world.action_lists(object, group, kind);
     // A collision event can also name a PARENT of the other instance
     // (`FUN_004b1e34`'s second loop): when the self chain has no event for the
     // other's exact object, walk the other object's ancestors and look for an
@@ -128,7 +131,7 @@ fn dispatch_inner(
                 break;
             }
             guard += 1;
-            lists = action_lists(world, object, group, ancestor as u32);
+            lists = world.action_lists(object, group, ancestor as u32);
             if !lists.is_empty() {
                 break;
             }
@@ -144,8 +147,8 @@ fn dispatch_inner(
         eprintln!("event {group}/{kind} on {def} ({id})");
     }
     let result = (|| {
-        for list in lists {
-            run_actions(world, &list)?;
+        for (list, jumps) in lists.iter() {
+            run_actions(world, list.as_slice(), jumps)?;
         }
         Ok(())
     })();
@@ -166,16 +169,50 @@ fn dispatch_inner(
 /// action whose `bool20` flag is set (`FUN_004b1d8c` reads CAction+0x11), not
 /// necessarily one whose name starts with `action_if`: the question actions
 /// use the same executor.
-pub fn run_actions(world: &mut World, actions: &[Action]) -> Result<(), Error> {
+pub fn run_actions(world: &mut World, actions: &[Action], jumps: &[u32]) -> Result<(), Error> {
     let mut i = 0;
     while i < actions.len() {
         // A destroy action does NOT end the list. The game's death chains rely
         // on this: NUB!!!!!'s collision event kills itself and then creates
         // Nubhit, whose Alarm 9 is what adds the experience. `World::destroy`
         // keeps the record readable until the frame ends for exactly this.
-        i = dispatch_one(world, actions, i)?;
+        i = dispatch_one(world, actions, i, jumps)?;
     }
     Ok(())
+}
+
+/// Run a `[from, to)` range of the flat list. The block body runner: indices
+/// stay relative to the full list so `jumps` stays valid.
+fn run_actions_slice(
+    world: &mut World,
+    actions: &[Action],
+    from: usize,
+    to: usize,
+    jumps: &[u32],
+) -> Result<(), Error> {
+    let mut i = from;
+    while i < to {
+        i = dispatch_one(world, actions, i, jumps)?;
+    }
+    Ok(())
+}
+
+/// The matching end of every begin (`f0c == 1`) in the list, computed once
+/// with the walking `matching_end`/`skip_action` — the per-instance runner
+/// then jumps in O(1) instead of re-walking the block every frame. Slots
+/// that are not begins hold `u32::MAX`.
+pub(crate) fn block_jumps(actions: &[Action]) -> Vec<u32> {
+    actions
+        .iter()
+        .enumerate()
+        .map(|(i, a)| {
+            if a.f0c == 1 {
+                matching_end(actions, i) as u32
+            } else {
+                u32::MAX
+            }
+        })
+        .collect()
 }
 
 /// FUN_004b1d8c: run exactly one action, which may own a body, and return the
@@ -186,7 +223,7 @@ pub fn run_actions(world: &mut World, actions: &[Action]) -> Result<(), Error> {
 /// condition calls FUN_004b1a60, which runs the then-body, then consumes the
 /// else marker and either runs or skips the else-body. Every other action is
 /// one slot.
-fn dispatch_one(world: &mut World, actions: &[Action], i: usize) -> Result<usize, Error> {
+fn dispatch_one(world: &mut World, actions: &[Action], i: usize, jumps: &[u32]) -> Result<usize, Error> {
     if i >= actions.len() {
         return Ok(actions.len());
     }
@@ -195,8 +232,8 @@ fn dispatch_one(world: &mut World, actions: &[Action], i: usize) -> Result<usize
         1 => {
             // FUN_004b1d30: run until the matching end. The end itself is a
             // marker; execution resumes one slot after it.
-            let end = matching_end(actions, i);
-            run_actions(world, &actions[i + 1..end])?;
+            let end = jumps[i] as usize;
+            run_actions_slice(world, actions, i + 1, end, jumps)?;
             Ok((end + 1).min(actions.len()))
         }
         2 => Ok(i + 1),
@@ -214,9 +251,9 @@ fn dispatch_one(world: &mut World, actions: &[Action], i: usize) -> Result<usize
                 .map(|s| s.trim().parse::<i64>().unwrap_or(0))
                 .unwrap_or(0);
             for _ in 0..count.max(0) {
-                dispatch_one(world, actions, i + 1)?;
+                dispatch_one(world, actions, i + 1, jumps)?;
             }
-            Ok(body_after(actions, i + 1))
+            Ok(body_after(actions, i + 1, jumps))
         }
         6 => {
             // A "Set Variable" action: the first text parameter is the target,
@@ -246,7 +283,7 @@ fn dispatch_one(world: &mut World, actions: &[Action], i: usize) -> Result<usize
         }
         // FUN_004b1d8c reads CAction+0x11 to choose the condition executor,
         // not the action name: every question carries that flag.
-        _ if a.bool20 => run_condition(world, actions, i),
+        _ if a.bool20 => run_condition(world, actions, i, jumps),
         _ => {
             if crate::debug::flags().trace {
                 eprintln!("  action {:?} {:?}", a.name, &a.str_params[..a.str_params.len().min(3)]);
@@ -265,29 +302,38 @@ fn dispatch_one(world: &mut World, actions: &[Action], i: usize) -> Result<usize
 /// and the else marker lives inside the begin's range. That is why
 /// `following_block` cannot simply return the whole begin body: the condition
 /// has to stop at the else marker and choose one half.
-fn run_condition(world: &mut World, actions: &[Action], i: usize) -> Result<usize, Error> {
+fn run_condition(world: &mut World, actions: &[Action], i: usize, jumps: &[u32]) -> Result<usize, Error> {
     let a = &actions[i];
     let saved_self = world.self_id;
     // Only CAction+0x12 (the third boolean, parsed as `invert`/bool24) makes
     // +0x48 a target. Without it the field is unused data and the question
     // runs on the event's own instance.
-    let targets: Vec<i32> = if !a.invert {
-        vec![world.self_id]
+    // The ordinary question has exactly one target; it used to heap-allocate
+    // a one-element vector per condition per instance per frame. Only the
+    // applies-to-object branch needs a vector at all.
+    let single = [world.self_id];
+    let other = [world.other_id];
+    let multi: Vec<i32>;
+    let targets: &[i32] = if !a.invert {
+        &single
     } else {
         match a.field72 {
-            u32::MAX => vec![world.self_id],
+            u32::MAX => &single,
             // CAction+0x48 == -2 is the collision's other instance.
             4294967294 => {
-                if world.other_id != 0 { vec![world.other_id] } else { vec![] }
+                if other[0] != 0 { &other } else { &[] }
             }
-            object => world.of_object(object as usize),
+            object => {
+                multi = world.of_object(object as usize);
+                &multi
+            }
         }
     };
     // FUN_004b1a60 with an object applies-to: every live instance of that
     // object must satisfy the question; the first failure ends the check.
     // With no instance of the object the runner leaves its accumulator at 1.
     let mut truth = true;
-    for target in targets {
+    for &target in targets {
         world.self_id = target;
         let mut one = condition_holds(world, a)?;
         // CAction+0x150 is the question's "Not" checkbox. It is not one of the
@@ -314,16 +360,16 @@ fn run_condition(world: &mut World, actions: &[Action], i: usize) -> Result<usiz
 
     // Then segment.
     let mut j = if truth {
-        dispatch_one(world, actions, i + 1)?
+        dispatch_one(world, actions, i + 1, jumps)?
     } else {
-        skip_action(actions, i + 1)
+        skip_action(actions, i + 1, jumps)
     };
     // Else segment immediately after the then segment.
     if j < actions.len() && actions[j].f0c == 3 {
         j = if truth {
-            skip_action(actions, j + 1)
+            skip_action(actions, j + 1, jumps)
         } else {
-            dispatch_one(world, actions, j + 1)?
+            dispatch_one(world, actions, j + 1, jumps)?
         };
     }
     Ok(j.min(actions.len()))
@@ -334,15 +380,15 @@ fn run_condition(world: &mut World, actions: &[Action], i: usize) -> Result<usiz
 /// A begin owns everything up to its matching end. A repeat owns one body. A
 /// condition (CAction+0x11 set) owns one body; its else is a *separate* marker
 /// handled by FUN_004b1a60, not part of the body. Everything else is one slot.
-fn skip_action(actions: &[Action], from: usize) -> usize {
+fn skip_action(actions: &[Action], from: usize, jumps: &[u32]) -> usize {
     if from >= actions.len() {
         return from;
     }
     let a = &actions[from];
     match a.f0c {
-        1 => (matching_end(actions, from) + 1).min(actions.len()),
-        5 => skip_action(actions, from + 1),
-        _ if a.bool20 => skip_action(actions, from + 1),
+        1 => (jumps[from] as usize + 1).min(actions.len()),
+        5 => skip_action(actions, from + 1, jumps),
+        _ if a.bool20 => skip_action(actions, from + 1, jumps),
         _ => from + 1,
     }
 }
@@ -358,21 +404,36 @@ fn matching_end(actions: &[Action], from: usize) -> usize {
         if actions[i].f0c == 2 {
             return i;
         }
-        i = skip_action(actions, i);
+        i = skip_action_slow(actions, i);
     }
     actions.len()
 }
 
-/// The index just past the body at `from`, including a nested condition's
-/// else when the body is itself a single condition (`FUN_004b1d8c`'s return).
-fn body_after(actions: &[Action], from: usize) -> usize {
+/// The walking skip used only to build `block_jumps` (once per list per
+/// dispatch, not once per begin per instance).
+fn skip_action_slow(actions: &[Action], from: usize) -> usize {
     if from >= actions.len() {
         return from;
     }
     let a = &actions[from];
-    let mut after = skip_action(actions, from);
+    match a.f0c {
+        1 => (matching_end(actions, from) + 1).min(actions.len()),
+        5 => skip_action_slow(actions, from + 1),
+        _ if a.bool20 => skip_action_slow(actions, from + 1),
+        _ => from + 1,
+    }
+}
+
+/// The index just past the body at `from`, including a nested condition's
+/// else when the body is itself a single condition (`FUN_004b1d8c`'s return).
+fn body_after(actions: &[Action], from: usize, jumps: &[u32]) -> usize {
+    if from >= actions.len() {
+        return from;
+    }
+    let a = &actions[from];
+    let mut after = skip_action(actions, from, jumps);
     if a.bool20 && after < actions.len() && actions[after].f0c == 3 {
-        after = skip_action(actions, after + 1);
+        after = skip_action(actions, after + 1, jumps);
     }
     after
 }
@@ -463,23 +524,43 @@ fn eval_param(world: &mut World, text: &str, kind: u32) -> Value {
     }
 }
 
-/// The arguments an action's handler receives, in record order.
+/// The arguments an action's handler receives, in record order, written
+/// into the world's recycled buffer. The caller returns the buffer with
+/// `return_action_args` after the handler runs; a re-entrant call (a
+/// handler that dispatches another action) gets a fresh vector instead.
 fn action_args(world: &mut World, a: &Action) -> Vec<Value> {
-    if a.str_params.is_empty() {
-        a.int_params.iter().map(|n| Value::Real(*n as f64)).collect()
+    let mut out = if world.action_args_in_use {
+        Vec::new()
     } else {
-        a.str_params
-            .iter()
-            .enumerate()
-            .map(|(i, t)| eval_param(world, t, a.int_params.get(i).copied().unwrap_or(0)))
-            .collect()
+        world.action_args_in_use = true;
+        std::mem::take(&mut world.action_args_scratch)
+    };
+    out.clear();
+    if a.str_params.is_empty() {
+        out.extend(a.int_params.iter().map(|n| Value::Real(*n as f64)));
+    } else {
+        for (i, t) in a.str_params.iter().enumerate() {
+            let v = eval_param(world, t, a.int_params.get(i).copied().unwrap_or(0));
+            out.push(v);
+        }
+    }
+    out
+}
+
+/// Hand an argument buffer back for reuse. A re-entrant buffer (allocated
+/// while the pooled one was in use) is dropped instead.
+fn return_action_args(world: &mut World, mut buf: Vec<Value>) {
+    if world.action_args_in_use && world.action_args_scratch.is_empty() {
+        buf.clear();
+        world.action_args_scratch = buf;
+        world.action_args_in_use = false;
     }
 }
 
 /// Evaluate a condition action: ask the runtime, then treat 1 as true.
 fn condition_holds(world: &mut World, a: &Action) -> Result<bool, Error> {
     world.action_param_resource = false;
-    let args = action_args(world, a);
+    let mut args = action_args(world, a);
     let saved = world.action_relative;
     let saved_box = world.action_checkbox;
     // FUN_005295dc/FUN_00529be4 write the runner's relative global as
@@ -490,6 +571,7 @@ fn condition_holds(world: &mut World, a: &Action) -> Result<bool, Error> {
     let v = world.call(&a.name, &args);
     world.action_relative = saved;
     world.action_checkbox = saved_box;
+    return_action_args(world, std::mem::take(&mut args));
     let v = v?;
     if crate::debug::flags().trace {
         eprintln!("  cond {:?} {:?} -> {:?}", a.name, args, v);
@@ -509,7 +591,7 @@ fn call_action(world: &mut World, a: &Action) -> Result<(), Error> {
         return Ok(());
     }
     world.action_param_resource = false;
-    let args = action_args(world, a);
+    let mut args = action_args(world, a);
     let saved = world.action_relative;
     let saved_box = world.action_checkbox;
     // FUN_005295dc/FUN_00529be4 write the runner's relative global as
@@ -520,6 +602,7 @@ fn call_action(world: &mut World, a: &Action) -> Result<(), Error> {
     let result = world.call(&a.name, &args);
     world.action_relative = saved;
     world.action_checkbox = saved_box;
+    return_action_args(world, std::mem::take(&mut args));
     result.map(|_| ())
 }
 
@@ -552,18 +635,28 @@ fn run_for_targets(world: &mut World, a: &Action) -> Result<(), Error> {
             // The object table files an instance under every ancestor
             // (`FUN_004ad930`), so an applies-to parent runs on its children
             // too, not only on the exact object slot.
-            let targets = world.of_object(object as usize);
+            // Scratch buffer instead of a fresh `of_object` clone per
+            // applies-to dispatch; taken out so the handler can mutate the
+            // world (and re-enter this branch) without aliasing it.
+            let mut targets = std::mem::take(&mut world.dispatch_ids_scratch);
+            world.of_object_into(object as usize, &mut targets);
             let saved = world.self_id;
-            for id in targets {
+            let mut outcome = Ok(());
+            for index in 0..targets.len() {
+                let id = targets[index];
                 if !world.get_ref(id).map(|i| i.alive).unwrap_or(false) {
                     continue;
                 }
                 world.self_id = id;
                 let r = call_action(world, a);
                 world.self_id = saved;
-                r?;
+                if let Err(e) = r {
+                    outcome = Err(e);
+                    break;
+                }
             }
-            Ok(())
+            world.dispatch_ids_scratch = targets;
+            outcome
         }
     }
 }
@@ -611,15 +704,23 @@ fn run_gml_for_targets(world
             // This branch used to compare the object slot exactly, so a
             // parent or id applies-to on a Set Variable/code action silently
             // ran on no instance.
-            let targets = world.of_object(object as usize);
+            // Same scratch pattern as the action applies-to above.
+            let mut targets = std::mem::take(&mut world.dispatch_ids_scratch);
+            world.of_object_into(object as usize, &mut targets);
             let saved = world.self_id;
-            for id in targets {
+            let mut outcome = Ok(());
+            for index in 0..targets.len() {
+                let id = targets[index];
                 world.self_id = id;
                 let r = world.run_instance_code(source);
                 world.self_id = saved;
-                r?;
+                if let Err(e) = r {
+                    outcome = Err(e);
+                    break;
+                }
             }
-            Ok(())
+            world.dispatch_ids_scratch = targets;
+            outcome
         }
     };
     if watch {

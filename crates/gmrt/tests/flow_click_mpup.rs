@@ -214,6 +214,16 @@ fn click_button_load_save_and_reach_stat_screen() {
                     eprintln!("MPUp click changed MPUp.{}: {:?} -> {:?}", k, before, v);
                 }
             }
+            // A button spawned by the last click has not run its own Step yet:
+            // MPUp 3/0 is `if AP < 1 then kill self`, and the Step phase runs
+            // at the start of the next frame. Tick a few idle frames so the
+            // count below is the room's settled state rather than the instant
+            // after a create. Nothing is clicked, so no point is spent.
+            for _ in 0..10u32 {
+                let mut idle = Input::empty();
+                let mut r = Recording::default();
+                let _ = frame(&mut world, &mut r, &idle, (640, 480));
+            }
             break;
         }
         if (40..60).contains(&f) {
@@ -255,7 +265,7 @@ fn click_button_load_save_and_reach_stat_screen() {
     }
     let mpup_slot = world.objects.iter().position(|o| o.name == "MPUp");
     let live = mpup_slot
-        .map(|slot| world.instances.iter().filter(|i| i.object == slot).count())
+        .map(|slot| world.instances.iter().filter(|i| i.object == slot && i.alive).count())
         .unwrap_or(0);
     eprintln!("MPUp in room {}: {} live; instances in room:", world.current_room.unwrap_or(0), live);
     for i in &world.instances {

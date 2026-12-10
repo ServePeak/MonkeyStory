@@ -31,7 +31,7 @@ fn sprite_record_96_port_view() {
                         if let Some(f) = sp.frames.first() {
                             println!("frame0 first 8 px:");
                             for x in 0..8usize {
-                                println!("  px {} {:?}", x, &f.pixels[x * 4..x * 4 + 4]);
+                                println!("  px {} {:?}", x, &f.pixels()[x * 4..x * 4 + 4]);
                             }
                         }
                     }

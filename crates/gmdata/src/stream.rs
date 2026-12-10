@@ -23,7 +23,7 @@ pub struct Record {
 
 /// A record after decoding: the loader inflates first, then reads the name
 /// from the inflated bytes.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Decoded {
     /// The name, when this record is a resource rather than an index slot.
     pub name: Option<Vec<u8>>,
@@ -35,35 +35,67 @@ impl Record {
     /// The record's bytes as the loader sees them: a zlib stream is inflated,
     /// anything else is returned as stored.
     pub fn payload(&self) -> Result<Vec<u8>, Error> {
-        if self.stored.len() > 2 && ZLIB_HEADERS.iter().any(|h| *h == &self.stored[..2]) {
-            miniz_oxide::inflate::decompress_to_vec_zlib(&self.stored)
-                .map_err(|e| Error::Inflate(format!("{e:?}")))
-        } else {
-            Ok(self.stored.clone())
-        }
+        payload_of(&self.stored)
     }
 
     /// Decode once: the name (if any) and the rest.
-    ///
-    /// The record opens with a dword, then a length-prefixed byte string naming
-    /// the resource; a record whose name length is zero is an empty index slot.
     pub fn decode(&self) -> Result<Decoded, Error> {
-        let bytes = self.payload()?;
-        let (name, rest) = if bytes.len() >= 8 {
-            let n = u32_at(&bytes, 4) as usize;
-            if n > 0 && 8 + n <= bytes.len() {
-                (Some(bytes[8..8 + n].to_vec()), &bytes[8 + n..])
-            } else {
-                (None, &bytes[..])
-            }
+        decode_stored(&self.stored)
+    }
+}
+
+/// One record handed out by [`walk`]: its bytes are borrowed from the stream,
+/// so walking a container costs no per-record copy (E4).
+#[derive(Debug, Clone, Copy)]
+pub struct RecordView<'a> {
+    pub offset: usize,
+    pub stored: &'a [u8],
+}
+
+impl RecordView<'_> {
+    /// Decode once: the name (if any) and the rest.
+    pub fn decode(&self) -> Result<Decoded, Error> {
+        decode_stored(self.stored)
+    }
+}
+
+fn payload_of(stored: &[u8]) -> Result<Vec<u8>, Error> {
+    if stored.len() > 2 && ZLIB_HEADERS.iter().any(|h| *h == &stored[..2]) {
+        miniz_oxide::inflate::decompress_to_vec_zlib(stored)
+            .map_err(|e| Error::Inflate(format!("{e:?}")))
+    } else {
+        Ok(stored.to_vec())
+    }
+}
+
+/// Decode a record without copying it first: the payload is borrowed from the
+/// stored bytes unless it has to be inflated.
+///
+/// The record opens with a dword, then a length-prefixed byte string naming
+/// the resource; a record whose name length is zero is an empty index slot.
+fn decode_stored(stored: &[u8]) -> Result<Decoded, Error> {
+    let inflated: Vec<u8>;
+    let bytes: &[u8] = if stored.len() > 2 && ZLIB_HEADERS.iter().any(|h| *h == &stored[..2]) {
+        inflated = miniz_oxide::inflate::decompress_to_vec_zlib(stored)
+            .map_err(|e| Error::Inflate(format!("{e:?}")))?;
+        &inflated
+    } else {
+        stored
+    };
+    let (name, rest) = if bytes.len() >= 8 {
+        let n = u32_at(bytes, 4) as usize;
+        if n > 0 && 8 + n <= bytes.len() {
+            (Some(bytes[8..8 + n].to_vec()), &bytes[8 + n..])
         } else {
             (None, &bytes[..])
-        };
-        Ok(Decoded {
-            name,
-            payload: rest.to_vec(),
-        })
-    }
+        }
+    } else {
+        (None, &bytes[..])
+    };
+    Ok(Decoded {
+        name,
+        payload: rest.to_vec(),
+    })
 }
 
 /// The zlib stream headers zlib itself produces; the loader sniffs these.
@@ -125,7 +157,37 @@ fn is_version(v: u32) -> bool {
 }
 
 /// Walk the decoded stream exactly as the loader does.
-pub fn parse(bytes: &[u8]) -> Result<Stream, Error> {
+/// What the stream's header carries, without any section's record bytes.
+#[derive(Debug, Clone)]
+pub struct Header {
+    pub filler: u32,
+    pub zero: u32,
+    pub word: u32,
+    pub serial: [u8; 16],
+    pub constants: Vec<(String, String)>,
+    pub room_order: Vec<u32>,
+}
+
+/// One section's framing, without its records.
+#[derive(Debug, Clone, Copy)]
+pub struct SectionInfo {
+    pub version: u32,
+    /// Where the section starts in the decoded stream, as a check on the walk.
+    pub offset: usize,
+    pub count: usize,
+}
+
+/// Walk the decoded stream, handing every record to `on_record` as it is
+/// reached instead of collecting them. The header and the section framing come
+/// back when the walk finishes.
+///
+/// This is the load path's shape (E4): the loader decodes each record as the
+/// walk reaches it, so the container is never materialised a second time in
+/// `Record::stored` vectors beside the decoded game.
+pub fn walk<'a, F>(bytes: &'a [u8], mut on_record: F) -> Result<(Header, Vec<SectionInfo>), Error>
+where
+    F: FnMut(usize, RecordView<'a>) -> Result<(), Error>,
+{
     need(bytes, 0, 4)?;
     let filler = u32_at(bytes, 0);
     let mut at = 4 + filler as usize * 4;
@@ -137,15 +199,6 @@ pub fn parse(bytes: &[u8]) -> Result<Stream, Error> {
     serial.copy_from_slice(&bytes[at + 8..at + 24]);
     at += 24;
 
-    // Zero-count sections are skipped rather than walked: they exist, the
-    // loader simply steps over them.
-    //
-    // Consequence worth knowing: [version][0] is ambiguous - it is also exactly
-    // what an empty constants header looks like - so a stream whose constants
-    // section is empty cannot be told apart from one more empty section. This
-    // game's constants section holds six entries, so the ambiguity never bites
-    // here, and the robustness tests use a non-empty constants header for the
-    // same reason.
     while at + 8 <= bytes.len() && is_version(u32_at(bytes, at)) && u32_at(bytes, at + 4) == 0 {
         at += 8;
     }
@@ -173,8 +226,8 @@ pub fn parse(bytes: &[u8]) -> Result<Stream, Error> {
             break;
         }
         let start = at;
+        let index = sections.len();
         let mut cursor = at + 8;
-        let mut records = Vec::with_capacity(count.min(1024));
         for _ in 0..count {
             if cursor + 4 > bytes.len() {
                 return Err(Error::Truncated(cursor + 4));
@@ -186,25 +239,24 @@ pub fn parse(bytes: &[u8]) -> Result<Stream, Error> {
             if cursor + 4 + len > bytes.len() {
                 return Err(Error::Length(len, bytes.len() - cursor - 4));
             }
-            records.push(Record {
-                offset: cursor + 4,
-                stored: bytes[cursor + 4..cursor + 4 + len].to_vec(),
-            });
+            on_record(
+                index,
+                RecordView {
+                    offset: cursor + 4,
+                    stored: &bytes[cursor + 4..cursor + 4 + len],
+                },
+            )?;
             cursor += 4 + len;
         }
-        sections.push(Section {
+        sections.push(SectionInfo {
             version,
             offset: start,
-            records,
+            count,
         });
         at = cursor;
     }
 
-    // The room-order section: u32 magic 700, u32 count, count u32 room indices.
-    // It follows the room table, but the help and library-init sections sit
-    // between them, so the section is found by its shape: magic 700, a count
-    // equal to the room slot count, and only indices below that count.
-    let room_slots = sections.get(8).map(|s| s.records.len()).unwrap_or(0);
+    let room_slots = sections.get(8).map(|s| s.count).unwrap_or(0);
     let mut room_order = Vec::new();
     if room_slots > 0 {
         let mut scan = at;
@@ -225,13 +277,47 @@ pub fn parse(bytes: &[u8]) -> Result<Stream, Error> {
         }
     }
 
-    Ok(Stream {
-        filler,
-        zero,
-        word,
-        serial,
-        constants,
+    Ok((
+        Header {
+            filler,
+            zero,
+            word,
+            serial,
+            constants,
+            room_order,
+        },
         sections,
-        room_order,
+    ))
+}
+
+pub fn parse(bytes: &[u8]) -> Result<Stream, Error> {
+    let mut records: Vec<Vec<Record>> = Vec::new();
+    let (header, sections) = walk(bytes, |index, view| {
+        while records.len() <= index {
+            records.push(Vec::new());
+        }
+        records[index].push(Record {
+            offset: view.offset,
+            stored: view.stored.to_vec(),
+        });
+        Ok(())
+    })?;
+    records.resize(sections.len(), Vec::new());
+    Ok(Stream {
+        filler: header.filler,
+        zero: header.zero,
+        word: header.word,
+        serial: header.serial,
+        constants: header.constants,
+        sections: sections
+            .into_iter()
+            .zip(records)
+            .map(|(info, records)| Section {
+                version: info.version,
+                offset: info.offset,
+                records,
+            })
+            .collect(),
+        room_order: header.room_order,
     })
 }

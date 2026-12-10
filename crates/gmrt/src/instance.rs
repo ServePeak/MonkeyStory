@@ -6,7 +6,6 @@
 //! The values live here as plain fields; accessor names map onto them.
 
 use gmvm::value::Value;
-use std::collections::BTreeMap;
 
 /// The runner keeps twelve alarms.
 pub const ALARM_COUNT: usize = 12;
@@ -85,7 +84,7 @@ pub struct Instance {
     /// above an older window instead of weaving through it.
     pub ui_group: u32,
     /// User-defined variables (ids ≥ 10000 in the runner).
-    pub vars: BTreeMap<String, Value>,
+    pub vars: Vars,
 }
 
 impl Instance {
@@ -122,7 +121,7 @@ impl Instance {
             alarms: [-1; ALARM_COUNT],
             alive: true,
             ui_group: 0,
-            vars: BTreeMap::new(),
+            vars: Vars::new(),
         }
     }
 
@@ -278,6 +277,72 @@ impl Instance {
             }
             None => false,
         }
+    }
+}
+
+/// User-defined instance variables, ordered by name.
+///
+/// The runner keys these by numeric id (≥ 10000); the port keys them by the
+/// name the script used. A sorted `Vec` keeps `BTreeMap`'s iteration order —
+/// save files stay byte-identical — without a tree node allocation per
+/// variable, and with one contiguous allocation per instance.
+#[derive(Debug, Clone, Default)]
+pub struct Vars {
+    entries: Vec<(String, Value)>,
+}
+
+impl Vars {
+    pub fn new() -> Self {
+        Vars { entries: Vec::new() }
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    pub fn clear(&mut self) {
+        self.entries.clear();
+    }
+
+    fn position(&self, name: &str) -> Result<usize, usize> {
+        self.entries.binary_search_by(|(key, _)| key.as_str().cmp(name))
+    }
+
+    pub fn get(&self, name: &str) -> Option<&Value> {
+        self.position(name).ok().map(|i| &self.entries[i].1)
+    }
+
+    pub fn contains_key(&self, name: &str) -> bool {
+        self.position(name).is_ok()
+    }
+
+    pub fn insert(&mut self, name: String, value: Value) {
+        match self.position(&name) {
+            Ok(i) => self.entries[i].1 = value,
+            Err(i) => self.entries.insert(i, (name, value)),
+        }
+    }
+
+    /// Assign by borrowed name: an existing variable is overwritten in place,
+    /// so a write to `hp` (every hit) allocates nothing. A new variable still
+    /// owns its name, which is the only case that needs one (D23).
+    pub fn set(&mut self, name: &str, value: Value) {
+        match self.position(name) {
+            Ok(i) => self.entries[i].1 = value,
+            Err(i) => self.entries.insert(i, (name.to_string(), value)),
+        }
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (&String, &Value)> {
+        self.entries.iter().map(|(key, value)| (key, value))
+    }
+
+    pub fn keys(&self) -> impl Iterator<Item = &String> {
+        self.entries.iter().map(|(key, _)| key)
     }
 }
 

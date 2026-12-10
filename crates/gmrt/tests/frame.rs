@@ -676,7 +676,7 @@ fn the_player_is_reset_to_drop_coords_when_crossing_the_top_edge() {
 
     let mut r = Recording::default();
     frame(&mut w, &mut r, &Input::empty(), (320, 240)).unwrap();
-    let inst = w.get(player).unwrap();
+    let mut inst = w.get(player).unwrap();
     assert_eq!(inst.x, 100.0, "Outside Room (7,0) set x to the reset coordinate");
     assert_eq!(inst.y, 200.0, "Outside Room (7,0) set y to the reset coordinate");
 }
@@ -1186,15 +1186,15 @@ fn an_alarm2_facing_handler_is_turned_to_match_hspeed_at_end_step() {
             width: 16.0, height: 16.0, xorigin: 8.0, yorigin: 8.0, masks: vec![], frames: 1,
         });
     }
-    w.facing_pairs.insert(16, (16, 19));
-    w.facing_pairs.insert(19, (16, 19));
+    std::sync::Arc::make_mut(&mut w.facing_pairs).insert(16, (16, 19));
+    std::sync::Arc::make_mut(&mut w.facing_pairs).insert(19, (16, 19));
 
     let monkey = w.create(0);
     w.get(monkey).unwrap().x = 100.0;
     w.get(monkey).unwrap().y = 100.0;
     let enemy = w.create(1);
     {
-        let e = w.get(enemy).unwrap();
+        let mut e = w.get(enemy).unwrap();
         e.x = 300.0;
         e.y = 100.0;
         e.hspeed = 3.0; // moving RIGHT, but the Monkey is to its LEFT

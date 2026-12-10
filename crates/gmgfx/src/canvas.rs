@@ -27,12 +27,30 @@ impl Canvas {
         let r = (bgr & 0xFF) as u8;
         let g = ((bgr >> 8) & 0xFF) as u8;
         let b = ((bgr >> 16) & 0xFF) as u8;
-        for px in self.pixels.chunks_exact_mut(4) {
-            px[0] = b;
-            px[1] = g;
-            px[2] = r;
-            px[3] = 0xFF;
+        // Sixteen bytes at a time: a repeated four-pixel pattern stored with
+        // one wide copy. The earlier four-byte chunk loop left the compiler
+        // with a per-pixel copy it did not widen, and the fill alone cost
+        // ~1.3 ms of a 640x480 title frame on the VM probe.
+        let quad = [b, g, r, 0xFF];
+        let mut wide = [0u8; 16];
+        for i in 0..4 {
+            wide[i * 4..i * 4 + 4].copy_from_slice(&quad);
         }
+        let mut chunks = self.pixels.chunks_exact_mut(16);
+        for px in &mut chunks {
+            px.copy_from_slice(&wide);
+        }
+        for px in chunks.into_remainder().chunks_exact_mut(4) {
+            px.copy_from_slice(&quad);
+        }
+    }
+
+    /// Resize the surface in place, keeping the allocation. The caller fills
+    /// the buffer before drawing, so stale pixels are not a concern.
+    pub fn resize(&mut self, width: u32, height: u32) {
+        self.width = width;
+        self.height = height;
+        self.pixels.resize(width as usize * height as usize * 4, 0);
     }
 
     pub fn in_bounds(&self, x: i64, y: i64) -> bool {
@@ -130,11 +148,25 @@ impl Canvas {
     }
 
     /// A cheap stable fingerprint of the buffer, for frame comparisons.
+    ///
+    /// FNV-1a over 64-bit words rather than bytes: the hash is only ever
+    /// compared with another hash from this same function (never with a
+    /// recorded value), and the byte-at-a-time loop ran at 561 MB/s — 2.19 ms
+    /// for one 640x480 canvas, which is too slow to decide per frame whether
+    /// anything changed (A3). The tail is still hashed byte-wise so a change in
+    /// the last pixels is seen.
     pub fn fingerprint(&self) -> u64 {
+        const PRIME: u64 = 0x0000_0100_0000_01b3;
         let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-        for b in &self.pixels {
+        let mut words = self.pixels.chunks_exact(8);
+        for w in &mut words {
+            let word = u64::from_le_bytes([w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7]]);
+            h ^= word;
+            h = h.wrapping_mul(PRIME);
+        }
+        for b in words.remainder() {
             h ^= *b as u64;
-            h = h.wrapping_mul(0x0000_0100_0000_01b3);
+            h = h.wrapping_mul(PRIME);
         }
         h
     }
@@ -172,6 +204,24 @@ mod tests {
         assert_eq!(a.fingerprint(), b.fingerprint());
         b.set(0, 0, [0, 0, 0, 255]);
         assert_ne!(a.fingerprint(), b.fingerprint());
+    }
+
+    #[test]
+    fn the_fingerprint_sees_the_last_bytes_of_the_buffer() {
+        // 3x3 is 36 bytes: four 8-byte words plus a 4-byte tail, so this covers
+        // the byte-wise remainder as well as the last word.
+        let mut a = Canvas::new(3, 3);
+        a.fill_gm_colour(0x102030);
+        let before = a.fingerprint();
+        let last = a.pixels.len() - 1;
+        a.pixels[last] ^= 1;
+        assert_ne!(before, a.fingerprint(), "the tail byte is hashed");
+
+        let mut b = Canvas::new(1, 1);
+        b.fill_gm_colour(0xFFFFFF);
+        let before = b.fingerprint();
+        b.pixels[0] ^= 1;
+        assert_ne!(before, b.fingerprint(), "a canvas shorter than one word is hashed");
     }
 }
 

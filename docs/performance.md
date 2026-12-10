@@ -167,7 +167,43 @@ Measured on the shipped data, release build, 900 headless frames:
 | after | 528.1 MB |
 
 RSS is flat across those 900 frames, so the remainder is duplication of decoded
-assets, not a leak. A room change no longer spikes by a further 121 MB.
+assets, not a leak. A room change no longer spikes by a further 121 MB. The
+later work in `docs/optimization-results.md` (dropping the retained raw stream
+and the per-world copies) takes the peak to **297.9 MB** over 300 headless
+frames, measured on the same shipped data. A further pass shares the sound
+bytes instead of copying them twice (the `Sound` clone in `world_with` and
+again inside the sound table — 35.2 MB each) and sheds `Game`'s own payload
+references after the first scene; the headless peak measures **298 → 220 MB**
+(the probe is `crates/gmrt/examples/mem_profile.rs`). The remaining resident
+set is the decoded assets themselves: sprite bitmaps 116.0 MB, backgrounds
+31.3 MB, sounds 35.2 MB, bit-packed masks ~2.8 MB, plus objects/rooms/scripts. A second profiling pass over the
+same cage (see "Follow-up sweep" in `docs/optimization-results.md`) cut the
+unpaced frame from **8.62 to 5.61–6.02 ms** — collision −72–74%, draw
+−21–38% — and the synthetic 600-instance allocation from 23,454 to
+**10,474 B/frame**. A third pass (memoised block jump tables per action
+list, recycled interpreter call-argument buffers, an `object_phase` skip
+for event-less objects, in-place global writes) is parity-exact — `gmvm`
+47 tests, `gmrt` frame/collision/events 71, `actions` 15/15 — and holds
+the **10,474 B/frame** allocation gate, but its wall-clock effect is
+**unmeasured**: the pass ran under heavy host load, and interleaved A/B
+timings swung ±25% in phases the batch never touched. See "Third pass" in
+`docs/optimization-results.md`; that section quotes no millisecond figure
+until a quiet re-run on an unloaded host produces one. A fourth pass
+(allocation-free fresh scopes, `reset()` keeping its outer-vec capacity,
+a shared empty script table for `Interp::new`) is likewise parity-exact
+(`actions` 15/15) and holds the **10,474 B/frame** gate; its wall-clock
+effect is also unmeasured under load. See "Fourth pass" there. Later
+passes (fifth through fifteenth) keep shaving per-frame copies — scratch
+dispatch buffers, range cursors in `present()`, no mouse-over clone,
+a row-hoisted mask scan, a single-copy GPU readback, in-place
+origin-map refresh on room change, memoised phase-object lists, no
+id re-resolution in the animation pass, one-entry memos for GML
+program/parameter texts and a free empty-set check in scope lookups —
+each parity-exact against the
+same suites and holding the **10,474 B/frame** gate (**80 B/frame** at
+steady state; the average is first-frame scratch growth amortised over
+the run); see "Fifth pass"–"Fifteenth pass" in
+`docs/optimization-results.md`.
 
 `FrameRenderer::room()` takes the background `Arc` only when it has none, so
 the per-frame call the game makes to clear the canvas costs a fill, nothing
@@ -511,6 +547,117 @@ duplicates listed in §2.6.
 
 **Debug switches** (read once per process, from §2.4): `GFX_NEAREST`,
 `GFX_FORCE_LINEAR`, `GFX_BINARY_ALPHA`, `GFX_565`, `GFX_565R`.
+
+**`--debug` numbers overlay.** Passing `--debug` stamps a live readout onto
+the game window (re-stamped onto every presented frame; the numbers
+refresh every 500 ms) and prints the same numbers to stderr as
+`[debug]` lines, so a "GPU spikes" report can be answered with data. Run the
+binary directly from a terminal (not `open`, which swallows stderr):
+
+```
+cp packaging/MonkeyStory.app/Contents/Resources/gamedata/MonkeyStoryv400.exe ~/Downloads/
+packaging/build_app.sh ~/Downloads/MonkeyStoryv400.exe
+packaging/MonkeyStory.app/Contents/MacOS/monkeystory --debug
+```
+
+Each `[debug]` line carries: sim steps/s (the room speed, 30) and presents/s
+— presents above ~1.15× sim mean the window is re-uploading unchanged frames
+(redundant presents, the first suspect for a GPU spike with a paused MTKView:
+check the `metal: MTKView paused=...` line in the same log); busy-work
+frametime mean/p50/p95 in ms (excludes the pacing sleep); process CPU% and
+peak RSS from `getrusage`; the per-phase breakdown from `gmrt::timing`
+(µs per frame, with BEGIN STEP through END STEP + PRESENT; headless this last
+phase is the real software raster, ~6 ms in Monkey Cage — `bench_phases`
+reports it as ~0.17 ms because its Recording renderer only composes ops); and,
+on macOS, GPU busy% from IOKit performance statistics. That GPU figure is the
+device-wide driver busy fraction, not this process's share — macOS exposes no
+public per-process GPU accounting — and it reads `n/a` where the statistic is
+absent. Wattage/temperature are not measurable from an unprivileged process
+on macOS (they need root: `sudo powermetrics --samplers gpu_power,cpu_power`,
+or Activity Monitor's GPU pane), so the overlay does not guess them.
+
+Interpreting a long session: if every phase µs/frame line climbs together
+over minutes while sim/present stay at 30/30 and RSS is flat, that is the
+host throttling a sustained busy loop, not the game leaking — the absolute
+phase costs are measured on a slowing core. The tell is uniformity: a real
+regression grows one phase (STEP when combat spawns more instances; the
+count and ops lines in the overlay are the check). See "Thirteenth pass" in
+docs/optimization-results.md for the cage-room attribution this produced.
+
+---
+
+## Extracted gamedata tree (pass 17)
+
+`gamedata/` (gitignored, generated) holds everything the build relies on,
+extracted from the exe into `index.bin` + `records.bin` + content-addressed
+`blobs/<hh>/<hash>.z` (zlib-9) — see `docs/gamedata-tree.md`. Lossless
+optimisations: byte-identical sprite frames/sounds stored (and loaded) once
+shared (972 frame-duplicate groups, 32.1 MB; 2 sound groups, 2.9 MB),
+masks 4 B/px → 1 bit/px. Measured: tree 44,984,998 B vs 51,931,684 B exe
+(86.6%); fresh-process peak RSS 218 MB on both load paths (dedup applies to
+the exe path too); load+first-world ≈29 s exe vs ≈15 s tree on this VM
+(debug build, shape only). The shells prefer the tree and fall back to the
+exe; `shed_payloads` still runs after the first scene.
+
+### Pass 18: strictly-lossless pixel storage (compact + lazy)
+
+Pixel payloads are no longer held as raw RGBA in RAM.
+`gmdata::sprite::PixelStorage` keeps each bitmap in one of three forms,
+all of which expand back to the exact exe bytes (`Bitmap::pixels()`):
+
+- **Compact** — a deterministic recoding: border pixels that are all-zero
+  (`[0,0,0,0]`) are cropped (transparent pixels with non-zero RGB are
+  *data* — additive blending reads them — and are kept), then the kept
+  rect is palette-indexed at 8 bits/pixel when it has at most 256 exact
+  RGBA colours, else kept as RGBA. Accepted only when smaller than raw.
+  Both load paths recode eagerly, and duplicates share one
+  `Arc<CompactPixels>` (`mkboot::compact_bitmap` cache), so sharing is
+  by payload, not by frame.
+- **Lazy** (tree path only) — the zlib blob is held compressed and only
+  inflated (into its compact form) on first touch: drawing, collision
+  mask reads, anything that expands the pixels. A frame no room ever
+  draws never inflates. On-disk format is unchanged (the writer expands
+  via `.pixels()`), so existing trees load as-is.
+- **Raw** — everything else: font atlases (coverage bytes, not RGBA),
+  payloads that do not recode smaller, and corrupt lazy blobs (expand to
+  empty rather than panicking the draw loop).
+
+Measured distinct resident payload (`resident_probe`, fresh processes,
+this VM): sprites 89.6 MB raw → **43.6 MB** compact (20.6 MB palette/
+cropped-form + 23.0 MB frames that stay raw), backgrounds 32.8 →
+**30.1 MB** (most background frames exceed 256 colours; the 640×480 title
+frame stays raw). Tree-lazy at load: sprites 6.9 MB + backgrounds 4.4 MB
+compressed; distinct pictures+sounds+masks total **110.6 MB** (exe eager)
+vs **48.3 MB** (tree, pre-touch) — sounds (34.0 MB, mostly 16 MP3s kept
+as-is) and masks (2.9 MB) unchanged. Fresh-process VmRSS: tree-lazy
+load+world **80 MB** (debug); exe path 191 MB flat across `mem_profile`
+stages (release) — the exe VmRSS is the load-time transient peak (full
+raw decode beside the compact recodings), not the resident set; the
+resident-set figure is the 110.6 MB payload sum above. Blitting reads
+through the storage (`gmgfx::draw` row helpers expand palette rows per
+row; the sampler arithmetic is unchanged) and every byte-identity gate
+passes: `extract_tree --verify`, `decode_parity` 5/5, and the gmgfx/gmrt
+draw, collision and frame suites (combat spot-checked individually — the
+full run exceeded this VM's throttled window; see pass 18 in
+docs/optimization-results.md).
+
+**Packaging/boot fixes found on the Mac (post-pass-18).** Two bugs hid
+behind the suites, because every test loads through the exe path
+(`mkboot::load`) and none through the tree: (1) `packaging/build_app.sh`
+pre-created `Resources/gamedata/` then `cp -R`'d the tree into it,
+nesting it at `gamedata/gamedata/`; the binary found the empty outer
+dir and failed on the missing `index.bin`. The script no longer
+pre-creates the dir and asserts the packaged layout; the shells only
+accept directories that are actually trees, and `mkboot::load_path`
+tolerates mis-nesting (walks single-child dirs, clear error otherwise).
+(2) `Texture::resolved_storage()` called `resolve_storage` from inside
+its own `get_or_init` on the same `OnceLock`, deadlocking on the first
+lazy texture — boot hung inside `Scene::enter`'s first draw, before
+any window. Fixed via the non-reentrant `gmdata::sprite::expand_lazy`;
+a synthetic lazy-texture test now guards it, and the new
+`first_frame_probe` example exercises the full shell boot order
+(tree, mis-nested tree, and exe) headlessly: all compose the title
+frame identically (923/1004 sampled pixels non-zero).
 
 ---
 

@@ -84,7 +84,7 @@ fn the_attack_key_swings_and_starts_its_cooldown() {
         ("MAXMP", 30.0),
         ("petlevel", 1.0),
     ] {
-        if let Ok(inst) = world.get(player) {
+        if let Ok(mut inst) = world.get(player) {
             inst.vars.insert(name.into(), Value::Real(value));
         }
     }
@@ -183,7 +183,7 @@ fn the_jump_key_only_jumps_from_the_ground() {
             .expect("a solid");
         solid
     };
-    if let Ok(inst) = world.get(player) {
+    if let Ok(mut inst) = world.get(player) {
         inst.x = solid_x;
         inst.y = solid_top - 100.0;
     }
@@ -255,13 +255,13 @@ fn a_ledge_opens_for_a_jumping_player_and_closes_behind_him() {
     world.self_id = player;
     // A clear stretch of the map, with a ledge placed over the player.
     let (px, py) = (100.0, 200.0);
-    if let Ok(inst) = world.get(player) {
+    if let Ok(mut inst) = world.get(player) {
         inst.x = px;
         inst.y = py;
         inst.vspeed = 0.0;
     }
     let ledge = world.create(solid);
-    if let Ok(inst) = world.get(ledge) {
+    if let Ok(mut inst) = world.get(ledge) {
         inst.x = px;
         inst.y = py - 30.0;
     }
@@ -281,7 +281,7 @@ fn a_ledge_opens_for_a_jumping_player_and_closes_behind_him() {
     // Above it: it closes again, so he can stand. "Above" is the game's own
     // test — his bounding box's bottom edge clear of the ledge's y — so the
     // sprite's height decides how high that is (66 pixels for the Monkey).
-    if let Ok(inst) = world.get(player) {
+    if let Ok(mut inst) = world.get(player) {
         // The Monkey's box is 66 tall, so his bottom edge clears the ledge's y
         // once his top is more than 66 above it: 90 is comfortably above 170.
         inst.y = 90.0;
@@ -350,7 +350,7 @@ fn the_direction_pad_picks_a_marked_direction() {
 
     // A pad with no mark is a no-op: after the length check, the runner finds
     // no '1' and jumps to the epilogue before it writes the speed.
-    if let Ok(inst) = world.get(id) {
+    if let Ok(mut inst) = world.get(id) {
         inst.set_speed_direction(2.0, 33.0);
     }
     let angle = move_with(&mut world, "000000000", 9.0).expect("an unmarked pad is accepted");
@@ -430,7 +430,7 @@ fn a_monsters_damage_reaches_the_players_health() {
         Some(id) => id,
         None => world.create(player_slot),
     };
-    if let Ok(inst) = world.get(player) {
+    if let Ok(mut inst) = world.get(player) {
         inst.vars.insert("damagetaken".into(), Value::Real(37.0));
     }
 
@@ -507,12 +507,12 @@ fn a_bounce_reverses_the_axis_that_hit() {
     }
     let (x, y) = runway.expect("fixture present (G1: no vacuous skips)");
     let wall = world.create(3);
-    if let Ok(inst) = world.get(wall) {
+    if let Ok(mut inst) = world.get(wall) {
         inst.x = x + 60.0;
         inst.y = y;
         inst.solid = true;
     }
-    if let Ok(inst) = world.get(mover) {
+    if let Ok(mut inst) = world.get(mover) {
         inst.x = x + 30.0;
         inst.y = y;
         inst.hspeed = 4.0;
@@ -522,7 +522,7 @@ fn a_bounce_reverses_the_axis_that_hit() {
     // was placed by hand, so the previous-position field that a real step
     // would have written has to be carried too: the runner backs up to it.
     let wall_left = world.bbox_of(wall).expect("a box").left;
-    if let Ok(inst) = world.get(mover) {
+    if let Ok(mut inst) = world.get(mover) {
         inst.x = x + 58.0;
         inst.xprevious = x + 30.0;
         inst.yprevious = y;
@@ -578,7 +578,7 @@ fn a_thrown_banana_kills_a_nub_and_scores() {
     let banana_slot = slot_of(&game, "Banana");
     let player = world.live().find(|i| i.object == 0).map(|i| i.id);
     let player = player.unwrap_or_else(|| world.create(0));
-    if let Ok(inst) = world.get(player) {
+    if let Ok(mut inst) = world.get(player) {
         for (name, value) in [
             ("MP", 300.0),
             ("cooldown", 0.0),
@@ -604,7 +604,7 @@ fn a_thrown_banana_kills_a_nub_and_scores() {
         .unwrap_or((0.0, 0.0));
     let nub = {
         let nub = world.create(nub_slot);
-        if let Ok(n) = world.get(nub) {
+        if let Ok(mut n) = world.get(nub) {
             n.x = nx;
             n.y = ny;
             n.vars.insert("hp".into(), Value::Real(10.0));
@@ -676,12 +676,12 @@ fn a_bounce_against_solid_only_ignores_a_non_solid_instance() {
     }
     let (x, y) = spot.expect("the cage has a clear spot");
     let wall = world.create(3);
-    if let Ok(inst) = world.get(wall) {
+    if let Ok(mut inst) = world.get(wall) {
         inst.x = x;
         inst.y = y;
         inst.solid = false;
     }
-    if let Ok(inst) = world.get(mover) {
+    if let Ok(mut inst) = world.get(mover) {
         inst.x = x;
         inst.y = y;
         inst.hspeed = 4.0;
@@ -694,7 +694,7 @@ fn a_bounce_against_solid_only_ignores_a_non_solid_instance() {
     assert_eq!(world.get_ref(mover).unwrap().hspeed, 4.0, "non-solid ignored");
 
     // precise=1, against_all=1: now it is, and the bounce reverses hspeed.
-    if let Ok(inst) = world.get(mover) {
+    if let Ok(mut inst) = world.get(mover) {
         inst.x = x;
         inst.y = y;
         inst.hspeed = 4.0;
@@ -710,7 +710,7 @@ fn a_bounce_against_solid_only_ignores_a_non_solid_instance() {
     } else {
         (x, y)
     };
-    if let Ok(inst) = world.get(mover) {
+    if let Ok(mut inst) = world.get(mover) {
         inst.xprevious = px;
         inst.yprevious = py;
     }
@@ -753,13 +753,13 @@ fn a_bounce_probes_the_full_motion_vector() {
     }
     let (x, y) = runway.expect("fixture present (G1: no vacuous skips)");
     let wall = world.create(3);
-    if let Ok(inst) = world.get(wall) {
+    if let Ok(mut inst) = world.get(wall) {
         inst.x = x + 60.0;
         inst.y = y;
         inst.solid = true;
     }
     let wall_left = world.bbox_of(wall).expect("a box").left;
-    if let Ok(inst) = world.get(mover) {
+    if let Ok(mut inst) = world.get(mover) {
         inst.x = x + 20.0;
         inst.y = y;
         inst.xprevious = inst.x;
@@ -769,7 +769,7 @@ fn a_bounce_probes_the_full_motion_vector() {
     let gap = wall_left - right;
     assert!(gap >= 2.0, "the mover needs a gap before the wall, got {gap}");
     let speed = gap + 4.0;
-    if let Ok(inst) = world.get(mover) {
+    if let Ok(mut inst) = world.get(mover) {
         inst.hspeed = speed;
         inst.vspeed = 0.0;
     }
@@ -819,12 +819,12 @@ fn a_precise_bounce_restores_the_previous_position_and_reverses_the_heading() {
     }
     let (x, y) = runway.expect("fixture present (G1: no vacuous skips)");
     let wall = world.create(3);
-    if let Ok(inst) = world.get(wall) {
+    if let Ok(mut inst) = world.get(wall) {
         inst.x = x + 60.0;
         inst.y = y;
         inst.solid = true;
     }
-    if let Ok(inst) = world.get(mover) {
+    if let Ok(mut inst) = world.get(mover) {
         // Inside the wall now, with a free previous position 28 pixels back.
         inst.x = x + 58.0;
         inst.y = y;
@@ -882,7 +882,7 @@ fn a_monsters_contact_step_damages_a_vulnerable_player_once() {
         (m.x, m.y)
     };
     {
-        let p = world.get(player).unwrap();
+        let mut p = world.get(player).unwrap();
         p.x = mx;
         p.y = my;
         p.vars.insert("Invincible".into(), Value::Real(0.0));
@@ -903,7 +903,7 @@ fn a_monsters_contact_step_damages_a_vulnerable_player_once() {
     // The same contact with the invulnerability buff active does not damage:
     // the guard's vulnerable branch is skipped, and no second hit lands.
     {
-        let p = world.get(player).unwrap();
+        let mut p = world.get(player).unwrap();
         p.x = mx;
         p.y = my;
         p.vars.insert("Invincible".into(), Value::Real(1.0));
@@ -943,7 +943,7 @@ fn a_monster_that_reverses_at_a_block_faces_its_new_direction() {
     let nub_slot = slot_of(&game, "NUB!!!!!");
     let nub = world.create(nub_slot);
     {
-        let inst = world.get(nub).unwrap();
+        let mut inst = world.get(nub).unwrap();
         // Its mask's right edge is just inside the block, and it is walking
         // into it.
         inst.x = bx - 39.0;
@@ -954,7 +954,7 @@ fn a_monster_that_reverses_at_a_block_faces_its_new_direction() {
 
     let mut r = Recording::default();
     frame(&mut world, &mut r, &Input::empty(), (640, 550)).unwrap();
-    let inst = world.get(nub).unwrap();
+    let mut inst = world.get(nub).unwrap();
     assert!(inst.hspeed < 0.0, "the block reversed the monster: hspeed={}", inst.hspeed);
     assert_eq!(
         inst.sprite_index, 16,
@@ -992,7 +992,7 @@ fn a_monster_that_bounces_off_the_left_wall_turns_to_face_right() {
     let nub_slot = slot_of(&game, "NUB!!!!!");
     let nub = world.create(nub_slot);
     {
-        let inst = world.get(nub).unwrap();
+        let mut inst = world.get(nub).unwrap();
         // Walking left, left-facing, just inside the block.
         inst.x = bx + 17.0;
         inst.y = by;
@@ -1002,7 +1002,7 @@ fn a_monster_that_bounces_off_the_left_wall_turns_to_face_right() {
 
     let mut r = Recording::default();
     frame(&mut world, &mut r, &Input::empty(), (640, 550)).unwrap();
-    let inst = world.get(nub).unwrap();
+    let mut inst = world.get(nub).unwrap();
     assert!(inst.hspeed > 0.0, "the block reversed the monster: hspeed={}", inst.hspeed);
     assert_eq!(
         inst.sprite_index, 19,
@@ -1078,7 +1078,7 @@ fn duplicate_directional_sprite_names_do_not_cross_pair_different_masks() {
         .find(|r| !r.instances.is_empty())
         .expect("a room");
     let world = mkboot::booted_world(&game, room).expect("a world");
-    for (slot, &(left, right)) in &world.facing_pairs {
+    for (slot, &(left, right)) in world.facing_pairs.iter() {
         let size = |s: i32| {
             world
                 .sprites

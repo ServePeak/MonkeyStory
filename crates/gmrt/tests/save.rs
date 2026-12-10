@@ -44,7 +44,7 @@ fn a_save_restores_the_stats_and_the_room() {
     world.health = 42.0;
     world.clock = 77;
     let player = world.live().next().expect("an instance").id;
-    if let Ok(inst) = world.get(player) {
+    if let Ok(mut inst) = world.get(player) {
         inst.vars.insert("petlevel".into(), Value::Real(5.0));
     }
 
@@ -92,7 +92,7 @@ fn a_load_restores_the_player_and_the_globals_after_the_room_is_rebuilt() {
         .expect("the cage has the Monkey")
         .id;
     {
-        let inst = saved_world.get(monkey).unwrap();
+        let mut inst = saved_world.get(monkey).unwrap();
         inst.x = 777.0;
         inst.y = 321.0;
         inst.vars.insert("petlevel".into(), Value::Real(9.0));
@@ -315,7 +315,7 @@ fn loading_restores_motion_sprite_and_alarms() {
         (inst.id, inst.object)
     };
     {
-        let inst = world.get(id).unwrap();
+        let mut inst = world.get(id).unwrap();
         inst.hspeed = 3.5;
         inst.vspeed = -2.25;
         inst.sprite_index = 42;

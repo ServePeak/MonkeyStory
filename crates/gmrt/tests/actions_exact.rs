@@ -4,7 +4,7 @@ use gmrt::world::{ObjectDef, SpriteInfo, World};
 use gmvm::host::Host;
 
 fn obj(name: &str) -> ObjectDef {
-    ObjectDef { name: name.into(), parent: -1, sprite: 0, mask: -1, depth: 0.0, solid: false, visible: true, persistent: false, events: vec![] }
+    ObjectDef { name: name.into(), parent: -1, sprite: 0, mask: -1, depth: 0.0, solid: false, visible: true, persistent: false, events: vec![].into() }
 }
 
 fn world() -> World {

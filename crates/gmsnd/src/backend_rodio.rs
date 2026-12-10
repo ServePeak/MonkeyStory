@@ -7,6 +7,7 @@
 use crate::backend::{Backend, Voice, VoicePool};
 use rodio::Source;
 use std::io::Cursor;
+use std::sync::Arc;
 
 impl Voice for rodio::Sink {
     fn is_empty(&self) -> bool {
@@ -65,9 +66,21 @@ impl Backend for RodioBackend {
     }
 
     fn play_effect(&mut self, name: &str, bytes: &[u8], looping: bool) {
-        let Ok(source) = rodio::Decoder::new(Cursor::new(bytes.to_vec())) else { return };
+        // Game code reaches this backend only via play_effect_shared (the
+        // table hands out Arc<[u8]>); the borrowed form exists for direct
+        // trait callers. Route it through the shared path with one Arc
+        // copy so the two bodies cannot drift, instead of duplicating the
+        // sink logic with its own `bytes.to_vec()` copy.
+        self.play_effect_shared(name, Arc::from(bytes), looping);
+    }
+
+    /// rodio's decoder owns its source for as long as it plays, so the old
+    /// `Cursor::new(bytes.to_vec())` copied the whole sample per play. A
+    /// `Cursor<Arc<[u8]>>` is an owning, `Send + Sync` source over the table's
+    /// own bytes, so the play copies nothing. D12.
+    fn play_effect_shared(&mut self, name: &str, bytes: Arc<[u8]>, looping: bool) {
+        let Ok(source) = rodio::Decoder::new(Cursor::new(bytes)) else { return };
         let Ok(sink) = rodio::Sink::try_new(&self.handle) else { return };
-        // `sound_loop` on a memory sound is `sndPlaySound` with the loop flag.
         if looping {
             sink.append(source.repeat_infinite());
         } else {

@@ -39,6 +39,20 @@ impl World {
         }
         false
     }
+
+    /// Fill `alarm_objects` from the object table. Objects never change during
+    /// a room, so this is room-build work, not frame work.
+    pub fn index_alarm_objects(&mut self) {
+        let mut lists: Vec<Vec<usize>> = Vec::with_capacity(ALARM_COUNT);
+        for slot in 0..ALARM_COUNT {
+            lists.push(
+                (0..self.objects.len())
+                    .filter(|o| self.has_alarm_event(*o, slot))
+                    .collect(),
+            );
+        }
+        self.alarm_objects = lists;
+    }
 }
 
 /// The runner stores alarm steps as a rounded integer: both the GML alarm
@@ -54,35 +68,60 @@ pub fn steps(v: f64) -> i32 {
 /// Count down and fire every instance's alarms, slot-outer, in the runner's
 /// object-grouped order. Returns the alarms that fired.
 pub fn phase(world: &mut World) -> Result<Vec<(i32, usize)>, Error> {
+    if world.alarm_objects.len() != ALARM_COUNT {
+        world.index_alarm_objects();
+    }
     let mut fired = Vec::new();
+    // One id buffer for the whole phase. Each object used to copy its instance
+    // list into a fresh `Vec`; a room with many instances paid that per object
+    // per alarm slot.
+    let mut ids = std::mem::take(&mut world.dispatch_ids_scratch);
     for slot in 0..ALARM_COUNT {
         // The registered objects for this slot, ascending object id — the
-        // event table's own order.
-        let objects: Vec<usize> = (0..world.objects.len())
-            .filter(|o| world.has_alarm_event(*o, slot))
-            .collect();
-        for object in objects {
-            let ids: Vec<i32> = world.ids_of_object(object).to_vec();
-            for id in ids {
-                let Ok(inst) = world.get(id) else {
-                    continue;
+        // event table's own order. Take the list out while its objects' events
+        // mutate the world, then put it back: no per-frame allocation and no
+        // rescan of the 957-object table.
+        let objects = std::mem::take(&mut world.alarm_objects[slot]);
+        for &object in &objects {
+            ids.clear();
+            ids.extend_from_slice(world.ids_of_object(object));
+            for index in 0..ids.len() {
+                let id = ids[index];
+                // Decrement inside a scope so the MutInstance guard drops
+                // (releasing the world borrow) before the dispatch below,
+                // which mutates the world and may grow the instance vector.
+                let fire = {
+                    let Ok(mut inst) = world.get(id) else {
+                        continue;
+                    };
+                    // An earlier alarm in this slot may have killed this instance
+                    // (Kaioken's buff is destroyed by the player's death before its
+                    // own alarm fires). The runner removes dead instances from the
+                    // phase; dispatching to one is not an error in the game.
+                    if !inst.alive {
+                        continue;
+                    }
+                    if inst.alarms[slot] > -1 {
+                        inst.alarms[slot] -= 1;
+                    }
+                    inst.alarms[slot] == 0
                 };
-                // An earlier alarm in this slot may have killed this instance
-                // (Kaioken's buff is destroyed by the player's death before its
-                // own alarm fires). The runner removes dead instances from the
-                // phase; dispatching to one is not an error in the game.
-                if !inst.alive {
-                    continue;
-                }
-                if inst.alarms[slot] > -1 {
-                    inst.alarms[slot] -= 1;
-                }
-                if inst.alarms[slot] == 0 {
+                if fire {
                     fired.push((id, slot));
-                    dispatch(world, id, 2, slot as u32)?;
+                    if let Err(e) = dispatch(world, id, 2, slot as u32) {
+                        // Restore the taken lists before propagating: a
+                        // dropped `alarm_objects[slot]` would silently
+                        // disable that alarm slot for the rest of the room
+                        // (the `len != ALARM_COUNT` rebuild cannot see it).
+                        world.alarm_objects[slot] = objects;
+                        world.dispatch_ids_scratch = ids;
+                        return Err(e);
+                    }
                 }
             }
         }
+        world.alarm_objects[slot] = objects;
     }
+    world.dispatch_ids_scratch = ids;
     Ok(fired)
 }

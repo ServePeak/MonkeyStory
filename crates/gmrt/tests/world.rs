@@ -10,7 +10,7 @@ fn r(v: f64) -> Value {
 }
 
 fn object(name: &str, parent: i32) -> ObjectDef {
-    ObjectDef { name: name.into(), parent, sprite: -1, mask: -1, depth: 0.0, solid: false, visible: true, persistent: false, events: vec![] }
+    ObjectDef { name: name.into(), parent, sprite: -1, mask: -1, depth: 0.0, solid: false, visible: true, persistent: false, events: vec![].into() }
 }
 
 fn world() -> World {
@@ -198,7 +198,7 @@ fn the_bounding_box_variables_are_computed_from_position_and_sprite() {
     );
     w.objects[0].sprite = 5;
     let id = w.create(0);
-    if let Ok(inst) = w.get(id) {
+    if let Ok(mut inst) = w.get(id) {
         inst.x = 100.0;
         inst.y = 200.0;
     }
@@ -220,7 +220,7 @@ fn the_bounding_box_variables_are_computed_from_position_and_sprite() {
     assert_eq!(w.object_get("Monkey", "bbox_bottom", None).unwrap(), r(227.0));
     // A child object reads its own instance's box, not the parent's first.
     let baby = w.create(1);
-    if let Ok(inst) = w.get(baby) {
+    if let Ok(mut inst) = w.get(baby) {
         inst.x = 10.0;
         inst.y = 20.0;
     }
@@ -232,7 +232,7 @@ fn the_bounding_box_variables_are_computed_from_position_and_sprite() {
     // The broad-phase box rounds each edge with the runner's x87
     // round-to-nearest-even: 10.5 rounds to 10, not 11.
     w.self_id = id;
-    if let Ok(inst) = w.get(id) {
+    if let Ok(mut inst) = w.get(id) {
         inst.x = 10.5;
         inst.y = 10.5;
     }
@@ -257,7 +257,7 @@ fn sprite_size_variables_report_the_sprites_own_size() {
     w.objects[0].sprite = 5;
     let id = w.create(0);
     w.self_id = id;
-    if let Ok(inst) = w.get(id) {
+    if let Ok(mut inst) = w.get(id) {
         inst.image_xscale = 2.0;
         inst.image_yscale = 3.0;
     }
@@ -277,7 +277,7 @@ fn a_resource_reference_names_an_instance_by_its_object() {
     let mut w = world();
     w.objects.push(object("mp recov", -1));
     let id = w.create(3);
-    if let Ok(inst) = w.get(id) {
+    if let Ok(mut inst) = w.get(id) {
         inst.x = 321.0;
         inst.y = 654.0;
         inst.vars.insert("shown".into(), Value::Real(7.0));
@@ -341,7 +341,7 @@ fn sprite_index_starts_from_the_object_and_drives_the_draw() {
     assert_eq!(w.sprite_of(w.get_ref(id).unwrap()), 5, "and that is what is drawn");
 
     // Setting it changes the variable and the drawing.
-    if let Ok(inst) = w.get(id) {
+    if let Ok(mut inst) = w.get(id) {
         inst.sprite_index = 9;
     }
     assert_eq!(w.instance_get(Who::Self_, "sprite_index", None).unwrap(), Some(r(9.0)));
@@ -364,7 +364,7 @@ fn start_position_variables_are_readable() {
     let mut w = world();
     let id = w.create(0);
     w.self_id = id;
-    if let Ok(inst) = w.get(id) {
+    if let Ok(mut inst) = w.get(id) {
         inst.x = 12.0;
         inst.y = 34.0;
         inst.xstart = 12.0;
@@ -394,7 +394,7 @@ fn mouse_hit_testing_uses_the_mask_not_just_the_bbox() {
             height: 4.0,
             xorigin: 0.0,
             yorigin: 0.0,
-            masks: vec![MaskData { width: 4, height: 4, left: 0.0, top: 0.0, right: 3.0, bottom: 3.0, pixels }],
+            masks: vec![MaskData { width: 4, height: 4, left: 0.0, top: 0.0, right: 3.0, bottom: 3.0, pixels: pixels.into() }],
             frames: 1,
         },
     );

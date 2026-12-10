@@ -20,7 +20,10 @@ pub struct Entry {
     pub name: String,
     pub extension: String,
     pub kind: Kind,
-    pub bytes: Vec<u8>,
+    /// The encoded sample, shared rather than owned per play: rodio decodes
+    /// straight out of a `Cursor<Arc<[u8]>>`, so starting an effect is a
+    /// refcount bump instead of a copy of the whole sample. D12.
+    pub bytes: std::sync::Arc<[u8]>,
 }
 
 /// The runner's limit on a music name: 127 bytes or more fails with
@@ -44,6 +47,9 @@ impl Table {
                     name: s.name.clone(),
                     extension: s.extension.clone(),
                     kind,
+                    // Shared with the sound record (D12's Arc was copied here
+                    // before): cloning the handle is a refcount bump, not
+                    // another copy of every sample.
                     bytes: s.audio.clone().unwrap_or_default(),
                 },
             );
@@ -70,5 +76,29 @@ impl Table {
     /// The runner's check: a music name of 127 bytes or more cannot be opened.
     pub fn name_too_long(name: &str) -> bool {
         name.len() >= MAX_MUSIC_NAME
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Kills D12's failure mode: `Entry` owned its sample as a `Vec<u8>`, so
+    /// every `sound_play` that cloned the entry copied the whole WAV (a
+    /// machine-gun hit copied its sample per shot). A clone must share it.
+    #[test]
+    fn an_entry_shares_its_sample_when_cloned() {
+        let entry = Entry {
+            name: "Hit".into(),
+            extension: ".wav".into(),
+            kind: Kind::Effect,
+            bytes: vec![0u8; 5_818].into(),
+        };
+        let clone = entry.clone();
+        assert!(
+            std::sync::Arc::ptr_eq(&entry.bytes, &clone.bytes),
+            "the clone must reference the table's sample, not copy it"
+        );
+        assert_eq!(clone.bytes.len(), 5_818);
     }
 }

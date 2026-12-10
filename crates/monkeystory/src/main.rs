@@ -10,6 +10,7 @@
 //! room. Room changes from the game's own GML rebuild the world, run the new
 //! room's creation code and resize the window to the new port.
 
+mod debug_hud;
 mod keys;
 mod messages;
 mod sweep;
@@ -22,9 +23,9 @@ use std::time::{Duration, Instant};
 
 /// Where the game's data is. An explicit argument wins; then the app bundle's
 /// own copy (`Contents/Resources/gamedata`), then a copy beside the executable,
-/// then the one in Downloads, which is where it usually lives on a Mac. The
-/// port reads the original executable rather than a converted copy, so this is
-/// the one file it needs.
+/// then the one in Downloads, which is where it usually lives on a Mac.
+/// Either the extracted gamedata tree (preferred) or the original executable
+/// inside/near it works.
 fn exe_path() -> std::path::PathBuf {
     // The first argument that is not a flag: `--headless=30` is not a path, and
     // taking it as one broke every flag-only command line.
@@ -34,11 +35,21 @@ fn exe_path() -> std::path::PathBuf {
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
             for candidate in [
+                // Extracted tree first (docs/gamedata-tree.md): no PE
+                // container decode, duplicate payloads already shared. A
+                // directory only counts when it is actually a tree
+                // (index.bin) — an empty/mis-nested gamedata/ must not
+                // shadow the exe fallback below.
+                dir.join("../Resources/gamedata"),
+                dir.join("gamedata"),
                 dir.join("../Resources/gamedata/MonkeyStoryv400.exe"),
                 dir.join("gamedata/MonkeyStoryv400.exe"),
                 dir.join("MonkeyStoryv400.exe"),
             ] {
-                if candidate.exists() {
+                let is_tree = candidate.is_dir()
+                    && (candidate.join("index.bin").is_file()
+                        || candidate.join("gamedata/index.bin").is_file());
+                if candidate.is_file() || is_tree {
                     return candidate;
                 }
             }
@@ -68,15 +79,15 @@ struct Scene {
     room_height: u32,
     /// The window's size: the view's port, or the room when there is no view.
     surface: (u32, u32),
-    backgrounds: std::sync::Arc<std::collections::BTreeMap<u32, gmgfx::texture::Texture>>,
+    backgrounds: std::sync::Arc<gmgfx::texture::BackgroundTable>,
 }
 
 impl Scene {
     fn enter(
         game: &mkboot::Game,
         slot: usize,
-        textures: &std::sync::Arc<std::collections::BTreeMap<i32, Vec<gmgfx::texture::Texture>>>,
-        backgrounds: &std::sync::Arc<std::collections::BTreeMap<u32, gmgfx::texture::Texture>>,
+        textures: &std::sync::Arc<gmgfx::texture::SpriteTable>,
+        backgrounds: &std::sync::Arc<gmgfx::texture::BackgroundTable>,
         carried: Vec<gmrt::instance::Instance>,
         first_boot: bool,
         audio: &mut Option<Box<dyn gmrt::audio::Backend>>,
@@ -85,7 +96,30 @@ impl Scene {
         messages: Option<Box<dyn gmrt::message::MessageHost>>,
     ) -> Result<Scene, Box<dyn std::error::Error>> {
         Self::enter_with(
+            game, slot, textures, backgrounds, carried, first_boot, audio, globals, draw, messages, None, None,
+        )
+    }
+
+    /// The same entry, reusing the outgoing room's canvas allocation (E2): a
+    /// door between two rooms used to allocate and zero another 1.17 MB
+    /// surface.
+    #[allow(clippy::too_many_arguments)]
+    fn enter_reusing(
+        game: &mkboot::Game,
+        slot: usize,
+        textures: &std::sync::Arc<gmgfx::texture::SpriteTable>,
+        backgrounds: &std::sync::Arc<gmgfx::texture::BackgroundTable>,
+        carried: Vec<gmrt::instance::Instance>,
+        first_boot: bool,
+        audio: &mut Option<Box<dyn gmrt::audio::Backend>>,
+        globals: Option<(f64, f64, f64, std::collections::HashMap<String, gmvm::value::Value>, u32)>,
+        draw: Option<gmrt::draw::State>,
+        messages: Option<Box<dyn gmrt::message::MessageHost>>,
+        canvas: gmgfx::canvas::Canvas,
+    ) -> Result<Scene, Box<dyn std::error::Error>> {
+        Self::enter_with(
             game, slot, textures, backgrounds, carried, first_boot, audio, globals, draw, messages, None,
+            Some(canvas),
         )
     }
 
@@ -98,8 +132,8 @@ impl Scene {
     fn enter_loaded(
         game: &mkboot::Game,
         slot: usize,
-        textures: &std::sync::Arc<std::collections::BTreeMap<i32, Vec<gmgfx::texture::Texture>>>,
-        backgrounds: &std::sync::Arc<std::collections::BTreeMap<u32, gmgfx::texture::Texture>>,
+        textures: &std::sync::Arc<gmgfx::texture::SpriteTable>,
+        backgrounds: &std::sync::Arc<gmgfx::texture::BackgroundTable>,
         save: gmrt::save::Save,
         rng: u32,
         draw: Option<gmrt::draw::State>,
@@ -107,15 +141,35 @@ impl Scene {
         messages: Option<Box<dyn gmrt::message::MessageHost>>,
     ) -> Result<Scene, Box<dyn std::error::Error>> {
         Self::enter_with(
-            game, slot, textures, backgrounds, Vec::new(), false, audio, None, draw, messages, Some((save, rng)),
+            game, slot, textures, backgrounds, Vec::new(), false, audio, None, draw, messages, Some((save, rng)), None,
+        )
+    }
+
+    /// `enter_loaded`, reusing the outgoing room's canvas (E2).
+    #[allow(clippy::too_many_arguments)]
+    fn enter_loaded_reusing(
+        game: &mkboot::Game,
+        slot: usize,
+        textures: &std::sync::Arc<gmgfx::texture::SpriteTable>,
+        backgrounds: &std::sync::Arc<gmgfx::texture::BackgroundTable>,
+        save: gmrt::save::Save,
+        rng: u32,
+        draw: Option<gmrt::draw::State>,
+        audio: &mut Option<Box<dyn gmrt::audio::Backend>>,
+        messages: Option<Box<dyn gmrt::message::MessageHost>>,
+        canvas: gmgfx::canvas::Canvas,
+    ) -> Result<Scene, Box<dyn std::error::Error>> {
+        Self::enter_with(
+            game, slot, textures, backgrounds, Vec::new(), false, audio, None, draw, messages,
+            Some((save, rng)), Some(canvas),
         )
     }
 
     fn enter_with(
         game: &mkboot::Game,
         slot: usize,
-        textures: &std::sync::Arc<std::collections::BTreeMap<i32, Vec<gmgfx::texture::Texture>>>,
-        backgrounds: &std::sync::Arc<std::collections::BTreeMap<u32, gmgfx::texture::Texture>>,
+        textures: &std::sync::Arc<gmgfx::texture::SpriteTable>,
+        backgrounds: &std::sync::Arc<gmgfx::texture::BackgroundTable>,
         carried: Vec<gmrt::instance::Instance>,
         first_boot: bool,
         audio: &mut Option<Box<dyn gmrt::audio::Backend>>,
@@ -127,6 +181,7 @@ impl Scene {
         // already auto-answered it.
         messages: Option<Box<dyn gmrt::message::MessageHost>>,
         load: Option<(gmrt::save::Save, u32)>,
+        canvas: Option<gmgfx::canvas::Canvas>,
     ) -> Result<Scene, Box<dyn std::error::Error>> {
         let room = game
             .rooms
@@ -216,7 +271,15 @@ impl Scene {
         }
         let views = gmrt::view::Views::from_room(room);
         let surface = views.surface(room.width, room.height);
-        let mut renderer = FrameRenderer::capture(&world, surface.0, surface.1);
+        let mut renderer = match canvas {
+            Some(canvas) => {
+                let mut reused = FrameRenderer::blank();
+                reused.canvas = canvas;
+                reused.capture_into(&world, surface.0, surface.1);
+                reused
+            }
+            None => FrameRenderer::capture(&world, surface.0, surface.1),
+        };
         // Share the decoded sprite map: cloning it copied 121 MB of pixels on
         // every room change, which is what made a map transition spike memory.
         renderer.textures = std::sync::Arc::clone(textures);
@@ -299,8 +362,8 @@ fn carry_messages(world: &mut gmrt::world::World) -> Box<dyn gmrt::message::Mess
 fn restart_scene(
     game: &mkboot::Game,
     world: &mut gmrt::world::World,
-    textures: &std::sync::Arc<std::collections::BTreeMap<i32, Vec<gmgfx::texture::Texture>>>,
-    backgrounds: &std::sync::Arc<std::collections::BTreeMap<u32, gmgfx::texture::Texture>>,
+    textures: &std::sync::Arc<gmgfx::texture::SpriteTable>,
+    backgrounds: &std::sync::Arc<gmgfx::texture::BackgroundTable>,
     audio: &mut Option<Box<dyn gmrt::audio::Backend>>,
     messages: Option<Box<dyn gmrt::message::MessageHost>>,
 ) -> Result<Scene, Box<dyn std::error::Error>> {
@@ -674,6 +737,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut frames_dir: Option<String> = None;
     let mut frames_every: u32 = 1;
     let mut keymap = false;
+    let mut debug = false;
     let mut sweep: Option<u32> = None;
     let mut positional: Vec<String> = Vec::new();
     for arg in std::env::args().skip(1) {
@@ -734,6 +798,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             frames_every = rest.parse::<u32>().map_err(|e| format!("--frames-every={rest}: {e}"))?.max(1);
         } else if arg == "--keymap" {
             keymap = true;
+        } else if arg == "--debug" {
+            debug = true;
         } else if !arg.starts_with("--") {
             positional.push(arg);
         } else {
@@ -788,7 +854,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // `--keymap`: the keys the game's events bind, against the front end's
     // table. A bound key with no entry is a key that silently does nothing.
     if keymap {
-        let (game, _stream) = mkboot::load(&path)?;
+        // E4: the container is released record by record as it decodes.
+        let game = mkboot::load_path(&path)?;
         let mut bound: std::collections::BTreeMap<u32, usize> = std::collections::BTreeMap::new();
         for o in game.objects.iter().flatten() {
             for e in &o.events {
@@ -822,16 +889,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     if let Some(n) = sweep {
-        let (game, _stream) = mkboot::load(&path)?;
+        // E4: the container is released record by record as it decodes.
+        let game = mkboot::load_path(&path)?;
         let runs = sweep::sweep(&game, n);
         sweep::report(&runs, n);
         return Ok(());
     }
 
     eprintln!("reading {}", path.display());
-    let (game, _stream) = mkboot::load(&path)?;
-    let textures = std::sync::Arc::new(mkboot::textures(&game));
-    let backgrounds = std::sync::Arc::new(mkboot::backgrounds(&game));
+    // E4: the container is released record by record as it decodes, so the raw
+    // payloads never sit beside the decoded game.
+    let mut game = mkboot::load_path(&path)?;
+    let textures = std::sync::Arc::new(mkboot::textures(&game).into());
+    let backgrounds = std::sync::Arc::new(mkboot::backgrounds(&game).into());
     let slot = if room_arg.is_empty() {
         game.room_order
             .first()
@@ -860,6 +930,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         None
     };
     let mut scene = Scene::enter(&game, slot, &textures, &backgrounds, Vec::new(), true, &mut audio, None, None, None)?;
+    // The first scene built the world and warmed every per-game cache; the
+    // runtime now works from the shared texture/sound tables, so Game's own
+    // payload references can go (see `Game::shed_payloads`).
+    game.shed_payloads();
     eprintln!(
         "{}: {}x{}, {} instances, {} objects, {} sprites",
         scene.name,
@@ -927,6 +1001,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut next_step = Instant::now();
     let mut prev_mouse_down = [false; 3];
 
+    // One input buffer for the whole run: `clear()` keeps the eight small
+    // tables' capacity between frames; building a fresh `Input` reallocated
+    // all eight every step.
+    let mut input = Input::empty();
+    // `--debug`: the overlay sampler. Enabling phase timing here (rather
+    // than via the environment) is what makes the phase lines appear;
+    // the HUD module documents exactly what each number is and is not.
+    let mut hud = if debug {
+        gmrt::timing::enable();
+        Some(debug_hud::Hud::new())
+    } else {
+        None
+    };
     loop {
         {
             let window = window.lock();
@@ -996,7 +1083,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         // The reload path rebuilds the room from the dump; see
                         // `Scene::enter_loaded`.
                         audio = Some(scene.world.audio_for_handover());
-                        Scene::enter_loaded(&game, slot, &textures, &backgrounds, save, scene.world.rng, Some(draw), &mut audio, Some(carried_messages))
+                        // E2: hand the outgoing canvas over instead of letting the
+                        // new scene allocate and zero another full surface. A
+                        // failed entry restores a buffer of the scene's own size.
+                        let canvas = std::mem::replace(
+                            &mut scene.renderer.canvas,
+                            gmgfx::canvas::Canvas::new(0, 0),
+                        );
+                        match Scene::enter_loaded_reusing(
+                            &game, slot, &textures, &backgrounds, save, scene.world.rng, Some(draw),
+                            &mut audio, Some(carried_messages), canvas,
+                        ) {
+                            Ok(next) => Ok(next),
+                            Err(e) => {
+                                scene.renderer.canvas =
+                                    gmgfx::canvas::Canvas::new(scene.surface.0, scene.surface.1);
+                                Err(e)
+                            }
+                        }
                     } else {
                         // The runner tears the room down (Room End, then every Destroy
                         // event) and carries the persistent instances into the new room.
@@ -1011,7 +1115,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         let globals = scene.world.globals.clone();
                         let rng = scene.world.rng;
                         audio = Some(scene.world.audio_for_handover());
-                        Scene::enter(&game, slot, &textures, &backgrounds, carried, false, &mut audio, Some((lives, score, health, globals, rng)), Some(draw), Some(carried_messages))
+                        let canvas = std::mem::replace(
+                            &mut scene.renderer.canvas,
+                            gmgfx::canvas::Canvas::new(0, 0),
+                        );
+                        Scene::enter_reusing(&game, slot, &textures, &backgrounds, carried, false, &mut audio, Some((lives, score, health, globals, rng)), Some(draw), Some(carried_messages), canvas)
+                            .map_err(|e| {
+                                scene.renderer.canvas =
+                                    gmgfx::canvas::Canvas::new(scene.surface.0, scene.surface.1);
+                                e
+                            })
                             .map(|mut next| {
                                 // `enter` already seeded these before Create/Room Start;
                                 // keep the assignment for clarity and for callers that
@@ -1081,7 +1194,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         scene.renderer.view = scene.world.views.draw_rect()
             .map(|_| ViewRect::of(&scene.world.views.list[0]));
 
-        let mut input = Input::empty();
+        input.clear();
         // The window is locked only long enough to read it: the frame that
         // follows may show a message box, and the host takes the same lock.
         {
@@ -1251,12 +1364,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         let room = room_ref(&game, scene.slot, &scene.name);
+        let work_started = Instant::now();
         let colour = room.colour;
-        let layers = room.backgrounds.clone();
+        // The layers stay borrowed from the game's room record (E3): cloning
+        // them every frame allocated a fresh vector to draw and immediately
+        // drop.
         scene.renderer.room(colour, &scene.backgrounds);
         let background = FrameBackground {
             colour,
-            layers: &layers,
+            layers: &room.backgrounds,
             room: (scene.room_width, scene.room_height),
         };
         frame_with_background(
@@ -1268,7 +1384,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         )?;
         scene.renderer.layers(
             false,
-            &layers,
+            &room.backgrounds,
             &scene.backgrounds,
             (scene.room_width, scene.room_height),
         );
@@ -1287,18 +1403,41 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let px = &scene.renderer.canvas.pixels;
         {
             let mut buffer = shared.buffer.lock();
-            for i in 0..buffer.len() {
-                let b = px[i * 4] as u32;
-                let g = px[i * 4 + 1] as u32;
-                let r = px[i * 4 + 2] as u32;
-                buffer[i] = (r << 16) | (g << 8) | b;
+            // One `chunks_exact(4)` walk with `zip`, as `present_buffer` does:
+            // the indexed form paid three bounds checks per pixel.
+            for (slot, p) in buffer.iter_mut().zip(px.chunks_exact(4)) {
+                let b = p[0] as u32;
+                let g = p[1] as u32;
+                let r = p[2] as u32;
+                *slot = (r << 16) | (g << 8) | b;
             }
         }
+        // `--debug` overlay: stamp the sampler's cached lines onto this
+        // frame's buffer before presenting (see below). `tick` refreshes
+        // them on its 500 ms roll, after the present.
+        // Stamp the cached overlay lines (from the previous tick's
+        // window roll) onto this frame's buffer, before the present.
+        // Every frame, before the present, is what keeps the overlay
+        // visible -- the old shape ticked after the present and
+        // presented a stamped clone as a second present, which the next
+        // clean present erased one frame later ("drawn over
+        // constantly"). One tick per frame, after the present, keeps
+        // the work/present accounting exactly as it was; the stamped
+        // lines refresh within one frame of a roll.
+        if let Some(h) = hud.as_ref() {
+            let mut buffer = shared.buffer.lock();
+            h.stamp(&mut buffer, scene.surface.0 as usize, scene.surface.1 as usize);
+        }
         let mut window_mutex = window.lock();
+        let mut presented = false;
         if let Some(win) = window_mutex.as_mut() {
             let buffer = shared.buffer.lock();
             win.update_with_buffer(&buffer, scene.surface.0 as usize, scene.surface.1 as usize)?;
             metal_view_draw(win);
+            presented = true;
+        }
+        if let Some(h) = hud.as_mut() {
+            h.tick(work_started.elapsed(), presented, scene.world.count(), scene.world.draw.ops.len() + scene.world.draw.overlay.len());
         }
 
         // Pace to the room's own speed, which the runner reads per room.
@@ -1424,13 +1563,15 @@ mod tests {
         let room = game.rooms[slot].as_ref().expect("the title room");
         let mut from = mkboot::booted_world(&game, room).expect("a world");
         from.rng = 0x1234_5678;
-        let textures = std::sync::Arc::new(std::collections::BTreeMap::<
-            i32,
-            Vec<gmgfx::texture::Texture>,
-        >::new());
-        let backgrounds = std::sync::Arc::new(
-            std::collections::BTreeMap::<u32, gmgfx::texture::Texture>::new(),
-        );
+        let textures: std::sync::Arc<gmgfx::texture::SpriteTable> =
+            std::sync::Arc::new(std::collections::BTreeMap::<
+                i32,
+                Vec<gmgfx::texture::Texture>,
+            >::new().into());
+        let backgrounds: std::sync::Arc<gmgfx::texture::BackgroundTable> =
+            std::sync::Arc::new(
+                std::collections::BTreeMap::<u32, gmgfx::texture::Texture>::new().into(),
+            );
         let mut audio = None;
         let scene = Scene::enter(
             &game, slot, &textures, &backgrounds, Vec::new(), false, &mut audio,
@@ -1479,13 +1620,15 @@ mod tests {
         old.draw.state.font = 5;
         old.draw.state.halign = 2;
         old.draw.state.valign = 1;
-        let textures = std::sync::Arc::new(std::collections::BTreeMap::<
-            i32,
-            Vec<gmgfx::texture::Texture>,
-        >::new());
-        let backgrounds = std::sync::Arc::new(
-            std::collections::BTreeMap::<u32, gmgfx::texture::Texture>::new(),
-        );
+        let textures: std::sync::Arc<gmgfx::texture::SpriteTable> =
+            std::sync::Arc::new(std::collections::BTreeMap::<
+                i32,
+                Vec<gmgfx::texture::Texture>,
+            >::new().into());
+        let backgrounds: std::sync::Arc<gmgfx::texture::BackgroundTable> =
+            std::sync::Arc::new(
+                std::collections::BTreeMap::<u32, gmgfx::texture::Texture>::new().into(),
+            );
         let mut audio = None;
         let scene = restart_scene(&game, &mut old, &textures, &backgrounds, &mut audio, None)
             .expect("the restarted scene");
@@ -1520,13 +1663,15 @@ mod tests {
         from.draw.state.font = 5;
         from.draw.state.halign = 2;
         from.draw.state.valign = 1;
-        let textures = std::sync::Arc::new(std::collections::BTreeMap::<
-            i32,
-            Vec<gmgfx::texture::Texture>,
-        >::new());
-        let backgrounds = std::sync::Arc::new(
-            std::collections::BTreeMap::<u32, gmgfx::texture::Texture>::new(),
-        );
+        let textures: std::sync::Arc<gmgfx::texture::SpriteTable> =
+            std::sync::Arc::new(std::collections::BTreeMap::<
+                i32,
+                Vec<gmgfx::texture::Texture>,
+            >::new().into());
+        let backgrounds: std::sync::Arc<gmgfx::texture::BackgroundTable> =
+            std::sync::Arc::new(
+                std::collections::BTreeMap::<u32, gmgfx::texture::Texture>::new().into(),
+            );
         let mut audio = None;
         let scene = Scene::enter(
             &game, slot, &textures, &backgrounds, Vec::new(), false, &mut audio,
@@ -1622,13 +1767,15 @@ mod tests {
         let slot = mkboot::room_slot(&game, "Monkey Cage").expect("the cage");
         let room = game.rooms[slot].as_ref().expect("the cage room");
         assert!(room.creation_code.contains("sound_loop"), "fixture: the room starts its music");
-        let textures = std::sync::Arc::new(std::collections::BTreeMap::<
-            i32,
-            Vec<gmgfx::texture::Texture>,
-        >::new());
-        let backgrounds = std::sync::Arc::new(
-            std::collections::BTreeMap::<u32, gmgfx::texture::Texture>::new(),
-        );
+        let textures: std::sync::Arc<gmgfx::texture::SpriteTable> =
+            std::sync::Arc::new(std::collections::BTreeMap::<
+                i32,
+                Vec<gmgfx::texture::Texture>,
+            >::new().into());
+        let backgrounds: std::sync::Arc<gmgfx::texture::BackgroundTable> =
+            std::sync::Arc::new(
+                std::collections::BTreeMap::<u32, gmgfx::texture::Texture>::new().into(),
+            );
         let recorder = gmrt::audio::NullBackend::new();
         let mut audio: Option<Box<dyn gmrt::audio::Backend>> = Some(Box::new(recorder.clone()));
         let save = gmrt::save::Save {

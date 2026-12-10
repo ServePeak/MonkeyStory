@@ -26,7 +26,7 @@ fn leaf_edge_pixel_sources() {
             // the render's (556,376) with the sprite at (496,324)
             for (x, y) in [(60u32, 52u32), (61, 52), (60, 53), (44, 60), (64, 60)] {
                 let i = ((y * s.frames[0].width + x) * 4) as usize;
-                println!("  px ({x},{y}): {:?}", &s.frames[0].pixels[i..i + 4]);
+                println!("  px ({x},{y}): {:?}", &s.frames[0].pixels()[i..i + 4]);
             }
             return;
         }

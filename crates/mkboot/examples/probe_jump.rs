@@ -15,7 +15,7 @@ fn main() {
         let solid = world.live().filter(|i| i.solid).next().expect("solid");
         (solid.x, world.bbox_of(solid.id).map(|b| b.top).unwrap_or(0.0))
     };
-    if let Ok(inst) = world.get(player) {
+    if let Ok(mut inst) = world.get(player) {
         inst.x = sx; inst.y = stop - 40.0; inst.vspeed = 0.0;
     }
     let size = (world.room_width, world.room_height);

@@ -4,7 +4,7 @@ fn render_cage_tiles_with_view() {
     let path = std::env::var("MONKEYSTORY_EXE").expect("fixture present (G1: no vacuous skips)");
     let (game, _s) = mkboot::load(std::path::Path::new(&path)).unwrap();
     let room = game.rooms[0].as_ref().unwrap();
-    let backgrounds = std::sync::Arc::new(mkboot::backgrounds(&game));
+    let backgrounds = std::sync::Arc::new(mkboot::backgrounds(&game).into());
     let mut r = FrameRenderer::new(640, 550);
     // The game's view at frame ~80: probe the runtime's view.
     r.view = Some(ViewRect { x: 146, y: 0, w: 640, h: 550, px: 0.0, py: 0.0, sx: 1.0, sy: 1.0 });

@@ -44,7 +44,7 @@ fn reverse_xdir_flips_only_hspeed() {
     let mut w = world();
     let me = w.live().next().expect("the title has instances").id;
     w.self_id = me;
-    if let Ok(inst) = w.get(me) {
+    if let Ok(mut inst) = w.get(me) {
         inst.hspeed = 4.0;
         inst.vspeed = -7.0;
     }
@@ -62,7 +62,7 @@ fn set_hspeed_writes_only_the_horizontal_component() {
     let mut w = world();
     let me = w.live().next().expect("the title has instances").id;
     w.self_id = me;
-    if let Ok(inst) = w.get(me) {
+    if let Ok(mut inst) = w.get(me) {
         inst.hspeed = 1.0;
         inst.vspeed = 3.0;
     }
@@ -99,7 +99,7 @@ fn relative_set_motion_adds_the_vector() {
     let mut w = world();
     let me = w.live().next().expect("the title has instances").id;
     w.self_id = me;
-    if let Ok(inst) = w.get(me) {
+    if let Ok(mut inst) = w.get(me) {
         inst.hspeed = 3.0;
         inst.vspeed = 4.0;
     }
@@ -201,7 +201,7 @@ fn if_empty_checks_the_position_not_the_object_count() {
     // The caller needs a real sprite mask; the title's buttons are tiny.
     let me = w.create(0);
     w.self_id = me;
-    if let Ok(inst) = w.get(me) {
+    if let Ok(mut inst) = w.get(me) {
         inst.x = 320.0;
         inst.y = 240.0;
     }
@@ -223,7 +223,7 @@ fn if_empty_checks_the_position_not_the_object_count() {
         "no solid there"
     );
     let wall = w.create(3);
-    if let Ok(inst) = w.get(wall) {
+    if let Ok(mut inst) = w.get(wall) {
         // Inside the caller's mask, not at its transparent top-left corner:
         // place_empty is a box/mask test, not a point test.
         inst.x = x + 20.0;
@@ -330,7 +330,7 @@ fn draw_sprite_uses_white_blend_and_resolves_subimg_minus_one() {
     let mut w = world();
     let me = w.live().next().expect("the title has instances").id;
     w.self_id = me;
-    if let Ok(inst) = w.get(me) {
+    if let Ok(mut inst) = w.get(me) {
         inst.image_index = 2.0;
     }
     // The game leaves the draw colour black around text; a silhouette bug

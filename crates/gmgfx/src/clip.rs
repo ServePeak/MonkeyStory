@@ -27,10 +27,12 @@ pub fn visible(
     let (cx0, cx1) = (0i64, canvas_width as i64);
     let (cy0, cy1) = (0i64, canvas_height as i64);
     // Intersect [x0, x0+w) with [0, width) and the same for y.
+    // A coordinate that saturates to i64::MAX (a finite double rounded to the
+    // integer range) must clip away, not overflow the addition.
     let dx0 = x0.max(cx0);
-    let dx1 = (x0 + w).min(cx1);
+    let dx1 = x0.saturating_add(w).min(cx1);
     let dy0 = y0.max(cy0);
-    let dy1 = (y0 + h).min(cy1);
+    let dy1 = y0.saturating_add(h).min(cy1);
     if dx0 >= dx1 || dy0 >= dy1 {
         return None;
     }

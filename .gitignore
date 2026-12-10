@@ -38,3 +38,8 @@ twin/*.dSYM
 # The game executable itself: never committed (see the header above)
 MonkeyStoryv400.exe
 MonkeyStory16.exe
+
+# Extracted gamedata tree: generated from the user's exe by
+# `cargo run -p mkboot --example extract_tree -- <exe> gamedata`.
+# Derived data, never committed (like the exe itself).
+gamedata/

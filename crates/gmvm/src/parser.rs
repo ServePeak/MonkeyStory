@@ -462,7 +462,7 @@ impl Parser {
     fn primary(&mut self) -> Result<Expr, Error> {
         match self.bump() {
             TokKind::Num(n) => Ok(Expr::Num(n)),
-            TokKind::Str(s) => Ok(Expr::Str(s)),
+            TokKind::Str(s) => Ok(Expr::Str(s.into())),
             TokKind::Op("(") => {
                 let e = self.expr()?;
                 self.expect_op(")")?;

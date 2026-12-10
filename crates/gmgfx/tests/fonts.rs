@@ -23,7 +23,7 @@ fn fonts() -> Option<Vec<Font>> {
 /// The atlas is one byte per pixel; each value is a coverage/palette byte.
 fn atlas_pgm(font: &Font) -> Vec<u8> {
     let mut out = format!("P5\n{} {}\n255\n", font.atlas.width, font.atlas.height).into_bytes();
-    out.extend_from_slice(&font.atlas.pixels);
+    out.extend_from_slice(&font.atlas.pixels());
     out
 }
 
@@ -32,10 +32,10 @@ fn the_atlas_is_a_glyph_sheet_and_its_bytes_are_a_plausible_alpha_map() {
     let list = fonts().expect("fixture present (G1: no vacuous skips)");
     let f0 = list.iter().find(|f| f.name == "font0").expect("font0");
     assert_eq!((f0.atlas.width, f0.atlas.height), (256, 76));
-    assert_eq!(f0.atlas.pixels.len(), 256 * 76);
+    assert_eq!(f0.atlas.pixels().len(), 256 * 76);
     // A glyph sheet is mostly background (0) with some inked pixels.
-    let zero = f0.atlas.pixels.iter().filter(|b| **b == 0).count();
-    let inked = f0.atlas.pixels.iter().filter(|b| **b > 0).count();
+    let zero = f0.atlas.pixels().iter().filter(|b| **b == 0).count();
+    let inked = f0.atlas.pixels().iter().filter(|b| **b > 0).count();
     assert!(zero > inked, "most of the sheet is empty: {zero} zeros vs {inked} inked");
     assert!(inked > 100, "but something is drawn: {inked}");
     for f in &list {
@@ -71,7 +71,7 @@ fn ink_bounds(f: &Font, ch: u8) -> Option<(u32, u32, u32, u32)> {
     let (mut l, mut r_, mut t, mut b) = (usize::MAX, 0usize, usize::MAX, 0usize);
     for y in y0..(y0 + row_h).min(h) {
         for x in x0..(x0 + cell_w).min(w) {
-            if f.atlas.pixels[y * w + x] > 0 {
+            if f.atlas.pixels()[y * w + x] > 0 {
                 l = l.min(x);
                 r_ = r_.max(x);
                 t = t.min(y);

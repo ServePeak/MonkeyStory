@@ -35,7 +35,7 @@ fn a_nub_contact_hurts_and_knocks_the_monkey_back_forty_pixels() {
     let player = w.live().find(|i| i.object == 0).map(|i| i.id).expect("Monkey");
     let nub = w.create(7);
     {
-        let p = w.get(player).unwrap();
+        let mut p = w.get(player).unwrap();
         p.x = 100.0;
         p.y = 200.0;
         p.vars.insert("Invincible".into(), Value::Real(0.0));
@@ -44,7 +44,7 @@ fn a_nub_contact_hurts_and_knocks_the_monkey_back_forty_pixels() {
         p.vars.insert("avoid".into(), Value::Real(2.0));
     }
     {
-        let n = w.get(nub).unwrap();
+        let mut n = w.get(nub).unwrap();
         n.x = 100.0;
         n.y = 200.0;
         n.hspeed = 3.0;

@@ -3,19 +3,21 @@
 //! as a file path (MCI) and effects as bytes (sndPlaySound); both become a
 //! mono f32 sample buffer that the data callback mixes.
 
-use crate::audio_decode::{decode, resample};
+use crate::audio_decode::{decode, resample, DecodeCache, STREAM_RATE};
 use crate::audio_mixer::{mix, Voice};
 use gmrt::audio::Backend;
 use ndk::audio::{AudioCallbackResult, AudioDirection, AudioFormat, AudioStream, AudioStreamBuilder};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-/// The device rate every voice is resampled to.
-const STREAM_RATE: u32 = 44_100;
-
 #[derive(Debug)]
 pub struct AAudioBackend {
     voices: Arc<Mutex<BTreeMap<String, Vec<Voice>>>>,
+    /// Effects decoded once; a repeated play shares the samples (D19).
+    cache: DecodeCache,
+    /// The music channel is single, so its samples get one slot: replaying the
+    /// same track does not decode it again.
+    music_pcm: Option<(String, Arc<[f32]>)>,
     music: Option<String>,
     // Kept alive for the lifetime of the backend: dropping it stops the device.
     _stream: AudioStream,
@@ -46,19 +48,38 @@ impl AAudioBackend {
             }));
         let stream = builder.open_stream().ok()?;
         stream.request_start().ok()?;
-        Some(AAudioBackend { voices, music: None, _stream: stream })
+        Some(AAudioBackend {
+            voices,
+            cache: DecodeCache::new(),
+            music_pcm: None,
+            music: None,
+            _stream: stream,
+        })
     }
 
-    fn add(&mut self, name: &str, pcm: Vec<f32>, looping: bool) {
-        self.voices.lock().unwrap().entry(name.to_string()).or_default().push(Voice::new(pcm, looping));
+    fn add(&mut self, name: &str, pcm: Arc<[f32]>, looping: bool) {
+        self.voices
+            .lock()
+            .unwrap()
+            .entry(name.to_string())
+            .or_default()
+            .push(Voice::from_shared(pcm, looping));
     }
 }
 
 impl Backend for AAudioBackend {
     fn play_music(&mut self, name: &str, path: &str, looping: bool) -> bool {
-        let Ok(bytes) = std::fs::read(path) else { return false };
-        let Some(decoded) = decode(&bytes) else { return false };
-        let pcm = resample(&decoded.pcm, decoded.sample_rate, STREAM_RATE);
+        let pcm = match &self.music_pcm {
+            Some((cached, pcm)) if cached == name => Arc::clone(pcm),
+            _ => {
+                let Ok(bytes) = std::fs::read(path) else { return false };
+                let Some(decoded) = decode(&bytes) else { return false };
+                let pcm: Arc<[f32]> =
+                    resample(&decoded.pcm, decoded.sample_rate, STREAM_RATE).into();
+                self.music_pcm = Some((name.to_string(), Arc::clone(&pcm)));
+                pcm
+            }
+        };
         self.stop_music();
         self.add(name, pcm, looping);
         self.music = Some(name.to_string());
@@ -72,8 +93,7 @@ impl Backend for AAudioBackend {
     }
 
     fn play_effect(&mut self, name: &str, bytes: &[u8], looping: bool) {
-        if let Some(decoded) = decode(bytes) {
-            let pcm = resample(&decoded.pcm, decoded.sample_rate, STREAM_RATE);
+        if let Some(pcm) = self.cache.decode(name, bytes) {
             self.add(name, pcm, looping);
         }
     }

@@ -26,10 +26,10 @@ fn monkey_cage_draws_pixels() {
     let views = gmrt::view::Views::from_room(room);
     let (sw, sh) = views.surface(room.width, room.height);
     let mut r = FrameRenderer::capture(&w, sw, sh);
-    r.textures = std::sync::Arc::new(mkboot::textures(&game));
+    r.textures = std::sync::Arc::new(mkboot::textures(&game).into());
     r.view = views.draw_rect().map(|_| ViewRect::of(&views.list[0]));
     // Clear colour and behind layers; the tiles ride in the frame's draw pass.
-    let backgrounds = std::sync::Arc::new(mkboot::backgrounds(&game));
+    let backgrounds = std::sync::Arc::new(mkboot::backgrounds(&game).into());
     r.room(room.colour, &backgrounds);
     r.layers(true, &room.backgrounds, &backgrounds, (room.width, room.height));
     let background = r.canvas.get(0, 0);

@@ -69,6 +69,6 @@ impl MusicPlayer {
     }
 
     pub fn extract<'a>(&'a self, entry: &'a Entry) -> &'a [u8] {
-        &entry.bytes
+        entry.bytes.as_ref()
     }
 }

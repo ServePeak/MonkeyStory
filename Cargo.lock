@@ -1276,6 +1276,7 @@ dependencies = [
  "gmrt",
  "gmsnd",
  "gmvm",
+ "miniz_oxide",
 ]
 
 [[package]]

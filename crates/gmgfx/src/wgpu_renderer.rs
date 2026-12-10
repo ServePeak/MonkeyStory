@@ -238,9 +238,9 @@ impl GpuRenderer {
         let sheet_view = sheet.create_view(&wgpu::TextureViewDescriptor::default());
         let prev_view = prev.create_view(&wgpu::TextureViewDescriptor::default());
 
-        let mut uniform = Vec::with_capacity(32);
-        for v in [w as f32, h as f32, at.0, at.1, scale.0, scale.1, tex_size.0 as f32, tex_size.1 as f32] {
-            uniform.extend_from_slice(&v.to_le_bytes());
+        let mut uniform = [0u8; 32];
+        for (i, v) in [w as f32, h as f32, at.0, at.1, scale.0, scale.1, tex_size.0 as f32, tex_size.1 as f32].iter().enumerate() {
+            uniform[i * 4..i * 4 + 4].copy_from_slice(&v.to_le_bytes());
         }
         let ubo = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("frame"),
@@ -298,8 +298,10 @@ impl GpuRenderer {
             let slice = readback.slice(..);
             slice.map_async(wgpu::MapMode::Read, |_| {});
             let _ = self.device.poll(wgpu::Maintain::Wait);
-            let padded = slice.get_mapped_range().to_vec();
-            // Strip the row padding.
+            let padded = slice.get_mapped_range();
+            // Strip the row padding directly out of the mapped range: the
+            // old `to_vec()` copied the whole padded frame once only to
+            // copy it again into the unpadded output.
             let mut out = Vec::with_capacity((w * h * 4) as usize);
             for y in 0..h as usize {
                 let start = y * row as usize;

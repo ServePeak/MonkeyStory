@@ -128,7 +128,7 @@ fn sprite_set_refuses_a_missing_sprite_but_still_sets_the_subimage() {
 fn sprite_set_keeps_the_image_index_for_a_negative_subimage() {
     let mut w = world();
     {
-        let inst = w.get(w.self_id).unwrap();
+        let mut inst = w.get(w.self_id).unwrap();
         inst.sprite_index = 7;
         inst.image_index = 4.0;
         inst.image_speed = 0.0;
@@ -161,7 +161,7 @@ fn sprite_set_rounds_the_sprite_index() {
 #[test]
 fn move_to_is_absolute_and_then_relative() {
     let mut w = world();
-    if let Ok(inst) = w.get(w.self_id) {
+    if let Ok(mut inst) = w.get(w.self_id) {
         inst.x = 100.0;
         inst.y = 50.0;
     }
@@ -200,7 +200,7 @@ fn the_speed_setters_write_only_their_own_field() {
 fn relative_gravity_adds_both_fields() {
     let mut w = world();
     {
-        let inst = w.get(w.self_id).unwrap();
+        let mut inst = w.get(w.self_id).unwrap();
         inst.gravity_direction = 90.0;
         inst.gravity = 0.5;
     }

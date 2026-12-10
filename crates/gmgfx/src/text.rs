@@ -54,6 +54,35 @@ pub fn draw_text(
     draw_text_opt(canvas, font, text, x, y, colour, true)
 }
 
+/// The pen advance for `text` alone: exactly what `draw_text_opt` walks with
+/// `ink = false`, without needing a canvas or an atlas. Message-box wrapping
+/// measures every word of every box, and used to draw each candidate into a
+/// 1×1 canvas to read the same number back (D15).
+pub fn text_width(font: &Font, text: &str) -> f64 {
+    let mut pen = 0.0;
+    for b in text.bytes() {
+        if b == b'\n' || b == b'\r' {
+            pen = 0.0;
+            continue;
+        }
+        let in_range = (b as u32) >= font.first_char && (b as u32) <= font.last_char;
+        if !in_range {
+            let fallback = Table::of(font, Table::Advance, font.first_char as u8);
+            pen += if fallback == 0 { 1.0 } else { fallback as f64 };
+            continue;
+        }
+        let adv = Table::of(font, Table::Advance, b);
+        // A glyph with no advance still moves the pen past its own width, as
+        // the drawing walk does.
+        pen += if adv == 0 {
+            (Table::of(font, Table::Width, b) + 1) as f64
+        } else {
+            adv as f64
+        };
+    }
+    pen
+}
+
 /// The pen position after `text`, drawing when `ink` is set: a measure pass
 /// (`ink = false`) walks the same advances without touching pixels, which is
 /// what an aligned draw needs — the runner measures, shifts the origin, and
@@ -69,6 +98,7 @@ pub fn draw_text_opt(
 ) -> f64 {
     let mut pen = x;
     let atlas = &font.atlas;
+    let atlas_px = atlas.pixels();
     let aw = atlas.width;
     let ah = atlas.height;
     for b in text.bytes() {
@@ -95,32 +125,51 @@ pub fn draw_text_opt(
         let gh = Table::of(font, Table::Height, b);
         let adv = Table::of(font, Table::Advance, b);
         if ink {
-            // An inked pixel in the atlas is any non-zero coverage byte.
+            // An inked pixel in the atlas is any non-zero coverage byte. The
+            // pen and y are rounded once per glyph, not per pixel, and the
+            // source row is indexed without the per-pixel bounds test the
+            // glyph rectangle has already answered.
+            let base_x = pen.round() as i64 + bearing;
+            let base_y = y.round() as i64;
             for py in 0..gh {
+                let sy = gy + py;
+                if sy >= ah {
+                    break;
+                }
+                let dst_y = base_y + py as i64;
+                if dst_y < 0 || dst_y >= canvas.height as i64 {
+                    continue;
+                }
+                let row = sy as usize * aw as usize;
+                let dst_row = dst_y as usize * canvas.width as usize * 4;
                 for px in 0..gw {
                     let sx = gx + px;
-                    let sy = gy + py;
-                    if sx >= aw || sy >= ah {
+                    if sx >= aw {
+                        break;
+                    }
+                    let coverage = atlas_px[row + sx as usize];
+                    if coverage == 0 {
                         continue;
                     }
-                    let i = (sy * aw + sx) as usize;
-                    let coverage = atlas.pixels.get(i).copied().unwrap_or(0);
-                    if coverage != 0 {
-                        // The atlas stores the glyph's coverage, not a yes/no
-                        // mask: GDI's antialiased edge pixels carry 15, 29,
-                        // 58, ... 255. Drawing every non-zero byte at full
-                        // alpha made the 12-pixel Arial look like its bold
-                        // face. Scale the requested colour's alpha by the
-                        // coverage byte, exactly as the runner's glyph blit
-                        // does.
-                        let alpha = (colour[3] as u32 * coverage as u32 / 255) as u8;
-                        if alpha != 0 {
-                            canvas.blend_pixel(
-                                pen.round() as i64 + bearing + px as i64,
-                                y.round() as i64 + py as i64,
-                                [colour[0], colour[1], colour[2], alpha],
-                            );
-                        }
+                    // The atlas stores the glyph's coverage, not a yes/no
+                    // mask: GDI's antialiased edge pixels carry 15, 29,
+                    // 58, ... 255. Scale the requested colour's alpha by the
+                    // coverage byte, exactly as the runner's glyph blit does.
+                    let alpha = (colour[3] as u32 * coverage as u32 / 255) as u8;
+                    if alpha == 0 {
+                        continue;
+                    }
+                    let dx = base_x + px as i64;
+                    if dx < 0 || dx >= canvas.width as i64 {
+                        continue;
+                    }
+                    if alpha == 255 {
+                        // Opaque coverage is a write, which is exactly what
+                        // `blend_pixel`'s alpha-255 branch does.
+                        let at = dst_row + dx as usize * 4;
+                        canvas.pixels[at..at + 4].copy_from_slice(&[colour[0], colour[1], colour[2], 255]);
+                    } else {
+                        canvas.blend_pixel(dx, dst_y, [colour[0], colour[1], colour[2], alpha]);
                     }
                 }
             }
@@ -157,7 +206,7 @@ mod tests {
             first_char: 32,
             last_char: 127,
             tables,
-            atlas: Bitmap { width: 4, height: 4, pixels },
+            atlas: Bitmap::raw(4, 4, pixels.into()),
         }
     }
 
@@ -184,9 +233,7 @@ mod tests {
         let mut f = toy();
         // The atlas's bytes are coverage, not a boolean: a 128 edge pixel
         // must blend halfway, not become as solid as the glyph's interior.
-        for byte in f.atlas.pixels.iter_mut() {
-            *byte = 128;
-        }
+        f.atlas = Bitmap::raw(4, 4, std::sync::Arc::from(vec![128u8; 16]));
         let mut c = Canvas::new(4, 4);
         c.fill_gm_colour(0x000000);
         draw_text(&mut c, &f, "A", 0.0, 0.0, [255, 255, 255, 255]);

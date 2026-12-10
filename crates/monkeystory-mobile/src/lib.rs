@@ -13,7 +13,6 @@ pub mod audio_mixer;
 #[cfg(target_os = "android")]
 mod aaudio;
 
-use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 use std::sync::Arc;
 
@@ -38,11 +37,12 @@ struct Scene {
     room_height: u32,
     surface: (u32, u32),
     colour: u32,
-    /// The room's background layers, redrawn every frame by the frame loop.
-    layers: Vec<gmdata::room::BackgroundLayer>,
+    /// The room record itself, shared with the game (E3): its layers, views and
+    /// tiles are borrowed from here instead of copied into the scene.
+    room: Arc<gmdata::room::Room>,
 }
 
-fn room_ref(game: &mkboot::Game, slot: usize) -> &gmdata::room::Room {
+fn room_ref(game: &mkboot::Game, slot: usize) -> &Arc<gmdata::room::Room> {
     game.rooms
         .get(slot)
         .and_then(|r| r.as_ref())
@@ -53,9 +53,9 @@ fn room_ref(game: &mkboot::Game, slot: usize) -> &gmdata::room::Room {
 /// The game's resource maps, loaded once at boot and shared by every
 /// room change.
 struct Assets {
-    textures: std::sync::Arc<std::collections::BTreeMap<i32, Vec<gmgfx::texture::Texture>>>,
-    backgrounds: std::sync::Arc<std::collections::BTreeMap<u32, gmgfx::texture::Texture>>,
-    fonts: BTreeMap<i32, gmdata::font::Font>,
+    textures: std::sync::Arc<gmgfx::texture::SpriteTable>,
+    backgrounds: std::sync::Arc<gmgfx::texture::BackgroundTable>,
+    fonts: std::collections::BTreeMap<i32, std::sync::Arc<gmdata::font::Font>>,
 }
 
 /// The game's message boxes, shown over the frame the player is looking at.
@@ -205,10 +205,11 @@ impl Scene {
         first_boot: bool,
         globals: Option<(f64, f64, f64, std::collections::HashMap<String, gmvm::value::Value>, u32)>,
         draw: Option<gmrt::draw::State>,
+        canvas: Option<gmgfx::canvas::Canvas>,
         audio: &mut Option<Box<dyn gmrt::audio::Backend>>,
         host: &MobileHost,
     ) -> Result<Scene, Box<dyn std::error::Error>> {
-        Self::enter_with(game, assets, slot, carried, first_boot, globals, draw, audio, host, None)
+        Self::enter_with(game, assets, slot, carried, first_boot, globals, draw, canvas, audio, host, None)
     }
 
     /// A `game_load` handover. The runner's reload state (`-300` ->
@@ -222,10 +223,11 @@ impl Scene {
         save: gmrt::save::Save,
         rng: u32,
         draw: Option<gmrt::draw::State>,
+        canvas: Option<gmgfx::canvas::Canvas>,
         audio: &mut Option<Box<dyn gmrt::audio::Backend>>,
         host: &MobileHost,
     ) -> Result<Scene, Box<dyn std::error::Error>> {
-        Self::enter_with(game, assets, slot, Vec::new(), false, None, draw, audio, host, Some((save, rng)))
+        Self::enter_with(game, assets, slot, Vec::new(), false, None, draw, canvas, audio, host, Some((save, rng)))
     }
 
     fn enter_with(
@@ -236,6 +238,7 @@ impl Scene {
         first_boot: bool,
         globals: Option<(f64, f64, f64, std::collections::HashMap<String, gmvm::value::Value>, u32)>,
         draw: Option<gmrt::draw::State>,
+        canvas: Option<gmgfx::canvas::Canvas>,
         audio: &mut Option<Box<dyn gmrt::audio::Backend>>,
         host: &MobileHost,
         load: Option<(gmrt::save::Save, u32)>,
@@ -290,7 +293,17 @@ impl Scene {
         }
         let views = gmrt::view::Views::from_room(room);
         let surface = views.surface(room.width, room.height);
-        let mut renderer = gmgfx::renderer::FrameRenderer::capture(&world, surface.0, surface.1);
+        // E2: a room change hands the outgoing surface over, so entering a
+        // room resizes the canvas instead of zeroing another 1.17 MB.
+        let mut renderer = match canvas {
+            Some(canvas) => {
+                let mut reused = gmgfx::renderer::FrameRenderer::blank();
+                reused.canvas = canvas;
+                reused.capture_into(&world, surface.0, surface.1);
+                reused
+            }
+            None => gmgfx::renderer::FrameRenderer::capture(&world, surface.0, surface.1),
+        };
         renderer.textures = std::sync::Arc::clone(&assets.textures);
         renderer.fonts = assets.fonts.clone();
         if views.draw_rect().is_some() {
@@ -306,7 +319,7 @@ impl Scene {
             room_height: room.height,
             surface,
             colour: room.colour,
-            layers: room.backgrounds.clone(),
+            room: Arc::clone(room),
         })
     }
 
@@ -316,7 +329,7 @@ impl Scene {
         // them only at boot made every later frame show just the clear colour.
         let background = FrameBackground {
             colour: self.colour,
-            layers: &self.layers,
+            layers: &self.room.backgrounds,
             room: (self.room_width, self.room_height),
         };
         frame_with_background(
@@ -349,9 +362,15 @@ impl Scene {
         // room still reports as down are stale until released and pressed.
         let outgoing_input = self.world.input.clone();
         let draw = self.world.draw.state.clone();
+        // The surface the room being left drew into is reused by the room being
+        // entered (E2); the desktop shell hands its canvas over the same way.
+        let mut canvas = Some(std::mem::replace(
+            &mut self.renderer.canvas,
+            gmgfx::canvas::Canvas::new(0, 0),
+        ));
         let next = if let Some(save) = loaded {
             *audio = Some(self.world.audio_for_handover());
-            Scene::enter_loaded(game, assets, slot, save, self.world.rng, Some(draw), audio, host)
+            Scene::enter_loaded(game, assets, slot, save, self.world.rng, Some(draw), canvas.take(), audio, host)
         } else {
             // `FUN_0053e270(1)` on a restart fires Room End and Game End; a
             // plain room change (`first_boot == false`) fires Room End only.
@@ -368,6 +387,7 @@ impl Scene {
                 first_boot,
                 if first_boot { None } else { Some((lives, score, health, globals, rng)) },
                 Some(draw),
+                canvas.take(),
                 audio,
                 host,
             )
@@ -378,7 +398,14 @@ impl Scene {
                 self.world.stale_held_input(&outgoing_input);
                 true
             }
-            Err(e) => { eprintln!("handover to room {slot} failed: {e}"); false }
+            Err(e) => {
+                eprintln!("handover to room {slot} failed: {e}");
+                // The failed entry consumed the surface; give the room we stay
+                // in one of its own size rather than a zero-sized canvas.
+                self.renderer.canvas =
+                    gmgfx::canvas::Canvas::new(self.surface.0, self.surface.1);
+                false
+            }
         }
     }
 }
@@ -497,10 +524,13 @@ impl App {
 
     fn boot(&mut self, event_loop: &ActiveEventLoop) {
         if self.game.is_none() {
-            match mkboot::load(&self.exe) {
-                Ok((game, _stream)) => {
-                    let textures = mkboot::textures(&game);
-                    let backgrounds = mkboot::backgrounds(&game);
+            // E4: the container is released record by record as it decodes,
+            // so its raw payloads never sit beside the decoded game.
+            match mkboot::load_path(&self.exe) {
+                Ok(game) => {
+                    let textures: gmgfx::texture::SpriteTable = mkboot::textures(&game).into();
+                    let backgrounds: gmgfx::texture::BackgroundTable =
+                        mkboot::backgrounds(&game).into();
                     let fonts = mkboot::fonts(&game);
                     self.assets = Some(Assets {
                         textures: std::sync::Arc::new(textures),
@@ -545,10 +575,17 @@ impl App {
                         Some(Box::new(NullBackend::new()))
                     }
                 };
-                match Scene::enter(game, assets, slot, Vec::new(), true, None, None, &mut audio, &self.host) {
+                match Scene::enter(game, assets, slot, Vec::new(), true, None, None, None, &mut audio, &self.host) {
                     Ok(scene) => {
                         eprintln!("booted: {} ({}x{})", scene.name, scene.surface.0, scene.surface.1);
                         self.scene = Some(scene);
+                        // The first scene built the world and warmed every
+                        // per-game cache; the runtime now works from the
+                        // shared tables, so Game's own payload references
+                        // can go (see `Game::shed_payloads`).
+                        if let Some(g) = self.game.as_mut() {
+                            g.shed_payloads();
+                        }
                     }
                     Err(e) => eprintln!("enter failed: {e}"),
                 }
@@ -615,8 +652,11 @@ impl App {
         // The message box is painted over the finished frame, never into the
         // draw list the game recorded, so a modal prompt cannot change the
         // scene's draw order.
-        let font = scene.renderer.fonts.get(&0).cloned();
-        self.host.overlay(&mut scene.renderer.canvas, font.as_ref());
+        // Borrow the font out of the renderer instead of deep-copying its six
+        // glyph tables and its atlas once per simulated frame. The canvas and
+        // the font map are disjoint fields.
+        let gmgfx::renderer::FrameRenderer { canvas, fonts, .. } = &mut scene.renderer;
+        self.host.overlay(canvas, fonts.get(&0).map(|f| &**f));
         // Present the canvas (BGRA bytes) as 0RGB u32.
         if let (Some(window), Some(surface)) = (self.window.as_ref(), self.surface.as_mut()) {
             let (w, h) = (scene.surface.0, scene.surface.1);
@@ -628,11 +668,11 @@ impl App {
                 let mut buf = surface.buffer_mut().expect("buffer");
                 let px = &scene.renderer.canvas.pixels;
                 let slice = buf.as_mut();
-                for i in 0..slice.len() {
-                    let b = px[i * 4] as u32;
-                    let g = px[i * 4 + 1] as u32;
-                    let r = px[i * 4 + 2] as u32;
-                    slice[i] = (r << 16) | (g << 8) | b;
+                for (slot, p) in slice.iter_mut().zip(px.chunks_exact(4)) {
+                    let b = p[0] as u32;
+                    let g = p[1] as u32;
+                    let r = p[2] as u32;
+                    *slot = (r << 16) | (g << 8) | b;
                 }
                 let _ = buf.present();
             }
@@ -761,12 +801,21 @@ pub fn exe_path() -> std::path::PathBuf {
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
             for candidate in [
+                "gamedata",
+                "assets/gamedata",
                 "MonkeyStoryv400.exe",
                 "../MonkeyStoryv400.exe",
                 "assets/MonkeyStoryv400.exe",
             ] {
                 let p = dir.join(candidate);
-                if p.exists() {
+                // A directory counts only when it is an actual tree
+                // (index.bin, possibly one level mis-nested); never let an
+                // empty folder shadow the exe.
+                if p.is_file()
+                    || (p.is_dir()
+                        && (p.join("index.bin").is_file()
+                            || p.join("gamedata/index.bin").is_file()))
+                {
                     return p;
                 }
             }
@@ -801,11 +850,43 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 fn asset_exe_path(app: &winit::platform::android::activity::AndroidApp) -> Option<std::path::PathBuf> {
     use std::io::Read;
     let manager = app.asset_manager();
+    // Prefer the extracted tree (docs/gamedata-tree.md) when the APK carries it.
+    let root = std::env::temp_dir().join("monkeystory-gamedata");
+    let mut dirs = vec![std::ffi::CString::new("gamedata").ok()?];
+    let mut tree_ok = false;
+    while let Some(d) = dirs.pop() {
+        if let Some(mut listing) = manager.open_dir(&d) {
+            let mut name = [0u8; 512];
+            while let Ok(n) = listing.read(&mut name) {
+                if n == 0 { break; }
+                let entry = String::from_utf8_lossy(&name[..n]).trim_end_matches('\0').to_string();
+                let rel = format!("{}/{}", d.to_string_lossy(), entry);
+                let rel_c = std::ffi::CString::new(rel.as_str()).ok()?;
+                if entry.ends_with(".z") || entry == "index.bin" || entry == "records.bin" {
+                    if let Some(mut asset) = manager.open(&rel_c) {
+                        let mut bytes = Vec::new();
+                        if asset.read_to_end(&mut bytes).ok().is_some() {
+                            let dest = root.join(&rel);
+                            if let Some(parent) = dest.parent() { std::fs::create_dir_all(parent).ok()?; }
+                            std::fs::write(&dest, &bytes).ok()?;
+                        }
+                    }
+                } else {
+                    dirs.push(rel_c);
+                }
+            }
+            tree_ok = true;
+        }
+    }
+    if tree_ok && root.join("gamedata/index.bin").is_file() {
+        eprintln!("extracted gamedata tree from APK to {}", root.join("gamedata").display());
+        return Some(root.join("gamedata"));
+    }
     let name = std::ffi::CString::new("MonkeyStoryv400.exe").ok()?;
     let mut asset = manager.open(&name)?;
     let mut bytes = Vec::new();
     asset.read_to_end(&mut bytes).ok()?;
-    let path = std::env::temp_dir().join("monkeystory-gamedata").join("MonkeyStoryv400.exe");
+    let path = root.join("MonkeyStoryv400.exe");
     std::fs::create_dir_all(path.parent()?).ok()?;
     std::fs::write(&path, &bytes).ok()?;
     eprintln!("extracted game data from APK to {}", path.display());
@@ -837,7 +918,7 @@ mod host_tests {
             first_char: 32,
             last_char: 127,
             tables: vec![vec![0; 256]; 6],
-            atlas: gmdata::sprite::Bitmap { width: 16, height: 16, pixels: vec![255; 256] },
+            atlas: gmdata::sprite::Bitmap::raw(16, 16, vec![255; 256].into()),
         }
     }
 
@@ -920,7 +1001,7 @@ mod decode_tests {
 mod mixer_tests {
     use crate::audio_mixer::{mix, Voice};
     use std::collections::BTreeMap;
-
+    
     #[test]
     fn overlapping_voices_sum_and_the_device_clips() {
         let mut named: BTreeMap<String, Vec<Voice>> = BTreeMap::new();

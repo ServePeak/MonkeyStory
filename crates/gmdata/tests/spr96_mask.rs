@@ -37,12 +37,12 @@ fn sprite_96_mask_vs_pixels() {
                 for y in 0..6u32 {
                     let mut row = String::new();
                     for x in 0..8u32 {
-                        row.push_str(&format!("{:?} ", m.pixels[(y * m.width + x) as usize]));
+                        row.push_str(&format!("{:?} ", m.pixels.has((y * m.width + x) as usize)));
                     }
                     println!("mask y={}: {}", y, row);
                 }
                 // count zero mask bytes in the bbox rows
-                let zeros = m.pixels.iter().filter(|&&b| b == 0).count();
+                let zeros = (0..m.pixels.len()).filter(|&i| !m.pixels.has(i)).count();
                 println!("mask zero bytes: {} of {}", zeros, m.pixels.len());
             }
             // the pixels' alignment: top-left 6x8
@@ -50,7 +50,7 @@ fn sprite_96_mask_vs_pixels() {
                 let mut row = String::new();
                 for x in 0..8u32 {
                     let i = ((y * f.width + x) * 4) as usize;
-                    row.push_str(&format!("{:?} ", &f.pixels[i..i + 4]));
+                    row.push_str(&format!("{:?} ", &f.pixels()[i..i + 4]));
                 }
                 println!("px y={}: {}", y, row);
             }

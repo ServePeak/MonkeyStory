@@ -29,6 +29,7 @@ use gmvm::error::Error;
 
 /// One entry of the depth-sorted draw pass: an instance whose Draw event runs,
 /// or a room tile blitted in place.
+#[derive(Debug)]
 enum DrawItem {
     Instance(i32),
     Tile(usize),
@@ -45,7 +46,7 @@ fn draw_instance(world: &mut World, id: i32) -> Result<(), Error> {
     // The lookup walks the object's parent chain (FUN_004b1e34), so a child
     // with no Draw event of its own runs the parent's Draw. Asking the object
     // definition directly skipped that and fell back to the implicit sprite.
-    let has_draw = crate::events::has_actions(world, object, 8, 0);
+    let has_draw = world.has_actions_cached(object, 8, 0);
     if has_draw {
         dispatch(world, id, 8, 0)
     } else {
@@ -90,6 +91,23 @@ impl Input {
     pub fn empty() -> Self {
         Input::default()
     }
+
+    /// Reset for the next frame while keeping each vector's capacity. Both
+    /// shells used to build a fresh `Input` per frame, so the eight small
+    /// tables were reallocated 30 times a second.
+    pub fn clear(&mut self) {
+        self.keys.clear();
+        self.pressed.clear();
+        self.released.clear();
+        self.mouse.clear();
+        self.chars.clear();
+        self.mouse_pressed.clear();
+        self.mouse_released.clear();
+        self.wheel_up = false;
+        self.wheel_down = false;
+        self.mouse_x = 0.0;
+        self.mouse_y = 0.0;
+    }
 }
 
 /// The room layers a frame should draw behind the instances.
@@ -124,25 +142,30 @@ pub fn frame_with_background(
     // The key table is state the GML reads, so it moves into the world; the
     // keyboard phase below still dispatches the events as the runner does.
     world.set_input(input.clone());
+    let mut __phase_t = std::time::Instant::now();
+    crate::timing::mark(crate::timing::Phase::PurgeInput, &mut __phase_t);
 
     // ---- pre-step: the runner snapshots the old position; gravity and
     // friction are NOT here. FUN_0053e53c applies them in the motion pass
     // after Step (`FUN_004ac034`), then applies x/y. ----
-    let ids: Vec<i32> = world.live().map(|i| i.id).collect();
-    for id in ids {
-        if let Some(inst) = world.instances.iter_mut().find(|i| i.id == id) {
+    // One pass over the vector: the ids were only collected to look each one
+    // back up with a linear scan.
+    for inst in world.instances.iter_mut() {
+        if inst.alive {
             inst.xprevious = inst.x;
             inst.yprevious = inst.y;
         }
     }
     // ---- Begin Step ----
     step_event(world, 1)?;
+    crate::timing::mark(crate::timing::Phase::BeginStep, &mut __phase_t);
     if warped(world) {
         return Ok(());
     }
     // ---- timeline: the game has none ----
     // ---- alarms ----
     alarms::phase(world)?;
+    crate::timing::mark(crate::timing::Phase::Alarms, &mut __phase_t);
     if warped(world) {
         return Ok(());
     }
@@ -163,10 +186,16 @@ pub fn frame_with_background(
         world.input.pressed.retain(|key| *key != 27);
         world.input.keys.retain(|key| *key != 27);
     }
+    // Clones, deliberately: the tables stay in `world.input` for the next
+    // frame's edge derivation and for handlers reading `keyboard_check` /
+    // `mouse_check_button` mid-dispatch. Taking them out emptied the held
+    // mouse table, so the following frame derived no release edge.
     let held = world.input.keys.clone();
     let pressed_keys = world.input.pressed.clone();
     let released_keys = world.input.released.clone();
     let mouse = world.input.mouse.clone();
+    let mouse_pressed = world.input.mouse_pressed.clone();
+    let mouse_released = world.input.mouse_released.clone();
     // Event (5,0) is GameMaker's "No key" event. The Monkey's step uses it to
     // stop after a movement key is released and to put the standing sprite
     // back when `anim=0`; the runner fires it exactly when no key is held.
@@ -202,15 +231,15 @@ pub fn frame_with_background(
     // held, 4/5/6 pressed, 7/8/9 released, 10 enter, 11 leave, and 50.. are the
     // global variants. Instance events go only to the instances under the
     // cursor (the engine's hit test); global ones go to everyone.
-    let mouse_pressed = world.input.mouse_pressed.clone();
-    let mouse_released = world.input.mouse_released.clone();
     if crate::debug::flags().trace && (!mouse_pressed.is_empty() || !mouse_released.is_empty()) {
-        eprintln!("mouse held {:?} pressed {:?} released {:?} at {},{}", world.input.mouse, mouse_pressed, mouse_released, world.input.mouse_x, world.input.mouse_y);
+        eprintln!("mouse held {:?} pressed {:?} released {:?} at {},{}", mouse, mouse_pressed, mouse_released, world.input.mouse_x, world.input.mouse_y);
     }
     let hits = world.instances_at(world.input.mouse_x, world.input.mouse_y);
-    let previous = world.mouse_over.clone();
-    let now: std::collections::BTreeSet<i32> = hits.iter().copied().collect();
-    world.mouse_over = now.clone();
+    let previous = std::mem::take(&mut world.mouse_over);
+    // Move the new set straight in instead of cloning it: `mouse_over` is
+    // written only here, so the enter/leave differences below can read it
+    // back from the world (collected into vecs before any dispatch runs).
+    world.mouse_over = hits.iter().copied().collect();
     for button in &mouse {
         step_family_to(world, 6, *button, &hits)?;
         step_family(world, 6, 50 + *button)?;
@@ -219,8 +248,8 @@ pub fn frame_with_background(
         }
     }
     for button in &mouse_pressed {
-        let hits_dbg = world.instances_at(world.input.mouse_x, world.input.mouse_y);
         if crate::debug::flags().trace {
+            let hits_dbg = world.instances_at(world.input.mouse_x, world.input.mouse_y);
             for id in &hits_dbg {
                 if let Some(r) = world.get_ref(*id) {
                     let nm = world.objects.get(r.object as usize).map(|o| o.name.clone()).unwrap_or_default();
@@ -259,14 +288,16 @@ pub fn frame_with_background(
     // skipped, not dispatched.
     // The runner's enter/leave pass walks the event table's object list, so
     // instances run object-grouped, not in numeric id order.
-    let entering: Vec<i32> = now.difference(&previous).copied().collect();
-    for id in object_grouped(world, entering) {
+    let mut entering: Vec<i32> = world.mouse_over.difference(&previous).copied().collect();
+    object_grouped(world, &mut entering);
+    for &id in &entering {
         if world.get_ref(id).map(|i| i.alive).unwrap_or(false) {
             dispatch(world, id, 6, 10)?;
         }
     }
-    let leaving: Vec<i32> = previous.difference(&now).copied().collect();
-    for id in object_grouped(world, leaving) {
+    let mut leaving: Vec<i32> = previous.difference(&world.mouse_over).copied().collect();
+    object_grouped(world, &mut leaving);
+    for &id in &leaving {
         if world.get_ref(id).map(|i| i.alive).unwrap_or(false) {
             dispatch(world, id, 6, 11)?;
         }
@@ -289,15 +320,16 @@ pub fn frame_with_background(
         }
     }
     // ---- Step (FUN_0053a8b4(0)) ----
+    crate::timing::mark(crate::timing::Phase::InputEvents, &mut __phase_t);
     step_event(world, 0)?;
+    crate::timing::mark(crate::timing::Phase::Step, &mut __phase_t);
     if warped(world) {
         return Ok(());
     }
 
     // ---- motion: friction and gravity, then x/y (FUN_004ac034) ----
-    let ids: Vec<i32> = world.live().map(|i| i.id).collect();
-    for id in ids {
-        if let Some(inst) = world.instances.iter_mut().find(|i| i.id == id) {
+    for inst in world.instances.iter_mut() {
+        if inst.alive {
             pre_step(inst);
             apply(inst);
         }
@@ -317,6 +349,7 @@ pub fn frame_with_background(
     // uses (7,0) heavily (every projectile and monster kills itself) and (7,40)
     // for HUD placement, so these are not decorative.
     boundary_events(world)?;
+    crate::timing::mark(crate::timing::Phase::Motion, &mut __phase_t);
     if warped(world) {
         return Ok(());
     }
@@ -325,39 +358,55 @@ pub fn frame_with_background(
     // The runner records the draw list before collision and Step End; the
     // presentation below is the only part that follows them.
     let plan = dispatch_draw(world)?;
+    crate::timing::mark(crate::timing::Phase::Draw, &mut __phase_t);
     if warped(world) {
         return Ok(());
     }
 
     // ---- collision (FUN_00539bb4) ----
     collision::phase(world)?;
+    crate::timing::mark(crate::timing::Phase::Collision, &mut __phase_t);
     if warped(world) {
         return Ok(());
     }
     // ---- End Step (FUN_0053a8b4(2)) ----
-    let windows_before = world.window_roots();
+    let mut windows_before = std::mem::take(&mut *world.window_roots_scratch.borrow_mut());
+    world.window_roots_into(&mut windows_before);
     step_event(world, 2)?;
     if warped(world) {
+        *world.window_roots_scratch.borrow_mut() = windows_before;
         return Ok(());
     }
     // A window root can reposition itself in End Step (Stats does, from its
     // drag handle) after the children's Step already read the old position.
     world.settle_window_children(&windows_before);
+    *world.window_roots_scratch.borrow_mut() = windows_before;
     face_sprites(world);
 
     // ---- camera follow + presentation, after Draw/collision/Step End ----
     present(world, renderer, room_size, background.as_ref(), plan)?;
+    crate::timing::mark(crate::timing::Phase::EndStepPresent, &mut __phase_t);
 
     // ---- animation advance (FUN_004af130): image_index += image_speed,
     // wrapping at the sprite's sub-image count, and Animation End (7,7) fires
     // on wrap ----
-    let ids: Vec<i32> = world.live().map(|i| i.id).collect();
-    for id in ids {
-        let frames = world.sprite_frame_count(id);
+    // Resolve the frame count in one immutable pass, then advance by slot.
+    // The old shape collected ids and searched the vector for each one, and a
+    // hash lookup would invalidate the box cache once per instance.
+    let mut animation = std::mem::take(&mut world.animation_scratch);
+    animation.clear();
+    animation.extend(
+        world
+            .instances
+            .iter()
+            .enumerate()
+            .filter(|(_, i)| i.alive)
+            .map(|(slot, i)| (slot, i.id, world.sprite_frame_count_for(i))),
+    );
+    for index in 0..animation.len() {
+        let (slot, id, frames) = animation[index];
         let wrapped = {
-            let Some(inst) = world.instances.iter_mut().find(|i| i.id == id) else {
-                continue;
-            };
+            let Some(inst) = world.instances.get_mut(slot) else { continue };
             advance_animation(inst, frames)
         };
         if wrapped {
@@ -367,6 +416,7 @@ pub fn frame_with_background(
             }
         }
     }
+    world.animation_scratch = animation;
     // image_index selects the mask frame (FUN_004a4d84 modulo), so a change
     // can change an instance's collision box. The cache belongs to this frame.
     world.invalidate_boxes();
@@ -390,6 +440,22 @@ pub(crate) struct DrawPlan {
     draw_view: Option<crate::view::View>,
 }
 
+type OrderedItem = (f64, u32, f64, u8, i32, DrawItem);
+
+/// Draw-classification buffers reused across frames. Five range vectors, the
+/// UI-root map and the `ordered` sort vector were allocated on every frame and
+/// dropped at the end of `present`; `World` keeps them now.
+#[derive(Debug, Default)]
+pub(crate) struct DrawPlanScratch {
+    hud_ranges: Vec<(usize, usize)>,
+    key_ranges: Vec<(usize, usize)>,
+    menu_ranges: Vec<(usize, usize)>,
+    cursor_ranges: Vec<(usize, usize)>,
+    screen_ranges: Vec<(usize, usize)>,
+    ui_roots: std::collections::HashMap<u32, (i32, f64)>,
+    ordered: Vec<OrderedItem>,
+}
+
 /// Run the Draw events (FUN_0053ab34) and classify their ops. The runner's
 /// frame spine runs this BEFORE collision and Step End; only presentation
 /// follows them. Keeping the phases separate is what lets the frame loop
@@ -411,7 +477,9 @@ let draw_view = world.views.list.first().copied();
 // children can carry much deeper data depths (-12/-14, sometimes -20);
 // they must still draw inside their own window's plane rather than being
 // interleaved with the world by depth.
-let mut ui_roots: std::collections::HashMap<u32, (i32, f64)> = std::collections::HashMap::new();
+let mut scratch = world.draw_plan_scratch.replace(DrawPlanScratch::default());
+let mut ui_roots = std::mem::take(&mut scratch.ui_roots);
+ui_roots.clear();
 for inst in world.live() {
     if inst.ui_group == 0 {
         continue;
@@ -421,10 +489,9 @@ for inst in world.live() {
         *root = (inst.id, inst.depth);
     }
 }
-let mut ordered: Vec<(f64, u32, f64, u8, i32, DrawItem)> = world
-    .live()
-    .filter(|i| i.visible)
-    .map(|i| {
+let mut ordered = std::mem::take(&mut scratch.ordered);
+ordered.clear();
+for i in world.live().filter(|i| i.visible) {
         let depth = match world.objects.get(i.object).map(|o| o.name.as_str()) {
             // The key configuration is the one modal layer above the HUD:
             // it covers the whole screen and must not be cut by the status
@@ -455,9 +522,8 @@ let mut ordered: Vec<(f64, u32, f64, u8, i32, DrawItem)> = world
         } else {
             ui_roots.get(&i.ui_group).map(|(_, d)| *d).unwrap_or(depth)
         };
-        (plane_depth, i.ui_group, depth, 0u8, i.id, DrawItem::Instance(i.id))
-    })
-    .collect();
+        ordered.push((plane_depth, i.ui_group, depth, 0u8, i.id, DrawItem::Instance(i.id)));
+}
 for (i, t) in world.tiles.iter().enumerate() {
     ordered.push((t.7, 0, t.7, 1u8, i as i32, DrawItem::Tile(i)));
 }
@@ -467,7 +533,10 @@ for (i, t) in world.tiles.iter().enumerate() {
 //   instance-before-tile on a tie, then creation order.
 // A mixed UI/non-UI comparison no longer switches key schemes halfway
 // through, which used to make the comparator non-transitive.
-ordered.sort_by(|a, b| {
+// Unstable: the comparator is a total order (the last keys are the unique
+// instance id / tile index), so no equal elements exist to reorder, and
+// `sort_by` allocated a 600-entry merge buffer every frame.
+ordered.sort_unstable_by(|a, b| {
     b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal)
         .then(a.1.cmp(&b.1))
         .then(b.2.partial_cmp(&a.2).unwrap_or(std::cmp::Ordering::Equal))
@@ -478,23 +547,28 @@ ordered.sort_by(|a, b| {
 // and draw.bars is promoted above the menu/key layers; the rest of those
 // objects is ordinary screen-space content (the pet panel) or world-space
 // content (SCOREKEEP's overhead name).
-let mut hud_ranges: Vec<(usize, usize)> = Vec::new();
+let mut hud_ranges = std::mem::take(&mut scratch.hud_ranges);
+hud_ranges.clear();
 // The bottom-right MENU button lives inside the status bar's screen area.
 // The bar is opaque and lifted above the menus, so the button has to come
 // after the lifted strip or it disappears under the bar (its click still
 // works, which is exactly the reported "menu button gone").
-let mut menu_ranges: Vec<(usize, usize)> = Vec::new();
+let mut menu_ranges = std::mem::take(&mut scratch.menu_ranges);
+menu_ranges.clear();
 // The key configuration is a modal layer. Its ops are kept separately and
 // appended after the lifted status strip, so the strip cannot cut it.
-let mut key_ranges: Vec<(usize, usize)> = Vec::new();
+let mut key_ranges = std::mem::take(&mut scratch.key_ranges);
+key_ranges.clear();
 // The game's own cursor is a normal instance, but it must never disappear
 // under a window/status bar/menu. Keep its ops last, after every other
 // layer (including the modal key configuration).
-let mut cursor_ranges: Vec<(usize, usize)> = Vec::new();
+let mut cursor_ranges = std::mem::take(&mut scratch.cursor_ranges);
+cursor_ranges.clear();
 // Windows, menus, the shop, the cursor and HUD objects draw with
 // `view_xview`/`view_yview` already added. They form the overlay layer,
 // which is presented without the camera at all.
-let mut screen_ranges: Vec<(usize, usize)> = Vec::new();
+let mut screen_ranges = std::mem::take(&mut scratch.screen_ranges);
+screen_ranges.clear();
 for item in &ordered {
     let start = world.draw.ops.len();
     match &item.5 {
@@ -537,14 +611,18 @@ for item in &ordered {
         }
     }
 }
-    Ok(DrawPlan {
+    scratch.ui_roots = ui_roots;
+    scratch.ordered = ordered;
+    let plan = DrawPlan {
         hud_ranges,
         key_ranges,
         menu_ranges,
         cursor_ranges,
         screen_ranges,
         draw_view,
-    })
+    };
+    world.draw_plan_scratch.replace(scratch);
+    Ok(plan)
 }
 
 /// Follow the camera and present the recorded ops. Plan ranges index the
@@ -586,45 +664,70 @@ if let Some(background) = background.as_ref() {
 let bottom = draw_view
     .map(|v| v.yview as f64 + v.hview as f64 - 60.0)
     .unwrap_or(room_size.1 as f64 - 60.0);
-let lifted = |index: usize, op: &crate::draw::Op| {
-    hud_ranges
-        .iter()
-        .any(|&(start, end)| index >= start && index < end && op.top() >= bottom)
+// Range membership by advancing cursors instead of five `.any()` scans
+// per op. Each class's ranges are appended in draw order, so they are
+// sorted and disjoint; an op's index only grows, so one cursor per class
+// answers in O(1) amortised. The precedence (cursor > keyed > menu >
+// hud-lifted > screen) is unchanged, including ops that sit in several
+// classes at once.
+let mut hud_i = 0usize;
+let mut key_i = 0usize;
+let mut menu_i = 0usize;
+let mut cursor_i = 0usize;
+let mut screen_i = 0usize;
+let mut in_range = |ranges: &[(usize, usize)], i: &mut usize, index: usize| {
+    while *i < ranges.len() && index >= ranges[*i].1 {
+        *i += 1;
+    }
+    *i < ranges.len() && index >= ranges[*i].0 && index < ranges[*i].1
 };
-let keyed = |index: usize| key_ranges.iter().any(|&(start, end)| index >= start && index < end);
-let menu = |index: usize| menu_ranges.iter().any(|&(start, end)| index >= start && index < end);
-let cursor = |index: usize| cursor_ranges.iter().any(|&(start, end)| index >= start && index < end);
-let screen = |index: usize| screen_ranges.iter().any(|&(start, end)| index >= start && index < end);
-let mut world_ops = Vec::new();
-let mut screen_ops = Vec::new();
-let mut strip = Vec::new();
-let mut menu_ops = Vec::new();
-let mut keys = Vec::new();
-let mut cursor_ops = Vec::new();
-for (index, op) in std::mem::take(&mut world.draw.ops).into_iter().enumerate() {
-    if cursor(index) {
+let lifted = |index: usize, op: &crate::draw::Op, hud_i: &mut usize| {
+    // Always commit the probe: expired ranges stay expired for later ops,
+    // and this closure is only consulted for ops no earlier class took.
+    in_range(&hud_ranges, hud_i, index) && op.top() >= bottom
+};
+let cursor = |index: usize, cursor_i: &mut usize| in_range(&cursor_ranges, cursor_i, index);
+let keyed = |index: usize, key_i: &mut usize| in_range(&key_ranges, key_i, index);
+let menu = |index: usize, menu_i: &mut usize| in_range(&menu_ranges, menu_i, index);
+let screen = |index: usize, screen_i: &mut usize| in_range(&screen_ranges, screen_i, index);
+// Six buffers held on the world: clear, fill and reuse. Allocating them per
+// frame threw away their capacity on every present.
+let [world_ops, screen_ops, strip, menu_ops, keys, cursor_ops] = &mut world.draw_scratch;
+for layer in [&mut *world_ops, &mut *screen_ops, &mut *strip, &mut *menu_ops, &mut *keys, &mut *cursor_ops] {
+    layer.clear();
+}
+// Ping-pong the world layer through the two buffers. Taking the ops `Vec`
+// moved its capacity into the iterator and dropped it at the end, while the
+// output buffer started empty and regrew every frame.
+std::mem::swap(&mut world.draw.ops, world_ops);
+for (index, op) in world_ops.drain(..).enumerate() {
+    if cursor(index, &mut cursor_i) {
         cursor_ops.push(op);
-    } else if keyed(index) {
+    } else if keyed(index, &mut key_i) {
         keys.push(op);
-    } else if menu(index) {
+    } else if menu(index, &mut menu_i) {
         menu_ops.push(op);
-    } else if lifted(index, &op) {
+    } else if lifted(index, &op, &mut hud_i) {
         strip.push(op);
-    } else if screen(index) {
+    } else if screen(index, &mut screen_i) {
         screen_ops.push(op);
     } else {
-        world_ops.push(op);
+        // The world layer output goes into `draw.ops`, the other half of the
+        // ping-pong pair; `world_ops` is being drained.
+        world.draw.ops.push(op);
     }
 }
 // The overlay is a separate layer: screen windows/shop first, then the
 // opaque HUD strip, the menu, the modal key configuration and finally the
 // cursor. It is drawn after the world layer without a view, so no camera
 // delta can ever move it.
-let mut overlay = screen_ops;
-overlay.extend(strip);
-overlay.extend(menu_ops);
-overlay.extend(keys);
-overlay.extend(cursor_ops);
+// Same ping-pong for the overlay: `screen_ops` holds what this frame
+// classified, `draw.overlay` holds last frame's capacity.
+std::mem::swap(&mut world.draw.overlay, screen_ops);
+world.draw.overlay.extend(strip.drain(..));
+world.draw.overlay.extend(menu_ops.drain(..));
+world.draw.overlay.extend(keys.drain(..));
+world.draw.overlay.extend(cursor_ops.drain(..));
 // The game draws overlays in room coordinates too: their Draw/Step code
 // adds `view_xview`/`view_yview` (or uses `mouse_x`, which is a room
 // coordinate). Convert that old-view space to physical screen space once;
@@ -632,13 +735,11 @@ overlay.extend(cursor_ops);
 // `new - old` correction that used to be applied after presentation.
 if let Some(view) = draw_view {
     if view.xview != 0 || view.yview != 0 {
-        for op in &mut overlay {
+        for op in &mut world.draw.overlay {
             op.shift(-(view.xview as f64), -(view.yview as f64));
         }
     }
 }
-world.draw.ops = world_ops;
-world.draw.overlay = overlay;
 renderer.set_view(view);
 renderer.begin(room_size.0, room_size.1);
 renderer.ops(&world.draw.ops);
@@ -648,6 +749,15 @@ renderer.ops(&world.draw.overlay);
 // the camera so they still move with the world.
 renderer.set_view(view);
 renderer.end();
+    // Hand the range vectors back so the next frame reuses their capacity.
+    {
+        let mut scratch = world.draw_plan_scratch.borrow_mut();
+        scratch.hud_ranges = hud_ranges;
+        scratch.key_ranges = key_ranges;
+        scratch.menu_ranges = menu_ranges;
+        scratch.cursor_ranges = cursor_ranges;
+        scratch.screen_ranges = screen_ranges;
+    }
 
     Ok(())
 }
@@ -677,71 +787,110 @@ fn warped(world: &World) -> bool {
 ///   `statsbarthi` uses `(7, 40)` to follow view 0.
 ///
 /// The runner runs the room test first, then per-view tests, each object-grouped.
-fn boundary_events(world: &mut World) -> Result<(), Error> {
+    fn boundary_events(world: &mut World) -> Result<(), Error> {
+        // Views snapshot is rebuilt into the world's scratch below.
     let (rw, rh) = (world.room_width as f64, world.room_height as f64);
-    let outside: Vec<i32> = world
-        .live()
-        .filter(|i| i.x < 0.0 || i.x > rw || i.y < 0.0 || i.y > rh)
-        .map(|i| i.id)
-        .collect();
-    for id in object_grouped(world, outside) {
+    // One buffer for the whole pass, cleared between tests. The old shape
+    // allocated an id vector per view and per test, once per frame.
+    let mut scratch = std::mem::take(&mut world.boundary_scratch);
+    scratch.clear();
+    scratch.extend(
+        world
+            .live()
+            .filter(|i| i.x < 0.0 || i.x > rw || i.y < 0.0 || i.y > rh)
+            .map(|i| i.id),
+    );
+    object_grouped(world, &mut scratch);
+    for index in 0..scratch.len() {
+        let id = scratch[index];
         if !world.get_ref(id).map(|i| i.alive).unwrap_or(false) {
             continue;
         }
-        dispatch(world, id, 7, 0)?;
+        if let Err(e) = dispatch(world, id, 7, 0) {
+            world.boundary_scratch = scratch;
+            return Err(e);
+        }
         if world.room_change.is_some() {
+            world.boundary_scratch = std::mem::take(&mut scratch);
             return Ok(());
         }
     }
     if !world.views.enabled {
+        world.boundary_scratch = scratch;
         return Ok(());
     }
-    let views: Vec<(usize, i32, i32, i32, i32)> = world
-        .views
-        .list
-        .iter()
-        .enumerate()
-        .filter(|(_, v)| v.visible)
-        .map(|(i, v)| (i, v.xview, v.yview, v.wview, v.hview))
-        .collect();
-    for (i, vx, vy, vw, vh) in views {
+    let mut views = std::mem::take(&mut world.boundary_views);
+    views.clear();
+    views.extend(
+        world
+            .views
+            .list
+            .iter()
+            .enumerate()
+            .filter(|(_, v)| v.visible)
+            .map(|(i, v)| (i, v.xview, v.yview, v.wview, v.hview)),
+    );
+    for index in 0..views.len() {
+        let (i, vx, vy, vw, vh) = views[index];
         let (x0, y0, x1, y1) = (vx as f64, vy as f64, (vx + vw) as f64, (vy + vh) as f64);
-        let outside: Vec<i32> = world
-            .live()
-            .filter(|inst| inst.x < x0 || inst.x > x1 || inst.y < y0 || inst.y > y1)
-            .map(|inst| inst.id)
-            .collect();
-        for id in object_grouped(world, outside) {
+        scratch.clear();
+        scratch.extend(
+            world
+                .live()
+                .filter(|inst| inst.x < x0 || inst.x > x1 || inst.y < y0 || inst.y > y1)
+                .map(|inst| inst.id),
+        );
+        object_grouped(world, &mut scratch);
+        for index in 0..scratch.len() {
+            let id = scratch[index];
             if !world.get_ref(id).map(|i| i.alive).unwrap_or(false) {
                 continue;
             }
-            dispatch(world, id, 7, 40 + i as u32)?;
+            if let Err(e) = dispatch(world, id, 7, 40 + i as u32) {
+                world.boundary_scratch = scratch;
+                world.boundary_views = views;
+                return Err(e);
+            }
             if world.room_change.is_some() {
+                world.boundary_scratch = std::mem::take(&mut scratch);
+                world.boundary_views = views;
                 return Ok(());
             }
         }
         // Intersect Boundary View: the instance's bbox meets the view edge.
-        let touching: Vec<i32> = world
-            .live()
-            .filter(|inst| match world.bbox_of(inst.id) {
-                Some(b) => {
-                    b.left <= x1 && b.right >= x0 && b.top <= y1 && b.bottom >= y0
-                        && (b.left <= x0 || b.right >= x1 || b.top <= y0 || b.bottom >= y1)
-                }
-                None => false,
-            })
-            .map(|inst| inst.id)
-            .collect();
-        for id in object_grouped(world, touching) {
+        scratch.clear();
+        scratch.extend(
+            world
+                .live()
+                .filter(|inst| match world.bbox_of(inst.id) {
+                    Some(b) => {
+                        b.left <= x1 && b.right >= x0 && b.top <= y1 && b.bottom >= y0
+                            && (b.left <= x0 || b.right >= x1 || b.top <= y0 || b.bottom >= y1)
+                    }
+                    None => false,
+                })
+                .map(|inst| inst.id),
+        );
+        object_grouped(world, &mut scratch);
+        for index in 0..scratch.len() {
+            let id = scratch[index];
             if !world.get_ref(id).map(|i| i.alive).unwrap_or(false) {
                 continue;
             }
-            dispatch(world, id, 7, 50 + i as u32)?;
+            if let Err(e) = dispatch(world, id, 7, 50 + i as u32) {
+                world.boundary_scratch = scratch;
+                world.boundary_views = views;
+                return Err(e);
+            }
             if world.room_change.is_some() {
+                world.boundary_scratch = std::mem::take(&mut scratch);
+                world.boundary_views = views;
                 return Ok(());
             }
         }
     }
+    world.boundary_scratch = scratch;
+    world.boundary_views = views;
     Ok(())
 }
 
@@ -750,29 +899,39 @@ fn boundary_events(world: &mut World) -> Result<(), Error> {
 /// object id handles the event before any instance of the next object. Within
 /// one object, instances run in creation (slot) order — a stable sort by
 /// object id over the creation-ordered list preserves that.
-fn object_grouped(world: &World, ids: Vec<i32>) -> Vec<i32> {
-    // Resolve each id through the world's persistent index instead of
-    // rebuilding a 615-entry HashMap on every event phase.
-    let mut keyed: Vec<(usize, usize, i32)> = ids
-        .into_iter()
-        .filter_map(|id| world.object_and_slot(id).map(|(object, slot)| (object, slot, id)))
-        .collect();
-    keyed.sort_by_key(|(object, slot, _)| (*object, *slot));
-    keyed.into_iter().map(|(_, _, id)| id).collect()
+fn object_grouped(world: &World, ids: &mut [i32]) {
+    // Sort in place: the old version built a second `(object, slot, id)`
+    // vector (a fourth allocation on top of the caller's `to_vec`) for an
+    // ordering the id index already answers.
+    ids.sort_unstable_by_key(|id| {
+        world
+            .object_and_slot(*id)
+            .unwrap_or((usize::MAX, usize::MAX))
+    });
 }
 
 /// Dispatch a family/sub-event pair to the given instances only.
 fn step_family_to(world: &mut World, group: u32, kind: u32, ids: &[i32]) -> Result<(), Error> {
-    for id in object_grouped(world, ids.to_vec()) {
+    let mut grouped = std::mem::take(&mut world.dispatch_ids_scratch);
+    grouped.clear();
+    grouped.extend_from_slice(ids);
+    object_grouped(world, &mut grouped);
+    let mut outcome = Ok(());
+    for index in 0..grouped.len() {
+        let id = grouped[index];
         if !world.get_ref(id).map(|i| i.alive).unwrap_or(false) {
             continue;
         }
-        dispatch(world, id, group, kind)?;
+        if let Err(e) = dispatch(world, id, group, kind) {
+            outcome = Err(e);
+            break;
+        }
         if world.room_change.is_some() {
-            return Ok(());
+            break;
         }
     }
-    Ok(())
+    world.dispatch_ids_scratch = grouped;
+    outcome
 }
 
 /// Dispatch a family/sub-event pair to every live instance.
@@ -798,22 +957,40 @@ fn step_event(world: &mut World, event: u32) -> Result<(), Error> {
 /// the snapshot they survived to Draw on alternate frames and the buttons
 /// visibly flashed.
 fn object_phase(world: &mut World, group: u32, kind: u32) -> Result<(), Error> {
-    let object_count = world.objects.len();
-    for object in 0..object_count {
+    let mut outcome = Ok(());
+    // One id buffer for every object in the phase; it used to be a fresh copy
+    // per object, and the game has 957 of them.
+    let mut ids = std::mem::take(&mut world.dispatch_ids_scratch);
+    // Objects with no event for this phase (own or inherited) dispatch
+    // nothing: `dispatch_inner` would resolve an empty action list per
+    // instance. The memoised list is the same ascending walk without the
+    // 957 hash probes a phase used to pay.
+    let phase_objects = world.phase_objects(group, kind);
+    for &object in phase_objects.iter() {
+        if world.ids_of_object(object).is_empty() {
+            continue;
+        }
         // The count is read now, not before the phase. Instances of THIS object
         // created while it is being processed are past the count and wait for
         // the next frame, exactly as the runner's count-bounded inner loop does.
-        let ids: Vec<i32> = world.ids_of_object(object).to_vec();
-        for id in ids {
+        ids.clear();
+        ids.extend_from_slice(world.ids_of_object(object));
+        for index in 0..ids.len() {
+            let id = ids[index];
             if world.get_ref(id).map(|i| i.alive).unwrap_or(false) {
-                dispatch(world, id, group, kind)?;
+                if let Err(e) = dispatch(world, id, group, kind) {
+                    world.dispatch_ids_scratch = ids;
+                    return Err(e);
+                }
                 if world.room_change.is_some() {
-                    return Ok(());
+                    world.dispatch_ids_scratch = ids;
+                    return outcome;
                 }
             }
         }
     }
-    Ok(())
+    world.dispatch_ids_scratch = ids;
+    outcome
 }
 
 /// Keep an animated actor's sprite on the side it is actually moving.
@@ -829,21 +1006,29 @@ fn object_phase(world: &mut World, group: u32, kind: u32) -> Result<(), Error> {
 /// object whose current sprite has a direction pair follows its horizontal
 /// motion. The player is skipped because its attack/stand animations are
 /// chosen by its state machine.
-fn face_sprites(world: &mut World) {
-    let ids: Vec<i32> = world.live().filter(|i| i.object != 0).map(|i| i.id).collect();
-    for id in ids {
-        let Some(inst) = world.instances.iter().find(|i| i.id == id) else { continue };
-        if inst.hspeed == 0.0 {
+    fn face_sprites(world: &mut World) {
+    // Read in one immutable pass, write in one mutable pass. The old shape
+    // searched the whole vector for each id, twice for every flip.
+    let mut changes = std::mem::take(&mut world.face_scratch);
+    changes.clear();
+    for (slot, inst) in world.instances.iter().enumerate() {
+        if !inst.alive || inst.object == 0 || inst.hspeed == 0.0 {
             continue;
         }
         let Some(&(left, right)) = world.facing_pairs.get(&inst.sprite_index) else { continue };
         let wanted = if inst.hspeed < 0.0 { left } else { right };
         if wanted != inst.sprite_index {
-            if let Some(inst) = world.instances.iter_mut().find(|i| i.id == id) {
+            changes.push((slot, wanted));
+        }
+    }
+    for (slot, wanted) in changes.drain(..) {
+        if let Some(inst) = world.instances.get_mut(slot) {
+            if inst.alive {
                 inst.sprite_index = wanted;
             }
         }
     }
+    world.face_scratch = changes;
 }
 
 /// Advance `image_index` by `image_speed`, wrapping at `frames` (the sprite's

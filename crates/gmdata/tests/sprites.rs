@@ -65,9 +65,9 @@ fn bitmap_area_matches_its_pixel_bytes_or_is_zero() {
         for f in &s.frames {
             let want = f.width as usize * f.height as usize * 4;
             if want == 0 {
-                assert!(f.pixels.is_empty(), "{} has pixels for an empty area", s.name);
+                assert!(f.pixels().is_empty(), "{} has pixels for an empty area", s.name);
             } else {
-                assert_eq!(f.pixels.len(), want, "{} frame {}x{}", s.name, f.width, f.height);
+                assert_eq!(f.pixels().len(), want, "{} frame {}x{}", s.name, f.width, f.height);
                 nonempty += 1;
             }
         }

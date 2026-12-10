@@ -30,7 +30,7 @@ fn obj(name: &str, sprite: i32) -> ObjectDef {
         solid: false,
         visible: true,
         persistent: false,
-        events: vec![],
+        events: vec![].into(),
     }
 }
 
@@ -209,7 +209,7 @@ fn move_towards_point_scales_the_direction_by_speed() {
     let id = w.create(0);
     w.self_id = id;
     w.call("move_towards_point", &[real(30.0), real(40.0), real(10.0)]).unwrap();
-    let inst = w.get(id).unwrap();
+    let mut inst = w.get(id).unwrap();
     close(Value::Real(inst.hspeed), 6.0, "hspeed");
     close(Value::Real(inst.vspeed), 8.0, "vspeed");
 }
@@ -276,7 +276,7 @@ fn distance_to_object_is_the_box_gap_on_the_diagonal() {
     w.get(me).unwrap().x = 8.0;
     w.get(me).unwrap().y = 8.0;
     {
-        let o = w.get(other).unwrap();
+        let mut o = w.get(other).unwrap();
         o.x = 216.0;
         o.y = 116.0;
     }
@@ -420,7 +420,7 @@ fn instance_change_creates_a_new_instance_and_copies_state() {
     };
     let old = w.create(0);
     w.self_id = old;
-    if let Ok(inst) = w.get(old) {
+    if let Ok(mut inst) = w.get(old) {
         inst.x = 40.0;
         inst.y = 60.0;
         inst.depth = -3.0;
@@ -847,7 +847,7 @@ fn instance_create_is_absolute_and_records_the_start_position() {
     let mut w = world();
     let me = w.create(0);
     w.self_id = me;
-    if let Ok(inst) = w.get(me) {
+    if let Ok(mut inst) = w.get(me) {
         inst.x = 400.0;
         inst.y = 300.0;
     }
@@ -1109,7 +1109,7 @@ fn a_same_value_speed_write_keeps_the_stored_heading() {
     let id = w.create(0);
     w.self_id = id;
     {
-        let inst = w.get(id).unwrap();
+        let mut inst = w.get(id).unwrap();
         assert!(inst.set("direction", &real(90.0)), "zero-speed heading 90");
         assert_eq!((inst.hspeed, inst.vspeed), (0.0, 0.0));
     }
