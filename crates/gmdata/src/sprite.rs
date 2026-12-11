@@ -556,6 +556,40 @@ impl MaskPixels {
     pub fn has(&self, index: usize) -> bool {
         index < self.bits && (self.words[index >> 6] >> (index & 63)) & 1 != 0
     }
+
+    /// Whether ranges of `len` bits starting at `a_base` in this mask and
+    /// `b_base` in `other` share any solid pixel — the word-parallel form
+    /// of the per-pixel `has(a) && has(b)` scan. Extracting 64-bit chunks
+    /// at arbitrary bit offsets (the flat stream is row-major with no
+    /// per-row padding) keeps bit k of each chunk aligned with bit k of
+    /// the other, so the AND is meaningful at any relative shift. Bits
+    /// past `bits` read as zero (the trailing word is zero-filled),
+    /// matching `has`.
+    pub fn overlaps_bits(&self, a_base: usize, other: &MaskPixels, b_base: usize, len: usize) -> bool {
+        fn word_at(words: &[u64], pos: usize) -> u64 {
+            let idx = pos >> 6;
+            let off = pos & 63;
+            let lo = words.get(idx).copied().unwrap_or(0);
+            if off == 0 {
+                lo
+            } else {
+                let hi = words.get(idx + 1).copied().unwrap_or(0);
+                (lo >> off) | (hi << (64 - off))
+            }
+        }
+        let mut done = 0usize;
+        while done < len {
+            let take = (len - done).min(64);
+            let mask = if take == 64 { u64::MAX } else { (1u64 << take) - 1 };
+            let wa = word_at(&self.words, a_base + done);
+            let wb = word_at(&other.words, b_base + done);
+            if wa & wb & mask != 0 {
+                return true;
+            }
+            done += take;
+        }
+        false
+    }
 }
 
 impl From<Vec<u8>> for MaskPixels {
@@ -681,4 +715,40 @@ pub fn read(decoded: &Decoded) -> Result<Sprite, Error> {
         transparent,
         masks,
     })
+}
+
+#[cfg(test)]
+mod overlap_tests {
+    use super::*;
+
+    fn mask(w: usize, h: usize, seed: u64) -> MaskPixels {
+        // byte-per-pixel alpha>0 source, as from_bytes expects
+        let mut s = seed;
+        let mut rnd = move || { s ^= s << 13; s ^= s >> 17; s ^= s << 5; s };
+        let bytes: Vec<u8> = (0..w * h).map(|_| if rnd() % 3 == 0 { 255 } else { 0 }).collect();
+        MaskPixels::from_bytes(&bytes)
+    }
+
+    #[test]
+    fn overlaps_bits_matches_the_scalar_scan() {
+        // widths exercise every word-alignment phase; offsets are arbitrary
+        // flat-stream positions, including mid-word and cross-row starts.
+        for (wa, ha) in [(1usize, 1usize), (7, 5), (63, 3), (64, 2), (65, 4), (130, 7), (192, 3)] {
+            let a = mask(wa, ha, 0x1234_5678_9abc_def0 ^ (wa as u64));
+            let b = mask(wa, ha, 0xfedc_ba98_7654_3210 ^ (ha as u64));
+            for shift_a in [0usize, 1, 31, 63, 64, 65, 127] {
+                for len in [0usize, 1, 31, 63, 64, 65, 130] {
+                    if shift_a + len > wa * ha { continue; }
+                    let expected = (0..len).any(|k| a.has(shift_a + k) && b.has(shift_a + k));
+                    // b read at a different base with the same relative shift
+                    let shift_b = shift_a / 2;
+                    if shift_b + len > wa * ha { continue; }
+                    let expected_b = (0..len).any(|k| a.has(shift_a + k) && b.has(shift_b + k));
+                    assert_eq!(a.overlaps_bits(shift_a, &b, shift_b, len), expected_b,
+                        "wa={wa} shift_a={shift_a} shift_b={shift_b} len={len}");
+                    let _ = expected;
+                }
+            }
+        }
+    }
 }

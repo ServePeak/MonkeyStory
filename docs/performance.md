@@ -746,6 +746,62 @@ Normal path already copies opaque pixels directly, and any run extension
 would need its own measured bench under the byte-identical gates rather
 than shipping unmeasured.
 
+## Pass 21 — tile run-copy, A3 skip-present shipped; kernels/RAM candidates rejected with numbers
+
+`blit_part`'s dense Normal path (room tiles — the hottest draw call) now
+copies opaque **runs** instead of one 4-byte copy per pixel, mirroring
+`blit`'s nearest path. A run extends only while the unclamped source
+index advances one texel per destination pixel and stays at or below
+`max_x` (the `min(max_x)` clamp saturates otherwise), alpha 255
+throughout. Probe kept as `crates/gmgfx/examples/bench_blit_part.rs`
+(release VM, min-of-3, fingerprint-asserted identical before/after,
+including a stash A/B on `draw.rs` only): opaque tile grid 15.98 →
+7.81 ms/grid, mixed-alpha 18.53 → 10.73 ms, offset-part grid
+4.85 → 5.74 ms first run but 3.98 ms on the clean re-run pair
+(4.85 baseline vs 3.98–5.74 new across runs — treat the offset-part
+shape as noise-dominated; the aligned grids are the consistent win,
+roughly 2× and 1.7×). VM ratios only; the Mac win lands inside the
+cage present and is unmeasured until the user rebuilds.
+
+A3 (backlog) shipped in the desktop shell: when the `--debug` HUD is
+off, a canvas byte-identical to the last uploaded one at the same
+surface size skips both the BGRA→0RGB conversion and the window
+upload. `crates/mkboot/examples/bench_unchanged.rs` (real rooms, no
+input, 300 settled frames, VM): title unchanged 299/300 (99.7%),
+Monkey Cage 0/300 — the cage pays one fingerprint per frame (~0.38 ms
+VM at 640×550, ~3% of its ~11 ms Mac present) and never skips; the
+idle title saves the conversion (~0.4 ms VM) plus the 1.23 MB upload
+and Metal blit it no longer makes — the upload saving itself is not
+measurable on the VM and no Mac ms is claimed. Room changes clear
+`last_presented` beside the existing buffer resize; first-frame and
+resize paths always present. The HUD-off guard keeps `--debug`
+stamps live (they are stamped into the buffer after conversion).
+Desktop `main.rs` was verified by `cargo check -p monkeystory
+--no-default-features` on the VM (the full minifb/audio build still
+needs the Mac), which passes with only the pre-existing dead-code
+warning.
+
+Rejected this pass, with evidence: (1) word-mask BGRA→0RGB — pass-20
+kernels said wash/loss; rerun here (`bench_present` + `bench_kernels`,
+release VM) gave +0.6% in one harness and slower in the other
+(352.3 µs byte-wise vs 379.8 u32-mask at 640×480; 1148.9 vs 1355.1 at
+1300×550), so the serial core is unchanged — bandwidth-bound.
+(2) u128 fill widening — slower at cage size (271.4 vs 356.6 µs),
+unchanged. (3) Lazy tree sounds: sounds are the largest eager
+resident block (34.0 MB distinct, `resident_probe`), but the tree
+stores them zlib-9 (~33 MB for the MP3s), so lazy storage saves only
+~1 MB resident — mostly load-inflate CPU — against `Entry.bytes` API
+churn across gmsnd/gmrt/tests. Deferred. (4) Moving
+`Game.objects[*].events` into the shared cache at assemble time to
+drop the duplicate: `tree.rs`'s writer reads `o.events` and many
+tests construct/read `ObjectDef.events` directly; the saving is
+low-single-digit MB against broad breakage risk. Deferred.
+(5) D10 full name interning: the cheap wins already exist
+(`action_lists` shared cache, one-entry code/expr memos, pooled
+scopes — `bench_phases` step cost is real GML execution, not parse
+or clone churn); full interning is effort-L with save-format risk,
+not attempted. A1 (GPU scene renderer) untouched.
+
 ---
 
 ## Changing this file
@@ -753,3 +809,316 @@ than shipping unmeasured.
 This is a living inventory: when an optimisation is added, removed, or measured
 again, update its entry and the measurement table rather than appending a new
 section. Numbers belong with the machine and build they came from.
+
+## Pass 22 (inventory note): deep-research verification + Tier-1 bundle (VM, 2026-12-11)
+
+Source: the external deep-research report generated from
+`docs/web-research-handoff.md` (ranks 1-16 + Tier 4). Every claim was checked
+against the code and, where numeric, exhaustively in Python or on the VM
+corpus before anything shipped. Numbers below are VM release ratios under
+cgroup/thermal load (load avg 26-32), never Mac absolutes.
+
+### Verified INVALID or refuted on our hardware/corpus (do not re-propose)
+
+- **Rank 2 (zlib-rs swap)**: fetched flate2 1.1.11 + zlib-rs 0.6.9 in a
+  scratch crate and ran the full 2,308-blob tree corpus (44.4 MB comp ->
+  156.4 MB raw), outputs bit-identical both ways. miniz_oxide 0.8 was FASTER
+  in all 3 trials (203/183/137 MB/s vs read_to_end 176/111/69 and read_exact
+  122/108/88 MB/s; the VM throttled progressively so absolute values decay,
+  but the ordering never flipped). The report's WASM-derived 1.8-3x claim
+  does not hold on this x86 VM corpus. Deferred: could differ on Apple
+  Silicon NEON dispatch, unmeasured; retest on Mac before swapping.
+- **Rank 4 xxh3 half**: xxh3_64 1,060 us vs FNV-word 937 us at 640x550 on
+  this VM (xxh3 slower). The DrawList pre-raster half was NOT implemented:
+  the renderer state that determines output (textures/fonts identity+gen,
+  view rect, room colour, layer partition inputs, HUD) is not captured by
+  the DrawList alone, and a false skip would show stale pixels. Needs a
+  state audit + Mac telemetry; backlog item Q12-audit.
+- **Rank 13 magnitude**: probe over all distinct bitmaps (122.3 MB raw
+  ceiling, includes already-compacted fixtures): Palette16 saving ceiling
+  32.4 MB, 8x8 block dedup 62.2 MB, 4x4 71.6 MB - all far above the report's
+  ">10 MB" trigger, BUT these are whole-corpus ceilings, not the
+  post-pass-18 raw remainder (53.1 MB touched; 23.0 MB sprites + 30.1 MB
+  backgrounds per pass 18 accounting), and per-draw decode of a blocked
+  frame would need a decompressed-row cache in the blitter hot path.
+  Deferred pending: remainder-only probe + row-cache design. Probe kept:
+  `crates/mkboot/examples/raw_remainder_probe.rs` (whole-corpus numbers
+  above; subtract already-compacted fixtures for the remainder figure).
+
+### Verified VALID and implemented
+
+- **Rank 6 exact div255** (Python: `(x+1+(x>>8))>>8 == x//255` for all
+  x in 0..65534, only sentinel 65535 differs, unreachable since products
+  max at 255*255=65025; Blinn rounding confirmed 32,385 mismatches).
+  `gmgfx::canvas::div255` now backs `blend_pixel`, `draw::put_pixel`,
+  `tint_blend_pixel`, the two renderer tint sites, `blit_part_ext`'s tinted
+  path, and text coverage alpha (`alpha_of` 256-entry per-call table). The
+  f64 tint forms it replaces truncate identically (verified: trunc(c*t/255.0)
+  == (c*t)//255 for all 65,536 pairs). Staged flooring preserved: tint floor
+  and blend floor stay separate. Exhaustive unit test over 0..=65534.
+  `blit_part_ext` scale-1 untinted nearest now delegates to `blit_part`
+  (dense opaque-run path from pass 21). Fingerprints unchanged
+  (bench_blit_part 0x604f8096ea105e95 / 0x253a463226fea3b5 / 0x8f14d8f94c03a4ed).
+- **Rank 3 mask word-parallel**: `MaskPixels::overlaps_bits` extracts 64-bit
+  chunks at arbitrary flat-stream bit offsets (the stream is row-major with
+  NO per-row padding, contrary to the report's row-padded assumption).
+  `World::masks_overlap_at` takes it only for unit positive scales with the
+  whole scan rectangle inside both pixel arrays; everything else runs the
+  unchanged scalar walk, preserving its out-of-edge index semantics.
+  Equivalence test vs scalar scan in gmdata (widths 1..192, all phases).
+- **Rank 5 mobile half**: `ControlFlow::WaitUntil(next_frame)` replaces
+  `Poll` spin in monkeystory-mobile tick(); pacing logic unchanged
+  (tick already early-returns before seat).
+- **Rank 5 macOS half**: `pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE)`
+  at main() start (`claim_user_interactive_qos`, macOS cfg). Cannot be
+  typechecked on this Linux VM (minifb ObjC needs the Apple SDK); the call
+  mirrors the existing objc extern patterns in main.rs. Verify on Mac build.
+- **Rank 3 companion (inert objects)**: `CollisionTable::has_partner` +
+  cached inert set built once in `from_defs`. Measured: 655 of 957 objects
+  are inert but only 3 of 580 cage boxes - the grid skip saves ~nothing in
+  the cage and its per-phase reads measured net-negative under VM noise
+  (the first version also rebuilt the set every phase at ~4 ms/phase).
+  The skip itself was REMOVED (see bench_collision_skip probe); the table
+  cache stays as the spec for any future use.
+
+### Verified INVALID-result handling: Rank 3 grid skip + Rank 2 + Rank 4-xxh3
+
+These were implemented-or-probed, measured, and rejected/removed with
+numbers above rather than shipped on faith. Bench evidence:
+`crates/gmrt/examples/bench_collision_skip.rs`,
+`crates/mkboot/examples/raw_remainder_probe.rs`, scratch-crate decoder
+corpus run (not kept; commands in this section).
+
+### Deferred with blockers (unchanged from report's own sequencing)
+
+Rank 1 LTO/PGO (Mac-native profile only; VM build-time cost not justified
+without a Mac A/B), Rank 7 C9 streaming (mobile device needed), Rank 8
+A4-opt2 (minifb byte-3 behaviour unverifiable here), Rank 9 blobs.pack
+(needs Mac boot phase profile), Rank 10 D10 + Rank 16 bytecode (M-L/L,
+after Mac telemetry), Rank 11 A5 (after Mac baseline), Rank 14 A1
+(Apple Silicon only, L/high), Rank 15 jemalloc (Mac measure first),
+Rank 12 depth buckets (sort share unmeasured; profile first).
+
+### Gates (VM release)
+
+gmgfx --tests all 17 suites green (incl. gpu_parity, text_align, fonts);
+gmrt collision 25 / frame 31 / world 25 / events 17 green; gmdata all
+suites green incl. new overlaps_bits equivalence; desktop
+`cargo check -p monkeystory --no-default-features` passes; mobile
+`cargo check -p monkeystory-mobile` passes. bench_phases collision phase
+patched-vs-baseline is inside VM run-to-run noise (best-of-2: 1,275 vs
+1,112 us with +-40% swings between runs) - no cage speedup claimed for the
+mask path; its gain is analytic (64 pixels per word-AND on miss-heavy
+scans) and its equivalence is test-proven.
+
+## Pass 23 - remaining items, probe-first (2026-12-11, VM rustc 1.100.1)
+
+Method (agreed before coding): probe each remaining item first, explicit
+GO/NO-GO per item, implement only measured winners (max two, smallest
+first), stop and ship nothing unmeasured if all NO-GO. A6 macOS flags ride
+along regardless (cfg macos, unverifiable here, labelled). Nothing touched:
+LTO/PGO, jemalloc, A1, A5, A2, C9, D10, bytecode VM, blobs.pack. No new
+dependencies.
+
+### Probe verdicts (verbatim, tree boot via ./gamedata; VM ratios only)
+
+- **var access (D10 residual): NO-GO for new work.** bench_var_access:
+  old read 117.5 ns/4 B -> new 69.0 ns/0 B (58.7%); old write 117.8 ns ->
+  new 63.9 ns/0 B (54.3%). D23 already landed; full interning stays
+  L-effort deferred.
+- **DRAW phase share (sort materiality): MATERIAL.** bench_phases cage
+  2756 frames/12 s = 4.35 ms/frame: step 1290.3 us 30.6%, draw events
+  1102.9 us 26.1%, collision 827.0 us 19.6%, motion+boundary 526.4 us
+  12.5%, input 171.8 us 4.1%, begin step 156.5 us 3.7%, end+present
+  (Recording) 110.6 us 2.6%, alarms 32.0 us 0.8%.
+- **sort-key encoding: GO (modest).** probe_sort_key: order-equivalence
+  PASS (742 items); tuple 82.20 us vs encoded 55.78 us (0.68x) first run;
+  re-runs on the loaded VM: 0.86x / 0.87x / 0.82x, one noisy 1.08x outlier.
+  Absolute saving ~10-25 us of an 1102.9 us DRAW phase (~1-2% of it,
+  ~0.3-0.6% of the cage frame): kept, labelled modest, no Mac ms claimed.
+- **unchanged-frame rate (pre-raster skip): GO, title-class only.**
+  bench_unchanged: title 640x480 unchanged 299/300 (99.7%); cage 640x550
+  unchanged 0/300 (0.0%). The skip saves the title idle raster; cage
+  gains nothing (it always animates).
+- **Palette16 (Rank 13 remainder): NO-GO, 0 B.** probe_raw_remainder:
+  distinct payloads 2260; still-Raw RGBA 0 payloads/0 B; Compact RGBA
+  rows 0/0 B; Compact palette 0/0 B; Lazy unresolved 2260 payloads /
+  11,353,990 B compressed. Tree boot is fully lazy, so the post-pass-18
+  Raw remainder is empty; the pass-22 32.4 MB whole-corpus ceiling
+  double-counted pass-18 compaction. Net on remainder = 0 B, far under
+  the >10 MB gate. NOT implemented.
+- **boot preload-threads: NO-GO as a boot change.** probe_boot_phases
+  (min-of-3): tree load_path whole 829.6 ms; records.bin read+inflate
+  14.9 ms; blobs 2308 files / 44,360,768 B; read compressed-only 304.3 ms;
+  read+inflate serial 1566.3 ms; rayon 395.1 ms (~4x). But the eager
+  inflate leg does not exist at tree boot (sprites/backgrounds are Lazy;
+  sounds inflate inside records, 6.1 ms leg). Preadvent parallel
+  inflation would speed a leg that is not run. NO-GO.
+- **signature-hash cost: GO (<<10% of saved raster).** probe_skip_hash:
+  title hash alone 8.6 / 7.3 us; cage 12.4 / 9.4 us (ops=171 overlay=34).
+  Armed title: unarmed 4859.6 -> armed 52.4 us/frame (299/300 skipped,
+  fingerprint unchanged). Cage armed: 0/300 skipped, hash cost ~10 us
+  against a ~15.3 ms frame (<0.1%).
+
+### Implemented (two winners + A6)
+
+1. **Pre-raster skip (Rank 4 main).** `FrameSignature`/`SignatureHasher`
+   (gmrt draw.rs): FNV-1a word hash over draw State, both final op lists,
+   followed view, background inputs, room size; FrameRenderer folds canvas
+   size, texture/font/background Arc identities + lens, and the full
+   origins map (id + f64 bits), plus background offsets AFTER this frame's
+   advance (a moving parallax layer changes the signature every frame and
+   never skips). `present()` restructured: classification (pure world
+   work) first, then signature, then the background paint — pixels
+   unchanged, view identical. On a match: offsets still advance,
+   set_view/begin/ops/end still run exactly; only the paint is elided
+   (inside FrameRenderer::background_layers/ops; last signature recorded
+   in end()). Cleared by room(), capture_into(), blank(). Desktop arms it
+   only when hud.is_none() (mirrors A3; HUD stamps are display-only);
+   mobile never arms it (skip_signature defaults false). Composition with
+   A3: on an idle title frame the raster is skipped AND the unchanged
+   canvas still pays the A3 fingerprint (~0.3 ms VM) to gate the upload —
+   the two compose, total armed cost measured above (52.4 us/frame VM
+   includes sim; the fingerprint is outside probe_skip_hash's frame loop
+   and remains in main.rs). Recording/wgpu: default trait methods, never
+   skip. New test `identical_frame_signature_skips_the_second_raster`
+   (draw_order.rs): identical frame elides + byte-identical canvas,
+   changed op repaints, moving parallax never skips.
+2. **Encoded sort key (Rank 12).** dispatch_draw sorts by
+   (Reverse(ord_bits(plane)), ui_group, Reverse(ord_bits(own)), kind, id)
+   via sort_unstable_by_key — the exact former comparator integerised.
+   Order-equivalence asserted in probe_sort_key; NaN depths (unreachable:
+   data constants) would sort to a fixed end instead of comparing Equal.
+3. **A6 macOS layer flags.** `metal_layer_on_demand` (cfg macos): on the
+   MTKView's layer, `setValue:forKey:` presentsWithTransaction=NO and
+   framebufferOnly=YES (NSNumber/NSString via objc_getClass +
+   respondsToSelector guard, log line), called next to cap_metal_view_fps
+   at both window-creation sites; non-mac stub unchanged. UNVERIFIED on
+   this Linux VM (cfg'd out; cannot typecheck Apple SDK code here) —
+   first Mac build is the check.
+
+### Fingerprint control (same toolchain, before/after)
+
+bench_blit_part unchanged on rustc 1.100.1: 0x604f8096ea105e95 /
+0x253a463226fea3b5 / 0x8f14d8f94c03a4ed — identical to the pass-22
+constants, before and after the pass-23 changes.
+
+### Gates (VM release, final code)
+
+gmgfx draw 10 / clipping 5 / gpu_parity 3 / tiled 2 / draw_order 8 (incl.
+new skip test) / oracle_frame 1 / math_parity 1 green; text_align 1
+passed 4 failed = exe-fixture blocks (pre-existing). gmrt frame 30/1,
+collision 23/2 = exe-fixture blocks (pre-existing, identical to baseline);
+world 25, events 17 green; gmdata lib green. cargo check -p monkeystory
+--no-default-features and -p monkeystory-mobile pass. Fixture suites need
+MONKEYSTORY_EXE (exe absent on this box) and stay BLOCKED-labelled, never
+passed on tree evidence. cfg(macos) code (A6, pass-22 QoS) uncompiled here.
+
+### Still deferred (Mac/device-gated, unchanged)
+
+A1 native Metal, A5 presenter, LTO/PGO, jemalloc, C9 mobile streaming,
+D10 interning, bytecode VM, blobs.pack+F_RDADVISE. Prerequisite: clean Mac
+baseline (MTL_HUD/Instruments; plain non-`--debug` idle title run to judge
+A3 + the new skip, cage re-run with other apps closed).
+
+### Rejection ledger (all passes)
+
+Every rejected, regressive, or wrong-for-this-codebase optimisation attempt — with the measured number that killed it — is consolidated in **`docs/optimization-rejected.md`**: kernel widenings (u128/u64-pair/word-mask, bandwidth-bound), gate lowerings and per-frame thread spawns, A2 conversion (+11.4%), hardware-blend/premult refutations, Rank 2 zlib-rs and Rank 4 xxh3 VM rejections, Rank 13/Palette16 whole-corpus ceilings retired by the pass-23 remainder NO-GO (0 B), boot preload-threads (leg absent), lazy sounds, C10 drop, and the method errors (VM-as-Mac absolutes, whole-corpus ceilings, summed microbench wins). Future handoffs cite that file; new rejections append there in the same commit.
+
+
+## Pass 24 — Mac x86_64 cross-build + first real-Mac `--debug` run (2026-12-11)
+
+Built on the Linux VM sandbox (not macOS) via zig-cc + a downloaded
+macOS 11.3 SDK (`x86_64-apple-darwin`), packaged by hand into
+`packaging/MonkeyStory.app`. First time the cfg(macos) code typechecks
+anywhere: pass-22 `claim_user_interactive_qos` and pass-23 A6
+`metal_layer_on_demand`. Cross-build snags (toolchain-only, not shipped
+code): rustc needs `-L native=<sdk>/usr/lib` for `.tbd` stubs (iconv);
+minifb 0.28.0 defines `g_metal_device` tentatively in two .m files, so
+`-fno-common` (clang default) rejects the link — `-fcommon` in the zig
+wrapper fixes it. Mach-O verified (x86_64, 3,437,544 B, no SDK paths
+baked in); stale `_CodeSignature` dropped (no codesign on Linux; user
+ad-hoc signs on the Mac).
+
+**First real-Mac `--debug` log (contended host; shapes only, no
+absolutes):**
+
+- A6 ENGAGED: `metal: A6 layer flags set (presentsWithTransaction=NO,
+  framebufferOnly=YES)` + `MTKView paused=1 preferredFps=60` printed at
+  every window creation (3 sites).
+- Title (11 live / 11-14 ops): END STEP + PRESENT 3.47-4.59 ms,
+  cpu 20-30%, rss 211-212 MB. Under `--debug` the HUD is stamped every
+  frame, which disarms both the pass-23 pre-raster skip and pass-21
+  A3 skip-present (`skip_signature = hud.is_none()`), so the idle-win
+  prediction is NOT testable from this log — needs a plain
+  non-`--debug` idle run (cpu% / present-rate are the tells).
+- Cage (618-653 live, 166-203 ops): early steady state END STEP
+  10.6-12.0 ms (p50 work 16.3-16.5 ms), cpu ~52%, rss 229 MB flat,
+  sim 30/s. Later-window samples degrade to 20-102 ms with
+  sim 9-17/s, cpu 60-104%, single spikes (MOTION 197.6 ms, INPUT
+  EVENTS 188.2 ms, DRAW 15.2/17.8 ms) — host contention pattern, not
+  per-phase cost. Steady-state DRAW EVENTS 0.9-1.3 ms (~6-8% of frame)
+  vs VM 1,102.9 us = 26.1% of cage: Mac is present-bound, VM was
+  draw-bound. No cage regression vs the pass-21/22 Mac log
+  (title rss 204 -> 211 MB, cage 216-242 -> 229 MB flat).
+
+## Pass 24 addendum — `--logstats` runs: idle-skip CONFIRMED on Mac; blank-screen bug found + fixed
+
+`--logstats` (new, uncommitted): the same `Hud` sampler prints its stderr
+line every 500 ms but `hud` stays `None`, so no overlay is stamped and both
+skips (pass-23 pre-raster, pass-21 A3) stay armed. `Hud::tick(..., skipped)`
+adds `skip N/s` to the `[debug]` line. It exists solely because the idle win
+is unmeasurable under `--debug` (the HUD disarms both skips by design) and
+the user could not use Activity Monitor.
+
+**First `--logstats` run (pre-fix build): pass-23 skip CONFIRMED on a real
+Mac.** Steady idle title: `sim 30/s present 30/s skip 30/s`, work p50
+0.39 ms, cpu 2.1-2.5% (vs 20-30% HUD-on), rss 157 MB flat, phases total
+~100 us/window, END STEP + PRESENT ~24-28 us (signature + fingerprint hash
+only). BUT the screen was blank the whole run while the log showed every
+frame landing — a real bug the stats could not see.
+
+**Root cause (diagnosed from minifb 0.28.0 source + Apple MTKView docs):**
+a paused MTKView's first manual `draw` after window creation can have
+`currentDrawable == nil`, and minifb's `drawInMTKView` then no-ops (nil
+render-pass descriptor) — yet the code recorded the fingerprint as
+presented. A3 + pass-23 then skip every identical frame forever: a
+permanently blank window with healthy audio. `--debug` masks it by
+re-presenting every frame. (The `shared_data` pointer theory was ruled out:
+the Rust wrapper registers it at window creation.)
+
+**Fix (uncommitted, `crates/monkeystory/src/main.rs`):**
+1. `metal_view_draw -> bool`: returns false if `currentDrawable` is nil
+   before the draw (true if the view is null; non-mac stub true). The present
+   block records `last_presented` only when the draw landed, else logs
+   `metal: present draw lost (no drawable); retrying next frame`.
+2. Boot presents an `Scene::enter`-composed canvas via `present_buffer` +
+   `update_with_buffer` BEFORE `metal_view_on_demand` pauses the view, so
+   the first frame is on screen before explicit-draw mode starts.
+3. Bounded self-heal: `last_present_instant` beside `last_presented`;
+   `skip_present` also requires <1000 ms since the last landed present, so
+   an identical frame is forcibly re-presented at least 1/s — a lost draw
+   can never again freeze the window blank.
+
+**Second `--logstats` run (post-fix build, 3,437,808 B Mach-O):** NO
+`present draw lost` lines anywhere; `skip 30/s` held on the title and
+through a room change (`live 11 ops 11` -> `live 4 ops 4` -> back to 11),
+work p50 0.37-0.44 ms steady, cpu ~2.2-2.9%, rss 202->232 MB slowly rising
+(different session/content than the pre-fix 157 MB flat run — not scored as
+a regression). Periodic `skip 28/s` windows with END STEP + PRESENT
+100-1,391 us are the 1000 ms self-heal re-present plus contention breaths
+(INPUT EVENTS to 200-215 us); p95 contamination mid-run recovers. The
+self-heal windows confirm the guard is firing (skip < 30 exactly when a
+forced present lands), which is the mechanism that guarantees the window
+cannot stay blank. GPU% device-wide (0-100% swings) is other apps — ignore.
+
+Caveat filed honestly: the log alone does not prove the pixels were
+visible; the user pasted the log without an explicit "visible now"
+statement. If blank recurs, next step is `enableSetNeedsDisplay`/
+needsDisplay-driven draw or unpause-on-skip-present.
+
+Also recorded: the `shared_data` pointer theory is RULED OUT (Rust wrapper
+sets it at window creation) — do not re-litigate. Per `AGENTS.md`, this
+section is the doc-side record; `docs/optimization-rejected.md` gains no
+new entry because nothing was rejected here — the pass-23 skip itself is
+CONFIRMED on Mac hardware.

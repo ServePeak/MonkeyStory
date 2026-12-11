@@ -7,8 +7,13 @@ use gmrt::render::Recording;
 use gmrt::timing;
 
 fn main() {
-    let path = std::env::var("MONKEYSTORY_EXE").expect("MONKEYSTORY_EXE");
-    let (game, _) = mkboot::load(std::path::Path::new(&path)).unwrap();
+    // Pass-23 probe repoint: boot from the extracted tree (./gamedata) when
+    // MONKEYSTORY_EXE is unset, so this harness runs on boxes without the
+    // exe. The app's own load_path prefers the tree too.
+    let game = match std::env::var("MONKEYSTORY_EXE") {
+        Ok(p) => mkboot::load(std::path::Path::new(&p)).unwrap().0,
+        Err(_) => mkboot::load_path(std::path::Path::new("gamedata")).unwrap(),
+    };
     let cage = game.rooms.iter().flatten().find(|r| r.name == "Monkey Cage").unwrap().clone();
     let mut w = mkboot::booted_world(&game, &cage).unwrap();
     mkboot::start(&mut w, &cage).unwrap();

@@ -72,7 +72,7 @@ fn put_pixel(dst: &mut Canvas, x: i64, y: i64, mut src: [u8; 4], blend: Blend, f
                 let a = src[3] as u32;
                 let ia = 255 - a;
                 let mix = |s: u8, d: u8| {
-                    let v = ((s as u32 * a + d as u32 * ia) / 255) as u8;
+                    let v = crate::canvas::div255(s as u32 * a + d as u32 * ia) as u8;
                     if f.q565 {
                         v & 0xF8 | (v >> 5)
                     } else if f.q565r {
@@ -498,23 +498,44 @@ pub fn blit_part(
         let dst_base = dy as usize * dst.width as usize * 4;
         if dense && blend == Blend::Normal {
             with_tex_row(tex, sy, |row, xoff| {
-                for dx in dx_start..dx_end {
+                // Same opaque-run copy as `blit`'s nearest path (pass 21): a
+                // room tile is mostly opaque, and the per-pixel 4-byte copy
+                // left the run detection the plain blit already had. A run
+                // only extends while the source advances one texel per
+                // destination pixel: once `left + (dx - x0)` passes `max_x`
+                // the clamp saturates `sx` and pixels repeat instead of
+                // advancing, so the sequential check stops the run there.
+                let mut dx = dx_start;
+                while dx < dx_end {
                     let sx = left.saturating_add((dx - x0) as u32).min(max_x);
                     let a = row_alpha(row, xoff, sx);
                     if a == 255 {
-                        // A tile is mostly opaque; copy those pixels and
-                        // only blend the transparent/partial ones.
-                        let s = sx.saturating_sub(xoff) as usize * 4;
-                        let d = dst_base + dx as usize * 4;
-                        if d + 4 <= dst.pixels.len() && s + 4 <= row.len() {
-                            dst.pixels[d..d + 4].copy_from_slice(&row[s..s + 4]);
+                        let c0 = sx.saturating_sub(xoff) as usize;
+                        let mut run = 1usize;
+                        while (dx + run as i64) < dx_end {
+                            let next_unclamped = left.saturating_add((dx + run as i64 - x0) as u32);
+                            if next_unclamped > max_x
+                                || next_unclamped != sx + run as u32
+                                || row_alpha(row, xoff, next_unclamped) != 255
+                            {
+                                break;
+                            }
+                            run += 1;
                         }
+                        let s = c0 * 4;
+                        let d = dst_base + dx as usize * 4;
+                        if d + run * 4 <= dst.pixels.len() && s + run * 4 <= row.len() {
+                            dst.pixels[d..d + run * 4].copy_from_slice(&row[s..s + run * 4]);
+                        }
+                        dx += run as i64;
                         continue;
                     }
                     if a == 0 {
+                        dx += 1;
                         continue;
                     }
                     put_pixel(dst, dx, dy, row_pixel(row, xoff, sx), blend, f);
+                    dx += 1;
                 }
             });
         } else {
@@ -571,6 +592,12 @@ pub fn blit_part_ext(
     // that `blit` makes from the flags and the scale.
     if colour == 0x00FF_FFFF && alpha >= 0.999 {
         let nearest = ((xscale == 1.0 && yscale == 1.0) || f.force_nearest) && !f.force_linear;
+        if nearest && xscale == 1.0 && yscale == 1.0 {
+            // Scale-1 untinted sub-rect: blit_part's dense path already does
+            // this with opaque-run copies instead of per-pixel tex.pixel().
+            blit_part(dst, tex, left, top, width, height, dest_x, dest_y, Blend::Normal);
+            return;
+        }
         if nearest {
             for dy in dy_start..dy_end {
                 let ty = (dy - y0).clamp(0, height as i64 - 1) as u32;
@@ -620,14 +647,18 @@ pub fn blit_part_ext(
                         continue;
                     }
                     // Integer composite, exactly as `blit_rotated` does it.
-                    let a = (p[3] as u32 * tint[3] as u32 / 255) as u8;
+                    // The f64 form it replaces truncates identically:
+                    // c*t <= 65025 is exact in f64 and (c*t)/255.0 never
+                    // crosses an integer boundary (exhaustive test in
+                    // canvas.rs), so div255 is byte-identical and cheaper.
+                    let a = crate::canvas::div255(p[3] as u32 * tint[3] as u32) as u8;
                     dst.blend_pixel(
                         dx,
                         dy,
                         [
-                            (p[0] as f64 * tint[0] as f64 / 255.0) as u8,
-                            (p[1] as f64 * tint[1] as f64 / 255.0) as u8,
-                            (p[2] as f64 * tint[2] as f64 / 255.0) as u8,
+                            crate::canvas::div255(p[0] as u32 * tint[0] as u32) as u8,
+                            crate::canvas::div255(p[1] as u32 * tint[1] as u32) as u8,
+                            crate::canvas::div255(p[2] as u32 * tint[2] as u32) as u8,
                             a,
                         ],
                     );

@@ -97,6 +97,14 @@ pub fn draw_text_opt(
     ink: bool,
 ) -> f64 {
     let mut pen = x;
+    // Coverage -> effective alpha, once per call instead of a division
+    // per glyph pixel (the table is 256 shift/add evaluations).
+    let mut alpha_of = [0u8; 256];
+    if ink {
+        for cov in 0..256 {
+            alpha_of[cov] = crate::canvas::div255(colour[3] as u32 * cov as u32) as u8;
+        }
+    }
     let atlas = &font.atlas;
     let atlas_px = atlas.pixels();
     let aw = atlas.width;
@@ -155,7 +163,7 @@ pub fn draw_text_opt(
                     // mask: GDI's antialiased edge pixels carry 15, 29,
                     // 58, ... 255. Scale the requested colour's alpha by the
                     // coverage byte, exactly as the runner's glyph blit does.
-                    let alpha = (colour[3] as u32 * coverage as u32 / 255) as u8;
+                    let alpha = alpha_of[coverage as usize];
                     if alpha == 0 {
                         continue;
                     }

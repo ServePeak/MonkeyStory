@@ -275,6 +275,24 @@ pub struct World {
     /// `present` has run. Animation End can warp after presentation, so
     /// `room_change` alone cannot distinguish the two.
     pub frame_presented: bool,
+    /// Pass 23 pre-raster skip gate: when true, `present` hashes the frame
+    /// (ops, overlay, draw state, view, background inputs, and the
+    /// renderer's own texture/font/origin identities via `prepare_skip`)
+    /// and a renderer that repaints nothing for an identical signature
+    /// reuses its composed canvas instead of clearing and re-rasterising.
+    /// Default false; only the desktop shell enables it (HUD off, mirroring
+    /// the A3 fingerprint gate), so `Recording`, wgpu and mobile never skip.
+    pub skip_signature: bool,
+    /// The signature of the frame currently being presented (pass 23),
+    /// set by `present` before `background_layers` so the renderer can
+    /// compare it against the signature it last rasterised. `None` when
+    /// the skip is not armed for this frame.
+    pub skip_pending_signature: Option<crate::draw::FrameSignature>,
+    /// Whether this frame's raster was elided by the pre-raster skip
+    /// (pass 23). Cleared at frame start; the desktop shell reads it to
+    /// skip the foreground `layers(false, ...)` pass too, exactly as A3
+    /// skips the upload for a byte-identical canvas.
+    pub frame_skipped: bool,
     /// A `game_load` whose target room still has to be entered. The binary
     /// carries this across the room change and applies it after the room's
     /// Create/Room Start events, so the save wins over the room's defaults.
@@ -529,6 +547,9 @@ impl Default for World {
             clock: 0,
             room_change: None,
             frame_presented: false,
+            skip_signature: false,
+            skip_pending_signature: None,
+            frame_skipped: false,
             pending_load: None,
             self_id: 0,
             other_id: 0,
@@ -1783,6 +1804,41 @@ impl World {
         let y1 = abox.bottom.min(bbox.bottom).floor();
         if x1 < x0 || y1 < y0 {
             return false;
+        }
+        // Word-parallel fast path (pass 22): with unit positive scales the
+        // world->pixel mapping advances by exactly one pixel per world
+        // step on both masks, so each row is a constant-offset bit range
+        // in the flat packed streams. Only taken when the whole scan
+        // rectangle lies inside both pixel arrays; anywhere else (scaled,
+        // flipped, or spilling past an edge) the scalar walk below runs
+        // unchanged, including its out-of-edge index semantics.
+        if axs == 1.0 && ays == 1.0 && bxs == 1.0 && bys == 1.0
+            && ka.width > 0 && kb.width > 0 && ka.height > 0 && kb.height > 0
+        {
+            let row_a0 = ((y0 - ay) / ays + ma.yorigin).floor() as i64;
+            let row_b0 = ((y0 - by) / bys + mb.yorigin).floor() as i64;
+            let col_a0 = ((x0 - ax) / axs + ma.xorigin).floor() as i64;
+            let col_b0 = ((x0 - bx) / bxs + mb.xorigin).floor() as i64;
+            let rows = (y1 - y0) as i64 + 1;
+            let cols = (x1 - x0) as i64 + 1;
+            if row_a0 >= 0 && row_b0 >= 0
+                && col_a0 >= 0 && col_b0 >= 0
+                && row_a0 + rows <= ka.height as i64
+                && row_b0 + rows <= kb.height as i64
+                && col_a0 + cols <= ka.width as i64
+                && col_b0 + cols <= kb.width as i64
+            {
+                let wa = ka.width as i64;
+                let wb = kb.width as i64;
+                for r in 0..rows {
+                    let base_a = ((row_a0 + r) * wa + col_a0) as usize;
+                    let base_b = ((row_b0 + r) * wb + col_b0) as usize;
+                    if ka.pixels.overlaps_bits(base_a, &kb.pixels, base_b, cols as usize) {
+                        return true;
+                    }
+                }
+                return false;
+            }
         }
         let mut y = y0;
         while y <= y1 {

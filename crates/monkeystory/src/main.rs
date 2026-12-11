@@ -456,6 +456,78 @@ fn set_native_window_visible(win: &Window, visible: bool) {
 /// MTKView is the only subview of minifb's content view; set its preferred
 /// rate directly. Selector support is checked so this is safe if minifb
 /// changes its view hierarchy.
+/// Pass 23 (A6): tell the MTKView's layer that frames arrive one at a
+/// time, not in batches, and that its drawable lives only for the draw.
+/// `presentsWithTransaction = NO` removes the implicit transaction
+/// coalescing CAMetalLayer otherwise applies between `draw` and the
+/// display link (extra latency, no benefit for a paused on-demand view);
+/// `framebufferOnly = YES` (the MTKView default) lets the driver keep the
+/// drawable in tile memory. Both are layer properties set through KVC
+/// (`setValue:forKey:`) so a missing layer is a no-op, guarded by
+/// `respondsToSelector:` like the other Metal helpers. Set once at window
+/// creation, next to `cap_metal_view_fps`. Unverifiable off macOS (the
+/// Linux VM cannot compile this), labelled as such in the pass-23 docs.
+#[cfg(target_os = "macos")]
+fn metal_layer_on_demand(win: &Window) {
+    use std::ffi::{c_char, c_void};
+
+    #[link(name = "objc")]
+    extern "C" {
+        fn sel_registerName(name: *const c_char) -> *mut c_void;
+        fn objc_msgSend();
+        fn objc_getClass(name: *const c_char) -> *mut c_void;
+    }
+
+    type IdMsg = unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void;
+    type IdStrMsg = unsafe extern "C" fn(*mut c_void, *mut c_void, *const c_char) -> *mut c_void;
+    type BoolStrMsg = unsafe extern "C" fn(*mut c_void, *mut c_void, i8) -> *mut c_void;
+    type BoolRetMsg = unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> i8;
+    type VoidTwoId = unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void, *mut c_void);
+
+    unsafe {
+        let view = metal_view(win);
+        if view.is_null() {
+            return;
+        }
+        let send_id: IdMsg = std::mem::transmute(objc_msgSend as *const ());
+        let send_id_str: IdStrMsg = std::mem::transmute(objc_msgSend as *const ());
+        let send_bool_ret: BoolRetMsg = std::mem::transmute(objc_msgSend as *const ());
+        let send_bool_class: BoolStrMsg = std::mem::transmute(objc_msgSend as *const ());
+        let send_void_two: VoidTwoId = std::mem::transmute(objc_msgSend as *const ());
+        let sel = |name: &[u8]| sel_registerName(name.as_ptr() as *const c_char);
+        let layer = send_id(view, sel(b"layer\0"));
+        if layer.is_null() {
+            eprintln!("metal: MTKView has no layer; A6 flags skipped");
+            return;
+        }
+        let set_value = sel(b"setValue:forKey:\0");
+        if send_bool_ret(layer, sel(b"respondsToSelector:\0"), set_value) == 0 {
+            return;
+        }
+        let ns_class = objc_getClass(b"NSString\0".as_ptr() as *const c_char);
+        let num_class = objc_getClass(b"NSNumber\0".as_ptr() as *const c_char);
+        if ns_class.is_null() || num_class.is_null() {
+            return;
+        }
+        let number_with_bool = sel(b"numberWithBool:\0");
+        let yes = send_bool_class(num_class, number_with_bool, 1);
+        let no = send_bool_class(num_class, number_with_bool, 0);
+        if yes.is_null() || no.is_null() {
+            return;
+        }
+        let string_sel = sel(b"stringWithUTF8String:\0");
+        let mk_key = |name: *const c_char| send_id_str(ns_class, string_sel, name);
+        let tx_key = mk_key(b"presentsWithTransaction\0".as_ptr() as *const c_char);
+        let fb_key = mk_key(b"framebufferOnly\0".as_ptr() as *const c_char);
+        if tx_key.is_null() || fb_key.is_null() {
+            return;
+        }
+        send_void_two(layer, set_value, no, tx_key);
+        send_void_two(layer, set_value, yes, fb_key);
+        eprintln!("metal: A6 layer flags set (presentsWithTransaction=NO, framebufferOnly=YES)");
+    }
+}
+
 #[cfg(target_os = "macos")]
 fn cap_metal_view_fps(win: &Window, fps: i64) {
     use std::ffi::{c_char, c_void};
@@ -610,7 +682,7 @@ fn metal_view_on_demand(win: &Window) {
 /// window. `MTKView` requires `paused` for an immediate `draw`; a view that was
 /// never paused ignores the extra draw harmlessly.
 #[cfg(target_os = "macos")]
-fn metal_view_draw(win: &Window) {
+fn metal_view_draw(win: &Window) -> bool {
     use std::ffi::{c_char, c_void};
 
     #[link(name = "objc")]
@@ -620,16 +692,37 @@ fn metal_view_draw(win: &Window) {
     }
 
     type VoidMsg = unsafe extern "C" fn(*mut c_void, *mut c_void);
+    type IdMsg = unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void;
 
     unsafe {
         let view = metal_view(win);
         if view.is_null() {
-            return;
+            // No MTKView to draw into (a minifb hierarchy change): the display
+            // link is presumably still running and will present the buffer
+            // itself, so there is nothing to lose.
+            return true;
+        }
+        // A paused MTKView only paints when it has a drawable; right after
+        // window creation `currentDrawable` can still be nil, and minifb's
+        // `drawInMTKView` then returns without presenting (its render pass
+        // descriptor is nil). Report that as a lost draw so the caller does
+        // not record the fingerprint as presented: with the A3/pass-23
+        // skips armed, a lost first present was never retried and the
+        // window stayed blank at the title forever (audio fine, `--debug`
+        // unaffected because it disarms the skips and re-presents).
+        let send_id: IdMsg = std::mem::transmute(objc_msgSend as *const ());
+        if send_id(view, sel_registerName(b"currentDrawable\0".as_ptr() as *const c_char)).is_null()
+        {
+            return false;
         }
         let send: VoidMsg = std::mem::transmute(objc_msgSend as *const ());
         send(view, sel_registerName(b"draw\0".as_ptr() as *const c_char));
+        true
     }
 }
+
+#[cfg(not(target_os = "macos"))]
+fn metal_layer_on_demand(_win: &Window) {}
 
 #[cfg(not(target_os = "macos"))]
 fn cap_metal_view_fps(_win: &Window, _fps: i64) {}
@@ -638,7 +731,10 @@ fn cap_metal_view_fps(_win: &Window, _fps: i64) {}
 fn metal_view_on_demand(_win: &Window) {}
 
 #[cfg(not(target_os = "macos"))]
-fn metal_view_draw(_win: &Window) {}
+fn metal_view_draw(_win: &Window) -> bool {
+    // No paused Metal view off macOS: the platform present always lands.
+    true
+}
 
 #[cfg(not(target_os = "macos"))]
 fn set_native_window_visible(_win: &Window, _visible: bool) {}
@@ -700,6 +796,7 @@ fn resize_window(
     // stays for the mode where the view is left running at the screen rate.
     win.set_target_fps(60);
     cap_metal_view_fps(&win, 60);
+    metal_layer_on_demand(&win);
     metal_view_on_demand(&win);
     // The game draws its own cursor (object 125); show only that one.
     win.set_cursor_visibility(false);
@@ -712,7 +809,31 @@ fn resize_window(
     Ok(())
 }
 
+/// Tag the main thread QOS_CLASS_USER_INTERACTIVE (pass 22, verified
+/// against Codebuff deep-research rank 5): on Apple Silicon this keeps the
+/// simulation/present thread on performance cores and out of App Nap /
+/// CLPC downclocking during the ~20 ms idle tail of each 33 ms frame.
+/// pthread_set_qos_class_self_np is a direct libc call; the failure mode
+/// of calling it (EPERM after pthread_setschedparam, which this process
+/// never does) is ignored. Main thread only: the rayon pools gate
+/// themselves per pass 19, and the report's worker tagging is left to the
+/// Mac profiling session.
+#[cfg(target_os = "macos")]
+fn claim_user_interactive_qos() {
+    extern "C" {
+        fn pthread_set_qos_class_self_np(qos_class: i32, relative_priority: i32) -> i32;
+    }
+    // QOS_CLASS_USER_INTERACTIVE
+    unsafe {
+        let _ = pthread_set_qos_class_self_np(0x21, 0);
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn claim_user_interactive_qos() {}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    claim_user_interactive_qos();
     // The game boots into the room order's first entry, not slot 0: the order
     // starts at "Monkey Story" and slot 0 is "Monkey Cage". `FUN_004b0e78`
     // returns `*DAT_006c73f4`, the first entry.
@@ -733,6 +854,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut frames_every: u32 = 1;
     let mut keymap = false;
     let mut debug = false;
+    let mut logstats = false;
     let mut sweep: Option<u32> = None;
     let mut positional: Vec<String> = Vec::new();
     for arg in std::env::args().skip(1) {
@@ -795,6 +917,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             keymap = true;
         } else if arg == "--debug" {
             debug = true;
+        } else if arg == "--logstats" {
+            logstats = true;
         } else if !arg.starts_with("--") {
             positional.push(arg);
         } else {
@@ -952,6 +1076,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // note on `metal_view_on_demand`.
             win.set_target_fps(60);
             cap_metal_view_fps(&win, 60);
+    metal_layer_on_demand(&win);
+            // Present the title's already-composed canvas before pausing the
+            // view, exactly like `resize_window`'s preview: `Scene::enter`
+            // composed it, and a paused view's first manual `draw` can race
+            // the window's first drawable (nil -> lost draw -> blank window
+            // once the A3/pass-23 skips take over). Pre-pause, the display
+            // link picks the buffer up unconditionally.
+            {
+                let preview = present_buffer(&scene.renderer.canvas, scene.surface);
+                let _ = win.update_with_buffer(&preview, scene.surface.0 as usize, scene.surface.1 as usize);
+            }
             metal_view_on_demand(&win);
             // The game draws its own cursor (object 125); the OS pointer would
             // otherwise sit on top of it.
@@ -1009,6 +1144,37 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         None
     };
+    // `--logstats`: the same sampler's stderr line every 500 ms, but no
+    // overlay stamp. Because `hud` stays `None`, both the pass-23
+    // pre-raster skip and the pass-21 A3 skip stay armed -- `--debug`
+    // disarms them (a skip would freeze the stamped numbers), which
+    // makes the `--debug` line useless for measuring the idle-title win.
+    // This mode exists to measure exactly that win without Activity
+    // Monitor: cpu%/rss/sim/present/skip come from the same getrusage
+    // sampler the overlay uses.
+    let mut stats_hud = if logstats && !debug {
+        gmrt::timing::enable();
+        Some(debug_hud::Hud::new())
+    } else {
+        None
+    };
+    // A3 (pass 21): the fingerprint of the last canvas actually uploaded,
+    // and the surface it was uploaded at. The title room's composed canvas
+    // is byte-identical between idle frames (99.7% of 300 settled frames on
+    // the VM probe; Monkey Cage 0%, it always animates), so re-converting
+    // and re-uploading the same pixels every 1/30 s is pure waste there.
+    // Skipped only when the overlay is off -- the `--debug` HUD stamps the
+    // buffer after conversion, so its numbers would freeze -- and a room
+    // change clears it (the buffer is resized/cleared there), forcing the
+    // new room's first picture through. The fingerprint itself costs
+    // ~0.3-0.5 ms on the VM at these sizes; the cage pays it on every frame
+    // and never skips, a few percent of its present, for the title idle
+    // win. Input still pumps every iteration above regardless.
+    let mut last_presented: Option<(u64, (u32, u32))> = None;
+    // When the last present actually landed on screen. Bounded self-heal:
+    // even an identical frame is re-presented once a second, so a lost
+    // draw can never blank the window for longer than that.
+    let mut last_present_instant = Instant::now();
     loop {
         {
             let window = window.lock();
@@ -1135,6 +1301,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             scene = next;
                             scene.world.stale_held_input(&outgoing_input);
                             *shared.size.lock() = scene.surface;
+                            last_presented = None;
                             shared.buffer.lock().clear();
                             shared
                                 .buffer
@@ -1378,6 +1545,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             layers: &room.backgrounds,
             room: (scene.room_width, scene.room_height),
         };
+        // Pass 23 pre-raster skip, armed only with the HUD overlay off
+        // (mirrors the A3 fingerprint gate below: HUD stamps are display-
+        // only post-present work, never baked into the signature, so a
+        // skip under --debug would freeze the numbers). Set every frame
+        // so toggling the overlay takes effect immediately.
+        scene.world.skip_signature = hud.is_none();
         frame_with_background(
             &mut scene.world,
             &mut scene.renderer,
@@ -1385,15 +1558,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             (scene.room_width, scene.room_height),
             Some(background),
         )?;
-        if !scene.world.frame_presented {
+        if scene.world.frame_skipped {
+            // Pass 23: canvas already holds this exact frame (foreground
+            // layers included from the rasterised frame).
+        } else if !scene.world.frame_presented {
             scene.renderer.canvas.fill_gm_colour(colour);
         }
-        scene.renderer.layers(
+        if !scene.world.frame_skipped {
+            scene.renderer.layers(
             false,
             &room.backgrounds,
             &scene.backgrounds,
             (scene.room_width, scene.room_height),
-        );
+            );
+        }
         frames_run += 1;
 
         // A parity run's frame series: every Nth frame lands in frames_dir
@@ -1405,38 +1583,69 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
 
-        // The canvas is BGRA bytes; minifb wants 0RGB u32.
-        let px = &scene.renderer.canvas.pixels;
-        {
-            let mut buffer = shared.buffer.lock();
-            gmgfx::canvas::bgra_to_0rgb(px, &mut buffer, scene.surface.0 as usize);
-        }
-        // `--debug` overlay: stamp the sampler's cached lines onto this
-        // frame's buffer before presenting (see below). `tick` refreshes
-        // them on its 500 ms roll, after the present.
-        // Stamp the cached overlay lines (from the previous tick's
-        // window roll) onto this frame's buffer, before the present.
-        // Every frame, before the present, is what keeps the overlay
-        // visible -- the old shape ticked after the present and
-        // presented a stamped clone as a second present, which the next
-        // clean present erased one frame later ("drawn over
-        // constantly"). One tick per frame, after the present, keeps
-        // the work/present accounting exactly as it was; the stamped
-        // lines refresh within one frame of a roll.
-        if let Some(h) = hud.as_ref() {
-            let mut buffer = shared.buffer.lock();
-            h.stamp(&mut buffer, scene.surface.0 as usize, scene.surface.1 as usize);
-        }
-        let mut window_mutex = window.lock();
+        // A3 skip (pass 21): with the overlay off, a canvas byte-identical
+        // to the one already uploaded at this surface size needs neither
+        // the BGRA->0RGB conversion nor the window upload. The fingerprint
+        // is computed once here and reused to record the present below, so
+        // a changed frame pays it once (cage: every frame) and an unchanged
+        // frame (title idle: ~99.7% settled) pays only the hash.
+        let presented_fp = if hud.is_none() {
+            Some((scene.renderer.canvas.fingerprint(), scene.surface))
+        } else {
+            None
+        };
+        let skip_present = presented_fp.is_some()
+            && last_presented == presented_fp
+            && last_present_instant.elapsed() < Duration::from_millis(1000);
         let mut presented = false;
-        if let Some(win) = window_mutex.as_mut() {
-            let buffer = shared.buffer.lock();
-            win.update_with_buffer(&buffer, scene.surface.0 as usize, scene.surface.1 as usize)?;
-            metal_view_draw(win);
+        if !skip_present {
+            // The canvas is BGRA bytes; minifb wants 0RGB u32.
+            let px = &scene.renderer.canvas.pixels;
+            {
+                let mut buffer = shared.buffer.lock();
+                gmgfx::canvas::bgra_to_0rgb(px, &mut buffer, scene.surface.0 as usize);
+            }
+            // Stamp the cached `--debug` HUD lines (from the previous tick's
+            // window roll) onto this frame's buffer, before the present.
+            // Every frame, before the present, is what keeps the overlay
+            // visible -- the old shape ticked after the present and
+            // presented a stamped clone as a second present, which the next
+            // clean present erased one frame later ("drawn over
+            // constantly"). One tick per frame, after the present, keeps
+            // the work/present accounting exactly as it was; the stamped
+            // lines refresh within one frame of a roll.
+            if let Some(h) = hud.as_ref() {
+                let mut buffer = shared.buffer.lock();
+                h.stamp(&mut buffer, scene.surface.0 as usize, scene.surface.1 as usize);
+            }
+            let mut window_mutex = window.lock();
+            if let Some(win) = window_mutex.as_mut() {
+                let buffer = shared.buffer.lock();
+                win.update_with_buffer(&buffer, scene.surface.0 as usize, scene.surface.1 as usize)?;
+                if metal_view_draw(win) {
+                    presented = true;
+                } else {
+                    // Lost first draw (no drawable yet, blank-screen bug):
+                    // leave `last_presented` unset so the next frame presents
+                    // again instead of skipping into a permanent blank.
+                    eprintln!("metal: present draw lost (no drawable); retrying next frame");
+                }
+            }
+            if presented {
+                last_presented = presented_fp;
+                last_present_instant = Instant::now();
+            }
+        } else {
             presented = true;
         }
+        // A pass-23 raster skip (frame_skipped) also lands in A3's
+        // skip_present (the canvas is unchanged, so its fingerprint is
+        // unchanged), so either flag means this iteration painted nothing.
+        let skipped_frame = scene.world.frame_skipped || skip_present;
         if let Some(h) = hud.as_mut() {
-            h.tick(work_started.elapsed(), presented, scene.world.count(), scene.world.draw.ops.len() + scene.world.draw.overlay.len());
+            h.tick(work_started.elapsed(), presented, scene.world.count(), scene.world.draw.ops.len() + scene.world.draw.overlay.len(), skipped_frame);
+        } else if let Some(h) = stats_hud.as_mut() {
+            h.tick(work_started.elapsed(), presented, scene.world.count(), scene.world.draw.ops.len() + scene.world.draw.overlay.len(), skipped_frame);
         }
 
         // Pace to the room's own speed, which the runner reads per room.

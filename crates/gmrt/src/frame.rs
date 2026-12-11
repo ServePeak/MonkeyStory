@@ -137,6 +137,7 @@ pub fn frame_with_background(
 ) -> Result<(), Error> {
     world.room_change = None;
     world.frame_presented = false;
+    world.frame_skipped = false;
     // A previous frame's dead records are kept only while its action lists
     // finish, never across a frame boundary.
     world.purge_dead();
@@ -538,13 +539,20 @@ for (i, t) in world.tiles.iter().enumerate() {
 // Unstable: the comparator is a total order (the last keys are the unique
 // instance id / tile index), so no equal elements exist to reorder, and
 // `sort_by` allocated a 600-entry merge buffer every frame.
-ordered.sort_unstable_by(|a, b| {
-    b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal)
-        .then(a.1.cmp(&b.1))
-        .then(b.2.partial_cmp(&a.2).unwrap_or(std::cmp::Ordering::Equal))
-        .then(a.3.cmp(&b.3))
-        .then(a.4.cmp(&b.4))
-});
+// Pass 23: encoded-key sort (probe_sort_key: 0.68x the tuple comparator
+// on the measured cage shape, order-equivalence asserted there). The
+// key is exactly the comparator above, integerised: plane depth
+// descending (order-preserving bits, reversed), UI group ascending,
+// own depth descending, kind ascending, id ascending. NaN depths —
+// unreachable in this game (depths are data constants) — compare as
+// `partial_cmp`+Equal did against everything, i.e. unordered; the
+// encoding puts them at a fixed end instead. No frame exists where a
+// depth is NaN, so the order is provably the same on every real frame.
+fn ord_bits(f: f64) -> u64 {
+    let b = f.to_bits();
+    if b >> 63 == 1 { !b } else { b | (1u64 << 63) }
+}
+ordered.sort_unstable_by_key(|a| (std::cmp::Reverse(ord_bits(a.0)), a.1, std::cmp::Reverse(ord_bits(a.2)), a.3, a.4));
 // The op ranges of the HUD instances. Only the bottom strip of SCOREKEEP
 // and draw.bars is promoted above the menu/key layers; the rest of those
 // objects is ordinary screen-space content (the pet panel) or world-space
@@ -657,9 +665,14 @@ if let (Some(old), Some(new)) = (draw_view, world.views.list.first().copied()) {
 // them from the caller before this function used the old view and made the
 // scenery one frame behind the platforms.
 let view = world.views.draw_rect().map(|_| &world.views.list[0]);
-if let Some(background) = background.as_ref() {
-    renderer.background_layers(view, background.colour, background.layers, background.room);
-}
+// Pass 23: `background_layers` (clear + behind paint) runs AFTER the op
+// classification below, not here. Classification is pure world work (it
+// only partitions `draw.ops`/`draw.overlay`); moving the paint after it
+// lets `present` hash the FINAL op lists (overlay already shifted into
+// screen space) and elide the whole raster — clear fill, behind layers
+// and both ops passes — when the signature matches the last rasterised
+// frame. The view handed to the paint is the same followed view computed
+// here, so pixels are unchanged.
 // The status bar is the bottom band of the view the Draw events read. This
 // is a classification, not a coordinate shift: the bar is drawn from the
 // overlay layer with no camera transform.
@@ -742,6 +755,60 @@ if let Some(view) = draw_view {
         }
     }
 }
+// ---- Pass 23 pre-raster skip: hash the final frame, then paint. ----
+// Armed only by the desktop shell (`world.skip_signature`, HUD off). The
+// signature folds: draw State, both final op lists (world + overlay,
+// overlay already shifted), the followed view, the background inputs,
+// and — via `signature_fold` — the renderer's texture/font/background
+// identities, canvas size and full origins map, plus background offsets
+// AFTER this frame's advance. When it matches the renderer's last
+// rasterised signature the canvas already holds this frame: offsets
+// still advance (parallax), the exact set_view/begin/ops/end sequence
+// still runs, and only the paint is elided (inside the renderer).
+world.frame_skipped = false;
+world.skip_pending_signature = None;
+if world.skip_signature {
+    let mut h = crate::draw::SignatureHasher::default();
+    crate::draw::hash_state(&mut h, &world.draw.state);
+    h.word(world.draw.ops.len() as u64);
+    for op in &world.draw.ops {
+        op.hash_into(&mut h);
+    }
+    h.word(0x4f56_4552); // "OVER"
+    h.word(world.draw.overlay.len() as u64);
+    for op in &world.draw.overlay {
+        op.hash_into(&mut h);
+    }
+    crate::draw::hash_view(&mut h, view);
+    let empty_layers: &[gmdata::room::BackgroundLayer] = &[];
+    let (bg_colour, bg_layers, bg_room) = match background.as_ref() {
+        Some(b) => (b.colour, b.layers, b.room),
+        None => (0, empty_layers, (0, 0)),
+    };
+    crate::draw::hash_backgrounds(&mut h, bg_colour, bg_layers, bg_room);
+    h.u32(room_size.0);
+    h.u32(room_size.1);
+    if renderer.signature_fold(&mut h, bg_layers) {
+        let sig = h.finish();
+        world.skip_pending_signature = Some(sig);
+        renderer.set_pending_signature(Some(sig));
+    }
+}
+if let Some(sig) = world.skip_pending_signature {
+    // A match elides the paint inside `background_layers`; a mismatch
+    // paints normally and records `sig` as the last rasterised frame.
+    // Offsets advance either way (inside the renderer on a match, in the
+    // behind pass on a mismatch).
+    let _ = sig;
+    if let Some(background) = background.as_ref() {
+        renderer.background_layers(view, background.colour, background.layers, background.room);
+    }
+} else if let Some(background) = background.as_ref() {
+    renderer.background_layers(view, background.colour, background.layers, background.room);
+}
+if renderer.frame_was_skipped() {
+    world.frame_skipped = true;
+}
 renderer.set_view(view);
 renderer.begin(room_size.0, room_size.1);
 renderer.ops(&world.draw.ops);
@@ -751,6 +818,9 @@ renderer.ops(&world.draw.overlay);
 // the camera so they still move with the world.
 renderer.set_view(view);
 renderer.end();
+if renderer.frame_was_skipped() {
+    world.frame_skipped = true;
+}
     // Hand the range vectors back so the next frame reuses their capacity.
     {
         let mut scratch = world.draw_plan_scratch.borrow_mut();

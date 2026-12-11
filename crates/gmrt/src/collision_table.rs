@@ -47,6 +47,9 @@ pub struct CollisionTable {
     n: usize,
     classes: Vec<CollisionClass>,
     bits: Vec<u64>,
+    /// Objects that `allows` no pair (cached at build: one O(n^2) scan
+    /// here instead of one per collision phase).
+    inert: std::collections::HashSet<usize>,
 }
 
 impl CollisionTable {
@@ -63,6 +66,7 @@ impl CollisionTable {
             n,
             classes,
             bits: vec![0; (n * n + 63) / 64],
+            inert: std::collections::HashSet::new(),
         };
         // Descendant lists are needed for the "event names an ancestor" rule.
         let mut descendants: Vec<Vec<usize>> = vec![Vec::new(); n];
@@ -106,7 +110,17 @@ impl CollisionTable {
                 current = if def.parent >= 0 { Some(def.parent as usize) } else { None };
             }
         }
+        for object in 0..n {
+            if !table.has_partner(object) {
+                table.inert.insert(object);
+            }
+        }
         table
+    }
+
+    /// Objects that can never collide with anything (see `has_partner`).
+    pub fn inert_objects(&self) -> &std::collections::HashSet<usize> {
+        &self.inert
     }
 
     /// Whether the collision-class policy forbids this object pair. This is
@@ -132,6 +146,18 @@ impl CollisionTable {
         }
         let at = a * self.n + b;
         self.bits[at / 64] & (1u64 << (at % 64)) != 0
+    }
+
+    /// Whether this object can collide with anything at all (itself
+    /// included) under the full pair rule. Instances of objects with no
+    /// partner can never enqueue a pair, so the collision phase skips
+    /// putting them in the grid. Computed once per call; the table is
+    /// small (n ~ 1000) and callers cache the result per phase.
+    pub fn has_partner(&self, a: usize) -> bool {
+        if a >= self.n {
+            return false;
+        }
+        (0..self.n).any(|b| self.allows(a, b))
     }
 
     /// The class assigned to an object slot, for diagnostics and tests.

@@ -231,3 +231,79 @@ fn canvas_pixel_is_bgra_and_gm_colours_are_bgr() {
     blit(&mut c, &t, 0.0, 0.0, 1.0, 1.0, Blend::Normal);
     assert_eq!(c.get(0, 0), [10, 20, 30, 255]);
 }
+
+/// Pass 23 pre-raster skip: presenting the identical frame twice (same
+/// signature) must elide the second raster — the canvas is untouched, the
+/// skip is reported — while a changed op repaints. Driven through the
+/// `Renderer` trait exactly as `present()` does: `set_pending_signature`,
+/// `background_layers`, `set_view`, `ops`.
+#[test]
+fn identical_frame_signature_skips_the_second_raster() {
+    use gmrt::draw::{hash_backgrounds, hash_state, hash_view, SignatureHasher};
+    let layers = [behind_layer(0)];
+    let ops = [Op::Rectangle { x1: 2.0, y1: 2.0, x2: 5.0, y2: 5.0, filled: true, colour: 0x0000FF, alpha: 1.0 }];
+    let present_sig = |r: &mut FrameRenderer, ops: &[Op], layers: &[BackgroundLayer]| {
+        let mut h = SignatureHasher::default();
+        hash_state(&mut h, &gmrt::draw::State::default());
+        h.word(ops.len() as u64);
+        for op in ops { op.hash_into(&mut h); }
+        hash_view(&mut h, None);
+        hash_backgrounds(&mut h, ROOM_RED, layers, (32, 32));
+        r.signature_inputs_fold(&mut h, layers);
+        h.finish()
+    };
+
+    let mut r = FrameRenderer::new(32, 32);
+    r.room(ROOM_RED, &textures());
+
+    let sig = present_sig(&mut r, &ops, &layers);
+    r.set_pending_signature(Some(sig));
+    r.background_layers(None, ROOM_RED, &layers, (32, 32));
+    r.set_view(None);
+    r.ops(&ops);
+    assert!(!r.frame_was_skipped(), "first present must rasterise");
+    r.end();
+    let first = r.canvas.clone();
+
+    // Identical second frame: elided, canvas byte-identical, offsets advanced.
+    let sig2 = present_sig(&mut r, &ops, &layers);
+    assert_eq!(sig, sig2, "identical inputs must hash identically");
+    r.set_pending_signature(Some(sig2));
+    r.background_layers(None, ROOM_RED, &layers, (32, 32));
+    r.ops(&ops);
+    assert!(r.frame_was_skipped(), "identical frame must skip the raster");
+    r.end();
+    assert_eq!(r.canvas.pixels, first.pixels, "skipped frame must not repaint");
+    assert_eq!(r.background_offsets[0], (0.0, 0.0));
+
+    // A changed op changes the signature and repaints.
+    let ops2 = [Op::Rectangle { x1: 10.0, y1: 10.0, x2: 15.0, y2: 15.0, filled: true, colour: 0x0000FF, alpha: 1.0 }];
+    let sig3 = present_sig(&mut r, &ops2, &layers);
+    assert_ne!(sig, sig3, "changed op must change the signature");
+    r.set_pending_signature(Some(sig3));
+    r.background_layers(None, ROOM_RED, &layers, (32, 32));
+    r.ops(&ops2);
+    assert!(!r.frame_was_skipped(), "changed frame must rasterise");
+    r.end();
+    assert_eq!(r.canvas.get(12, 12), [0, 0, 255, 255], "new rect painted (GM red 0x0000FF is canvas BGRA blue-channel 255)");
+    assert_eq!(r.canvas.get(3, 3), [0, 255, 0, 255], "old rect gone (behind layer re-painted)");
+
+    // A moving parallax layer changes the after-advance offsets every
+    // frame, so its signature never repeats and it never skips.
+    let mut moving = behind_layer(0);
+    moving.hspeed = 1;
+    let sig_a = present_sig(&mut r, &ops2, &[moving.clone()]);
+    r.set_pending_signature(Some(sig_a));
+    r.background_layers(None, ROOM_RED, &[moving.clone()], (32, 32));
+    r.ops(&ops2);
+    assert!(!r.frame_was_skipped());
+    r.end();
+    assert!(!r.frame_was_skipped());
+    let sig_b = present_sig(&mut r, &ops2, &[moving.clone()]);
+    assert_ne!(sig_a, sig_b, "parallax advance must change the signature");
+    r.set_pending_signature(Some(sig_b));
+    r.background_layers(None, ROOM_RED, &[moving], (32, 32));
+    r.ops(&ops2);
+    r.end();
+    assert!(!r.frame_was_skipped(), "moving parallax must never skip");
+}

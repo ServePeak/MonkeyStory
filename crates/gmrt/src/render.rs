@@ -27,6 +27,33 @@ pub trait Renderer {
     /// `ops` through it, then presents the screen overlay with `None` so it
     /// never moves. `FUN_004af130` afterwards is the animation advance.
     fn set_view(&mut self, _view: Option<&crate::view::View>) {}
+
+    /// Fold this renderer's immutable-after-boot inputs (texture/font/
+    /// background Arc identities, origins) into `h`; returns true only for
+    /// a renderer that can reuse its canvas for the pending signature
+    /// (FrameRenderer). Default false: Recording/wgpu never skip.
+    fn signature_fold(
+        &mut self,
+        _h: &mut crate::draw::SignatureHasher,
+        _layers: &[gmdata::room::BackgroundLayer],
+    ) -> bool {
+        false
+    }
+
+    /// Stash the pending frame signature (pass 23) so `background_layers`/
+    /// `ops` can compare it against the last rasterised one. Default no-op
+    /// for renderers that never skip.
+    fn set_pending_signature(&mut self, _sig: Option<crate::draw::FrameSignature>) {}
+
+    /// Advance the background scroll offsets without painting (pass 23):
+    /// called by `present` only when the raster is about to be skipped, so
+    /// parallax keeps moving on identical frames. Default no-op.
+    fn advance_background_offsets(&mut self, _layers: &[gmdata::room::BackgroundLayer]) {}
+
+    /// Whether the pending frame's raster was actually elided (pass 23).
+    fn frame_was_skipped(&self) -> bool {
+        false
+    }
 }
 
 /// A renderer that records what it was asked, for headless tests.

@@ -288,6 +288,7 @@ pub struct Hud {
     ring_pos: usize,
     sims_in_window: u64,
     presents_in_window: u64,
+    skips_in_window: u64,
     window_start: Instant,
     last_cpu: Option<(f64, Instant)>,
     last_phases: [u64; 9],
@@ -308,6 +309,7 @@ impl Hud {
             ring_pos: 0,
             sims_in_window: 0,
             presents_in_window: 0,
+            skips_in_window: 0,
             window_start: Instant::now(),
             last_cpu: None,
             last_phases: gmrt::timing::snapshot(),
@@ -323,12 +325,15 @@ impl Hud {
     /// `self.lines` onto each frame's display buffer before presenting
     /// (see `stamp`), every frame, so the overlay persists instead of
     /// flashing for the one frame a one-off stamped present survives.
-    pub fn tick(&mut self, work: Duration, presented: bool, live: usize, ops: usize) {
+    pub fn tick(&mut self, work: Duration, presented: bool, live: usize, ops: usize, skipped: bool) {
         self.ring[self.ring_pos] = work;
         self.ring_pos = (self.ring_pos + 1) % self.ring.len();
         self.sims_in_window += 1;
         if presented {
             self.presents_in_window += 1;
+        }
+        if skipped {
+            self.skips_in_window += 1;
         }
         let now = Instant::now();
         if now.duration_since(self.window_start) < Duration::from_millis(500) {
@@ -337,9 +342,11 @@ impl Hud {
         let window = now.duration_since(self.window_start).as_secs_f64();
         let sim_rate = self.sims_in_window as f64 / window;
         let present_rate = self.presents_in_window as f64 / window;
+        let skip_rate = self.skips_in_window as f64 / window;
         let sims = self.sims_in_window.max(1) as f64;
         self.sims_in_window = 0;
         self.presents_in_window = 0;
+        self.skips_in_window = 0;
         self.window_start = now;
 
         // Frametime percentiles over the ring (work time, i.e. excluding
@@ -441,10 +448,11 @@ impl Hud {
         // The stderr twin of the overlay: the data is in the terminal
         // log even when the overlay is behind another window.
         let report = format!(
-            "[debug] sim {:.0}/s present {:.0}/s work avg {:.2}ms p50 {:.2} p95 {:.2} \
+            "[debug] sim {:.0}/s present {:.0}/s skip {:.0}/s work avg {:.2}ms p50 {:.2} p95 {:.2} \
              cpu {} rss {} live {} ops {} gpu {} phases: {}",
             sim_rate,
             present_rate,
+            skip_rate,
             mean,
             p50,
             p95,

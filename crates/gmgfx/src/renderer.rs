@@ -79,6 +79,18 @@ pub struct FrameRenderer {
     /// a band replay lands on exactly the pixels the full-canvas replay
     /// writes there.
     pub y_offset: i64,
+    /// Pass 23 pre-raster skip: signature of the last frame this renderer
+    /// actually rasterised (None = never). Cleared by `room`,
+    /// `capture_into` and canvas resize — anything that invalidates the
+    /// composed canvas. Band canvases keep None, so they never skip.
+    pub last_raster_signature: Option<gmrt::draw::FrameSignature>,
+    /// Signature stashed by `present` for the frame in flight (pass 23).
+    /// `background_layers` compares it against `last_raster_signature`;
+    /// on a match the clear/behind paint is elided and `frame_skipped`
+    /// is set for the rest of the pass.
+    pub pending_signature: Option<gmrt::draw::FrameSignature>,
+    /// Whether the current frame's raster was elided (pass 23).
+    pub frame_skipped: bool,
 }
 
 impl FrameRenderer {
@@ -93,6 +105,9 @@ impl FrameRenderer {
             backgrounds: Default::default(),
             background_offsets: Vec::new(),
             y_offset: 0,
+            last_raster_signature: None,
+            pending_signature: None,
+            frame_skipped: false,
         }
     }
 
@@ -118,6 +133,8 @@ impl FrameRenderer {
         self.view = None;
         // Per-layer scroll offsets belong to the room being left.
         self.background_offsets.clear();
+        // The canvas was resized/replaced: last frame's composition is gone.
+        self.invalidate_skip();
         self.snapshot(world);
     }
 
@@ -162,7 +179,67 @@ impl FrameRenderer {
     /// Fill the room's clear colour and take the background textures. The
     /// tiles themselves are drawn by the draw pass (`Op::Tile`), depth-sorted
     /// with the instances the way the runner's own draw list is.
+    /// Drop the last-raster signature (pass 23): the composed canvas no
+    /// longer holds a reusable frame (room entry, resize, clear).
+    pub fn invalidate_skip(&mut self) {
+        self.last_raster_signature = None;
+        self.pending_signature = None;
+        self.frame_skipped = false;
+    }
+
+    /// Fold this renderer's inputs into a frame signature (pass 23):
+    /// canvas size, texture/font/background Arc identities, and the full
+    /// origins map (id + f64 bits; completeness over sampling — ~957
+    /// entries, folded every armed frame). Returns false for band
+    /// canvases (y_offset != 0) and empty surfaces: they never skip.
+    pub fn signature_inputs_fold(
+        &self,
+        h: &mut gmrt::draw::SignatureHasher,
+        layers: &[gmdata::room::BackgroundLayer],
+    ) -> bool {
+        if self.y_offset != 0 || self.canvas.width == 0 || self.canvas.height == 0 {
+            return false;
+        }
+        h.word(0x4652_414d); // "FRAM"
+        h.u32(self.canvas.width);
+        h.u32(self.canvas.height);
+        h.word(std::sync::Arc::as_ptr(&self.textures) as *const u8 as usize as u64);
+        h.word(std::sync::Arc::as_ptr(&self.backgrounds) as *const u8 as usize as u64);
+        h.word(self.textures.len() as u64);
+        h.word(self.backgrounds.len() as u64);
+        h.word(self.fonts.len() as u64);
+        for (slot, font) in self.fonts.iter() {
+            h.i32(*slot);
+            h.word(std::sync::Arc::as_ptr(font) as *const u8 as usize as u64);
+        }
+        // Background offsets AFTER this frame's advance: the behind pass
+        // adds hspeed/vspeed per enabled layer (missing entries start at
+        // 0.0, exactly `advance_offsets`). A moving parallax layer changes
+        // the signature every frame and so never skips; a still one keeps
+        // a stable signature and skips.
+        h.word(layers.len() as u64);
+        for (i, layer) in layers.iter().enumerate() {
+            let (ox, oy) = self.background_offsets.get(i).copied().unwrap_or((0.0, 0.0));
+            if layer.enabled {
+                h.f64(ox + layer.hspeed as f64);
+                h.f64(oy + layer.vspeed as f64);
+            } else {
+                h.f64(ox);
+                h.f64(oy);
+            }
+        }
+        h.word(self.origins.len() as u64);
+        for (id, (ox, oy)) in self.origins.iter() {
+            h.i32(*id);
+            h.f64(*ox);
+            h.f64(*oy);
+        }
+        true
+    }
+
     pub fn room(&mut self, colour: u32, backgrounds: &std::sync::Arc<BackgroundTable>) {
+        // A fresh clear replaces the composed frame: no reuse after this.
+        self.invalidate_skip();
         self.canvas.fill_gm_colour(colour);
         // The caller repeats this every frame to clear the canvas. The
         // background map is large (every texture's pixels), so cloning it
@@ -186,6 +263,20 @@ impl FrameRenderer {
 
     /// Draw one background layer, tiled as the layer says. `behind` selects the
     /// layers that draw under the instances; the others are drawn by `end`.
+    /// Advance every layer's scroll offset exactly as the behind pass
+    /// does (pass 23, shared by `layers` and the skip path).
+    fn advance_offsets(&mut self, layers: &[gmdata::room::BackgroundLayer]) {
+        if self.background_offsets.len() < layers.len() {
+            self.background_offsets.resize(layers.len(), (0.0, 0.0));
+        }
+        for (i, layer) in layers.iter().enumerate() {
+            if layer.enabled {
+                self.background_offsets[i].0 += layer.hspeed as f64;
+                self.background_offsets[i].1 += layer.vspeed as f64;
+            }
+        }
+    }
+
     pub fn layers(
         &mut self,
         behind: bool,
@@ -196,16 +287,17 @@ impl FrameRenderer {
         // The behind pass runs once per frame, before the draw list; advance
         // every layer there, including foreground layers drawn by the later
         // pass. The later pass reuses the same offsets.
+        // Pass 23: the foreground pass (`behind == false`) is called by the
+        // shell after `present`; on a skipped frame the composed canvas
+        // already holds those layers, so repaint nothing. The behind pass
+        // on a skipped frame is decided in `background_layers` (which
+        // returns before calling us), so this guard only ever fires for
+        // the foreground shell call.
+        if !behind && self.frame_skipped {
+            return;
+        }
         if behind {
-            if self.background_offsets.len() < layers.len() {
-                self.background_offsets.resize(layers.len(), (0.0, 0.0));
-            }
-            for (i, layer) in layers.iter().enumerate() {
-                if layer.enabled {
-                    self.background_offsets[i].0 += layer.hspeed as f64;
-                    self.background_offsets[i].1 += layer.vspeed as f64;
-                }
-            }
+            self.advance_offsets(layers);
         }
         // Banded replay is for genuinely large surfaces only (see
         // `bgra_to_0rgb`): at normal room sizes it measured slower on the
@@ -370,6 +462,19 @@ impl Renderer for FrameRenderer {
         room: (u32, u32),
     ) {
         self.view = view.map(ViewRect::of);
+        // Pass 23 pre-raster skip: an identical signature means the canvas
+        // still holds this exact frame. Advance scroll offsets exactly as
+        // the behind pass would (parallax must keep moving), paint nothing,
+        // and record the elision for `ops`/`layers(false)` this frame.
+        if self.y_offset == 0
+            && self.pending_signature.is_some()
+            && self.pending_signature == self.last_raster_signature
+        {
+            self.frame_skipped = true;
+            self.advance_offsets(layers);
+            return;
+        }
+        self.frame_skipped = false;
         // Same high threshold as `bgra_to_0rgb`: the clear fill at room
         // sizes is ~0.3 ms serial, and a pool join per frame cost more
         // than it saved on the Mac.
@@ -391,18 +496,62 @@ impl Renderer for FrameRenderer {
         // immutably (textures); a BTreeMap move is constant time.
         let backgrounds = std::sync::Arc::clone(&self.backgrounds);
         self.layers(true, layers, &backgrounds, room);
+        // NOTE: `last_raster_signature` is recorded in `end()`, after the
+        // ops passes — recording it here would make `ops` see a match on
+        // the very first frame and elide its own paint.
     }
     fn begin(&mut self, _w: u32, _h: u32) {
         // The room's colour is the caller's job (it knows the room record).
     }
 
     fn ops(&mut self, ops: &[gmrt::draw::Op]) {
+        // Pass 23: on a skipped frame `background_layers` already decided;
+        // repaint nothing. (Band canvases never carry a pending signature.)
+        // The pending==last check also covers frames with no background
+        // pass at all, where `background_layers` never ran.
+        if self.frame_skipped
+            || (self.y_offset == 0
+                && self.pending_signature.is_some()
+                && self.pending_signature == self.last_raster_signature)
+        {
+            self.frame_skipped = true;
+            return;
+        }
         // The banded replay is the default path; small surfaces and band
         // canvases (y_offset != 0) fall back to the serial loop inside it.
         self.ops_parallel(ops);
     }
 
-    fn end(&mut self) {}
+    fn end(&mut self) {
+        // Record what this frame rasterised so an identical next frame
+        // skips (pass 23). On a skipped frame this is the same signature.
+        self.last_raster_signature = self.pending_signature;
+        // Consume the pending signature for this frame (pass 23). It stays
+        // in `pending_signature` until the next `present` unstashes/replaces
+        // it; clearing here keeps a stray direct `ops` call honest (no
+        // signature => never a match).
+        self.pending_signature = None;
+    }
+
+    fn signature_fold(
+        &mut self,
+        h: &mut gmrt::draw::SignatureHasher,
+        layers: &[gmdata::room::BackgroundLayer],
+    ) -> bool {
+        self.signature_inputs_fold(h, layers)
+    }
+
+    fn set_pending_signature(&mut self, sig: Option<gmrt::draw::FrameSignature>) {
+        self.pending_signature = sig;
+    }
+
+    fn advance_background_offsets(&mut self, layers: &[gmdata::room::BackgroundLayer]) {
+        self.advance_offsets(layers);
+    }
+
+    fn frame_was_skipped(&self) -> bool {
+        self.frame_skipped
+    }
 
     fn set_view(&mut self, view: Option<&gmrt::view::View>) {
         self.view = view.map(ViewRect::of);
@@ -752,11 +901,11 @@ fn blit_rotated(dst: &mut Canvas, tex: &Texture, x: f64, y: f64, xs: f64, ys: f6
                 // Integer composite, as the twin's render core does:
                 // floating-point multiplication drifted one LSB for 154 of
                 // the 256x256 alpha pairs.
-                let a = (p[3] as u32 * tint[3] as u32 / 255) as u8;
+                let a = crate::canvas::div255(p[3] as u32 * tint[3] as u32) as u8;
                 blend(dst, dx, dy, [
-                    (p[0] as f64 * tint[0] as f64 / 255.0) as u8,
-                    (p[1] as f64 * tint[1] as f64 / 255.0) as u8,
-                    (p[2] as f64 * tint[2] as f64 / 255.0) as u8,
+                    crate::canvas::div255(p[0] as u32 * tint[0] as u32) as u8,
+                    crate::canvas::div255(p[1] as u32 * tint[1] as u32) as u8,
+                    crate::canvas::div255(p[2] as u32 * tint[2] as u32) as u8,
                     a,
                 ]);
             }
@@ -806,11 +955,11 @@ fn blit_rotated(dst: &mut Canvas, tex: &Texture, x: f64, y: f64, xs: f64, ys: f6
             if p[3] == 0 {
                 continue;
             }
-            let a = (p[3] as u32 * tint[3] as u32 / 255) as u8;
+            let a = crate::canvas::div255(p[3] as u32 * tint[3] as u32) as u8;
             blend(dst, px, py, [
-                (p[0] as f64 * tint[0] as f64 / 255.0) as u8,
-                (p[1] as f64 * tint[1] as f64 / 255.0) as u8,
-                (p[2] as f64 * tint[2] as f64 / 255.0) as u8,
+                crate::canvas::div255(p[0] as u32 * tint[0] as u32) as u8,
+                crate::canvas::div255(p[1] as u32 * tint[1] as u32) as u8,
+                crate::canvas::div255(p[2] as u32 * tint[2] as u32) as u8,
                 a,
             ]);
         }
@@ -832,11 +981,13 @@ pub fn tint_blend_pixel(dst: &mut Canvas, x: i64, y: i64, src: [u8; 4],
     // the source-over composite floors. Combining them into one
     // division drifts a LSB on the boundary values; the differential
     // suite catches exactly that.
-    let a = src[3] as u32 * tint[3] as u32 / 255;
+    let a = crate::canvas::div255(src[3] as u32 * tint[3] as u32);
     let ia = 255u32 - a;
-    let modc = |s: u8, m: u8| s as u32 * m as u32 / 255;
-    let mix = |s: u8, m: u8, d: u8| (modc(s, m) * a + d as u32 * ia) / 255;
-    let out_a = a + dst.get(x, y)[3] as u32 * ia / 255;
+    let modc = |s: u8, m: u8| crate::canvas::div255(s as u32 * m as u32);
+    let mix = |s: u8, m: u8, d: u8| {
+        crate::canvas::div255(modc(s, m) * a + d as u32 * ia)
+    };
+    let out_a = a + crate::canvas::div255(dst.get(x, y)[3] as u32 * ia);
     dst.set(x, y, [
         mix(src[0], tint[0], dst.get(x, y)[0]) as u8,
         mix(src[1], tint[1], dst.get(x, y)[1]) as u8,

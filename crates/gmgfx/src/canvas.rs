@@ -78,6 +78,17 @@ pub fn bgra_to_0rgb(canvas: &[u8], out: &mut [u32], width: usize) {
         .for_each(|(o, c)| bgra_to_0rgb_serial(c, o));
 }
 
+/// Exact flooring division by 255 for the range every channel product in
+/// the blend paths can reach (`x <= 255*255 = 65025`): `(x + 1 + (x >> 8)) >> 8`
+/// equals `x / 255` for all `x <= 65534` (exhaustively checked in the tests
+/// below; only the unreachable sentinel 65535 differs). The compiler turns
+/// this into shifts/adds instead of a division instruction; the result is
+/// byte-identical to the `/ 255` it replaces. Callers must keep the two
+/// staged floors of the tinted path separate — this only speeds each stage.
+pub const fn div255(x: u32) -> u32 {
+    (x + 1 + (x >> 8)) >> 8
+}
+
 impl Canvas {
     pub fn new(width: u32, height: u32) -> Self {
         Canvas {
@@ -130,8 +141,8 @@ impl Canvas {
         let under = self.get(x, y);
         let a = src[3] as u32;
         let ia = 255u32 - a;
-        let mix = |s: u8, d: u8| ((s as u32 * a + d as u32 * ia) / 255) as u8;
-        let out_a = a + under[3] as u32 * ia / 255;
+        let mix = |s: u8, d: u8| div255(s as u32 * a + d as u32 * ia) as u8;
+        let out_a = a + div255(under[3] as u32 * ia);
         self.set(x, y, [
             mix(src[0], under[0]),
             mix(src[1], under[1]),
@@ -223,6 +234,18 @@ impl Canvas {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn div255_is_exact_flooring_division_on_the_reachable_range() {
+        for x in 0..=65025u32 {
+            assert_eq!(div255(x), x / 255, "div255({x})");
+        }
+        // The blend path's largest intermediate: 255*254 + 255*1 style sums
+        // stay <= 65025, but out_a's product peaks at 255*254.
+        for x in 65026..=65534u32 {
+            assert_eq!(div255(x), x / 255, "div255({x})");
+        }
+    }
 
     #[test]
     fn a_new_canvas_is_black_and_the_room_colour_can_fill_it() {

@@ -117,3 +117,9 @@ against the bindings the game's events declare.
   Delphi classes recovered from RTTI with their instance sizes. Its own classes
   declare no virtual methods, so the engine is static calls — which is why the
   engine's code is reached by address, not by name.
+
+## Agent instructions
+
+See **`AGENTS.md`** (repo root) — including the binding rule that every
+rejected/regressive/nonsense optimisation attempt is recorded in
+`docs/optimization-rejected.md` in the same commit it is measured.

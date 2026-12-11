@@ -673,7 +673,9 @@ impl App {
             }
             window.request_redraw();
         }
-        event_loop.set_control_flow(ControlFlow::Poll);
+        // Sleep until the next paced tick instead of busy-spinning between
+        // 30 Hz frames; winit still wakes immediately on input events.
+        event_loop.set_control_flow(ControlFlow::WaitUntil(self.next_frame));
     }
 }
 

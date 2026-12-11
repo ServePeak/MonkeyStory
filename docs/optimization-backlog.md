@@ -1315,6 +1315,10 @@ Parity: none — the map is derived state and `face_sprites` reads it unchanged.
 
 ## G. Considered, not recommended
 
+> **Superseded by `docs/optimization-rejected.md`** — the canonical ledger of every rejected/
+> regressive/nonsense optimisation attempt with measured numbers (passes 19–23 included).
+> This section is retained as the pre-ledger sketch; the ledger wins on any conflict.
+
 Recorded so they are not proposed again without new information:
 
 * **Interpolate rendering to 60 Hz.** The simulation is 30 Hz and interpolation
