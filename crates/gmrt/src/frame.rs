@@ -136,6 +136,7 @@ pub fn frame_with_background(
     background: Option<FrameBackground<'_>>,
 ) -> Result<(), Error> {
     world.room_change = None;
+    world.frame_presented = false;
     // A previous frame's dead records are kept only while its action lists
     // finish, never across a frame boundary.
     world.purge_dead();
@@ -385,6 +386,7 @@ pub fn frame_with_background(
 
     // ---- camera follow + presentation, after Draw/collision/Step End ----
     present(world, renderer, room_size, background.as_ref(), plan)?;
+    world.frame_presented = true;
     crate::timing::mark(crate::timing::Phase::EndStepPresent, &mut __phase_t);
 
     // ---- animation advance (FUN_004af130): image_index += image_speed,

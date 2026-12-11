@@ -1151,3 +1151,32 @@ re-run green after the retune; the Mac re-measurement is the user's
 Gates: gmgfx suites all green; gmrt frame 31, collision 25, world 25,
 events 17 green. No ms figures are claimed from this VM beyond the
 ratios above; the Mac run's `END STEP + PRESENT` is the field to watch.
+
+## Pass 20 — duplicate fill removed, kernels probed and rejected
+
+The desktop loop's per-frame `renderer.room(colour, …)` clear fill was a
+second full-canvas fill on every presented frame (`present()` already
+fills before the behind layers). Removed; `World::frame_presented`
+(cleared at frame start, set after `present()` returns) gates a single
+retained fill for warps *before* presentation, placed before the
+foreground layers so the warped picture is unchanged. Animation-End
+warps after presentation keep the composed frame. `Scene::enter`'s
+`room()` call stays (installs background textures). Mobile untouched.
+No pass-19 ≥1 M-pixel gate was lowered — serial-path win only, expected
+sub-millisecond on the Mac; no Mac ms is claimed from VM numbers.
+
+Kernel probe (`bench_kernels.rs`, release VM, min of 3 × 200, all
+candidates byte-identical): u128 fill widenings slower (640×480
+113.7 µs current vs 141.0/161.9 µs; 1300×550 381.1 vs 564.9/475.9 µs);
+u32-mask conversion a wash/loss (501.0/1080.5 µs byte-wise vs
+557.5/1047.5 µs), u64-pair slower (599.7/1235.7 µs). Kernels unchanged —
+bandwidth-bound. `blit_part` run-length extension considered and rejected
+on the same evidence (dense opaque path already copies; extension would
+need its own measured bench, not an unmeasured ship).
+
+Gates rerun (release, VM): gmgfx `--tests` all green (incl. `draw_order`
+7/7 with `banded_replay_matches_serial_replay`, `gpu_parity` 3/3);
+gmrt frame 31, collision 25, world 25, events 17 green. Desktop
+`main.rs` cannot compile on this Linux VM (minifb/cc-rs), so that edit
+is inspection-verified, exactly as pass 19; the `world.rs`/`frame.rs`
+flag edits are covered by the gmrt suites above.

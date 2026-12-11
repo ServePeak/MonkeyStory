@@ -267,7 +267,14 @@ pub struct World {
     pub clock: u64,
     /// Set when a phase asked for a room change; the frame loop checks it after
     /// every phase, which is what makes a warp instant.
-    pub room_change: Option<i32>,
+            pub room_change: Option<i32>,
+    /// Whether this frame's presentation has composed the canvas. The shell
+    /// uses it to tell a frame that warped before presentation (canvas still
+    /// holds the previous frame) from one that warped after (canvas holds
+    /// this frame's finished picture): cleared at frame start, set once
+    /// `present` has run. Animation End can warp after presentation, so
+    /// `room_change` alone cannot distinguish the two.
+    pub frame_presented: bool,
     /// A `game_load` whose target room still has to be entered. The binary
     /// carries this across the room change and applies it after the room's
     /// Create/Room Start events, so the save wins over the room's defaults.
@@ -521,6 +528,7 @@ impl Default for World {
             next_ui_group: 1,
             clock: 0,
             room_change: None,
+            frame_presented: false,
             pending_load: None,
             self_id: 0,
             other_id: 0,

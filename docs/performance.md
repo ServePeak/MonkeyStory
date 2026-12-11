@@ -717,6 +717,35 @@ frame/collision/world/events, and `extract_tree --verify`. The one
 intentional non-change: `std::thread::scope` per frame was measured and
 rejected — see `crates/gmgfx/examples/bench_present_threads.rs`.
 
+## Pass 20 — duplicate clear fill removed (serial present path)
+
+The desktop loop filled the whole canvas with the room clear colour every
+frame (`renderer.room(colour, …)`), then `present()` inside
+`frame_with_background` filled it again before the behind layers — one
+full-canvas fill wasted per presented frame. The loop call is gone;
+`Scene::enter`'s `room()` (which also installs the background textures)
+stays. `World::frame_presented` (cleared at frame start beside
+`room_change`, set once `present()` returns) tells the shell which frames
+still need the fill: a frame that warps *before* presentation fills once
+between the frame call and the foreground `layers(false, …)` — the same
+picture as before — while a frame that warps *after* presentation
+(Animation End) keeps its composed picture untouched. Mobile is unchanged
+(setup-only `room()`; it already presented the stale canvas on warps).
+No ≥1 M-pixel parallel gate from pass 19 was lowered; this is a serial-path
+saving only, expected sub-millisecond and not a Mac figure.
+
+Kernels were probed and deliberately left alone
+(`crates/gmgfx/examples/bench_kernels.rs`, release, VM, min of 3 × 200,
+byte-identical asserts): widening `fill_pixels` to u128 splats was slower
+(640×480: 113.7 µs current vs 141.0/161.9 µs; 1300×550: 381.1 vs
+564.9/475.9 µs) and word-masking `bgra_to_0rgb_serial` washed or lost
+(501.0/1080.5 µs byte-wise vs 557.5/1047.5 µs u32-mask, 599.7/1235.7 µs
+u64-pair) — the byte planes are bandwidth-bound. `blit_part` run-length
+extension was considered and rejected on the same evidence: its dense
+Normal path already copies opaque pixels directly, and any run extension
+would need its own measured bench under the byte-identical gates rather
+than shipping unmeasured.
+
 ---
 
 ## Changing this file

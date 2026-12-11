@@ -1364,7 +1364,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // The layers stay borrowed from the game's room record (E3): cloning
         // them every frame allocated a fresh vector to draw and immediately
         // drop.
-        scene.renderer.room(colour, &scene.backgrounds);
+        // No per-frame clear fill here: `present` inside the frame fills the
+        // clear colour and draws the behind layers, so filling again here
+        // was a second full-canvas pass every frame. A frame that warps
+        // before presentation returns without composing the canvas, though,
+        // so it still needs the fill (then the foreground layers below paint
+        // over it) rather than presenting the previous frame. `frame_presented`
+        // distinguishes that from a warp after presentation (Animation End),
+        // whose finished picture must be kept. The background textures were
+        // installed once by `Scene::enter`'s `room()` call.
         let background = FrameBackground {
             colour,
             layers: &room.backgrounds,
@@ -1377,6 +1385,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             (scene.room_width, scene.room_height),
             Some(background),
         )?;
+        if !scene.world.frame_presented {
+            scene.renderer.canvas.fill_gm_colour(colour);
+        }
         scene.renderer.layers(
             false,
             &room.backgrounds,
