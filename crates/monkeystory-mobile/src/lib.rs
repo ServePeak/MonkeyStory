@@ -668,12 +668,7 @@ impl App {
                 let mut buf = surface.buffer_mut().expect("buffer");
                 let px = &scene.renderer.canvas.pixels;
                 let slice = buf.as_mut();
-                for (slot, p) in slice.iter_mut().zip(px.chunks_exact(4)) {
-                    let b = p[0] as u32;
-                    let g = p[1] as u32;
-                    let r = p[2] as u32;
-                    *slot = (r << 16) | (g << 8) | b;
-                }
+                gmgfx::canvas::bgra_to_0rgb(px, slice, w as usize);
                 let _ = buf.present();
             }
             window.request_redraw();

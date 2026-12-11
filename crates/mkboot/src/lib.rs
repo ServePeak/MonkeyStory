@@ -196,27 +196,81 @@ pub(crate) fn share_pixels(
     pixels
 }
 
+
 /// Dedup pass for the `load` (stream) path, which decodes whole sections
 /// before assembling. Idempotent after the walk path's incremental sharing.
+///
+/// Two passes: first share the raw allocations between byte-identical
+/// payloads (cheap, hash-only), then recode each **distinct** payload once
+/// on the rayon pool. `compact_rgba` is a pure per-payload function, and
+/// duplicates now resolve to the same shared `Arc`, so compaction is the
+/// only expensive half of loading and it is embarrassingly parallel — the
+/// OS places the workers wherever cores are free.
 fn dedup_payloads(
     sounds: &mut [Option<Sound>],
     sprites: &mut [Option<Sprite>],
     backgrounds: &mut [Option<Background>],
 ) {
     let mut cache: HashMap<(u32, u32, usize, u64), Vec<Arc<[u8]>>> = HashMap::new();
-    let mut compacted: HashMap<usize, gmdata::sprite::SharedCompact> = HashMap::new();
     for s in sounds.iter_mut().flatten() {
         if let Some(a) = s.audio.take() {
             s.audio = Some(share_pixels(&mut cache, 0, 0, a));
         }
     }
+    // The compaction cache in `compact_bitmap` is populated one bitmap at a
+    // time, so this pass only shares the raw bytes and leaves each bitmap
+    // holding its shared raw `Arc`. The expensive recode happens below,
+    // once per distinct allocation, in parallel.
+    let mut slots: Vec<&mut gmdata::sprite::Bitmap> = Vec::new();
     for s in sprites.iter_mut().flatten() {
         for f in s.frames.iter_mut() {
-            compact_bitmap(f, &mut cache, &mut compacted);
+            slots.push(f);
         }
     }
     for b in backgrounds.iter_mut().flatten() {
-        compact_bitmap(&mut b.bitmap, &mut cache, &mut compacted);
+        slots.push(&mut b.bitmap);
+    }
+    // Distinct payloads keyed by shared-raw allocation identity: after
+    // `share_pixels`, byte-identical payloads share one `Arc`, so the
+    // identity is the payload's identity.
+    let mut work: Vec<(u32, u32, Arc<[u8]>)> = Vec::new();
+    let mut seen: HashMap<usize, usize> = HashMap::new();
+    for (i, bm) in slots.iter_mut().enumerate() {
+        let (w, h) = (bm.width, bm.height);
+        let shared = share_pixels(&mut cache, w, h, bm.pixels());
+        let id = Arc::as_ptr(&shared) as *const u8 as usize;
+        let slot_idx = *seen.entry(id).or_insert_with(|| {
+            work.push((w, h, Arc::clone(&shared)));
+            work.len() - 1
+        });
+        // Park the shared raw in the bitmap; the recode below replaces it.
+        bm.storage = gmdata::sprite::PixelStorage::Raw(Arc::clone(&shared));
+        let _ = slot_idx;
+        let _ = i;
+    }
+    // Compact each distinct payload exactly once, in parallel.
+    use rayon::prelude::*;
+    let results: Vec<gmdata::sprite::PixelStorage> = work
+        .par_iter()
+        .map(|(w, h, px)| gmdata::sprite::compact_rgba(*w, *h, Arc::clone(px)))
+        .collect();
+    let by_id: HashMap<usize, usize> = seen;
+    for bm in slots {
+        let shared_id = match &bm.storage {
+            gmdata::sprite::PixelStorage::Raw(p) => Arc::as_ptr(p) as *const u8 as usize,
+            _ => continue,
+        };
+        if let Some(&wi) = by_id.get(&shared_id) {
+            match &results[wi] {
+                gmdata::sprite::PixelStorage::Compact(c) => {
+                    bm.storage = gmdata::sprite::PixelStorage::Compact(Arc::clone(c));
+                }
+                gmdata::sprite::PixelStorage::Raw(p) => {
+                    bm.storage = gmdata::sprite::PixelStorage::Raw(Arc::clone(p));
+                }
+                gmdata::sprite::PixelStorage::Lazy(_) => {}
+            }
+        }
     }
 }
 

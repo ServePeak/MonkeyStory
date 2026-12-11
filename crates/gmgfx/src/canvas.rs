@@ -12,6 +12,72 @@ pub struct Canvas {
     pub pixels: Vec<u8>,
 }
 
+/// Fill a BGRA byte slice with a GM BGR colour (see `Canvas::fill_gm_colour`).
+/// Free-standing so the renderer's row-band background pass can fill one band
+/// slice per worker thread without the rest of the canvas in scope.
+pub fn fill_pixels(pixels: &mut [u8], bgr: u32) {
+    let r = (bgr & 0xFF) as u8;
+    let g = ((bgr >> 8) & 0xFF) as u8;
+    let b = ((bgr >> 16) & 0xFF) as u8;
+    // Sixteen bytes at a time: a repeated four-pixel pattern stored with
+    // one wide copy. The earlier four-byte chunk loop left the compiler
+    // with a per-pixel copy it did not widen, and the fill alone cost
+    // ~1.3 ms of a 640x480 title frame on the VM probe.
+    let quad = [b, g, r, 0xFF];
+    let mut wide = [0u8; 16];
+    for i in 0..4 {
+        wide[i * 4..i * 4 + 4].copy_from_slice(&quad);
+    }
+    let mut chunks = pixels.chunks_exact_mut(16);
+    for px in &mut chunks {
+        px.copy_from_slice(&wide);
+    }
+    for px in chunks.into_remainder().chunks_exact_mut(4) {
+        px.copy_from_slice(&quad);
+    }
+}
+
+/// Serial BGRA -> 0RGB core (one `chunks_exact(4)` walk). Kept as the
+/// reference the parallel paths must match byte for byte.
+fn bgra_to_0rgb_serial(canvas: &[u8], out: &mut [u32]) {
+    for (slot, px) in out.iter_mut().zip(canvas.chunks_exact(4)) {
+        let b = px[0] as u32;
+        let g = px[1] as u32;
+        let r = px[2] as u32;
+        *slot = (r << 16) | (g << 8) | b;
+    }
+}
+
+/// Convert canvas BGRA bytes to the 0RGB `u32` slice a window presents,
+/// truncating to whichever of `canvas`/`out` is shorter (the call sites zip
+/// the same way). Only very large surfaces (at least a megapixel, ~3x the
+/// 1300x550 cage room) split the walk into 64-row bands over the process
+/// rayon pool — the bands are disjoint slices, so the result is
+/// byte-identical to the serial walk. The threshold is deliberately high:
+/// the first version of this pass split at 16K pixels and on the Mac every
+/// title frame (640x480) paid a pool wake/join for a sub-millisecond walk,
+/// which measured *slower* than serial (title present 3-5 ms -> 10-27 ms);
+/// the VM probe that motivated it had back-to-back iterations keeping the
+/// pool hot, unlike a 30 Hz frame that goes cold between presents.
+/// `width` is the canvas row length in pixels.
+pub fn bgra_to_0rgb(canvas: &[u8], out: &mut [u32], width: usize) {
+    let n = out.len().min(canvas.len() / 4);
+    if n == 0 {
+        return;
+    }
+    let out = &mut out[..n];
+    let canvas = &canvas[..n * 4];
+    if n < 1 << 20 || width == 0 || width > n {
+        bgra_to_0rgb_serial(canvas, out);
+        return;
+    }
+    use rayon::prelude::*;
+    let chunk_px = width.saturating_mul(64);
+    out.par_chunks_mut(chunk_px)
+        .zip(canvas.par_chunks(chunk_px * 4))
+        .for_each(|(o, c)| bgra_to_0rgb_serial(c, o));
+}
+
 impl Canvas {
     pub fn new(width: u32, height: u32) -> Self {
         Canvas {
@@ -24,25 +90,7 @@ impl Canvas {
     /// Fill the whole canvas with a colour given as GM's BGR integer
     /// (0x00BBGGRR; `c_red` is 0x0000FF, `c_blue` is 0xFF0000).
     pub fn fill_gm_colour(&mut self, bgr: u32) {
-        let r = (bgr & 0xFF) as u8;
-        let g = ((bgr >> 8) & 0xFF) as u8;
-        let b = ((bgr >> 16) & 0xFF) as u8;
-        // Sixteen bytes at a time: a repeated four-pixel pattern stored with
-        // one wide copy. The earlier four-byte chunk loop left the compiler
-        // with a per-pixel copy it did not widen, and the fill alone cost
-        // ~1.3 ms of a 640x480 title frame on the VM probe.
-        let quad = [b, g, r, 0xFF];
-        let mut wide = [0u8; 16];
-        for i in 0..4 {
-            wide[i * 4..i * 4 + 4].copy_from_slice(&quad);
-        }
-        let mut chunks = self.pixels.chunks_exact_mut(16);
-        for px in &mut chunks {
-            px.copy_from_slice(&wide);
-        }
-        for px in chunks.into_remainder().chunks_exact_mut(4) {
-            px.copy_from_slice(&quad);
-        }
+        fill_pixels(&mut self.pixels, bgr);
     }
 
     /// Resize the surface in place, keeping the allocation. The caller fills

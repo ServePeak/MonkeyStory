@@ -11,3 +11,4 @@ gmrt = { path = "../gmrt" }
 gmvm = { path = "../gmvm" }
 gmsnd = { path = "../gmsnd" }
 miniz_oxide = "0.8"
+rayon = "1.12.0"

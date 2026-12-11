@@ -411,12 +411,7 @@ fn apply_scene_window(
 /// is the first real picture of the destination.
 fn present_buffer(canvas: &gmgfx::canvas::Canvas, surface: (u32, u32)) -> Vec<u32> {
     let mut buffer = vec![0u32; (surface.0 * surface.1) as usize];
-    for (slot, px) in buffer.iter_mut().zip(canvas.pixels.chunks_exact(4)) {
-        let b = px[0] as u32;
-        let g = px[1] as u32;
-        let r = px[2] as u32;
-        *slot = (r << 16) | (g << 8) | b;
-    }
+    gmgfx::canvas::bgra_to_0rgb(&canvas.pixels, &mut buffer, surface.0 as usize);
     buffer
 }
 
@@ -1403,14 +1398,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let px = &scene.renderer.canvas.pixels;
         {
             let mut buffer = shared.buffer.lock();
-            // One `chunks_exact(4)` walk with `zip`, as `present_buffer` does:
-            // the indexed form paid three bounds checks per pixel.
-            for (slot, p) in buffer.iter_mut().zip(px.chunks_exact(4)) {
-                let b = p[0] as u32;
-                let g = p[1] as u32;
-                let r = p[2] as u32;
-                *slot = (r << 16) | (g << 8) | b;
-            }
+            gmgfx::canvas::bgra_to_0rgb(px, &mut buffer, scene.surface.0 as usize);
         }
         // `--debug` overlay: stamp the sampler's cached lines onto this
         // frame's buffer before presenting (see below). `tick` refreshes

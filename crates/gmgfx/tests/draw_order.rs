@@ -17,6 +17,7 @@ use gmgfx::renderer::FrameRenderer;
 use gmgfx::texture::Texture;
 use gmdata::room::BackgroundLayer;
 use gmrt::draw::Op;
+use gmrt::render::Renderer;
 use std::collections::BTreeMap;
 
 /// A uniform texture of the given size and raw BGRA pixel.
@@ -148,6 +149,73 @@ fn foreground_layers_draw_after_sprites() {
     front.foreground = true;
     r.layers(false, &[front], &textures(), (32, 32));
     assert_eq!(r.canvas.get(0, 0), [0, 255, 0, 255], "foreground layer over the sprite");
+}
+
+/// The parallel (banded) replay added for the threading pass must be
+/// byte-identical to the serial replay. Two 1024x1024 renderers (the
+/// banded paths only engage at >= 1M pixels and >= 64 ops since the Mac
+/// regression retune) draw the same op list (sprites, a stretched
+/// sprite, a part, tiles) plus the same background layers; one goes
+/// sequential, the other through the banded `Renderer::ops`/`layers`
+/// paths. Any pixel difference fails here.
+#[test]
+fn banded_replay_matches_serial_replay() {
+    fn scene() -> (FrameRenderer, BackgroundLayer, Vec<Op>) {
+        let mut r = FrameRenderer::new(1024, 1024);
+        r.room(ROOM_RED, &textures());
+        let mut layer = behind_layer(0);
+        layer.tile_h = true;
+        layer.tile_v = true;
+        layer.hspeed = 0;
+        layer.vspeed = 0;
+        let mut ops = vec![
+            Op::Sprite { sprite: 7, subimg: 0.0, x: 3.0, y: 5.0, xscale: 1.0, yscale: 1.0, rot: 0.0, colour: 0x00FF_FFFF, alpha: 1.0 },
+            Op::Sprite { sprite: 8, subimg: 0.0, x: 40.0, y: 20.0, xscale: 2.0, yscale: 1.0, rot: 0.0, colour: 0x00FF_FFFF, alpha: 1.0 },
+            Op::SpriteStretched { sprite: 7, subimg: 0.0, x: 0.0, y: 30.0, w: 48.0, h: 9.0, colour: 0x00FF_FFFF, alpha: 1.0 },
+            Op::SpritePart { sprite: 7, subimg: 0.0, left: 1.0, top: 1.0, w: 3.0, h: 2.0, x: 10.0, y: 44.0, xscale: 1.0, yscale: 1.0, colour: 0x00FF_FFFF, alpha: 1.0 },
+            Op::Tile { bg: 0, sx: 0, sy: 0, w: 8, h: 8, x: 16.0, y: 52.0 },
+            Op::Rectangle { x1: 2.0, y1: 58.0, x2: 20.0, y2: 62.0, filled: true, colour: 0x00FF_FFFF, alpha: 1.0 },
+            Op::Sprite { sprite: 7, subimg: 0.0, x: 50.0, y: 55.0, xscale: 1.0, yscale: 1.0, rot: 0.0, colour: 0x00FF_FFFF, alpha: 1.0 },
+            Op::Sprite { sprite: 7, subimg: 0.0, x: 10.0, y: 8.0, xscale: 1.0, yscale: 1.0, rot: 0.0, colour: 0x00FF_FFFF, alpha: 1.0 },
+        ];
+        // Pad past the 64-op banding gate with sprites scattered over the
+        // whole surface, so several bands have work at differing rows.
+        for i in 0..72i32 {
+            ops.push(Op::Sprite {
+                sprite: 7,
+                subimg: 0.0,
+                x: ((i * 137) % 1000) as f64,
+                y: ((i * 291) % 1000) as f64,
+                xscale: 1.0,
+                yscale: 1.0,
+                rot: 0.0,
+                colour: 0x00FF_FFFF,
+                alpha: 1.0,
+            });
+        }
+        (r, layer, ops)
+    }
+    let (mut serial, layer_s, ops) = scene();
+    let (mut banded, layer_b, _ops2) = scene();
+    for r in [&mut serial, &mut banded] {
+        r.textures = std::sync::Arc::new(BTreeMap::from([
+            (7, vec![tex(4, 4, [0, 0, 255, 255])]),
+            (8, vec![tex(4, 4, [255, 0, 0, 255])]),
+        ]).into());
+        r.origins = BTreeMap::from([(7, (0.0, 0.0)), (8, (0.0, 0.0))]);
+    }
+    // Serial: layers then ops, in order.
+    serial.layers(true, &[layer_s], &textures(), (1024, 1024));
+    for op in &ops {
+        serial.op(op);
+    }
+    // Banded: the trait-level paths the frame loop calls.
+    banded.layers(true, &[layer_b], &textures(), (1024, 1024));
+    Renderer::ops(&mut banded, &ops);
+    assert_eq!(
+        banded.canvas.pixels, serial.canvas.pixels,
+        "banded replay must be byte-identical to the serial replay"
+    );
 }
 
 #[test]

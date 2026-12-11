@@ -1103,3 +1103,51 @@ title frame identically. gmgfx suites re-verified with a valid
 `MONKEYSTORY_EXE` (text_align 5, scene_frame 4, smoke_frame 1, fonts
 2; the intervening failures were this VM's missing exe fixture, not
 the code).
+
+### Pass 19: threading the order-independent CPU work
+
+New request: break CPU work into threads so the OS can place it. What
+cannot be parallelised without breaking 30 Hz determinism: the GML
+simulation, collision dispatch and the draw-op classification (one
+`World`, fixed order). What can, and now does, via a persistent rayon
+pool (`rayon = "1.12.0"`, added to `gmgfx` and `mkboot`; no dep was in the
+workspace before):
+
+- **Present conversion** — `gmgfx::canvas::bgra_to_0rgb`, 64-row bands
+  above 1 M pixels (retuned, see below), wired into desktop
+  `present_buffer` + the main-loop conversion and mobile present. Fresh
+  `std::thread::scope` spawns per frame measured **0.30×** at 640×480 /
+  0.58× at 1300×550 (`bench_present_threads`, release, VM): spawning
+  costs more than the walk. The persistent pool on the VM: 1.03–1.92×
+  (title) and 0.96–1.70× (cage) across repeated runs — bandwidth-bound
+  there, so quoted as ratios only.
+- **Background fill + layers** — `background_layers`' clear fill banded
+  with `fill_pixels`; `layers()` replays each pass per row band against a
+  band canvas (`y_offset` shifts destinations; clip/sampling/blending
+  unchanged). Offsets advance once; only tiled/stretch/plain layers are
+  used (all canvas-height-independent).
+- **Draw ops** — `Renderer::ops` now routes through `ops_parallel`: same
+  op list replayed per band (≥64 ops, ≥1 M pixels). `Line` and outline-
+  `Ellipse` lists stay serial (canvas-dependent walks). Regression test
+  `banded_replay_matches_serial_replay` asserts byte-identity.
+
+**Mac field regression (post-pass-19)**: the user's Mac `--debug` log
+showed title `END STEP + PRESENT` at 10–27 ms (was ~3–5 ms pre-pass-19),
+later rooms falling to 12–20 sim/s, CPU climbing past 100% — the pool
+wake/join plus per-band canvas allocation/copy per frame cost more than
+the work saved; the VM probe kept the pool hot with back-to-back
+iterations, a 30 Hz frame does not. Retune: all three per-frame paths
+(present conversion, clear fill, background layers, draw ops) now engage
+only at ≥1 M pixels (draw ops also ≥64 ops), band count capped at 8 ×
+≥64 rows, and the band canvases reuse the zero-filled allocation instead
+of allocating twice. Load-time compaction stays parallel (large,
+one-shot, fine). gmgfx suites and gmrt frame/collision/world/events
+re-run green after the retune; the Mac re-measurement is the user's
+`build_app.sh` + `--debug` run.
+- **Load compaction** — `mkboot::dedup_payloads` shares raw payloads
+  first, then `compact_rgba`s each distinct payload once in parallel;
+  `extract_tree --verify` OK (907 sprites, 40 share-groups).
+
+Gates: gmgfx suites all green; gmrt frame 31, collision 25, world 25,
+events 17 green. No ms figures are claimed from this VM beyond the
+ratios above; the Mac run's `END STEP + PRESENT` is the field to watch.

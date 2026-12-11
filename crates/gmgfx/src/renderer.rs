@@ -71,6 +71,14 @@ pub struct FrameRenderer {
     /// those layers never moved. One offset per layer index, advanced once on
     /// the behind pass (the first call each frame).
     pub background_offsets: Vec<(f64, f64)>,
+    /// Row offset of this renderer's canvas within the full frame: 0 for the
+    /// real canvas, the band's top row for a band canvas (see
+    /// `background_layers`/`ops_parallel`). Ops and map still compute in
+    /// full-frame coordinates; the offset is applied only to the canvas
+    /// height-width clip and to the destination y handed to the blitters, so
+    /// a band replay lands on exactly the pixels the full-canvas replay
+    /// writes there.
+    pub y_offset: i64,
 }
 
 impl FrameRenderer {
@@ -84,6 +92,7 @@ impl FrameRenderer {
             fonts: BTreeMap::new(),
             backgrounds: Default::default(),
             background_offsets: Vec::new(),
+            y_offset: 0,
         }
     }
 
@@ -198,6 +207,93 @@ impl FrameRenderer {
                 }
             }
         }
+        // Banded replay is for genuinely large surfaces only (see
+        // `bgra_to_0rgb`): at normal room sizes it measured slower on the
+        // Mac than the serial pass, because every frame paid a pool
+        // wake/join plus per-band canvas allocation for work the serial
+        // tiled blit already finishes in well under a millisecond.
+        if self.y_offset == 0 && self.canvas.width as u64 * self.canvas.height as u64 >= 1 << 20 {
+            let (w, h) = (self.canvas.width, self.canvas.height);
+            let nothing = layers.iter().all(|l| !l.enabled || l.foreground != !behind);
+            if !nothing {
+                return self.layers_banded(behind, layers, backgrounds, room, w, h);
+            }
+        }
+        self.layers_serial(behind, layers, backgrounds, room);
+    }
+
+    /// Draw this pass's layers (already offset-advanced) into the rows below
+    /// `y_offset` by replaying the serial pass against a band canvas: the
+    /// band is a shifted copy of the canvas, the view is lifted by the same
+    /// shift, and the paint is clipped to the band's rows. Sampling and
+    /// blending arithmetic are unchanged, so the rows are byte-identical.
+    fn layers_banded(
+        &mut self,
+        behind: bool,
+        layers: &[gmdata::room::BackgroundLayer],
+        backgrounds: &BackgroundTable,
+        room: (u32, u32),
+        w: u32,
+        h: u32,
+    ) {
+        use rayon::prelude::*;
+        // Every layer form paints pixels independently of canvas height:
+        // sampling is computed from (dest - origin), and both shift by the
+        // same band offset, so tiled, stretched and plain layers all replay
+        // byte-identically into a band. (Lines and ellipse outlines are the
+        // canvas-dependent walks; they live in the op pass, not here.)
+        let bands = rayon::current_num_threads().min(8).min(h as usize / 64).max(1);
+        if bands <= 1 {
+            return self.layers_serial(behind, layers, backgrounds, room);
+        }
+        let rows_per = (h as usize).div_ceil(bands);
+        let offsets = self.background_offsets.clone();
+        let view = self.view;
+        let textures = std::sync::Arc::clone(&self.textures);
+        let fonts = self.fonts.clone();
+        let backgrounds_arc = std::sync::Arc::clone(&self.backgrounds);
+        let mut out: Vec<&mut [u8]> = Vec::with_capacity(bands);
+        {
+            let mut rest: &mut [u8] = &mut self.canvas.pixels;
+            for b in 0..bands {
+                let lo = b * rows_per;
+                let hi = ((b + 1) * rows_per).min(h as usize);
+                let rows = hi.saturating_sub(lo);
+                if rows == 0 {
+                    break;
+                }
+                let (band_slice, tail) = std::mem::take(&mut rest).split_at_mut(rows * w as usize * 4);
+                out.push(band_slice);
+                rest = tail;
+            }
+        }
+        out.par_iter_mut().enumerate().for_each(|(band, slice)| {
+            let lo = band * rows_per;
+            let rows = slice.len() / (w as usize * 4);
+            let mut bg = FrameRenderer::new(w, rows as u32);
+            // `FrameRenderer::new` zero-filled a fresh canvas only for the
+            // next line to overwrite it with the slice copy; reuse that
+            // allocation instead of allocating twice per band per frame.
+            bg.canvas.pixels.clear();
+            bg.canvas.pixels.extend_from_slice(slice);
+            bg.y_offset = lo as i64;
+            bg.view = view;
+            bg.textures = std::sync::Arc::clone(&textures);
+            bg.fonts = fonts.clone();
+            bg.backgrounds = std::sync::Arc::clone(&backgrounds_arc);
+            bg.background_offsets = offsets.clone();
+            bg.layers_serial(behind, layers, backgrounds, room);
+            slice.copy_from_slice(&bg.canvas.pixels);
+        });
+    }
+
+    fn layers_serial(
+        &mut self,
+        behind: bool,
+        layers: &[gmdata::room::BackgroundLayer],
+        backgrounds: &BackgroundTable,
+        room: (u32, u32),
+    ) {
         for (index, layer) in layers.iter().enumerate() {
             if !layer.enabled || layer.foreground != !behind {
                 continue;
@@ -218,7 +314,7 @@ impl FrameRenderer {
                 // aspect, so it fills the room exactly.
                 let (dx, dy) = self.map(0.0, 0.0);
                 let (x1, y1) = self.map(room.0 as f64, room.1 as f64);
-                blit(&mut self.canvas, tex, dx, dy, (x1 - dx) / tw, (y1 - dy) / th, Blend::Normal);
+                blit(&mut self.canvas, tex, dx, dy - self.y_offset as f64, (x1 - dx) / tw, (y1 - dy) / th, Blend::Normal);
                 continue;
             }
             // A tiled layer wraps its scroll offset by one tile; the extra
@@ -248,6 +344,7 @@ impl FrameRenderer {
             let scale_x = self.view.map(|v| v.sx).unwrap_or(1.0);
             let scale_y = self.view.map(|v| v.sy).unwrap_or(1.0);
             let (bx, by) = self.map(first_x, first_y);
+            let by = by - self.y_offset as f64;
             if scale_x == 1.0 && scale_y == 1.0 {
                 blit_tiled(&mut self.canvas, tex, bx, by, 1.0, 1.0, cols, rows, Blend::Normal);
             } else {
@@ -256,7 +353,7 @@ impl FrameRenderer {
                         let wx = first_x + tx as f64 * tw;
                         let wy = first_y + ty as f64 * th;
                         let (dx, dy) = self.map(wx, wy);
-                        blit(&mut self.canvas, tex, dx, dy, scale_x, scale_y, Blend::Normal);
+                        blit(&mut self.canvas, tex, dx, dy - self.y_offset as f64, scale_x, scale_y, Blend::Normal);
                     }
                 }
             }
@@ -273,7 +370,22 @@ impl Renderer for FrameRenderer {
         room: (u32, u32),
     ) {
         self.view = view.map(ViewRect::of);
-        self.canvas.fill_gm_colour(colour);
+        // Same high threshold as `bgra_to_0rgb`: the clear fill at room
+        // sizes is ~0.3 ms serial, and a pool join per frame cost more
+        // than it saved on the Mac.
+        if self.canvas.pixels.len() >= 1 << 22 && rayon::current_num_threads() > 1 {
+            use rayon::prelude::*;
+            // The clear colour is most of a title frame; splitting it by row
+            // bands is a pure fill, so the bytes cannot differ.
+            let stride = self.canvas.width as usize * 4;
+            if stride > 0 {
+                self.canvas.pixels.par_chunks_mut(stride * 16).for_each(|chunk| {
+                    crate::canvas::fill_pixels(chunk, colour);
+                });
+            }
+        } else {
+            self.canvas.fill_gm_colour(colour);
+        }
         // `layers` borrows the texture map too. Move it out for the call so the
         // renderer is not borrowed both mutably (canvas/offsets) and
         // immutably (textures); a BTreeMap move is constant time.
@@ -285,15 +397,113 @@ impl Renderer for FrameRenderer {
     }
 
     fn ops(&mut self, ops: &[gmrt::draw::Op]) {
-        for op in ops {
-            self.op(op);
-        }
+        // The banded replay is the default path; small surfaces and band
+        // canvases (y_offset != 0) fall back to the serial loop inside it.
+        self.ops_parallel(ops);
     }
 
     fn end(&mut self) {}
 
     fn set_view(&mut self, view: Option<&gmrt::view::View>) {
         self.view = view.map(ViewRect::of);
+    }
+}
+
+impl FrameRenderer {
+    /// Draw the frame's calls in parallel: replay the same op list against
+    /// one row band each, over the rayon pool. Every op paints pixels
+    /// independently (blending is per-pixel local), and each band clips to
+    /// its own rows, so the result is byte-identical to the sequential
+    /// pass — only stricter agreement on the band edges is needed, and the
+    /// clip rectangles already give it. Simulated state never crosses
+    /// threads: the ops are pure records by the time the renderer sees
+    /// them. Small surfaces stay sequential.
+    fn ops_serial(&mut self, ops: &[gmrt::draw::Op]) {
+        for op in ops {
+            self.op(op);
+        }
+    }
+
+    pub fn ops_parallel(&mut self, ops: &[gmrt::draw::Op]) {
+        use rayon::prelude::*;
+        let (w, h) = (self.canvas.width, self.canvas.height);
+        // Lines (Bresenham from the clipped start) and ellipse outlines
+        // (sample count from canvas height) depend on the canvas they walk,
+        // so a list containing either stays on the serial path rather than
+        // risking a pixel difference at a band edge.
+        let canvas_dependent = ops.iter().any(|op| match op {
+            gmrt::draw::Op::Line { .. } => true,
+            gmrt::draw::Op::Ellipse { filled: false, .. } => true,
+            _ => false,
+        });
+        // Only large surfaces band: at room sizes the per-band canvas
+        // allocation + slice copies + pool join measured slower than the
+        // serial replay on the Mac (see `bgra_to_0rgb`).
+        if self.y_offset != 0
+            || canvas_dependent
+            || ops.is_empty()
+            || w == 0
+            || (w as u64) * (h as u64) < 1 << 20
+            || ops.len() < 64
+        {
+            self.ops_serial(ops);
+            return;
+        }
+        let bands = rayon::current_num_threads().min(8).min(h as usize / 64).max(1);
+        if bands <= 1 {
+            self.ops_serial(ops);
+            return;
+        }
+        let rows_per = (h as usize).div_ceil(bands);
+        let offsets = self.background_offsets.clone();
+        let view = self.view;
+        let textures = std::sync::Arc::clone(&self.textures);
+        let fonts = self.fonts.clone();
+        let backgrounds_arc = std::sync::Arc::clone(&self.backgrounds);
+        // Only the origins the op list actually names: cloning the whole
+        // map (957 entries) per band per frame would eat the win.
+        let mut origins: BTreeMap<i32, (f64, f64)> = BTreeMap::new();
+        for op in ops {
+            let sprite = match op {
+                gmrt::draw::Op::Sprite { sprite, .. }
+                | gmrt::draw::Op::SpriteStretched { sprite, .. }
+                | gmrt::draw::Op::SpritePart { sprite, .. } => *sprite,
+                _ => continue,
+            };
+            if let Some(o) = self.origins.get(&sprite) {
+                origins.insert(sprite, *o);
+            }
+        }
+        let mut slices: Vec<&mut [u8]> = Vec::with_capacity(bands);
+        {
+            let mut rest: &mut [u8] = &mut self.canvas.pixels;
+            for b in 0..bands {
+                let lo = b * rows_per;
+                let hi = ((b + 1) * rows_per).min(h as usize);
+                if hi <= lo {
+                    break;
+                }
+                let (band_slice, tail) = std::mem::take(&mut rest).split_at_mut((hi - lo) * w as usize * 4);
+                slices.push(band_slice);
+                rest = tail;
+            }
+        }
+        slices.par_iter_mut().enumerate().for_each(|(band, slice)| {
+            let lo = band * rows_per;
+            let rows = slice.len() / (w as usize * 4);
+            let mut bg = FrameRenderer::new(w, rows as u32);
+            bg.canvas.pixels.clear();
+            bg.canvas.pixels.extend_from_slice(slice);
+            bg.y_offset = lo as i64;
+            bg.view = view;
+            bg.textures = std::sync::Arc::clone(&textures);
+            bg.fonts = fonts.clone();
+            bg.backgrounds = std::sync::Arc::clone(&backgrounds_arc);
+            bg.background_offsets = offsets.clone();
+            bg.origins = origins.clone();
+            bg.ops_serial(ops);
+            slice.copy_from_slice(&bg.canvas.pixels);
+        });
     }
 }
 
@@ -306,6 +516,7 @@ impl FrameRenderer {
             Some(v) => (v.sx, v.sy),
             None => (1.0, 1.0),
         };
+        let yo = self.y_offset as f64;
         match op {
             Op::Sprite { sprite, subimg, x, y, xscale, yscale, rot, colour, alpha } => {
                 let Some(frames) = self.textures.get(sprite) else { return };
@@ -316,7 +527,7 @@ impl FrameRenderer {
                 let tex = &frames[index];
                 let (ox, oy) = self.origins.get(sprite).copied().unwrap_or((0.0, 0.0));
                 let (dx, dy) = self.map(x - ox * xscale, y - oy * yscale);
-                blit_rotated(&mut self.canvas, tex, dx, dy, xscale * sx, yscale * sy, *rot, *colour, *alpha);
+                blit_rotated(&mut self.canvas, tex, dx, dy - yo, xscale * sx, yscale * sy, *rot, *colour, *alpha);
             }
             Op::SpriteStretched { sprite, subimg, x, y, w, h, colour, alpha } => {
                 let Some(frames) = self.textures.get(sprite) else { return };
@@ -327,7 +538,7 @@ impl FrameRenderer {
                 let tex = &frames[index];
                 let (dx, dy) = self.map(*x, *y);
                 if tex.width > 0 && tex.height > 0 {
-                    blit_tinted(&mut self.canvas, tex, dx, dy, w * sx / tex.width as f64, h * sy / tex.height as f64, *colour, *alpha);
+                    blit_tinted(&mut self.canvas, tex, dx, dy - yo, w * sx / tex.width as f64, h * sy / tex.height as f64, *colour, *alpha);
                 }
             }
             Op::SpritePart { sprite, subimg, left, top, w, h, x, y, xscale, yscale, colour, alpha } => {
@@ -352,6 +563,7 @@ impl FrameRenderer {
                     return;
                 }
                 let (dx, dy) = self.map(*x, *y);
+                let dy = dy - yo;
                 // Draw the sub-rectangle straight out of the source texture:
                 // cropping it into a fresh `Texture` first allocated and
                 // copied the bar every frame (the HP/MP/EXP bars and ghosts).
@@ -373,26 +585,27 @@ impl FrameRenderer {
             Op::Rectangle { x1, y1, x2, y2, filled, colour, alpha } => {
                 let (dx1, dy1) = self.map(*x1, *y1);
                 let (dx2, dy2) = self.map(*x2, *y2);
-                draw_rect(&mut self.canvas, dx1, dy1, dx2, dy2, *filled, *colour, *alpha, sx);
+                draw_rect(&mut self.canvas, dx1, dy1 - yo, dx2, dy2 - yo, *filled, *colour, *alpha, sx);
             }
             Op::Line { x1, y1, x2, y2, colour, alpha } => {
                 let (dx1, dy1) = self.map(*x1, *y1);
                 let (dx2, dy2) = self.map(*x2, *y2);
-                draw_line(&mut self.canvas, dx1, dy1, dx2, dy2, *colour, *alpha);
+                draw_line(&mut self.canvas, dx1, dy1 - yo, dx2, dy2 - yo, *colour, *alpha);
             }
             Op::Ellipse { x1, y1, x2, y2, filled, colour, alpha } => {
                 let (dx1, dy1) = self.map(*x1, *y1);
                 let (dx2, dy2) = self.map(*x2, *y2);
-                draw_ellipse(&mut self.canvas, dx1, dy1, dx2, dy2, *filled, *colour, *alpha);
+                draw_ellipse(&mut self.canvas, dx1, dy1 - yo, dx2, dy2 - yo, *filled, *colour, *alpha);
             }
             Op::Tile { bg, sx, sy, w, h, x, y } => {
                 let Some(tex) = self.backgrounds.get(bg) else { return };
                 let (dx, dy) = self.map(*x, *y);
-                blit_part(&mut self.canvas, tex, *sx, *sy, *w, *h, dx, dy, Blend::Normal);
+                blit_part(&mut self.canvas, tex, *sx, *sy, *w, *h, dx, dy - yo, Blend::Normal);
             }
             Op::Text { font, text, x, y, colour, alpha, halign, valign } => {
                 let Some(f) = self.fonts.get(font) else { return };
                 let (dx, dy) = self.map(*x, *y);
+                let dy = dy - yo;
                 let rgba = bgr_to_bgra(*colour, *alpha);
                 // The runner's draw_text (FUN_00549908): split into lines,
                 // shift y by the TOTAL height for the alignment (center:

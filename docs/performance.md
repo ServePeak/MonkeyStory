@@ -656,8 +656,66 @@ lazy texture — boot hung inside `Scene::enter`'s first draw, before
 any window. Fixed via the non-reentrant `gmdata::sprite::expand_lazy`;
 a synthetic lazy-texture test now guards it, and the new
 `first_frame_probe` example exercises the full shell boot order
-(tree, mis-nested tree, and exe) headlessly: all compose the title
-frame identically (923/1004 sampled pixels non-zero).
+(tree, mis-nested tree, and exe) headlessly: all compose the title frame identically (923/1004 sampled pixels non-zero).
+
+---
+
+## Threading (pass 19)
+
+CPU work that is *order-independent* now runs on the process rayon pool
+(`rayon = "1.12.0"` in `gmgfx` and `mkboot`), so the OS places workers on
+whatever cores are free — or on one core, if that is all there is. What
+stays sequential, deliberately: the GML simulation and collision phases
+(they mutate one `World` in a fixed order; parallelising them would break
+30 Hz parity), and the draw-op *classification* in `gmrt::frame::present`
+(world/overlay/strip split). The draw ops themselves are replayed
+in parallel by band (below); that is safe because every op paints pixels
+independently — blending is per-pixel local, never dependent on another
+op's output.
+
+- **Present conversion** (`gmgfx::canvas::bgra_to_0rgb`): the BGRA→0RGB
+  walk both shells run is split into 64-row bands over the pool only
+  above 1 M pixels; below that it stays the serial `chunks_exact(4)` walk.
+  Measured on this VM (`bench_present_threads`, release, output asserted
+  identical): freshly *spawning* threads per frame with
+  `std::thread::scope` was 0.30× (640×480) — spawn cost exceeds the walk.
+  The persistent pool gave 1.03–1.92× at 640×480 and 0.96–1.70× at
+  1300×550 across runs there (VM is bandwidth-bound and throttled; ratios
+  only, no absolute ms claimed) — **but the Mac field test reversed the
+  verdict**: with the original 16 K-pixel threshold every title/cage
+  frame paid 4–6 pool wake/joins plus per-band canvas allocation/copy,
+  and `END STEP + PRESENT` regressed from ~3–5 ms (title) to 10–27 ms,
+  with later rooms dropping to 12–20 sim/s. A 30 Hz frame goes cold
+  between presents; the VM probe's back-to-back iterations kept the pool
+  hot. Thresholds were retuned to ≥1 M pixels (≥64 ops for draw ops) so
+  normal game frames stay serial; the parallel paths remain for
+  genuinely large surfaces.
+- **Background pass** (`FrameRenderer::layers` / `background_layers`):
+  the clear-colour fill and each layer pass are split by row bands at
+  the same ≥1 M-pixel threshold. A band replays the serial pass
+  against a band-sized canvas with `y_offset` shifting destinations;
+  clip, sampling and blending arithmetic are unchanged, so rows are
+  byte-identical. Offsets advance once on the main renderer; workers
+  get copies. Band count is capped at 8 with ≥64 rows per band.
+- **Draw ops** (`FrameRenderer::ops` → `ops_parallel`): the same banded
+  replay, for lists of ≥64 ops on ≥1 M-pixel surfaces. Lists
+  containing a `Line` or an *outline* `Ellipse` stay serial — their
+  walks depend on the canvas they clip against (Bresenham start point,
+  outline sample count), so a band could differ at an edge. Filled
+  ellipses sample from geometry only and stay parallel. Byte-identity
+  pinned by `banded_replay_matches_serial_replay` (gmgfx `draw_order`
+  suite, 1024×1024 so it exercises the banded path).
+- **Load compaction** (`mkboot::dedup_payloads`): the raw-sharing pass
+  runs first (hash-only), then each *distinct* payload is recoded
+  (`compact_rgba`) exactly once on the pool — duplicates share one `Arc`,
+  so parallel work is per distinct payload, not per frame. Results are
+  installed into every sharing bitmap afterwards; `extract_tree
+  --verify` still passes (sprites 907, share-groups 40).
+
+Byte-identity gates rerun after this pass: gmgfx suites (all), gmrt
+frame/collision/world/events, and `extract_tree --verify`. The one
+intentional non-change: `std::thread::scope` per frame was measured and
+rejected — see `crates/gmgfx/examples/bench_present_threads.rs`.
 
 ---
 
