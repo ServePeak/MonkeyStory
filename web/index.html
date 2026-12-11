@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>MonkeyStory</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  html, body { margin: 0; height: 100%; background: #101018; color: #ddd; font: 14px system-ui, sans-serif; }
+  #stage { display: flex; align-items: center; justify-content: center; height: 100%; }
+  canvas { image-rendering: pixelated; cursor: none; background: #000; max-width: 100%; max-height: 100%; }
+  #status { position: fixed; bottom: 12px; left: 50%; transform: translateX(-50%); background: rgba(0,0,0,.7); padding: 6px 12px; border-radius: 6px; }
+  #err { color: #f88; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="game" width="640" height="480"></canvas></div>
+<div id="status"><span id="msg">Loading…</span> <span id="err"></span></div>
+<script type="module">
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+const msg = document.getElementById('msg');
+const err = document.getElementById('err');
+let wasm = null, booted = false;
+
+// ---- IndexedDB save mirror (Review Focus 5: cleared store boots to title)
+const IDB_NAME = 'monkeystory-saves', IDB_STORE = 'files';
+function idbOpen() {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(IDB_NAME, 1);
+    req.onupgradeneeded = () => req.result.createObjectStore(IDB_STORE);
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+async function idbGetAll() {
+  try {
+    const db = await idbOpen();
+    return await new Promise((resolve) => {
+      const tx = db.transaction(IDB_STORE, 'readonly');
+      const req = tx.objectStore(IDB_STORE).getAll();
+      req.onsuccess = () => resolve(req.result || []);
+      req.onerror = () => resolve([]);
+    });
+  } catch { return []; }
+}
+async function idbPutAll(blobs) {
+  try {
+    const db = await idbOpen();
+    const tx = db.transaction(IDB_STORE, 'readwrite');
+    const store = tx.objectStore(IDB_STORE);
+    store.clear();
+    for (const b of blobs) store.put(b);
+  } catch { /* private mode etc: saves just don't persist */ }
+}
+function concatBytes(parts) {
+  let total = 0; for (const p of parts) total += p.length;
+  const out = new Uint8Array(total); let at = 0;
+  for (const p of parts) { out.set(p, at); at += p.length; }
+  return out;
+}
+
+// ---- boot: restore saves, fetch pack with progress, init wasm
+async function boot() {
+  let pack;
+  try {
+    const resp = await fetch('gamedata.pack');
+    if (!resp.ok || !resp.body) throw new Error('gamedata.pack fetch ' + resp.status);
+    const total = +resp.headers.get('Content-Length') || 0;
+    const reader = resp.body.getReader();
+    const chunks = []; let got = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value); got += value.length;
+      msg.textContent = total ? `Downloading game data… ${Math.round(got/total*100)}%` : 'Downloading game data…';
+    }
+    pack = concatBytes(chunks);
+  } catch (e) {
+    err.textContent = 'Could not load gamedata.pack: ' + e.message + '\nServe this folder over http(s) (see README).';
+    msg.textContent = '';
+    return;
+  }
+  try {
+    wasm = await import('./monkeystory_web.js');
+    await wasm.default();
+  } catch (e) {
+    err.textContent = 'WebAssembly failed to start: ' + e.message;
+    msg.textContent = '';
+    return;
+  }
+  // Restore mirrored saves before init (game_load reads them via mem files).
+  const saved = await idbGetAll();
+  if (saved.length) {
+    try { wasm.restore_save_bytes(concatBytes(saved.map(s => new Uint8Array(s)))); } catch {}
+  }
+  msg.textContent = 'Starting game…';
+  const problem = wasm.init(pack);
+  if (problem) {
+    err.textContent = problem;
+    msg.textContent = '';
+    return;
+  }
+  booted = true;
+  msg.textContent = 'Click the game, then any key — sound starts after your first click.';
+  requestAnimationFrame(tick);
+  // Mirror in-memory saves to IndexedDB periodically + on unload.
+  setInterval(mirrorSaves, 5000);
+  addEventListener('beforeunload', mirrorSaves);
+}
+let mirroring = false;
+async function mirrorSaves() {
+  if (!booted || mirroring) return;
+  mirroring = true;
+  try {
+    const bytes = wasm.take_save_bytes();
+    if (bytes && bytes.length) await idbPutAll([bytes]);
+  } catch {} finally { mirroring = false; }
+}
+
+// ---- rAF loop: wasm steps the fixed 30 Hz sim, page presents RGBA
+function tick(now) {
+  if (!booted) return;
+  const packed = wasm.frame(now);
+  if (packed === 0n) { msg.textContent = 'Game ended. Reload to play again.'; return; }
+  const w = Number(packed >> 32n), h = Number(packed & 0xffffffffn);
+  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+  const rgba = wasm.present_rgba();
+  if (rgba.length === w * h * 4) {
+    const img = new ImageData(new Uint8ClampedArray(rgba.buffer, rgba.byteOffset, rgba.byteLength), w, h);
+    ctx.putImageData(img, 0, 0);
+  }
+  requestAnimationFrame(tick);
+}
+
+// ---- input: physical codes, mouse scaled back to surface pixels
+function surfacePos(e) {
+  const r = canvas.getBoundingClientRect();
+  return [
+    (e.clientX - r.left) * (canvas.width / r.width),
+    (e.clientY - r.top) * (canvas.height / r.height),
+    e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom,
+  ];
+}
+addEventListener('keydown', (e) => { if (booted) { wasm.on_key(e.code, true); wasm.unlock_audio(); } if (['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space'].includes(e.code)) e.preventDefault(); });
+addEventListener('keyup', (e) => { if (booted) wasm.on_key(e.code, false); });
+canvas.addEventListener('pointermove', (e) => { if (!booted) return; const [x,y,inside] = surfacePos(e); wasm.on_mouse(x, y, -1, false, inside); });
+canvas.addEventListener('pointerdown', (e) => { if (!booted) return; const [x,y,inside] = surfacePos(e); wasm.unlock_audio(); wasm.on_mouse(x, y, e.button, true, inside); });
+addEventListener('pointerup', (e) => { if (!booted) return; const [x,y,inside] = surfacePos(e); wasm.on_mouse(x, y, e.button, false, inside); });
+canvas.addEventListener('pointerleave', (e) => { if (!booted) return; const [x,y] = surfacePos(e); wasm.on_mouse(x, y, -1, false, false); });
+addEventListener('wheel', (e) => { if (booted) wasm.on_wheel(e.deltaY); }, { passive: true });
+canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
+boot();

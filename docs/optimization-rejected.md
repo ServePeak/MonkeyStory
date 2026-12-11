@@ -166,6 +166,7 @@ index, in pass order, so a future handoff can see *when* each door closed.
   rows, cold mmap+`MADV_WILLNEED` on Darwin, per-draw LZ4/QOI/Zstd, Blinn
   rounding, radix sort/SAP) REFUTED. Shipped: exact `div255`, mask
   word-parallel (no claim), WaitUntil + QoS.
+- **2026-12-11 (post-pass-23, map-switch flash):** portal-AOT successor warm-up SHIPPED (§1b) — boundary: successors only, `OnceLock` warm only, no sim mutation; runtime flash unverified on the VM (no GUI), no ms claimed. Windows console-first-launch + Alt-poll fixes and the single-size 32×32 original icon (ICO/ICNS) shipped alongside; PE-verified (RT_ICON sha `71eb1f35…` == original), not GUI-run.
 - **Pass 23 (probe-first):** var-access new work NO-GO (D23 done:
   58.7%/54.3%); Palette16 NO-GO (remainder 0 B; `probe_raw_remainder.rs`);
   boot preload-threads NO-GO (leg absent; `probe_boot_phases.rs`); sort-key
@@ -176,7 +177,89 @@ index, in pass order, so a future handoff can see *when* each door closed.
   by the new test (signature recorded before `ops` → first-frame self-skip;
   fixed by recording at `end()`) — retained as the `draw_order.rs` skip test.
 
-## 8. How to use this file in a handoff
+## 1b. Map-switch gray flash / portal-AOT preload (2026-12-11, not a pass)
+
+| Idea | Verdict | Evidence |
+|---|---|---|
+| Portal-AOT warm-up: resolve destination-room lazy textures on a background thread after entering a room (`preload_room_textures`/`preload_targets` in `crates/monkeystory/src/main.rs`); hide the new/resized Windows window until its first picture is presented | SHIPPED, runtime unverified | Portal links are literal `room_goto` code / placed-object `Action.code` in the room-creation bytecode, so each room's successors are knowable without running the sim; warming only fills the shared `OnceLock`s behind `Texture::resolved_storage()` — no `World`/RNG mutation, drawing byte-identical by construction (fingerprints/`gpu_parity` unaffected). **No ms number is claimed**: the VM has no GUI/Wine-driver/Metal to time a window flash, and pass-23's "boot preload-threads NO-GO" row (§4) already covers the *boot* leg that does not exist — this is the different, per-transition leg. Do not re-propose eager whole-game decode; this warms only successors of the current room. Residuals, stated on purpose: the hide-until-presented stub is a no-op on Linux/X11 (window visible at creation), Wayland `get_position()` is a `(0,0)` stub, and the flash fix is compile/PE-verified only (Windows exe subsystem 2 + `.rsrc` RT_ICON byte-identical to the original PE; Mac Mach-O) until run on real Windows/Mac hardware. |
+| Reopening the flash as raw ms on the VM | METHOD ERROR | No GUI on the build VM; any "flash gone in N ms" figure would be invented. Hardware check, not a VM number, closes this row. |
+
+---
+
+## 8. Aug 2026-12-11: idle-skip present must still pump events (cursor follow-up)
+
+A3/pass-23 skip the present on an idle title screen — but minifb refreshes
+its cached mouse position and dispatches `WM_SETCURSOR` only inside
+`update_with_buffer`/`update`. Skipping both froze the in-game cursor for
+up to the 1 s self-heal interval, then it jumped to the real position;
+the OS cursor over the title bar used the same stale sample. Fix:
+`win.update()` on the skip path (PeekMessage pump only, no buffer upload)
+plus a live `GetCursorPos`+`ScreenToClient` read on Windows for the
+inside/outside test. Skip economics unchanged (no conversion, no upload);
+runtime GUI behaviour unverified on the VM (compile + PE/Mach-O verified,
+pending user retest on Windows). Lesson: any future present-skip must keep
+an event pump in the skipped iteration.
+
+---
+
+## 8b. 2026-12-11: web port (wasm32) — shipped shell, threads deferred
+
+Spec: `docs/superpowers/specs/2026-12-11-web-port-design.md`; plan:
+`docs/superpowers/plans/2026-12-11-web-port.md`. The existing core
+(gmrt/gmgfx/mkboot/gmsnd) compiles to `wasm32-unknown-unknown` with
+**zero** changes on the spike — the feared feature-gating of wgpu was
+not needed (wgpu is unused by the web shell; rayon stubs compile).
+New crate `crates/monkeystory-web` mirrors the mobile Scene lifecycle
+(enter/handover/step, Bug-5 first-picture compose, synchronous message
+overlay, cap-3 rAF accumulator, retained mouse) and presents the CPU
+BGRA canvas swizzled to RGBA `putImageData` — no WebGL/wgpu (ledger
+refutes HW-blend parity), no threads.
+
+Core seams (small, tested): `mkboot::tree::load_tree_from` (reader
+closure; fs delegates; new `tree_mem` test proves byte-identical
+rooms/sprites), `gmrt::save::{to_bytes,from_bytes}` + wasm in-memory
+file map mirrored to IndexedDB by the page, `Backend::unlock` default
+no-op (WebAudio gesture resume), `gmsnd::music` wasm branch (backend
+resolves tracks by name — no filesystem write), `gmrt::timing` wasm
+no-op (`Instant::now` panics on wasm32 — found by the headless Node
+boot test, which also caught `env::temp_dir` in `persistent_data_dir`).
+
+Measured: wasm release build exit 0 (2m22s), bindgen 0.2.129 exit 0,
+HTTP serve of all four artefacts 200; Node headless boot with the real
+45 MB pack steps 180 frames, 640×480 surface, sampled-nonzero picture
+1137/1228. **Not measured:** real-browser runtime (audio devices,
+IndexedDB, rAF under load) — no browser on the VM. No ms figures are
+claimed for the web build; threads (SharedArrayBuffer+COOP/COEP) are
+deferred pending a browser profile, per the design's "polish only if
+measured" rule. wasm-bindgen-cli source build fails to link `ring` on
+this VM; the prebuilt 0.2.129 musl tarball was used (documented in
+`web/README.md`).
+
+---
+
+## 8c. 2026-12-11: Windows ShowCursor counter leaks across window rebuilds
+
+Bug 3 follow-up 2: the title-bar OS cursor showed on the title screen but
+vanished over the title bar after pressing Play. Root cause: minifb's
+Windows `set_cursor_visibility` is a bare `ShowCursor(bool)` on the
+process-global counter, `Drop` never balances it, and this shell calls
+`set_cursor_visibility(false)` unconditionally at every window creation
+(boot + each `resize_window` rebuild). Boot −1, Play's room change −2;
+the poll's single `ShowCursor(TRUE)` reaches −1 < 0, so the title bar
+stayed hidden while the tracked state said shown. The title worked only
+because one hide balanced one show.
+
+Fix: on Windows, `set_os_cursor_visible` drives `SetCursor` per HWND
+(null cursor hidden, IDC_ARROW shown) — no counter to leak. Non-Windows
+falls through to minifb (macOS/Linux visibility is a bool, not a
+counter). Verified: Windows release build exit 0 (PE machine/subsystem
+re-checked), apple-darwin check exit 0; runtime GUI behaviour pending
+user retest. Lesson: never mix unconditional counter calls with tracked
+state; on Windows use per-handle `SetCursor`.
+
+---
+
+## 9. How to use this file in a handoff
 
 1. Link this file from `docs/web-research-handoff.md` §5/§7 (rejections) —
    do not copy verdicts; point here. §G of `optimization-backlog.md` is the

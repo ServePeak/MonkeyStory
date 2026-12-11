@@ -125,10 +125,29 @@ pub struct Save {
     pub string_vars: Vec<(usize, usize)>,
 }
 
+/// Serialise a save to bytes (the exact bytes `write` puts on disk).
+/// The web shell holds these in IndexedDB; the format is unchanged.
+pub fn to_bytes(save: &Save) -> Vec<u8> {
+    let mut out = Vec::new();
+    encode_into(&mut out, save);
+    out
+}
+
+/// Parse bytes produced by `to_bytes`/`write`. `None` for anything that
+/// is not a save, matching `read`'s contract.
+pub fn from_bytes(bytes: &[u8]) -> Option<Save> {
+    decode(bytes)
+}
+
 /// Write a save. The format is little-endian and length-prefixed, which is what
 /// the runner's stream writer does.
 pub fn write(path: &Path, save: &Save) -> std::io::Result<()> {
     let mut out = Vec::new();
+    encode_into(&mut out, save);
+    write_bytes(path, &out)
+}
+
+fn encode_into(mut out: &mut Vec<u8>, save: &Save) {
     out.extend_from_slice(&MAGIC.to_le_bytes());
     // Field 2: the game's registration id as a dword — the runner's
     // own header, not a serial string (subsystem-io.md row 2).
@@ -218,20 +237,72 @@ pub fn write(path: &Path, save: &Save) -> std::io::Result<()> {
             out.extend_from_slice(&(j as u32).to_le_bytes());
         }
     }
-    std::fs::write(path, out)
+}
+
+/// Persist `bytes` at `path`. Native: a real file. Wasm: an in-memory
+/// map the web shell mirrors into IndexedDB (the browser has no fs).
+fn write_bytes(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        mem_files().lock().unwrap().insert(path.to_string_lossy().into_owned(), bytes.to_vec());
+        Ok(())
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        std::fs::write(path, bytes)
+    }
+}
+
+/// Read save bytes at `path`, if any. Native: `read`'s file semantics
+/// (missing file/dir → `Ok(None)`). Wasm: the in-memory map.
+fn read_bytes(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        Ok(mem_files().lock().unwrap().get(path.to_string_lossy().as_ref()).cloned())
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use std::io::Read as _;
+        let mut f = match std::fs::File::open(path) {
+            Ok(f) => f,
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::IsADirectory) => {
+                return Ok(None);
+            }
+            Err(e) => return Err(e),
+        };
+        let mut bytes = Vec::new();
+        f.read_to_end(&mut bytes)?;
+        Ok(Some(bytes))
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn mem_files() -> &'static std::sync::Mutex<std::collections::HashMap<String, Vec<u8>>> {
+    static FILES: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, Vec<u8>>>> =
+        std::sync::OnceLock::new();
+    FILES.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+/// Web shell hooks: mirror the in-memory save files in/out of IndexedDB.
+#[cfg(target_arch = "wasm32")]
+pub fn mem_snapshot() -> Vec<(String, Vec<u8>)> {
+    mem_files().lock().unwrap().iter().map(|(k, v)| (k.clone(), v.clone())).collect()
+}
+#[cfg(target_arch = "wasm32")]
+pub fn mem_restore(files: Vec<(String, Vec<u8>)>) {
+    *mem_files().lock().unwrap() = files.into_iter().collect();
 }
 
 /// Read a save back, rejecting anything that is not one.
 pub fn read(path: &Path) -> std::io::Result<Option<Save>> {
-    let bytes = match std::fs::read(path) {
-        Ok(b) => b,
-        // A missing file, a directory, a name that is not one: none of them is
-        // a save, and none of them is an error the game should see.
-        Err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::IsADirectory) => {
-            return Ok(None)
-        }
-        Err(e) => return Err(e),
-    };
+    let Some(bytes) = read_bytes(path)? else { return Ok(None) };
+    Ok(decode(&bytes))
+}
+
+fn decode(bytes: &[u8]) -> Option<Save> {
     let mut at = 0;
     let u32_at = |at: &mut usize| -> Option<u32> {
         let v = bytes.get(*at..*at + 4)?;
@@ -250,7 +321,7 @@ pub fn read(path: &Path) -> std::io::Result<Option<Save>> {
         Some(String::from_utf8_lossy(v).into_owned())
     };
     if u32_at(&mut at) != Some(MAGIC) {
-        return Ok(None);
+        return None;
     }
     let game_id = u32_at(&mut at).unwrap_or(0);
     let room = u32_at(&mut at).unwrap_or(0) as i32;
@@ -264,10 +335,10 @@ pub fn read(path: &Path) -> std::io::Result<Option<Save>> {
     // The globals block (FUN_00525b44's layout): the 700 magic, the
     // list's 0x1b8 magic, then the (id dword, value double) pairs.
     if u32_at(&mut at) != Some(700) {
-        return Ok(None); // not a globals block: not this format
+        return None; // not a globals block: not this format
     }
     if u32_at(&mut at) != Some(0x1b8) {
-        return Ok(None);
+        return None;
     }
     let globals_count = u32_at(&mut at).unwrap_or(0) as usize;
     let mut globals = Vec::new();
@@ -363,7 +434,7 @@ pub fn read(path: &Path) -> std::io::Result<Option<Save>> {
             string_vars.push((i as usize, j as usize));
         }
     }
-    Ok(Some(Save {
+    Some(Save {
         game_id,
         room,
         score,
@@ -379,10 +450,46 @@ pub fn read(path: &Path) -> std::io::Result<Option<Save>> {
         instance_state,
         string_globals,
         string_vars,
-    }))
+    })
 }
 
 fn put_str(out: &mut Vec<u8>, s: &str) {
     out.extend_from_slice(&(s.len() as u32).to_le_bytes());
     out.extend_from_slice(s.as_bytes());
+}
+
+#[cfg(test)]
+mod bytes_tests {
+    use super::*;
+
+    fn sample() -> Save {
+        Save {
+            game_id: 7,
+            room: 0,
+            transition: 0,
+            score: 12.0,
+            lives: 3.0,
+            health: 100.0,
+            frame: 42,
+            globals: vec![(1, 2.5)],
+            trailing: [777, 888],
+            room_count: 1,
+            instances: vec![(5, 10.0, 20.0, vec![("hp".into(), 9.0, String::new())])],
+            named_globals: vec![("hero".into(), 0.0, "sam".into())],
+            instance_state: Vec::new(),
+            string_globals: Vec::new(),
+            string_vars: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn to_bytes_from_bytes_round_trip() {
+        let save = sample();
+        let bytes = to_bytes(&save);
+        let back = from_bytes(&bytes).expect("decodes");
+        assert_eq!(back.room, save.room);
+        assert_eq!(back.score, save.score);
+        assert_eq!(back.instances, save.instances);
+        assert_eq!(back.named_globals, save.named_globals);
+    }
 }

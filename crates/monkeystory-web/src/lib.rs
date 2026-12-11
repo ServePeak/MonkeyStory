@@ -1,0 +1,691 @@
+//! The web shell: the same game core (gmrt's frame loop, gmgfx's CPU
+//! canvas) driven from a browser tab. `index.html` owns fetch+progress,
+//! the rAF clock, event listeners and the canvas; this crate owns the
+//! game. Behaviour mirrors `monkeystory-mobile`'s Scene lifecycle
+//! (enter/handover/step, Bug-5 first-picture compose, synchronous
+//! message answers with a painted overlay) because the single-threaded
+//! wasm main thread cannot block inside `ask` waiting for a click.
+//!
+//! Asset delivery: the page fetches `gamedata.pack` (one archive of the
+//! extracted tree) and hands the bytes to `init`; `parse_pack` turns them
+//! into the reader `mkboot::tree::load_tree_from` consumes.
+//!
+//! Present: the renderer's canvas is BGRA; `present_rgba` swizzles to
+//! RGBA (the order `putImageData` wants) into a reusable buffer the page
+//! wraps in an `ImageData`. No WebGL, no wgpu — the CPU rasteriser's
+//! bytes reach the screen unchanged.
+
+//! Native stub: the web shell only exists on wasm32. `keys` still
+//! compiles natively so its table test runs on the host.
+
+pub mod keys;
+
+#[cfg(target_arch = "wasm32")]
+pub mod audio;
+
+#[cfg(target_arch = "wasm32")]
+mod shell {
+    use super::audio;
+    use super::keys;
+    use std::collections::{BTreeMap, HashMap};
+    use std::sync::Arc;
+    use gmrt::frame::{frame_with_background, FrameBackground, Input};
+    use gmrt::message::{Answer, Message, MessageHost, Style};
+    use parking_lot::Mutex;
+    use wasm_bindgen::prelude::*;
+
+    const PACK_MAGIC: &[u8; 4] = b"PKM1";
+
+    #[cfg(target_arch = "wasm32")]
+    pub fn parse_pack(bytes: &[u8]) -> Result<HashMap<String, Arc<[u8]>>, String> {
+        let mut at = 0usize;
+        let take = |at: &mut usize, n: usize| -> Result<&[u8], String> {
+            let end = at.checked_add(n).ok_or("pack overflow")?;
+            let s = bytes.get(*at..end).ok_or("pack truncated")?;
+            *at = end;
+            Ok(s)
+        };
+        if take(&mut at, 4)? != PACK_MAGIC.as_slice() {
+            return Err("gamedata.pack: bad magic".into());
+        }
+        let u32_at = |at: &mut usize| -> Result<u32, String> {
+            Ok(u32::from_le_bytes(take(at, 4)?.try_into().unwrap()))
+        };
+        let u16_at = |at: &mut usize| -> Result<u16, String> {
+            Ok(u16::from_le_bytes(take(at, 2)?.try_into().unwrap()))
+        };
+        let count = u32_at(&mut at)? as usize;
+        let mut map = HashMap::with_capacity(count);
+        for _ in 0..count {
+            let name_len = u16_at(&mut at)? as usize;
+            let name = String::from_utf8_lossy(take(&mut at, name_len)?).into_owned();
+            let len = u32_at(&mut at)? as usize;
+            let data: Arc<[u8]> = take(&mut at, len)?.to_vec().into();
+            map.insert(name, data);
+        }
+        Ok(map)
+    }
+
+    // ---------------------------------------------------------------- host
+
+    /// Shown over the frame the player is looking at; answers synchronously
+    /// (button 0 / typed text) like the mobile host, because wasm-bindgen's
+    /// main thread cannot block inside `ask`.
+    #[derive(Debug, Clone)]
+    struct WebHost {
+        shared: Arc<Mutex<HostState>>,
+        typed: Arc<Mutex<String>>,
+    }
+
+    #[derive(Debug)]
+    struct HostState {
+        current: Option<Message>,
+        typed: String,
+        style: Style,
+        seen: Vec<String>,
+    }
+
+    impl Default for HostState {
+        fn default() -> Self {
+            HostState { current: None, typed: String::new(), style: Style::default(), seen: Vec::new() }
+        }
+    }
+
+    impl WebHost {
+        fn new() -> Self {
+            WebHost { shared: Arc::new(Mutex::new(HostState::default())), typed: Arc::new(Mutex::new(String::new())) }
+        }
+        fn open(&self) -> bool {
+            self.shared.lock().current.is_some()
+        }
+        fn dismiss(&self) {
+            let mut s = self.shared.lock();
+            s.current = None;
+            s.typed.clear();
+        }
+        fn commit_text(&self, text: &str) {
+            let mut typed = self.typed.lock();
+            typed.push_str(text);
+            let mut s = self.shared.lock();
+            if s.current.as_ref().map(|m| m.input.is_some()).unwrap_or(false) {
+                s.typed.push_str(text);
+            }
+        }
+        fn overlay(&self, canvas: &mut gmgfx::canvas::Canvas, font: Option<&gmdata::font::Font>) {
+            let Some(font) = font else { return };
+            let s = self.shared.lock();
+            let Some(message) = s.current.as_ref() else { return };
+            let (w, h) = (canvas.width, canvas.height);
+            let bw = message_bounds(w, s.style.width, 20);
+            let bh = message_bounds(h, s.style.height, 10);
+            let (x0, y0) = (w.saturating_sub(bw) / 2, h.saturating_sub(bh) / 2);
+            for y in y0..y0 + bh {
+                for x in x0..x0 + bw {
+                    canvas.set(x as i64, y as i64, [24, 24, 48, 255]);
+                }
+            }
+            let white = [255, 255, 255, 255];
+            for x in x0..x0 + bw {
+                canvas.set(x as i64, y0 as i64, white);
+                canvas.set(x as i64, (y0 + bh - 1) as i64, white);
+            }
+            for y in y0..y0 + bh {
+                canvas.set(x0 as i64, y as i64, white);
+                canvas.set((x0 + bw - 1) as i64, y as i64, white);
+            }
+            let mut pen_y = (y0 + 14) as f64;
+            for line in message.text.lines() {
+                gmgfx::text::draw_text(canvas, font, line, (x0 + 12) as f64, pen_y, white);
+                pen_y += gmgfx::text::line_height(font);
+            }
+            if message.input.is_some() {
+                pen_y += 6.0;
+                let value = if s.typed.is_empty() { &message.default } else { &s.typed };
+                for x in (x0 + 12)..(x0 + bw.saturating_sub(12)) {
+                    canvas.set(x as i64, pen_y as i64, white);
+                }
+                gmgfx::text::draw_text(canvas, font, value, (x0 + 14) as f64, pen_y + 4.0, white);
+            }
+            let hint = if message.input.is_some() { "type + click to send" } else { "click / Enter to close" };
+            gmgfx::text::draw_text(canvas, font, hint, (x0 + 12) as f64, (y0 + bh.saturating_sub(20)) as f64, [200, 200, 200, 255]);
+        }
+    }
+
+    fn message_bounds(surface: u32, wanted: u32, margin: u32) -> u32 {
+        wanted.max(40).min(surface.saturating_sub(margin)).max(1)
+    }
+
+    impl MessageHost for WebHost {
+        fn ask(&mut self, message: &Message) -> Answer {
+            let mut s = self.shared.lock();
+            s.seen.push(message.text.clone());
+            s.current = Some(message.clone());
+            let typed = if message.input.is_some() {
+                let pending = std::mem::take(&mut *self.typed.lock());
+                if pending.is_empty() { message.default.clone() } else { pending }
+            } else {
+                message.default.clone()
+            };
+            s.typed = typed.clone();
+            Answer { button: 0, text: typed }
+        }
+        fn set_style(&mut self, style: &Style) {
+            self.shared.lock().style = style.clone();
+        }
+    }
+
+    // ---------------------------------------------------------------- scene
+
+    struct Scene {
+        slot: usize,
+        #[allow(dead_code)]
+        name: String,
+        world: gmrt::world::World,
+        renderer: gmgfx::renderer::FrameRenderer,
+        room_width: u32,
+        room_height: u32,
+        surface: (u32, u32),
+        colour: u32,
+        room: Arc<gmdata::room::Room>,
+    }
+
+    struct Assets {
+        textures: Arc<gmgfx::texture::SpriteTable>,
+        backgrounds: Arc<gmgfx::texture::BackgroundTable>,
+        fonts: BTreeMap<i32, Arc<gmdata::font::Font>>,
+    }
+
+    fn room_ref(game: &mkboot::Game, slot: usize) -> &Arc<gmdata::room::Room> {
+        game.rooms.get(slot).and_then(|r| r.as_ref())
+            .or_else(|| game.rooms.iter().flatten().next())
+            .expect("the game has no rooms")
+    }
+
+    impl Scene {
+        #[allow(clippy::too_many_arguments)]
+        fn enter_with(
+            game: &mkboot::Game,
+            assets: &Assets,
+            slot: usize,
+            carried: Vec<gmrt::instance::Instance>,
+            first_boot: bool,
+            globals: Option<(f64, f64, f64, HashMap<String, gmvm::value::Value>, u32)>,
+            draw: Option<gmrt::draw::State>,
+            canvas: Option<gmgfx::canvas::Canvas>,
+            audio: &mut Option<Box<dyn gmrt::audio::Backend>>,
+            host: &WebHost,
+            load: Option<(gmrt::save::Save, u32)>,
+        ) -> Result<Scene, Box<dyn std::error::Error>> {
+            let room = game.rooms.get(slot).and_then(|r| r.as_ref())
+                .ok_or_else(|| format!("room slot {slot} is empty"))?.clone();
+            let mut world = mkboot::world_with(game, &room, carried)?;
+            world.current_room = Some(slot as i32);
+            if let Some(draw) = draw {
+                world.draw.state = draw;
+            }
+            if let Some(backend) = audio.take() {
+                world.audio = backend;
+            }
+            world.messages = Box::new(host.clone());
+            if let Some((save, rng)) = load {
+                world.rng = rng;
+                let save_room = save.room;
+                world.pending_load = Some(save);
+                if !world.apply_pending_load() {
+                    return Err(format!("the save names room {save_room}, but {slot} was entered").into());
+                }
+            } else {
+                if let Some((lives, score, health, globals, rng)) = globals {
+                    world.lives = lives;
+                    world.score = score;
+                    world.health = health;
+                    world.globals = globals;
+                    world.rng = rng;
+                }
+                mkboot::start_with(&mut world, &room, first_boot)?;
+            }
+            let views = gmrt::view::Views::from_room(&room);
+            let surface = views.surface(room.width, room.height);
+            let mut renderer = match canvas {
+                Some(canvas) => {
+                    let mut reused = gmgfx::renderer::FrameRenderer::blank();
+                    reused.canvas = canvas;
+                    reused.capture_into(&world, surface.0, surface.1);
+                    reused
+                }
+                None => gmgfx::renderer::FrameRenderer::capture(&world, surface.0, surface.1),
+            };
+            renderer.textures = Arc::clone(&assets.textures);
+            renderer.fonts = assets.fonts.clone();
+            if views.draw_rect().is_some() {
+                renderer.view = Some(gmgfx::renderer::ViewRect::of(&views.list[0]));
+            }
+            renderer.room(room.colour, &assets.backgrounds);
+            // Bug 5: compose the destination's first picture before present.
+            {
+                let background = FrameBackground { colour: room.colour, layers: &room.backgrounds, room: (room.width, room.height) };
+                let _ = gmrt::frame::draw(&mut world, &mut renderer, (room.width, room.height), Some(&background));
+            }
+            Ok(Scene {
+                slot,
+                name: room.name.clone(),
+                world,
+                renderer,
+                room_width: room.width,
+                room_height: room.height,
+                surface,
+                colour: room.colour,
+                room,
+            })
+        }
+
+        fn step(&mut self, input: &Input) -> Option<i32> {
+            let background = FrameBackground {
+                colour: self.colour,
+                layers: &self.room.backgrounds,
+                room: (self.room_width, self.room_height),
+            };
+            frame_with_background(&mut self.world, &mut self.renderer, input, (self.room_width, self.room_height), Some(background)).ok()?;
+            self.world.room_change.take()
+        }
+
+        fn handover(
+            &mut self,
+            game: &mkboot::Game,
+            assets: &Assets,
+            slot: usize,
+            first_boot: bool,
+            audio: &mut Option<Box<dyn gmrt::audio::Backend>>,
+            host: &WebHost,
+        ) -> bool {
+            let pending = self.world.pending_load.take();
+            let loaded = pending.filter(|save| save.room == slot as i32);
+            let outgoing_input = self.world.input.clone();
+            let draw = self.world.draw.state.clone();
+            let mut canvas = Some(std::mem::replace(&mut self.renderer.canvas, gmgfx::canvas::Canvas::new(0, 0)));
+            let next = if let Some(save) = loaded {
+                *audio = Some(self.world.audio_for_handover());
+                Scene::enter_with(game, assets, slot, Vec::new(), false, None, Some(draw), canvas.take(), audio, host, Some((save, self.world.rng)))
+            } else {
+                let _ = mkboot::end_room(&mut self.world, first_boot);
+                let carried = self.world.take_persistent();
+                let (lives, score, health) = (self.world.lives, self.world.score, self.world.health);
+                let (globals, rng) = (self.world.globals.clone(), self.world.rng);
+                *audio = Some(self.world.audio_for_handover());
+                Scene::enter_with(
+                    game, assets, slot, carried, first_boot,
+                    if first_boot { None } else { Some((lives, score, health, globals, rng)) },
+                    Some(draw), canvas.take(), audio, host, None,
+                )
+            };
+            match next {
+                Ok(next) => {
+                    *self = next;
+                    self.world.stale_held_input(&outgoing_input);
+                    true
+                }
+                Err(e) => {
+                    web_sys::console::error_1(&format!("handover to room {slot} failed: {e}").into());
+                    self.renderer.canvas = gmgfx::canvas::Canvas::new(self.surface.0, self.surface.1);
+                    false
+                }
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- app
+
+    struct App {
+        game: Option<mkboot::Game>,
+        assets: Option<Assets>,
+        scene: Option<Scene>,
+        audio: Option<Box<dyn gmrt::audio::Backend>>,
+        keys: std::collections::BTreeSet<u32>,
+        pressed: Vec<u32>,
+        released: Vec<u32>,
+        mouse: std::collections::BTreeSet<u32>,
+        mouse_pressed: Vec<u32>,
+        mouse_released: Vec<u32>,
+        wheel_up: bool,
+        wheel_down: bool,
+        /// Last in-canvas mouse position (bug 2: outside reuses it, never (0,0)).
+        mouse_pos: (f64, f64),
+        last_inside: Option<(f64, f64)>,
+        chars: Vec<u32>,
+        host: WebHost,
+        /// rAF accumulator deadline.
+        next_step_ms: f64,
+        quit: bool,
+        /// Reusable RGBA present buffer.
+        rgba: Vec<u8>,
+    }
+
+    impl App {
+        fn new() -> Self {
+            App {
+                game: None,
+                assets: None,
+                scene: None,
+                audio: None,
+                keys: Default::default(),
+                pressed: Vec::new(),
+                released: Vec::new(),
+                mouse: Default::default(),
+                mouse_pressed: Vec::new(),
+                mouse_released: Vec::new(),
+                wheel_up: false,
+                wheel_down: false,
+                mouse_pos: (0.0, 0.0),
+                last_inside: None,
+                chars: Vec::new(),
+                host: WebHost::new(),
+                next_step_ms: 0.0,
+                quit: false,
+                rgba: Vec::new(),
+            }
+        }
+
+        fn boot(&mut self, files: &HashMap<String, Arc<[u8]>>) -> Result<(), String> {
+            let read = |path: &str| files.get(path).map(Arc::clone);
+            let mut game = mkboot::tree::load_tree_from(&read).map_err(|e| e.to_string())?;
+            let textures: gmgfx::texture::SpriteTable = mkboot::textures(&game).into();
+            let backgrounds: gmgfx::texture::BackgroundTable = mkboot::backgrounds(&game).into();
+            let fonts = mkboot::fonts(&game);
+            let mut audio: Option<Box<dyn gmrt::audio::Backend>> =
+                Some(Box::new(audio::WebAudioBackend::new(&game)));
+            self.assets = Some(Assets {
+                textures: Arc::new(textures),
+                backgrounds: Arc::new(backgrounds),
+                fonts,
+            });
+            let slot = *game.room_order.first().ok_or("empty room order")? as usize;
+            let assets = self.assets.as_ref().unwrap();
+            let scene = Scene::enter_with(&game, assets, slot, Vec::new(), true, None, None, None, &mut audio, &self.host, None)
+                .map_err(|e| e.to_string())?;
+            self.audio = audio;
+            self.scene = Some(scene);
+            game.shed_payloads();
+            self.game = Some(game);
+            Ok(())
+        }
+
+        /// Map canvas pixels to surface (port) coordinates, like mobile's
+        /// `to_surface` without the window: the page sends canvas-relative
+        /// coordinates already scaled to surface size. View inverse applied
+        /// here so game events see room coordinates.
+        fn to_surface(&self, x: f64, y: f64) -> (f64, f64) {
+            match self.scene.as_ref().and_then(|s| s.renderer.view.as_ref()) {
+                Some(v) => ((x - v.px) / v.sx + v.x as f64, (y - v.py) / v.sy + v.y as f64),
+                None => (x, y),
+            }
+        }
+
+        fn surface_size(&self) -> (u32, u32) {
+            self.scene.as_ref().map(|s| s.surface).unwrap_or((640, 480))
+        }
+
+        /// One rAF tick: run up to `max_steps` fixed 30 Hz steps (Review
+        /// Focus 1: a backgrounded tab resumes without a catch-up spiral),
+        /// handle room change/restart/quit, paint the message overlay, and
+        /// refill the RGBA present buffer. Returns false once quit.
+        fn tick(&mut self, now_ms: f64) -> bool {
+            let (Some(game), Some(assets), Some(scene)) = (self.game.as_ref(), self.assets.as_ref(), self.scene.as_mut()) else {
+                return !self.quit;
+            };
+            let speed = room_ref(game, scene.slot).speed.max(1) as f64;
+            let seat = 1000.0 / speed;
+            if self.next_step_ms == 0.0 {
+                self.next_step_ms = now_ms + seat;
+            }
+            let mut steps = 0;
+            while now_ms >= self.next_step_ms && steps < 3 {
+                let input = Input {
+                    keys: self.keys.iter().copied().collect(),
+                    pressed: std::mem::take(&mut self.pressed),
+                    released: std::mem::take(&mut self.released),
+                    mouse: self.mouse.iter().copied().collect(),
+                    mouse_pressed: std::mem::take(&mut self.mouse_pressed),
+                    mouse_released: std::mem::take(&mut self.mouse_released),
+                    mouse_x: self.mouse_pos.0,
+                    mouse_y: self.mouse_pos.1,
+                    chars: std::mem::take(&mut self.chars),
+                    wheel_up: std::mem::take(&mut self.wheel_up),
+                    wheel_down: std::mem::take(&mut self.wheel_down),
+                };
+                let target = scene.step(&input);
+                let restart = scene.world.restart;
+                let quit = scene.world.quit;
+                scene.world.restart = false;
+                scene.world.quit = false;
+                let mut audio = self.audio.take();
+                if quit {
+                    self.quit = true;
+                } else if let Some(target) = target {
+                    let slot = if target < 0 { scene.slot } else { target as usize };
+                    if game.rooms.get(slot).and_then(|r| r.as_ref()).is_none() {
+                        // Empty slot: skip (desktop/mobile behaviour).
+                    } else {
+                        scene.handover(game, assets, slot, false, &mut audio, &self.host);
+                    }
+                } else if restart {
+                    let first = game.room_order.first().copied().unwrap_or(0) as usize;
+                    scene.handover(game, assets, first, true, &mut audio, &self.host);
+                }
+                self.audio = audio;
+                if self.quit {
+                    break;
+                }
+                self.next_step_ms += seat;
+                steps += 1;
+            }
+            if now_ms >= self.next_step_ms {
+                // Fell behind by more than the cap: re-anchor (Review Focus 1).
+                self.next_step_ms = now_ms + seat;
+            }
+            // Message overlay painted into the canvas before present (mobile
+            // parity; never into the recorded draw list).
+            let font = scene.renderer.fonts.get(&0).map(|f| Arc::clone(f));
+            self.host.overlay(&mut scene.renderer.canvas, font.as_deref());
+            self.present_rgba();
+            !self.quit
+        }
+
+        /// BGRA (canvas) → RGBA (putImageData) into the reusable buffer.
+        fn present_rgba(&mut self) {
+            let Some(scene) = self.scene.as_ref() else { return };
+            let (w, h) = scene.surface;
+            let px = &scene.renderer.canvas.pixels;
+            self.rgba.clear();
+            self.rgba.resize((w * h * 4) as usize, 0);
+            for i in 0..(w * h) as usize {
+                let (b, g, r, a) = (px[i * 4], px[i * 4 + 1], px[i * 4 + 2], px[i * 4 + 3]);
+                self.rgba[i * 4] = r;
+                self.rgba[i * 4 + 1] = g;
+                self.rgba[i * 4 + 2] = b;
+                self.rgba[i * 4 + 3] = a;
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- exports
+
+    thread_local! {
+        static APP: std::cell::RefCell<Option<App>> = const { std::cell::RefCell::new(None) };
+    }
+
+    fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
+        APP.with(|a| a.borrow_mut().as_mut().map(f))
+    }
+
+    /// Boot from the fetched pack bytes. Returns Ok("") on success or an
+    /// error string the page shows in its loading UI (never a half-booted
+    /// black canvas — Review Focus 3).
+    #[wasm_bindgen]
+    pub fn init(pack: &[u8]) -> String {
+        let files = match parse_pack(pack) {
+            Ok(f) => f,
+            Err(e) => return format!("pack error: {e}"),
+        };
+        let mut app = App::new();
+        match app.boot(&files) {
+            Ok(()) => {
+                APP.with(|a| *a.borrow_mut() = Some(app));
+                String::new()
+            }
+            Err(e) => format!("boot error: {e}"),
+        }
+    }
+
+    /// One rAF tick. Returns the surface `(w, h)` packed as `w<<32|h`, or 0
+    /// when there is nothing to present / the game quit.
+    #[wasm_bindgen]
+    pub fn frame(now_ms: f64) -> u64 {
+        with_app(|app| {
+            if !app.tick(now_ms) {
+                return 0;
+            }
+            let (w, h) = app.surface_size();
+            ((w as u64) << 32) | h as u64
+        })
+        .unwrap_or(0)
+    }
+
+    /// The RGBA present buffer after `frame` (BGRA canvas swizzled).
+    #[wasm_bindgen]
+    pub fn present_rgba() -> Vec<u8> {
+        with_app(|app| app.rgba.clone()).unwrap_or_default()
+    }
+
+    #[wasm_bindgen]
+    pub fn on_key(code: &str, down: bool) {
+        let Some(vk) = keys::vk_from_code(code) else { return };
+        with_app(|app| {
+            if down {
+                if app.keys.insert(vk) {
+                    app.pressed.push(vk);
+                }
+            } else if app.keys.remove(&vk) {
+                app.released.push(vk);
+            }
+            // Typed characters for prompts/name entry (keyboard_string).
+            if down {
+                if let Some(c) = typed_char(vk, app.keys.contains(&16)) {
+                    app.chars.push(c as u32);
+                    app.host.commit_text(&c.to_string());
+                }
+            }
+        });
+    }
+
+    fn typed_char(vk: u32, shift: bool) -> Option<char> {
+        match vk {
+            48..=57 => Some(if shift {
+                ")!@#$%^&*(".as_bytes()[(vk - 48) as usize] as char
+            } else {
+                vk as u8 as char
+            }),
+            96..=105 => Some(((vk - 96 + 48) as u8) as char),
+            65..=90 => {
+                let c = vk as u8 as char;
+                Some(if shift { c } else { c.to_ascii_lowercase() })
+            }
+            32 => Some(' '),
+            _ => None,
+        }
+    }
+
+    /// Mouse/click in canvas-surface pixels. `inside=false` (pointer left
+    /// the canvas) retains the last inside position (bug 2); the page hides
+    /// the platform cursor inside the canvas via CSS.
+    #[wasm_bindgen]
+    pub fn on_mouse(x: f64, y: f64, button: i32, down: bool, inside: bool) {
+        with_app(|app| {
+            if inside {
+                let (sx, sy) = app.to_surface(x, y);
+                app.mouse_pos = (sx, sy);
+                app.last_inside = Some((sx, sy));
+            } else if let Some(last) = app.last_inside {
+                app.mouse_pos = last;
+            }
+            if button >= 0 {
+                let b = button as u32;
+                if down {
+                    if app.host.open() {
+                        app.host.dismiss();
+                        return;
+                    }
+                    if app.mouse.insert(b) {
+                        app.mouse_pressed.push(b);
+                    }
+                } else if app.mouse.remove(&b) {
+                    app.mouse_released.push(b);
+                }
+            }
+        });
+    }
+
+    #[wasm_bindgen]
+    pub fn on_wheel(delta_y: f64) {
+        with_app(|app| {
+            if delta_y < 0.0 {
+                app.wheel_up = true;
+            } else if delta_y > 0.0 {
+                app.wheel_down = true;
+            }
+        });
+    }
+
+    /// First user gesture: resume the AudioContext (autoplay policy).
+    #[wasm_bindgen]
+    pub fn unlock_audio() {
+        with_app(|app| {
+            if let Some(backend) = app.audio.as_mut() {
+                backend.unlock();
+            }
+        });
+    }
+
+    /// Snapshot the in-memory save files for the page to mirror into
+    /// IndexedDB. Encoding: be32 name-len, name, u32 LE data-len, data —
+    /// length-prefixed because save bytes contain NULs.
+    #[wasm_bindgen]
+    pub fn take_save_bytes() -> Vec<u8> {
+        let mut out = Vec::new();
+        for (name, bytes) in gmrt::save::mem_snapshot() {
+            out.extend_from_slice(&(name.len() as u32).to_le_bytes());
+            out.extend_from_slice(name.as_bytes());
+            out.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+            out.extend_from_slice(&bytes);
+        }
+        out
+    }
+
+    /// Restore save files mirrored from IndexedDB (same encoding as
+    /// `take_save_bytes`). Missing/garbled input is a no-op (Review Focus 5:
+    /// a cleared save store boots to title, never crashes).
+    #[wasm_bindgen]
+    pub fn restore_save_bytes(blob: &[u8]) {
+        let mut files = Vec::new();
+        let mut at = 0usize;
+        let take = |at: &mut usize, n: usize| -> Option<&[u8]> {
+            let end = at.checked_add(n)?;
+            let s = blob.get(*at..end)?;
+            *at = end;
+            Some(s)
+        };
+        while at < blob.len() {
+            let Some(nl) = take(&mut at, 4) else { break };
+            let name_len = u32::from_le_bytes(nl.try_into().unwrap()) as usize;
+            let Some(name_bytes) = take(&mut at, name_len) else { break };
+            let name = String::from_utf8_lossy(name_bytes).into_owned();
+            let Some(dl) = take(&mut at, 4) else { break };
+            let data_len = u32::from_le_bytes(dl.try_into().unwrap()) as usize;
+            let Some(data) = take(&mut at, data_len) else { break };
+            files.push((name, data.to_vec()));
+        }
+        gmrt::save::mem_restore(files);
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+pub use shell::{init, frame, present_rgba, on_key, on_mouse, on_wheel, unlock_audio, take_save_bytes, restore_save_bytes, parse_pack};

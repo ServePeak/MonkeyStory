@@ -148,12 +148,15 @@ impl BlobStore {
         }
         Ok(())
     }
-    fn load(dir: &Path, hash: u64) -> Result<Arc<[u8]>, Box<dyn std::error::Error>> {
-        let path = dir.join(blob_rel(hash));
-        let stored = std::fs::read(&path)
-            .map_err(|e| format!("blob {}: {e}", path.display()))?;
+    /// Load+inflate a blob through a reader (`load_tree_from` path).
+    /// Both the fs delegate and web readers go through here, so failure
+    /// messages name the key identically.
+    fn load_via(read: &dyn Fn(&str) -> Option<Arc<[u8]>>, hash: u64) -> Result<Arc<[u8]>, Box<dyn std::error::Error>> {
+        let rel = blob_rel(hash);
+        let key = rel.to_string_lossy().replace('\\', "/");
+        let stored = read(&key).ok_or_else(|| format!("blob {key}: missing"))?;
         let raw = miniz_oxide::inflate::decompress_to_vec_zlib(&stored)
-            .map_err(|e| format!("blob {}: {e:?}", path.display()))?;
+            .map_err(|e| format!("blob {key}: {e:?}"))?;
         Ok(raw.into())
     }
     fn len(&self) -> usize {
@@ -347,9 +350,8 @@ fn section_name(game: &crate::Game, id: usize, slot: usize) -> (bool, String) {
     }
 }
 
-fn read_manifest(dir: &Path) -> Result<(u32, Vec<u32>, Vec<(String, String)>, Vec<(usize, Vec<SlotMeta>)>), Box<dyn std::error::Error>> {
-    let bytes = std::fs::read(dir.join("index.bin"))?;
-    let mut c = Cur::new(&bytes);
+fn read_manifest_bytes(bytes: &[u8]) -> Result<(u32, Vec<u32>, Vec<(String, String)>, Vec<(usize, Vec<SlotMeta>)>), Box<dyn std::error::Error>> {
+    let mut c = Cur::new(bytes);
     if c.take(8)? != MAGIC.as_slice() {
         return Err("index.bin: bad magic".into());
     }
@@ -489,7 +491,21 @@ pub fn write_tree(dir: &Path, game: &crate::Game) -> Result<usize, Box<dyn std::
 /// shared by content hash, so duplicates arrive as one `Arc` (the same
 /// sharing the exe path's dedup produces).
 pub fn load_tree(dir: &Path) -> Result<crate::Game, Box<dyn std::error::Error>> {
-    let (game_id, room_order, constants, sections) = read_manifest(dir)?;
+    let dir_owned = dir.to_path_buf();
+    let read = move |path: &str| -> Option<Arc<[u8]>> {
+        std::fs::read(dir_owned.join(path)).ok().map(Arc::from)
+    };
+    load_tree_from(&read)
+}
+
+/// Load the `Game` a tree encodes, reading every file through `read`
+/// (web-port seam: a fetched `gamedata.pack` archive in memory). Paths
+/// are tree-relative with `/` separators (`index.bin`, `records.bin`,
+/// `blobs/<hh>/<hash>.z`). Missing keys produce the same style of error
+/// as the fs path. `load_tree(dir)` delegates here with an fs reader.
+pub fn load_tree_from(read: &dyn Fn(&str) -> Option<Arc<[u8]>>) -> Result<crate::Game, Box<dyn std::error::Error>> {
+    let index = read("index.bin").ok_or("index.bin: missing")?;
+    let (game_id, room_order, constants, sections) = read_manifest_bytes(&index)?;
     let slot_count = |id: usize| -> usize {
         sections.iter().find(|(s, _)| *s == id).map(|(_, v)| v.len()).unwrap_or(0)
     };
@@ -501,7 +517,7 @@ pub fn load_tree(dir: &Path) -> Result<crate::Game, Box<dyn std::error::Error>> 
     };
     let nb = |id: usize| -> usize { (0..slot_count(id)).filter(|&s| present(id, s)).count() };
 
-    let stored = std::fs::read(dir.join("records.bin"))?;
+    let stored = read("records.bin").ok_or("records.bin: missing")?;
     let raw = miniz_oxide::inflate::decompress_to_vec_zlib(&stored)
         .map_err(|e| format!("records.bin: {e:?}"))?;
     let mut c = Cur::new(&raw);
@@ -510,7 +526,7 @@ pub fn load_tree(dir: &Path) -> Result<crate::Game, Box<dyn std::error::Error>> 
     let mut load_blob = |w: u32, h: u32, c: &mut Cur<'_>| -> Result<Arc<[u8]>, Box<dyn std::error::Error>> {
         let hash = c.u64()?;
         let len = c.u32()? as usize;
-        let raw = BlobStore::load(dir, hash)?;
+        let raw = BlobStore::load_via(read, hash)?;
         if raw.len() != len {
             return Err(format!("blob {hash:016x}: {} bytes, manifest says {len}", raw.len()).into());
         }
@@ -525,9 +541,10 @@ pub fn load_tree(dir: &Path) -> Result<crate::Game, Box<dyn std::error::Error>> 
     let mut load_blob_lazy = |w: u32, h: u32, c: &mut Cur<'_>| -> Result<PixelStorage, Box<dyn std::error::Error>> {
         let hash = c.u64()?;
         let len = c.u32()? as usize;
-        let path = dir.join(blob_rel(hash));
-        let stored = std::fs::read(&path).map_err(|e| format!("blob {}: {e}", path.display()))?;
-        let stored: Arc<[u8]> = stored.into();
+        let rel = blob_rel(hash);
+        let key = rel.to_string_lossy().replace('\\', "/");
+        let stored = read(&key).ok_or_else(|| format!("blob {key}: missing"))?;
+        let stored: Arc<[u8]> = stored;
         let shared = share_pixels(&mut lazy_cache, w, h, stored);
         Ok(PixelStorage::Lazy(Box::new(LazyPixels {
             blob: shared,

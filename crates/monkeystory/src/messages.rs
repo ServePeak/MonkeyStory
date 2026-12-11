@@ -455,6 +455,14 @@ impl WindowHost {
         // answer to its own message, so NPC chat/death notices flashed and
         // vanished. Do not accept a click until the opening button is released.
         let mut click_gate = ClickGate::new(window.get_mouse_down(MouseButton::Left));
+        // Bug 2 (modal loop): MouseMode::Discard is None off-window, which
+        // used to read (0,0). Keep the last in-window position and reuse it
+        // while off-window, exactly like the main loop.
+        let mut last_mouse: Option<(f32, f32)> = None;
+        // Bug 3 (modal loop): hide the OS cursor only inside the client
+        // area; show it over the title bar / outside. State-tracked: Windows
+        // ShowCursor is a counter and must not be called every poll.
+        let mut cursor_visible: Option<bool> = None;
         loop {
             if !window.is_open() {
                 return Some(Answer::button(0));
@@ -528,9 +536,7 @@ impl WindowHost {
                     crate::metal_view_draw(window);
                 }
                 if clicked {
-                    let (mx, my) = window
-                        .get_mouse_pos(minifb::MouseMode::Discard)
-                        .unwrap_or((0.0, 0.0));
+                    let (mx, my) = modal_mouse(window, &mut last_mouse, &mut cursor_visible);
                     // The OK control is a real target now; clicking the box
                     // outside it still accepts, as a GM message form does.
                     if mx >= x0 as f32 && mx < (x0 + box_w) as f32
@@ -543,9 +549,7 @@ impl WindowHost {
                     }
                 }
             } else if clicked {
-                let (mx, my) = window
-                    .get_mouse_pos(minifb::MouseMode::Discard)
-                    .unwrap_or((0.0, 0.0));
+                let (mx, my) = modal_mouse(window, &mut last_mouse, &mut cursor_visible);
                 return Some(Answer {
                     button: button_at(box_rect, count, mx as f64, my as f64),
                     text: message.default.clone(),
@@ -562,6 +566,34 @@ impl WindowHost {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
     }
+}
+
+/// The modal loop's mouse position (bugs 2+3): raw coordinates via
+/// `MouseMode::Pass`; the last in-window position is kept while the cursor
+/// is outside, and OS-cursor visibility is driven only on change.
+fn modal_mouse(
+    window: &mut minifb::Window,
+    last_mouse: &mut Option<(f32, f32)>,
+    cursor_visible: &mut Option<bool>,
+) -> (f32, f32) {
+    // Prefer the live OS cursor on Windows (main-loop follow-up): minifb's
+    // cached sample only refreshes inside update(), which this loop does
+    // pump — but a direct GetCursorPos read cannot go stale over the
+    // title bar (negative client y there).
+    let raw = crate::windows_cursor_client_pos(window).or_else(|| window.get_mouse_pos(minifb::MouseMode::Pass));
+    let (w, h) = window.get_size();
+    let inside = matches!(raw, Some((x, y)) if x >= 0.0 && y >= 0.0 && x < w as f32 && y < h as f32);
+    let want_visible = !inside;
+    if *cursor_visible != Some(want_visible) {
+        crate::set_os_cursor_visible(window, want_visible);
+        *cursor_visible = Some(want_visible);
+    }
+    if inside {
+        if let Some(p) = raw {
+            *last_mouse = Some(p);
+        }
+    }
+    last_mouse.unwrap_or((0.0, 0.0))
 }
 
 impl MessageHost for WindowHost {

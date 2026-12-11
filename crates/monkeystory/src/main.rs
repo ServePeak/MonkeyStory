@@ -10,6 +10,13 @@
 //! room. Room changes from the game's own GML rebuild the world, run the new
 //! room's creation code and resize the window to the new port.
 
+// Windows is a GUI-subsystem binary: double-clicking the exe must not
+// spawn a console window next to the game. `windows_console_for_log_flags`
+// below re-attaches the parent console (or redirects to a log file) when
+// the run actually wants stderr/stdout, so --debug/--logstats and the
+// harness flags keep working from a terminal.
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+
 mod debug_hud;
 mod keys;
 mod messages;
@@ -378,6 +385,137 @@ fn restart_scene(
     Scene::enter(game, first, textures, backgrounds, Vec::new(), true, audio, None, Some(draw), messages)
 }
 
+/// Rooms reachable from `slot` by a portal, for the ahead-of-time warm-up.
+/// Portal targets are literals in the room's creation code and in the event
+/// code of the objects placed in it (`room_goto(123)`, `room_goto(RoomName)`),
+/// so they are known at load time, before the player ever reaches the portal.
+/// Room-order neighbours are the fallback for computed targets
+/// (`room_goto_next`, `room = <expr>`). The current room is excluded.
+fn preload_targets(game: &mkboot::Game, slot: usize) -> Vec<usize> {
+    fn push(out: &mut Vec<usize>, game: &mkboot::Game, slot: usize, n: i64) {
+        if n >= 0 {
+            let n = n as usize;
+            if n != slot && game.rooms.get(n).map(|r| r.is_some()).unwrap_or(false) && !out.contains(&n) {
+                out.push(n);
+            }
+        }
+    }
+    fn scan(code: &str, game: &mkboot::Game, slot: usize, out: &mut Vec<usize>) {
+        let mut rest = code;
+        while let Some(at) = rest.find("room_goto") {
+            rest = &rest[at + "room_goto".len()..];
+            let Some(t) = rest.trim_start().strip_prefix('(') else { continue };
+            let t = t.trim_start();
+            let neg = t.starts_with('-');
+            let digits = if neg { &t[1..] } else { t };
+            let end = digits.find(|c: char| !c.is_ascii_digit()).unwrap_or(digits.len());
+            if end > 0 {
+                if let Ok(n) = digits[..end].parse::<i64>() {
+                    push(out, game, slot, if neg { -n } else { n });
+                }
+                continue;
+            }
+            let end = t.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).unwrap_or(t.len());
+            if end > 0 {
+                if let Some(v) = game.resources.get(&t[..end]) {
+                    push(out, game, slot, *v as i64);
+                }
+            }
+        }
+    }
+    let mut out: Vec<usize> = Vec::new();
+    if let Some(room) = game.rooms.get(slot).and_then(|r| r.as_ref()) {
+        scan(&room.creation_code, game, slot, &mut out);
+        let mut seen = std::collections::HashSet::new();
+        for inst in &room.instances {
+            let obj = inst.fields[2];
+            if obj < 0 || !seen.insert(obj) {
+                continue;
+            }
+            if let Some(Some(o)) = game.objects.get(obj as usize) {
+                for ev in &o.events {
+                    for a in &ev.actions {
+                        scan(&a.code, game, slot, &mut out);
+                    }
+                }
+            }
+        }
+    }
+    if let Some(pos) = game.room_order.iter().position(|&r| r as usize == slot) {
+        for n in [pos.wrapping_sub(1), pos + 1] {
+            if n < game.room_order.len() {
+                push(&mut out, game, slot, game.room_order[n] as i64);
+            }
+        }
+    }
+    out
+}
+
+/// Warm the lazy texture decodes for the portal destinations of `slot`, on a
+/// background thread (bug 5). The destination's first picture is composed
+/// before the window swap, but its lazy sprites/backgrounds otherwise resolve
+/// on the main thread during that compose; warming them here means the
+/// compose finds them resolved. Resolution only fills shared `OnceLock`
+/// caches and mutates no World and no RNG, so drawing stays byte-identical.
+/// Sprite slots come from the destination room's placed objects
+/// (`ObjectDef.sprite` = the record's f04), backgrounds from its layers/tiles.
+fn preload_room_textures(
+    game: &mkboot::Game,
+    slot: usize,
+    textures: &std::sync::Arc<gmgfx::texture::SpriteTable>,
+    backgrounds: &std::sync::Arc<gmgfx::texture::BackgroundTable>,
+) {
+    let targets = preload_targets(game, slot);
+    if targets.is_empty() {
+        return;
+    }
+    let textures = std::sync::Arc::clone(textures);
+    let backgrounds = std::sync::Arc::clone(backgrounds);
+    let dests: Vec<(Vec<i32>, Vec<u32>)> = targets
+        .iter()
+        .filter_map(|&n| game.rooms.get(n).and_then(|r| r.as_ref()))
+        .map(|room| {
+            let mut sprites: Vec<i32> = Vec::new();
+            let mut seen = std::collections::HashSet::new();
+            for inst in &room.instances {
+                let obj = inst.fields[2];
+                if obj < 0 || !seen.insert(obj) {
+                    continue;
+                }
+                if let Some(Some(o)) = game.objects.get(obj as usize) {
+                    sprites.push(o.f04 as i32);
+                }
+            }
+            let mut bgs: Vec<u32> = Vec::new();
+            for layer in &room.backgrounds {
+                if layer.enabled {
+                    bgs.push(layer.background);
+                }
+            }
+            for tile in &room.tiles {
+                bgs.push(tile.0[2]);
+            }
+            (sprites, bgs)
+        })
+        .collect();
+    std::thread::spawn(move || {
+        for (sprites, bgs) in &dests {
+            for &slot in sprites {
+                if let Some(frames) = textures.get(&slot) {
+                    for f in frames {
+                        let _ = f.resolved_storage();
+                    }
+                }
+            }
+            for &slot in bgs {
+                if let Some(t) = backgrounds.get(&slot) {
+                    let _ = t.resolved_storage();
+                }
+            }
+        }
+    });
+}
+
 fn window_title(caption: &str) -> String {
     format!("MonkeyStory - {caption}")
 }
@@ -402,6 +540,9 @@ fn apply_scene_window(
         let _ = win.update_with_buffer(&preview, surface.0 as usize, surface.1 as usize);
         metal_view_draw(win);
         win.set_title(&window_title(caption));
+        // Bug 4: the same-size path never rebuilt the window, so a window
+        // whose icon never took (or a fresh class) kept the default icon.
+        apply_window_icon(win);
     }
     Ok(())
 }
@@ -736,7 +877,49 @@ fn metal_view_draw(_win: &Window) -> bool {
     true
 }
 
-#[cfg(not(target_os = "macos"))]
+/// Hide/show the freshly created replacement window on Windows until its
+/// preview buffer is presented (bug 5). minifb creates the window visible, so
+/// without this the new room's window paints its default gray backing for a
+/// frame at the default position. ShowWindow(SW_HIDE/SW_SHOW) on the HWND;
+/// showing also activates it, which is what the old window had.
+#[cfg(target_os = "windows")]
+fn set_native_window_visible(win: &Window, visible: bool) {
+    const SW_HIDE: i32 = 0;
+    const SW_SHOW: i32 = 5;
+    unsafe {
+        let hwnd = win.get_window_handle();
+        if !hwnd.is_null() {
+            ShowWindow(hwnd, if visible { SW_SHOW } else { SW_HIDE });
+        }
+    }
+}
+
+/// Move a still-hidden window without showing it (bug 1 on Windows, where
+/// minifb's set_position carries SWP_SHOWWINDOW). SetWindowPos with
+/// SWP_NOZORDER|SWP_NOSIZE only.
+#[cfg(target_os = "windows")]
+fn move_window_hidden(win: &Window, x: isize, y: isize) {
+    const SWP_NOSIZE: u32 = 0x0001;
+    const SWP_NOZORDER: u32 = 0x0004;
+    unsafe {
+        let hwnd = win.get_window_handle();
+        if !hwnd.is_null() {
+            SetWindowPos(hwnd, std::ptr::null_mut(), x as i32, y as i32, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn move_window_hidden(win: &mut Window, x: isize, y: isize) {
+    win.set_position(x, y);
+}
+
+#[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
+fn move_window_hidden(win: &mut Window, x: isize, y: isize) {
+    win.set_position(x, y);
+}
+
+#[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
 fn set_native_window_visible(_win: &Window, _visible: bool) {}
 
 /// Re-create the window when a room change gives the game a different
@@ -749,7 +932,18 @@ fn resize_window(
     surface: (u32, u32),
     canvas: &gmgfx::canvas::Canvas,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let current = window.lock().as_ref().map(|w| w.get_size());
+    // Bug 1: a recreated window lands at the platform default position
+    // (CW_USEDEFAULT on Windows), so capture the outgoing window's position
+    // before rebuilding and put the replacement back there. Wayland's
+    // get_position is a (0,0) stub in minifb, so a (0,0) capture on Linux
+    // is left alone rather than pinning the window to the corner.
+    let (current, old_pos) = {
+        let guard = window.lock();
+        (
+            guard.as_ref().map(|w| w.get_size()),
+            guard.as_ref().map(|w| w.get_position()),
+        )
+    };
     let wanted = (surface.0 as usize, surface.1 as usize);
     // No window is a headless run; the same size needs no rebuild. In both
     // cases the caller still sets the title.
@@ -774,6 +968,16 @@ fn resize_window(
     // picture is in the buffer. Hiding after `Window::new` is the first moment
     // minifb gives us; the old window remains visible behind it.
     set_native_window_visible(&win, false);
+    // Bug 1 (cont.): move to the outgoing window's place while still hidden,
+    // so the swap-in looks like the same window resized in place. On Windows
+    // minifb's set_position uses SWP_SHOWWINDOW, which would un-hide the new
+    // window before its preview is presented (bug 5), so move via
+    // SetWindowPos without SWP_SHOWWINDOW there; elsewhere set_position.
+    if let Some((px, py)) = old_pos {
+        if !(px == 0 && py == 0 && !cfg!(target_os = "windows") && !cfg!(target_os = "macos")) {
+            move_window_hidden(&mut *win, px, py);
+        }
+    }
     // A newly created window shows its own uninitialised background until the
     // first present. Put the destination's already-composed room/background
     // into it before swapping it in, so the transition does not flash a gray
@@ -795,11 +999,14 @@ fn resize_window(
     // `set_target_fps` only throttles event polling, and the display-link cap
     // stays for the mode where the view is left running at the screen rate.
     win.set_target_fps(60);
+    apply_window_icon(&win);
     cap_metal_view_fps(&win, 60);
     metal_layer_on_demand(&win);
     metal_view_on_demand(&win);
-    // The game draws its own cursor (object 125); show only that one.
-    win.set_cursor_visibility(false);
+    // The game draws its own cursor (object 125); show only that one. The
+    // per-frame poll in the main loop re-asserts this only inside the client
+    // area (bug 3), so start hidden.
+    set_os_cursor_visible(&mut win, false);
     set_native_window_visible(&win, true);
     // Build the new window first, then replace the old one in one move. The
     // old native window is closed by `Window::drop`; keeping it around (as an
@@ -832,7 +1039,248 @@ fn claim_user_interactive_qos() {
 #[cfg(not(target_os = "macos"))]
 fn claim_user_interactive_qos() {}
 
+
+/// Windows console plumbing for the GUI-subsystem binary (see the crate
+/// attribute above). Always tries `AttachConsole(ATTACH_PARENT_PROCESS)`:
+/// launched from a terminal that succeeds and the boot/log lines stay
+/// visible exactly as before; double-clicked from Explorer there is no
+/// parent console, the attach fails, and no console window appears. When
+/// the run asked for log output (`--debug`/`--logstats`/harness flags) but
+/// has no parent console, stdout/stderr are redirected to `monkeystory.log`
+/// beside the exe so the numbers are not silently lost.
+#[cfg(target_os = "windows")]
+fn windows_console_for_log_flags() {
+    use std::ffi::c_void;
+    const ATTACH_PARENT_PROCESS: u32 = u32::MAX;
+    const STD_INPUT_HANDLE: u32 = 0xFFFF_FFF6; // -10
+    const STD_OUTPUT_HANDLE: u32 = 0xFFFF_FFF5; // -11
+    const STD_ERROR_HANDLE: u32 = 0xFFFF_FFF4; // -12
+    const GENERIC_READ: u32 = 0x8000_0000;
+    const FILE_APPEND_DATA: u32 = 0x0000_0004;
+    const FILE_SHARE_READ_WRITE: u32 = 1 | 2;
+    const OPEN_ALWAYS: u32 = 4;
+    const INVALID: *mut c_void = usize::MAX as *mut c_void;
+    let bad = |h: *mut c_void| h.is_null() || h == INVALID;
+    unsafe {
+        if AttachConsole(ATTACH_PARENT_PROCESS) != 0 {
+            for (which, name, access) in [
+                (STD_OUTPUT_HANDLE, b"CONOUT$\0".as_slice(), GENERIC_READ | 0x4000_0000),
+                (STD_ERROR_HANDLE, b"CONOUT$\0".as_slice(), GENERIC_READ | 0x4000_0000),
+                (STD_INPUT_HANDLE, b"CONIN$\0".as_slice(), GENERIC_READ),
+            ] {
+                if bad(GetStdHandle(which)) {
+                    let f = CreateFileA(name.as_ptr(), access, FILE_SHARE_READ_WRITE, std::ptr::null_mut(), OPEN_ALWAYS, 0, std::ptr::null_mut());
+                    if !bad(f) {
+                        SetStdHandle(which, f);
+                    }
+                }
+            }
+            return;
+        }
+        let wants_log = std::env::args().any(|a| {
+            a == "--debug" || a == "--logstats" || a == "--keymap"
+                || a.starts_with("--headless") || a.starts_with("--sweep")
+                || a.starts_with("--frames") || a.starts_with("--png=")
+        });
+        if !wants_log {
+            return;
+        }
+        let Ok(exe) = std::env::current_exe() else { return };
+        let Some(dir) = exe.parent() else { return };
+        let mut path = dir.join("monkeystory.log").to_string_lossy().into_owned();
+        path.push('\0');
+        for which in [STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+            let f = CreateFileA(path.as_ptr(), FILE_APPEND_DATA, FILE_SHARE_READ_WRITE, std::ptr::null_mut(), OPEN_ALWAYS, 0, std::ptr::null_mut());
+            if !bad(f) {
+                SetStdHandle(which, f);
+            }
+        }
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn windows_console_for_log_flags() {}
+
+/// minifb's Windows backend never reports Alt: its scancode table
+/// (`update_key_state`) has no entry for the Alt scancodes 0x038 (left) or
+/// 0x138 (right), so `get_keys()`/`get_keys_pressed()` never yield
+/// `Key::LeftAlt`/`Key::RightAlt` and the game's jump key (vk_alt = 18)
+/// never fired on Windows. Poll the virtual keys directly; the runtime
+/// derives the press edge from the held list (`World::set_input`), so
+/// pushing the held code is enough for both `keyboard_check` and Key
+/// Press events. The `contains` guard keeps this a no-op if a future
+/// minifb learns Alt itself (both Alt keys map to vk 18 in `keys::TABLE`).
+#[cfg(target_os = "windows")]
+fn push_windows_alt(input: &mut Input) {
+    let down = |vk: i32| unsafe { GetAsyncKeyState(vk) != 0 };
+    if (down(0xA4) || down(0xA5)) && !input.keys.contains(&18) {
+        input.keys.push(18);
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn push_windows_alt(_input: &mut Input) {}
+
+/// Give the running window the original MonkeyStory icon. The exe carries
+/// the icon as a PE resource (see build.rs), which Explorer/taskbar use for
+/// the file, but a window created by class name (minifb registers its own
+/// class) does not automatically pick the exe icon up for its title-bar/
+/// taskbar button, so set it explicitly with WM_SETICON. Resource id 1 is
+/// the RT_GROUP_ICON written by windres from packaging/icons/monkeystory.ico
+/// (extracted from the original game's RT_GROUP_ICON; see
+/// packaging/icons/README.md). No-op off Windows: macOS takes its icon from
+/// the bundle's MonkeyStory.icns, and minifb's macOS set_icon is
+/// unimplemented (panics), so it must never be called there.
+#[cfg(target_os = "windows")]
+fn apply_window_icon(win: &Window) {
+    const IMAGE_ICON: u32 = 14;
+    const LR_SHARED: u32 = 0x0000_8000;
+    const WM_SETICON: u32 = 0x0080;
+    const ICON_SMALL: usize = 0;
+    const ICON_BIG: usize = 1;
+    // GCLP_HICON / GCLP_HICONSM: the class icons are what the title bar and
+    // taskbar fall back to, and minifb registers its class with hIcon null,
+    // so a WM_SETICON-only fix was not enough (bug 4).
+    const GCLP_HICON: isize = -14;
+    const GCLP_HICONSM: isize = -12;
+    unsafe {
+        let hwnd = win.get_window_handle();
+        if hwnd.is_null() {
+            return;
+        }
+        let inst = GetModuleHandleW(std::ptr::null());
+        if inst.is_null() {
+            return;
+        }
+        // MAKEINTRESOURCEW(1): the resource id as a pointer-sized value.
+        let name = 1usize as *const u16;
+        // LoadIconW loads the first (only) icon of group 1 -- the canonical
+        // 32x32 the taskbar uses. LoadImageW at 16x16 scales that same image
+        // for the small icon; it does not look for a separate 16x16 entry.
+        let big = LoadIconW(inst, name);
+        let small = LoadImageW(inst, name, IMAGE_ICON, 16, 16, LR_SHARED);
+        if !big.is_null() {
+            SetClassLongPtrW(hwnd, GCLP_HICON, big as isize);
+            let _ = SendMessageW(hwnd, WM_SETICON, ICON_BIG, big as isize);
+        }
+        if !small.is_null() {
+            SetClassLongPtrW(hwnd, GCLP_HICONSM, small as isize);
+            let _ = SendMessageW(hwnd, WM_SETICON, ICON_SMALL, small as isize);
+        } else if !big.is_null() {
+            SetClassLongPtrW(hwnd, GCLP_HICONSM, big as isize);
+            let _ = SendMessageW(hwnd, WM_SETICON, ICON_SMALL, big as isize);
+        }
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn apply_window_icon(_win: &Window) {}
+
+/// Live cursor position in client coordinates on Windows (bugs 2/3
+/// follow-up): minifb only refreshes its cached `mouse.x/y` inside
+/// `update`/`update_with_buffer` (`generic_update`), so a cached Pass-mode
+/// sample can lag up to the A3 self-heal interval when presents are
+/// skipped. Read the OS cursor directly instead: `GetCursorPos` +
+/// `ScreenToClient` are negative over the title bar/outside, which is
+/// the inside/outside test visibility needs. `None` off Windows (the
+/// Pass sample is used there) or on an empty handle.
+#[cfg(target_os = "windows")]
+#[repr(C)]
+struct Point {
+    x: i32,
+    y: i32,
+}
+
+#[cfg(target_os = "windows")]
+pub(crate) fn windows_cursor_client_pos(win: &Window) -> Option<(f32, f32)> {
+    let hwnd = win.get_window_handle();
+    if hwnd.is_null() {
+        return None;
+    }
+    let mut p = Point { x: 0, y: 0 };
+    unsafe {
+        if GetCursorPos(&mut p) == 0 {
+            return None;
+        }
+        if ScreenToClient(hwnd, &mut p) == 0 {
+            return None;
+        }
+    }
+    Some((p.x as f32, p.y as f32))
+}
+
+/// Bug 3 follow-up 2 (2026-12-11): the OS cursor vanished over the title bar
+/// after pressing Play. minifb's Windows `set_cursor_visibility` is a bare
+/// `ShowCursor(bool)` on the *process-global* display counter, and its
+/// `Drop` never balances it. Boot hides once at window creation; the first
+/// room change (Play -> map) rebuilds the window and hides again. The poll
+/// later issues one `ShowCursor(TRUE)`, which only lifts the counter to -1:
+/// still hidden. The title screen worked only because one hide balanced one
+/// show. Every room change made it worse.
+///
+/// Fix: on Windows, drive visibility per window handle with `SetCursor`
+/// (null cursor = hidden, IDC_ARROW = shown) — no counter, nothing to leak
+/// across window swaps or the modal's reuse of the same window. Off Windows
+/// this falls through to minifb's API; macOS `set_cursor_visibility` is a
+/// bool, not a counter, and the Linux backends are plain bools too.
+#[cfg(target_os = "windows")]
+pub(crate) fn set_os_cursor_visible(win: &mut Window, visible: bool) {
+    let hwnd = win.get_window_handle();
+    if hwnd.is_null() {
+        return;
+    }
+    // IDC_ARROW as MAKEINTRESOURCEW(32512).
+    const IDC_ARROW: usize = 32512;
+    unsafe {
+        let cursor = if visible {
+            LoadCursorW(std::ptr::null_mut(), IDC_ARROW as *const u16)
+        } else {
+            std::ptr::null_mut()
+        };
+        SetCursor(hwnd, cursor);
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+pub(crate) fn set_os_cursor_visible(win: &mut Window, visible: bool) {
+    win.set_cursor_visibility(visible);
+}
+
+#[cfg(not(target_os = "windows"))]
+pub(crate) fn windows_cursor_client_pos(_win: &Window) -> Option<(f32, f32)> {
+    None
+}
+
+#[cfg(target_os = "windows")]
+extern "system" {
+    fn AttachConsole(process_id: u32) -> i32;
+    fn GetStdHandle(std_handle: u32) -> *mut std::ffi::c_void;
+    fn SetStdHandle(std_handle: u32, handle: *mut std::ffi::c_void) -> i32;
+    fn CreateFileA(
+        file_name: *const u8,
+        access: u32,
+        share: u32,
+        security: *mut std::ffi::c_void,
+        disposition: u32,
+        flags: u32,
+        template: *mut std::ffi::c_void,
+    ) -> *mut std::ffi::c_void;
+    fn GetAsyncKeyState(v_key: i32) -> i16;
+    fn GetCursorPos(point: *mut Point) -> i32;
+    fn ScreenToClient(hwnd: *mut std::ffi::c_void, point: *mut Point) -> i32;
+    fn LoadCursorW(hinst: *mut std::ffi::c_void, name: *const u16) -> *mut std::ffi::c_void;
+    fn SetCursor(hwnd: *mut std::ffi::c_void, cursor: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
+    fn LoadImageW(hinst: *mut std::ffi::c_void, name: *const u16, type_: u32, cx: u32, cy: u32, load: u32) -> *mut std::ffi::c_void;
+    fn GetModuleHandleW(module_name: *const u16) -> *mut std::ffi::c_void;
+    fn SendMessageW(hwnd: *mut std::ffi::c_void, msg: u32, wparam: usize, lparam: isize) -> isize;
+    fn LoadIconW(hinst: *mut std::ffi::c_void, name: *const u16) -> *mut std::ffi::c_void;
+    fn SetClassLongPtrW(hwnd: *mut std::ffi::c_void, index: isize, value: isize) -> usize;
+    fn ShowWindow(hwnd: *mut std::ffi::c_void, cmd_show: i32) -> i32;
+    fn SetWindowPos(hwnd: *mut std::ffi::c_void, insert_after: *mut std::ffi::c_void, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> i32;
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    windows_console_for_log_flags();
     claim_user_interactive_qos();
     // The game boots into the room order's first entry, not slot 0: the order
     // starts at "Monkey Story" and slot 0 is "Monkey Cage". `FUN_004b0e78`
@@ -1053,6 +1501,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // runtime now works from the shared texture/sound tables, so Game's own
     // payload references can go (see `Game::shed_payloads`).
     game.shed_payloads();
+    // Bug 5 (AOT warm-up): decode the portal destinations' lazy textures now,
+    // in the background, so a map switch never stalls on first-touch decode
+    // (which otherwise delays the composed first picture behind lazy expands).
+    preload_room_textures(&game, slot, &textures, &backgrounds);
     eprintln!(
         "{}: {}x{}, {} instances, {} objects, {} sprites",
         scene.name,
@@ -1075,6 +1527,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // 30 game steps per second, one presented frame each: see the
             // note on `metal_view_on_demand`.
             win.set_target_fps(60);
+            apply_window_icon(&win);
             cap_metal_view_fps(&win, 60);
     metal_layer_on_demand(&win);
             // Present the title's already-composed canvas before pausing the
@@ -1090,7 +1543,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             metal_view_on_demand(&win);
             // The game draws its own cursor (object 125); the OS pointer would
             // otherwise sit on top of it.
-            win.set_cursor_visibility(false);
+            set_os_cursor_visible(&mut win, false);
             Some(win)
         }
     };
@@ -1130,6 +1583,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // shown for two refreshes, others fell just past it and lasted three.
     let mut next_step = Instant::now();
     let mut prev_mouse_down = [false; 3];
+    // Bugs 2+3: last in-window cursor position (window pixels) and the
+    // OS-cursor visibility last handed to the window. focus_lost is not
+    // consulted: an unfocused window keeps its last in-window position.
+    let mut last_mouse: Option<(f32, f32)> = None;
+    let mut cursor_visible: Option<bool> = None;
 
     // One input buffer for the whole run: `clear()` keeps the eight small
     // tables' capacity between frames; building a fresh `Input` reallocated
@@ -1308,6 +1766,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 .lock()
                                 .resize((scene.surface.0 * scene.surface.1) as usize, 0);
                             apply_scene_window(window, &scene.caption, scene.surface, &scene.renderer.canvas)?;
+                            // Bug 5 (AOT warm-up) for the room just entered.
+                            preload_room_textures(&game, slot, &textures, &backgrounds);
                         }
                         Err(e) => eprintln!("room change to {slot} failed: {e}"),
                     }
@@ -1338,6 +1798,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     // Keep the physical mouse state: clearing it made a Restart
                     // click look like a fresh press in the title room.
                     apply_scene_window(window, &scene.caption, scene.surface, &scene.renderer.canvas)?;
+                    // Bug 5 (AOT warm-up) for the room just entered.
+                    preload_room_textures(&game, slot, &textures, &backgrounds);
                 }
                 Err(e) => eprintln!("game restart to room {first} failed: {e}"),
             }
@@ -1360,8 +1822,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // The window is locked only long enough to read it: the frame that
         // follows may show a message box, and the host takes the same lock.
         {
-            let window_guard = window.lock();
-            if let Some(win) = window_guard.as_ref() {
+            let mut window_guard = window.lock();
+            if let Some(win) = window_guard.as_mut() {
                 // Every key the game binds, not a handful: the game's own events
                 // use the whole keyboard (arrows, letters, function keys, numpad,
                 // insert/delete/home/end/page keys), and `--keymap` prints the
@@ -1371,6 +1833,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         input.keys.push(code);
                     }
                 }
+                // Windows only: minifb never reports Alt (see
+                // `push_windows_alt`), so the jump key arrives here.
+                push_windows_alt(&mut input);
                 // The window knows the edges itself, and passes them on. A
                 // key that is already in the held list is not a new edge even
                 // when minifb reports it as pressed: on macOS `get_keys()`
@@ -1397,7 +1862,43 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         input.released.push(code);
                     }
                 }
-                if let Some((x, y)) = win.get_mouse_pos(MouseMode::Discard) {
+                // Bug 2+3: MouseMode::Discard returns None outside the client
+                // area, and Input::clear() already zeroed mouse_x/y, so a
+                // cursor dragged off the window read (0,0) in the game.
+                // Poll raw (Pass) coordinates instead: keep the last in-window
+                // position for the game, and show the OS cursor only outside
+                // the client area (title bar included). Visibility is
+                // state-tracked because Windows ShowCursor is a counter --
+                // calling it every frame would leak it hidden forever.
+                //
+                // Follow-up (title-bar cursor still vanished; menu cursor
+                // lagged ~1 s then jumped): minifb refreshes its cached
+                // mouse position only inside update()/update_with_buffer()
+                // (generic_update: GetCursorPos + ScreenToClient). On an
+                // idle title screen the A3/pass-23 skips stop presenting,
+                // so the cache froze for up to the 1 s self-heal and
+                // WM_SETCURSOR stopped refiring -- the in-game cursor sat
+                // stale, then jumped when a present finally pumped. The
+                // skip-present path below now pumps with win.update(),
+                // and the inside/outside test reads the live OS cursor
+                // on Windows rather than the possibly-stale cache.
+                let raw_mouse = win.get_mouse_pos(MouseMode::Pass);
+                let live_mouse = windows_cursor_client_pos(win).or(raw_mouse);
+                let (sw, sh) = (scene.surface.0 as f32, scene.surface.1 as f32);
+                let inside = matches!(live_mouse, Some((x, y)) if x >= 0.0 && y >= 0.0 && x < sw && y < sh);
+                let want_visible = !inside;
+                if cursor_visible != Some(want_visible) {
+                    set_os_cursor_visible(win, want_visible);
+                    cursor_visible = Some(want_visible);
+                }
+                let pos = match live_mouse {
+                    Some((x, y)) if inside => {
+                        last_mouse = Some((x, y));
+                        Some((x, y))
+                    }
+                    _ => last_mouse,
+                };
+                if let Some((x, y)) = pos {
                     // Window pixels -> world coordinates through the view's
                     // inverse, so the game's mouse events see room coords the
                     // way GM's own mouse_x/mouse_y do.
@@ -1637,6 +2138,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         } else {
             presented = true;
+            // Skipped present (A3/pass-23 idle title): still pump the OS
+            // event queue every iteration. minifb refreshes the cached
+            // mouse position and dispatches WM_SETCURSOR only inside
+            // update()/update_with_buffer(); skipping both froze the
+            // in-game cursor for up to the 1 s self-heal interval, then
+            // it jumped to the real position (the reported menu lag).
+            // update() pumps without re-uploading any buffer, so the
+            // skip's savings (no conversion, no upload) are kept.
+            if let Some(win) = window.lock().as_mut() {
+                win.update();
+            }
         }
         // A pass-23 raster skip (frame_skipped) also lands in A3's
         // skip_present (the canvas is unchanged, so its fingerprint is

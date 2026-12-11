@@ -144,7 +144,12 @@ pub fn frame_with_background(
     // The key table is state the GML reads, so it moves into the world; the
     // keyboard phase below still dispatches the events as the runner does.
     world.set_input(input.clone());
+    // Wasm has no monotonic clock (`Instant::now` panics there); timing
+    // is a desktop diagnostic, so the phase clock is only started natively.
+    #[cfg(not(target_arch = "wasm32"))]
     let mut __phase_t = std::time::Instant::now();
+    #[cfg(target_arch = "wasm32")]
+    let mut __phase_t = std::time::Duration::ZERO;
     crate::timing::mark(crate::timing::Phase::PurgeInput, &mut __phase_t);
 
     // ---- pre-step: the runner snapshots the old position; gravity and

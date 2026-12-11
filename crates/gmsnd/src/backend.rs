@@ -32,6 +32,9 @@ pub trait Backend: std::fmt::Debug {
     fn stop(&mut self, name: &str);
     fn stop_all(&mut self);
     fn is_playing(&self, name: &str) -> bool;
+    /// Resume after a user gesture (browser autoplay policy). Only the
+    /// web backend overrides this; native backends are always live.
+    fn unlock(&mut self) {}
 }
 
 /// One playing instance. `rodio::Sink` is one in the real backend; tests use

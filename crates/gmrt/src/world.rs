@@ -202,6 +202,15 @@ pub struct MaskData {
 /// next opened the game. The game's own `game_save`/`game_load` name files
 /// relative to this directory.
 fn persistent_data_dir() -> std::path::PathBuf {
+    // Wasm has no env/temp dir (`env::temp_dir` panics there): saves live
+    // in the in-memory map the web shell mirrors to IndexedDB, so a plain
+    // relative root is fine — the fs calls are redirected by `save.rs`.
+    #[cfg(target_arch = "wasm32")]
+    {
+        return std::path::PathBuf::from("monkeystory");
+    }
+    #[allow(unreachable_code)]
+    {
     let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) else {
         return std::env::temp_dir().join("monkeystory");
     };
@@ -220,6 +229,7 @@ fn persistent_data_dir() -> std::path::PathBuf {
     #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
     {
         home.join(".local/share/monkeystory")
+    }
     }
 }
 

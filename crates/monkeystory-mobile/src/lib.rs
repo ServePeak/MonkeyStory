@@ -310,6 +310,17 @@ impl Scene {
             renderer.view = Some(gmgfx::renderer::ViewRect::of(&views.list[0]));
         }
         renderer.room(room.colour, &assets.backgrounds);
+        // Bug 5 (mobile audit): compose the destination's first picture now,
+        // like the desktop shell, instead of presenting the bare clear colour
+        // until the next tick's step runs the draw pass.
+        {
+            let background = gmrt::frame::FrameBackground {
+                colour: room.colour,
+                layers: &room.backgrounds,
+                room: (room.width, room.height),
+            };
+            let _ = gmrt::frame::draw(&mut world, &mut renderer, (room.width, room.height), Some(&background));
+        }
         Ok(Scene {
             slot,
             name: room.name.clone(),

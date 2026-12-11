@@ -43,3 +43,9 @@ MonkeyStory16.exe
 # `cargo run -p mkboot --example extract_tree -- <exe> gamedata`.
 # Derived data, never committed (like the exe itself).
 gamedata/
+
+# Web build artefacts (web/build.sh regenerates all three; the pack is
+# derived from the gamedata/ tree above, like the tree itself).
+web/gamedata.pack
+web/monkeystory_web.js
+web/monkeystory_web_bg.wasm

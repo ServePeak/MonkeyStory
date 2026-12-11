@@ -58,7 +58,9 @@ pub fn add(phase: Phase, d: std::time::Duration) {
 }
 
 /// Close the phase that started at `t` and restart the clock. One relaxed load
-/// when timing is off.
+/// when timing is off. On wasm there is no monotonic clock, so this is a
+/// no-op and `t` (a `Duration` there) is never read.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn mark(phase: Phase, t: &mut std::time::Instant) {
     if enabled() {
         let now = std::time::Instant::now();
@@ -66,6 +68,9 @@ pub fn mark(phase: Phase, t: &mut std::time::Instant) {
         *t = now;
     }
 }
+
+#[cfg(target_arch = "wasm32")]
+pub fn mark(_phase: Phase, _t: &mut std::time::Duration) {}
 
 /// Current accumulated nanoseconds per phase, for delta reporting
 /// (the `--debug` HUD in the desktop shell). Always valid; zero when

@@ -45,6 +45,20 @@ impl MusicPlayer {
         // The cache remembers where the sample was written, not that it is
         // still there: a cleaned cache directory used to leave every later
         // play of that track failing with no attempt to re-extract it.
+        // Wasm has no filesystem: the backend resolves the track by name
+        // from its own byte map (see monkeystory-web audio), so no file is
+        // written and the "path" the backend sees is the track name.
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = dir;
+            return if backend.play_music(name, name, looping) {
+                Outcome::Playing { path: name.to_string() }
+            } else {
+                Outcome::Refused { path: name.to_string() }
+            };
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
         let cached = self.paths.get(name).filter(|p| std::path::Path::new(p).is_file()).cloned();
         let path = match cached {
             Some(p) => p,
@@ -65,6 +79,7 @@ impl MusicPlayer {
             Outcome::Playing { path }
         } else {
             Outcome::Refused { path }
+        }
         }
     }
 

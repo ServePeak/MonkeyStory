@@ -33,9 +33,11 @@ fi
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
-# 1. The manifest alone: the shell is pure native (hasCode=false), so there
-#    are no resources to compile.
-"$BT/aapt2" link -I "$JAR" --manifest AndroidManifest.xml -o "$WORK/base.apk"
+# 1. The manifest and the launcher icons (android/res/, the original
+#    game's icon at every density; see packaging/icons/README.md). The
+#    shell itself is pure native (hasCode=false) and needs no code res.
+"$BT/aapt2" compile --dir res -o "$WORK/res.zip"
+"$BT/aapt2" link -I "$JAR" --manifest AndroidManifest.xml "$WORK/res.zip" -o "$WORK/base.apk"
 
 # 2. The native library and the game's own data. Prefer the extracted tree
 # (docs/gamedata-tree.md) when ./gamedata (workspace root) exists.

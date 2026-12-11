@@ -1340,6 +1340,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "monkeystory-web"
+version = "0.1.0"
+dependencies = [
+ "gmdata",
+ "gmgfx",
+ "gmrt",
+ "gmsnd",
+ "gmvm",
+ "js-sys",
+ "mkboot",
+ "parking_lot",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+]
+
+[[package]]
 name = "multiversion_no_op"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

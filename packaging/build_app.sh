@@ -59,6 +59,9 @@ fi
 # Use the checked-in template: writing a stripped one here dropped the icon
 # and rewrote the bundle id/version on every build.
 cp packaging/Info.plist "$APP/Contents/Info.plist"
+# The original game's icon (packaging/icons/README.md), copied every build:
+# only copying it here kept a stale title-screenshot icon in the bundle.
+cp packaging/MonkeyStory.icns "$APP/Contents/Resources/MonkeyStory.icns"
 codesign --force --sign - "$APP/Contents/MacOS/monkeystory"
 
 echo "built $APP"
