@@ -20,6 +20,40 @@
 
 pub mod keys;
 
+use std::collections::HashMap;
+use std::sync::Arc;
+
+const PACK_MAGIC: &[u8; 4] = b"PKM1";
+
+pub fn parse_pack(bytes: &[u8]) -> Result<HashMap<String, Arc<[u8]>>, String> {
+    let mut at = 0usize;
+    let take = |at: &mut usize, n: usize| -> Result<&[u8], String> {
+        let end = at.checked_add(n).ok_or("pack overflow")?;
+        let s = bytes.get(*at..end).ok_or("pack truncated")?;
+        *at = end;
+        Ok(s)
+    };
+    if take(&mut at, 4)? != PACK_MAGIC.as_slice() {
+        return Err("gamedata.pack: bad magic".into());
+    }
+    let u32_at = |at: &mut usize| -> Result<u32, String> {
+        Ok(u32::from_le_bytes(take(at, 4)?.try_into().unwrap()))
+    };
+    let u16_at = |at: &mut usize| -> Result<u16, String> {
+        Ok(u16::from_le_bytes(take(at, 2)?.try_into().unwrap()))
+    };
+    let count = u32_at(&mut at)? as usize;
+    let mut map = HashMap::with_capacity(count);
+    for _ in 0..count {
+        let name_len = u16_at(&mut at)? as usize;
+        let name = String::from_utf8_lossy(take(&mut at, name_len)?).into_owned();
+        let len = u32_at(&mut at)? as usize;
+        let data: Arc<[u8]> = take(&mut at, len)?.to_vec().into();
+        map.insert(name, data);
+    }
+    Ok(map)
+}
+
 #[cfg(target_arch = "wasm32")]
 pub mod audio;
 
@@ -27,44 +61,13 @@ pub mod audio;
 mod shell {
     use super::audio;
     use super::keys;
-    use std::collections::{BTreeMap, HashMap};
-    use std::sync::Arc;
+    use super::parse_pack;
     use gmrt::frame::{frame_with_background, FrameBackground, Input};
     use gmrt::message::{Answer, Message, MessageHost, Style};
     use parking_lot::Mutex;
+    use std::collections::{BTreeMap, HashMap};
+    use std::sync::Arc;
     use wasm_bindgen::prelude::*;
-
-    const PACK_MAGIC: &[u8; 4] = b"PKM1";
-
-    #[cfg(target_arch = "wasm32")]
-    pub fn parse_pack(bytes: &[u8]) -> Result<HashMap<String, Arc<[u8]>>, String> {
-        let mut at = 0usize;
-        let take = |at: &mut usize, n: usize| -> Result<&[u8], String> {
-            let end = at.checked_add(n).ok_or("pack overflow")?;
-            let s = bytes.get(*at..end).ok_or("pack truncated")?;
-            *at = end;
-            Ok(s)
-        };
-        if take(&mut at, 4)? != PACK_MAGIC.as_slice() {
-            return Err("gamedata.pack: bad magic".into());
-        }
-        let u32_at = |at: &mut usize| -> Result<u32, String> {
-            Ok(u32::from_le_bytes(take(at, 4)?.try_into().unwrap()))
-        };
-        let u16_at = |at: &mut usize| -> Result<u16, String> {
-            Ok(u16::from_le_bytes(take(at, 2)?.try_into().unwrap()))
-        };
-        let count = u32_at(&mut at)? as usize;
-        let mut map = HashMap::with_capacity(count);
-        for _ in 0..count {
-            let name_len = u16_at(&mut at)? as usize;
-            let name = String::from_utf8_lossy(take(&mut at, name_len)?).into_owned();
-            let len = u32_at(&mut at)? as usize;
-            let data: Arc<[u8]> = take(&mut at, len)?.to_vec().into();
-            map.insert(name, data);
-        }
-        Ok(map)
-    }
 
     // ---------------------------------------------------------------- host
 
@@ -87,13 +90,21 @@ mod shell {
 
     impl Default for HostState {
         fn default() -> Self {
-            HostState { current: None, typed: String::new(), style: Style::default(), seen: Vec::new() }
+            HostState {
+                current: None,
+                typed: String::new(),
+                style: Style::default(),
+                seen: Vec::new(),
+            }
         }
     }
 
     impl WebHost {
         fn new() -> Self {
-            WebHost { shared: Arc::new(Mutex::new(HostState::default())), typed: Arc::new(Mutex::new(String::new())) }
+            WebHost {
+                shared: Arc::new(Mutex::new(HostState::default())),
+                typed: Arc::new(Mutex::new(String::new())),
+            }
         }
         fn open(&self) -> bool {
             self.shared.lock().current.is_some()
@@ -107,14 +118,20 @@ mod shell {
             let mut typed = self.typed.lock();
             typed.push_str(text);
             let mut s = self.shared.lock();
-            if s.current.as_ref().map(|m| m.input.is_some()).unwrap_or(false) {
+            if s.current
+                .as_ref()
+                .map(|m| m.input.is_some())
+                .unwrap_or(false)
+            {
                 s.typed.push_str(text);
             }
         }
         fn overlay(&self, canvas: &mut gmgfx::canvas::Canvas, font: Option<&gmdata::font::Font>) {
             let Some(font) = font else { return };
             let s = self.shared.lock();
-            let Some(message) = s.current.as_ref() else { return };
+            let Some(message) = s.current.as_ref() else {
+                return;
+            };
             let (w, h) = (canvas.width, canvas.height);
             let bw = message_bounds(w, s.style.width, 20);
             let bh = message_bounds(h, s.style.height, 10);
@@ -140,14 +157,29 @@ mod shell {
             }
             if message.input.is_some() {
                 pen_y += 6.0;
-                let value = if s.typed.is_empty() { &message.default } else { &s.typed };
+                let value = if s.typed.is_empty() {
+                    &message.default
+                } else {
+                    &s.typed
+                };
                 for x in (x0 + 12)..(x0 + bw.saturating_sub(12)) {
                     canvas.set(x as i64, pen_y as i64, white);
                 }
                 gmgfx::text::draw_text(canvas, font, value, (x0 + 14) as f64, pen_y + 4.0, white);
             }
-            let hint = if message.input.is_some() { "type + click to send" } else { "click / Enter to close" };
-            gmgfx::text::draw_text(canvas, font, hint, (x0 + 12) as f64, (y0 + bh.saturating_sub(20)) as f64, [200, 200, 200, 255]);
+            let hint = if message.input.is_some() {
+                "type + click to send"
+            } else {
+                "click / Enter to close"
+            };
+            gmgfx::text::draw_text(
+                canvas,
+                font,
+                hint,
+                (x0 + 12) as f64,
+                (y0 + bh.saturating_sub(20)) as f64,
+                [200, 200, 200, 255],
+            );
         }
     }
 
@@ -162,12 +194,19 @@ mod shell {
             s.current = Some(message.clone());
             let typed = if message.input.is_some() {
                 let pending = std::mem::take(&mut *self.typed.lock());
-                if pending.is_empty() { message.default.clone() } else { pending }
+                if pending.is_empty() {
+                    message.default.clone()
+                } else {
+                    pending
+                }
             } else {
                 message.default.clone()
             };
             s.typed = typed.clone();
-            Answer { button: 0, text: typed }
+            Answer {
+                button: 0,
+                text: typed,
+            }
         }
         fn set_style(&mut self, style: &Style) {
             self.shared.lock().style = style.clone();
@@ -178,8 +217,6 @@ mod shell {
 
     struct Scene {
         slot: usize,
-        #[allow(dead_code)]
-        name: String,
         world: gmrt::world::World,
         renderer: gmgfx::renderer::FrameRenderer,
         room_width: u32,
@@ -196,7 +233,9 @@ mod shell {
     }
 
     fn room_ref(game: &mkboot::Game, slot: usize) -> &Arc<gmdata::room::Room> {
-        game.rooms.get(slot).and_then(|r| r.as_ref())
+        game.rooms
+            .get(slot)
+            .and_then(|r| r.as_ref())
             .or_else(|| game.rooms.iter().flatten().next())
             .expect("the game has no rooms")
     }
@@ -216,8 +255,12 @@ mod shell {
             host: &WebHost,
             load: Option<(gmrt::save::Save, u32)>,
         ) -> Result<Scene, Box<dyn std::error::Error>> {
-            let room = game.rooms.get(slot).and_then(|r| r.as_ref())
-                .ok_or_else(|| format!("room slot {slot} is empty"))?.clone();
+            let room = game
+                .rooms
+                .get(slot)
+                .and_then(|r| r.as_ref())
+                .ok_or_else(|| format!("room slot {slot} is empty"))?
+                .clone();
             let mut world = mkboot::world_with(game, &room, carried)?;
             world.current_room = Some(slot as i32);
             if let Some(draw) = draw {
@@ -232,7 +275,9 @@ mod shell {
                 let save_room = save.room;
                 world.pending_load = Some(save);
                 if !world.apply_pending_load() {
-                    return Err(format!("the save names room {save_room}, but {slot} was entered").into());
+                    return Err(
+                        format!("the save names room {save_room}, but {slot} was entered").into(),
+                    );
                 }
             } else {
                 if let Some((lives, score, health, globals, rng)) = globals {
@@ -263,12 +308,20 @@ mod shell {
             renderer.room(room.colour, &assets.backgrounds);
             // Bug 5: compose the destination's first picture before present.
             {
-                let background = FrameBackground { colour: room.colour, layers: &room.backgrounds, room: (room.width, room.height) };
-                let _ = gmrt::frame::draw(&mut world, &mut renderer, (room.width, room.height), Some(&background));
+                let background = FrameBackground {
+                    colour: room.colour,
+                    layers: &room.backgrounds,
+                    room: (room.width, room.height),
+                };
+                let _ = gmrt::frame::draw(
+                    &mut world,
+                    &mut renderer,
+                    (room.width, room.height),
+                    Some(&background),
+                );
             }
             Ok(Scene {
                 slot,
-                name: room.name.clone(),
                 world,
                 renderer,
                 room_width: room.width,
@@ -285,7 +338,14 @@ mod shell {
                 layers: &self.room.backgrounds,
                 room: (self.room_width, self.room_height),
             };
-            frame_with_background(&mut self.world, &mut self.renderer, input, (self.room_width, self.room_height), Some(background)).ok()?;
+            frame_with_background(
+                &mut self.world,
+                &mut self.renderer,
+                input,
+                (self.room_width, self.room_height),
+                Some(background),
+            )
+            .ok()?;
             self.world.room_change.take()
         }
 
@@ -302,20 +362,48 @@ mod shell {
             let loaded = pending.filter(|save| save.room == slot as i32);
             let outgoing_input = self.world.input.clone();
             let draw = self.world.draw.state.clone();
-            let mut canvas = Some(std::mem::replace(&mut self.renderer.canvas, gmgfx::canvas::Canvas::new(0, 0)));
+            let mut canvas = Some(std::mem::replace(
+                &mut self.renderer.canvas,
+                gmgfx::canvas::Canvas::new(0, 0),
+            ));
             let next = if let Some(save) = loaded {
                 *audio = Some(self.world.audio_for_handover());
-                Scene::enter_with(game, assets, slot, Vec::new(), false, None, Some(draw), canvas.take(), audio, host, Some((save, self.world.rng)))
+                Scene::enter_with(
+                    game,
+                    assets,
+                    slot,
+                    Vec::new(),
+                    false,
+                    None,
+                    Some(draw),
+                    canvas.take(),
+                    audio,
+                    host,
+                    Some((save, self.world.rng)),
+                )
             } else {
                 let _ = mkboot::end_room(&mut self.world, first_boot);
                 let carried = self.world.take_persistent();
-                let (lives, score, health) = (self.world.lives, self.world.score, self.world.health);
+                let (lives, score, health) =
+                    (self.world.lives, self.world.score, self.world.health);
                 let (globals, rng) = (self.world.globals.clone(), self.world.rng);
                 *audio = Some(self.world.audio_for_handover());
                 Scene::enter_with(
-                    game, assets, slot, carried, first_boot,
-                    if first_boot { None } else { Some((lives, score, health, globals, rng)) },
-                    Some(draw), canvas.take(), audio, host, None,
+                    game,
+                    assets,
+                    slot,
+                    carried,
+                    first_boot,
+                    if first_boot {
+                        None
+                    } else {
+                        Some((lives, score, health, globals, rng))
+                    },
+                    Some(draw),
+                    canvas.take(),
+                    audio,
+                    host,
+                    None,
                 )
             };
             match next {
@@ -325,8 +413,11 @@ mod shell {
                     true
                 }
                 Err(e) => {
-                    web_sys::console::error_1(&format!("handover to room {slot} failed: {e}").into());
-                    self.renderer.canvas = gmgfx::canvas::Canvas::new(self.surface.0, self.surface.1);
+                    web_sys::console::error_1(
+                        &format!("handover to room {slot} failed: {e}").into(),
+                    );
+                    self.renderer.canvas =
+                        gmgfx::canvas::Canvas::new(self.surface.0, self.surface.1);
                     false
                 }
             }
@@ -356,6 +447,9 @@ mod shell {
         /// rAF accumulator deadline.
         next_step_ms: f64,
         quit: bool,
+        /// True once at least one real present has filled `rgba` (the
+        /// zero-step present skip in `tick` must never skip the first).
+        presented_once: bool,
         /// Reusable RGBA present buffer.
         rgba: Vec<u8>,
     }
@@ -381,6 +475,7 @@ mod shell {
                 host: WebHost::new(),
                 next_step_ms: 0.0,
                 quit: false,
+                presented_once: false,
                 rgba: Vec::new(),
             }
         }
@@ -400,8 +495,20 @@ mod shell {
             });
             let slot = *game.room_order.first().ok_or("empty room order")? as usize;
             let assets = self.assets.as_ref().unwrap();
-            let scene = Scene::enter_with(&game, assets, slot, Vec::new(), true, None, None, None, &mut audio, &self.host, None)
-                .map_err(|e| e.to_string())?;
+            let scene = Scene::enter_with(
+                &game,
+                assets,
+                slot,
+                Vec::new(),
+                true,
+                None,
+                None,
+                None,
+                &mut audio,
+                &self.host,
+                None,
+            )
+            .map_err(|e| e.to_string())?;
             self.audio = audio;
             self.scene = Some(scene);
             game.shed_payloads();
@@ -415,7 +522,10 @@ mod shell {
         /// here so game events see room coordinates.
         fn to_surface(&self, x: f64, y: f64) -> (f64, f64) {
             match self.scene.as_ref().and_then(|s| s.renderer.view.as_ref()) {
-                Some(v) => ((x - v.px) / v.sx + v.x as f64, (y - v.py) / v.sy + v.y as f64),
+                Some(v) => (
+                    (x - v.px) / v.sx + v.x as f64,
+                    (y - v.py) / v.sy + v.y as f64,
+                ),
                 None => (x, y),
             }
         }
@@ -429,7 +539,11 @@ mod shell {
         /// handle room change/restart/quit, paint the message overlay, and
         /// refill the RGBA present buffer. Returns false once quit.
         fn tick(&mut self, now_ms: f64) -> bool {
-            let (Some(game), Some(assets), Some(scene)) = (self.game.as_ref(), self.assets.as_ref(), self.scene.as_mut()) else {
+            let (Some(game), Some(assets), Some(scene)) = (
+                self.game.as_ref(),
+                self.assets.as_ref(),
+                self.scene.as_mut(),
+            ) else {
                 return !self.quit;
             };
             let speed = room_ref(game, scene.slot).speed.max(1) as f64;
@@ -452,6 +566,10 @@ mod shell {
                     wheel_up: std::mem::take(&mut self.wheel_up),
                     wheel_down: std::mem::take(&mut self.wheel_down),
                 };
+                // Pass-23 pre-raster skip, armed only with no message open
+                // (mobile/desktop parity; the overlay paints into the
+                // canvas after the frame, outside the signature).
+                scene.world.skip_signature = !self.host.open();
                 let target = scene.step(&input);
                 let restart = scene.world.restart;
                 let quit = scene.world.quit;
@@ -461,7 +579,11 @@ mod shell {
                 if quit {
                     self.quit = true;
                 } else if let Some(target) = target {
-                    let slot = if target < 0 { scene.slot } else { target as usize };
+                    let slot = if target < 0 {
+                        scene.slot
+                    } else {
+                        target as usize
+                    };
                     if game.rooms.get(slot).and_then(|r| r.as_ref()).is_none() {
                         // Empty slot: skip (desktop/mobile behaviour).
                     } else {
@@ -484,15 +606,29 @@ mod shell {
             }
             // Message overlay painted into the canvas before present (mobile
             // parity; never into the recorded draw list).
-            let font = scene.renderer.fonts.get(&0).map(|f| Arc::clone(f));
-            self.host.overlay(&mut scene.renderer.canvas, font.as_deref());
-            self.present_rgba();
+            // Zero-step present skip (P142 gate design, landed): a tick
+            // that ran no simulation step cannot have changed the canvas,
+            // and with no message open the overlay paints nothing, so the
+            // RGBA swizzle + JS re-upload would be byte-identical work.
+            // The canvas only changes inside `scene.step` or an open
+            // message's overlay, so both gates are exact; after the first
+            // real present the stale `rgba` bytes are the correct frame.
+            let message_open = self.host.open();
+            if steps > 0 || message_open || !self.presented_once {
+                let font = scene.renderer.fonts.get(&0).map(|f| Arc::clone(f));
+                self.host
+                    .overlay(&mut scene.renderer.canvas, font.as_deref());
+                self.present_rgba();
+                self.presented_once = true;
+            }
             !self.quit
         }
 
         /// BGRA (canvas) → RGBA (putImageData) into the reusable buffer.
         fn present_rgba(&mut self) {
-            let Some(scene) = self.scene.as_ref() else { return };
+            let Some(scene) = self.scene.as_ref() else {
+                return;
+            };
             let (w, h) = scene.surface;
             let px = &scene.renderer.canvas.pixels;
             self.rgba.clear();
@@ -558,7 +694,9 @@ mod shell {
 
     #[wasm_bindgen]
     pub fn on_key(code: &str, down: bool) {
-        let Some(vk) = keys::vk_from_code(code) else { return };
+        let Some(vk) = keys::vk_from_code(code) else {
+            return;
+        };
         with_app(|app| {
             if down {
                 if app.keys.insert(vk) {
@@ -676,11 +814,15 @@ mod shell {
         while at < blob.len() {
             let Some(nl) = take(&mut at, 4) else { break };
             let name_len = u32::from_le_bytes(nl.try_into().unwrap()) as usize;
-            let Some(name_bytes) = take(&mut at, name_len) else { break };
+            let Some(name_bytes) = take(&mut at, name_len) else {
+                break;
+            };
             let name = String::from_utf8_lossy(name_bytes).into_owned();
             let Some(dl) = take(&mut at, 4) else { break };
             let data_len = u32::from_le_bytes(dl.try_into().unwrap()) as usize;
-            let Some(data) = take(&mut at, data_len) else { break };
+            let Some(data) = take(&mut at, data_len) else {
+                break;
+            };
             files.push((name, data.to_vec()));
         }
         gmrt::save::mem_restore(files);
@@ -688,4 +830,53 @@ mod shell {
 }
 
 #[cfg(target_arch = "wasm32")]
-pub use shell::{init, frame, present_rgba, on_key, on_mouse, on_wheel, unlock_audio, take_save_bytes, restore_save_bytes, parse_pack};
+pub use shell::{
+    frame, init, on_key, on_mouse, on_wheel, present_rgba, restore_save_bytes, take_save_bytes,
+    unlock_audio,
+};
+
+#[cfg(test)]
+mod pack_tests {
+    use super::*;
+
+    fn pack(entries: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut out = PACK_MAGIC.to_vec();
+        out.extend_from_slice(&(entries.len() as u32).to_le_bytes());
+        for (name, data) in entries {
+            out.extend_from_slice(&(name.len() as u16).to_le_bytes());
+            out.extend_from_slice(name.as_bytes());
+            out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            out.extend_from_slice(data);
+        }
+        out
+    }
+
+    /// Kills: the pack reader drifting from the pack writer (the page's
+    /// `build.sh` format): magic, count, then (name_len, name, len, data).
+    #[test]
+    fn a_pack_round_trips() {
+        let bytes = pack(&[("a.txt", b"hello"), ("dir/b.bin", &[0, 1, 2, 255])]);
+        let map = parse_pack(&bytes).expect("valid pack");
+        assert_eq!(map["a.txt"].as_ref(), b"hello");
+        assert_eq!(map["dir/b.bin"].as_ref(), &[0, 1, 2, 255]);
+    }
+
+    /// Kills: truncated or foreign input being half-accepted. Bad magic and
+    /// short reads are errors, never partial maps.
+    #[test]
+    fn bad_packs_are_rejected_whole() {
+        assert!(parse_pack(b"").is_err(), "empty input");
+        assert!(parse_pack(b"NOPE12345678").is_err(), "bad magic");
+        let good = pack(&[("a", b"12345")]);
+        assert!(
+            parse_pack(&good[..good.len() - 2]).is_err(),
+            "truncated data"
+        );
+        assert!(parse_pack(&good[..6]).is_err(), "truncated header");
+        assert_eq!(
+            parse_pack(&pack(&[])).unwrap().len(),
+            0,
+            "empty pack is valid"
+        );
+    }
+}

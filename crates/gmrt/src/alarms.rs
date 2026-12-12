@@ -30,9 +30,19 @@ impl World {
                 break;
             }
             guard += 1;
-            let Some(def) = self.objects.get(o) else { break };
-            if !def.events.iter().any(|e| e.group == 2 && e.kind as u32 == slot as u32) {
-                current = if def.parent >= 0 { Some(def.parent as usize) } else { None };
+            let Some(def) = self.objects.get(o) else {
+                break;
+            };
+            if !def
+                .events
+                .iter()
+                .any(|e| e.group == 2 && e.kind as u32 == slot as u32)
+            {
+                current = if def.parent >= 0 {
+                    Some(def.parent as usize)
+                } else {
+                    None
+                };
             } else {
                 return true;
             }

@@ -10,7 +10,11 @@ fn gravity_down_is_a_positive_vspeed() {
     i.gravity = 0.5;
     i.gravity_direction = 270.0; // down in y-down space
     pre_step(&mut i);
-    assert!(i.hspeed.abs() < 1e-9, "no horizontal component: {}", i.hspeed);
+    assert!(
+        i.hspeed.abs() < 1e-9,
+        "no horizontal component: {}",
+        i.hspeed
+    );
     assert!((i.vspeed - 0.5).abs() < 1e-9, "{}", i.vspeed);
 }
 
@@ -50,7 +54,11 @@ fn apply_moves_by_the_speeds_and_leaves_the_previous_position_alone() {
     i.vspeed = -4.0;
     apply(&mut i);
     assert_eq!((i.x, i.y), (13.0, 16.0));
-    assert_eq!((i.xprevious, i.yprevious), (1.0, 2.0), "the snapshot is the caller's job");
+    assert_eq!(
+        (i.xprevious, i.yprevious),
+        (1.0, 2.0),
+        "the snapshot is the caller's job"
+    );
 }
 
 #[test]
@@ -67,7 +75,10 @@ fn speed_and_direction_round_trip_through_motion() {
     i.set_speed_direction(5.0, 45.0);
     let (h, v) = (i.hspeed, i.vspeed);
     pre_step(&mut i);
-    assert!((i.hspeed - h).abs() < 1e-9, "no gravity, no friction, no change");
+    assert!(
+        (i.hspeed - h).abs() < 1e-9,
+        "no gravity, no friction, no change"
+    );
     assert!((i.vspeed - v).abs() < 1e-9);
 }
 
@@ -136,6 +147,14 @@ fn friction_runs_before_gravity() {
     i.gravity = 5.0;
     i.gravity_direction = 90.0; // up in y-down space
     pre_step(&mut i);
-    assert!((i.hspeed - 5.0).abs() < 1e-9, "friction first: hspeed {}, not 5.526", i.hspeed);
-    assert!((i.vspeed + 5.0).abs() < 1e-9, "then gravity: vspeed {}", i.vspeed);
+    assert!(
+        (i.hspeed - 5.0).abs() < 1e-9,
+        "friction first: hspeed {}, not 5.526",
+        i.hspeed
+    );
+    assert!(
+        (i.vspeed + 5.0).abs() < 1e-9,
+        "then gravity: vspeed {}",
+        i.vspeed
+    );
 }

@@ -24,6 +24,7 @@ use std::sync::{Arc, OnceLock};
 
 /// Which section each resource type lives in, in the loader's order.
 pub const SOUNDS: usize = 0;
+/// Section slots in the runner's resource order (see each use site).
 pub const SPRITES: usize = 1;
 pub const BACKGROUNDS: usize = 2;
 pub const SCRIPTS: usize = 4;
@@ -87,6 +88,13 @@ pub struct Game {
 }
 
 /// The decoded sections, filled as the payload walk reaches each record (E4).
+/// `(width, height, frame, content hash)` key of the pixel-share cache.
+type PixelKey = (u32, u32, usize, u64);
+/// Dedup cache: key -> the distinct bitmaps already stored for it.
+type PixelCache = HashMap<PixelKey, Vec<Arc<[u8]>>>;
+/// The tree walk's content-dedup cache (same key as `Parts::pix`).
+pub(crate) type BlobCache = HashMap<PixelKey, Vec<Arc<[u8]>>>;
+
 #[derive(Default)]
 struct Parts {
     sounds: Vec<Option<Sound>>,
@@ -97,7 +105,7 @@ struct Parts {
     objects: Vec<Option<gmdata::object::Object>>,
     rooms: Vec<Option<Arc<Room>>>,
     /// Pixel cache for incremental dedup during the walk (see `share_pixels`).
-    pix: HashMap<(u32, u32, usize, u64), Vec<Arc<[u8]>>>,
+    pix: PixelCache,
     /// Shared compact recodings by shared-raw identity (see `compact_bitmap`).
     compacted: HashMap<usize, gmdata::sprite::SharedCompact>,
 }
@@ -181,12 +189,7 @@ pub(crate) fn content_hash(bytes: &[u8]) -> u64 {
 /// sprite set) and duplicate sounds (2.9 MB), all byte-identical. Keyed by
 /// (width, height, len, hash) with equality verified against candidates, so
 /// a hash collision can never merge different bytes.
-pub(crate) fn share_pixels(
-    cache: &mut HashMap<(u32, u32, usize, u64), Vec<Arc<[u8]>>>,
-    w: u32,
-    h: u32,
-    pixels: Arc<[u8]>,
-) -> Arc<[u8]> {
+pub(crate) fn share_pixels(cache: &mut BlobCache, w: u32, h: u32, pixels: Arc<[u8]>) -> Arc<[u8]> {
     let key = (w, h, pixels.len(), content_hash(&pixels));
     let slot = cache.entry(key).or_default();
     if let Some(found) = slot.iter().find(|c| **c == pixels) {
@@ -195,7 +198,6 @@ pub(crate) fn share_pixels(
     slot.push(Arc::clone(&pixels));
     pixels
 }
-
 
 /// Dedup pass for the `load` (stream) path, which decodes whole sections
 /// before assembling. Idempotent after the walk path's incremental sharing.
@@ -211,7 +213,7 @@ fn dedup_payloads(
     sprites: &mut [Option<Sprite>],
     backgrounds: &mut [Option<Background>],
 ) {
-    let mut cache: HashMap<(u32, u32, usize, u64), Vec<Arc<[u8]>>> = HashMap::new();
+    let mut cache: BlobCache = HashMap::new();
     for s in sounds.iter_mut().flatten() {
         if let Some(a) = s.audio.take() {
             s.audio = Some(share_pixels(&mut cache, 0, 0, a));
@@ -283,7 +285,7 @@ fn dedup_payloads(
 /// Font atlases never pass through here (coverage data, not RGBA).
 fn compact_bitmap(
     bitmap: &mut gmdata::sprite::Bitmap,
-    cache: &mut HashMap<(u32, u32, usize, u64), Vec<Arc<[u8]>>>,
+    cache: &mut BlobCache,
     compacted: &mut HashMap<usize, gmdata::sprite::SharedCompact>,
 ) {
     let (w, h) = (bitmap.width, bitmap.height);
@@ -378,7 +380,8 @@ fn read_stream(path: &std::path::Path) -> Result<Stream, Box<dyn std::error::Err
     let bytes = std::fs::read(path)?;
     let header = find_header(&bytes)?;
     let preamble = find_preamble(&bytes, header)?;
-    let payload = bytes[preamble.payload_offset..preamble.payload_offset + preamble.payload_len].to_vec();
+    let payload =
+        bytes[preamble.payload_offset..preamble.payload_offset + preamble.payload_len].to_vec();
     Ok(parse_stream(&unshuffle(&preamble, payload)?)?)
 }
 
@@ -430,7 +433,11 @@ pub fn load_path(path: &std::path::Path) -> Result<Game, Box<dyn std::error::Err
             }
             let only = children.pop().unwrap();
             if tree::is_tree(&only) {
-                eprintln!("gamedata tree found nested at {}; pass {} directly", only.display(), path.display());
+                eprintln!(
+                    "gamedata tree found nested at {}; pass {} directly",
+                    only.display(),
+                    path.display()
+                );
                 return Ok(tree::load_tree(&only)?);
             }
             dir = only;
@@ -526,7 +533,10 @@ pub(crate) fn assemble(
 impl Game {
     /// The resource name table, built once for the game (C8).
     pub fn resources_shared(&self) -> Arc<HashMap<String, f64>> {
-        Arc::clone(self.resource_map.get_or_init(|| Arc::new(self.resources.clone())))
+        Arc::clone(
+            self.resource_map
+                .get_or_init(|| Arc::new(self.resources.clone())),
+        )
     }
 
     /// Sprite slot→name, built once for the game (C8).
@@ -618,7 +628,9 @@ impl Game {
 
 /// The slot a room's name names.
 pub fn room_slot(game: &Game, name: &str) -> Option<usize> {
-    game.rooms.iter().position(|r| r.as_ref().map(|r| r.name == name).unwrap_or(false))
+    game.rooms
+        .iter()
+        .position(|r| r.as_ref().map(|r| r.name == name).unwrap_or(false))
 }
 
 /// Build a world: objects by slot, sprites by slot, the room's instances, and
@@ -680,9 +692,7 @@ pub fn world_with(
     // pair (and so a later room cannot drift to a different rule).
     let table = game
         .collision_table
-        .get_or_init(|| {
-            Arc::new(gmrt::collision_table::CollisionTable::from_defs(&w.objects))
-        })
+        .get_or_init(|| Arc::new(gmrt::collision_table::CollisionTable::from_defs(&w.objects)))
         .clone();
     w.collision_table = Some(table);
     for (slot, s) in game.sprites.iter().enumerate() {
@@ -844,7 +854,15 @@ fn empty_object() -> Object {
 /// score and a `game_save` per step).
 pub fn game_globals(
     game: &Game,
-) -> Result<(f64, f64, f64, std::collections::HashMap<String, gmvm::value::Value>), Box<dyn std::error::Error>> {
+) -> Result<
+    (
+        f64,
+        f64,
+        f64,
+        std::collections::HashMap<String, gmvm::value::Value>,
+    ),
+    Box<dyn std::error::Error>,
+> {
     let head = game.room_order.first().copied().unwrap_or(0) as usize;
     let title = game
         .rooms
@@ -876,11 +894,7 @@ pub struct BootState {
 
 /// Run the head room's Game Start once, for reuse across rooms.
 pub fn boot_once(game: &Game) -> Result<BootState, Box<dyn std::error::Error>> {
-    let head = game
-        .room_order
-        .first()
-        .copied()
-        .unwrap_or(0) as usize;
+    let head = game.room_order.first().copied().unwrap_or(0) as usize;
     let title = game
         .rooms
         .get(head)
@@ -1014,7 +1028,9 @@ pub fn textures(game: &Game) -> BTreeMap<i32, Vec<Texture>> {
     let mut out = BTreeMap::new();
     for (slot, s) in game.sprites.iter().enumerate() {
         let Some(s) = s else { continue };
-        let frames: Vec<Texture> = (0..s.frames.len()).filter_map(|k| texture_from_sprite(s, k)).collect();
+        let frames: Vec<Texture> = (0..s.frames.len())
+            .filter_map(|k| texture_from_sprite(s, k))
+            .collect();
         out.insert(slot as i32, frames);
     }
     out
@@ -1049,18 +1065,20 @@ pub fn fonts(game: &Game) -> BTreeMap<i32, Arc<gmdata::font::Font>> {
 /// depth. The runner keeps a per-tile depth (CTile+0x28, a double the loader
 /// fills with a signed int→double widening), and the port's draw must sort
 /// by it like the runner's own draw list does.
-pub fn tiles(room: &Room) -> Vec<(i64, i64, u32, u32, u32, u32, u32, f64)> {
+pub fn tiles(room: &Room) -> Vec<gmrt::world::TileRow> {
     room.tiles
         .iter()
-        .map(|t| (
-            t.0[0] as i32 as i64,
-            t.0[1] as i32 as i64,
-            t.0[2],
-            t.0[3],
-            t.0[4],
-            t.0[5],
-            t.0[6],
-            t.0[7] as i32 as f64,
-        ))
+        .map(|t| {
+            (
+                t.0[0] as i32 as i64,
+                t.0[1] as i32 as i64,
+                t.0[2],
+                t.0[3],
+                t.0[4],
+                t.0[5],
+                t.0[6],
+                t.0[7] as i32 as f64,
+            )
+        })
         .collect()
 }

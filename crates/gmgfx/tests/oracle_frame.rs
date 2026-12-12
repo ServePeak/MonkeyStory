@@ -91,7 +91,12 @@ fn m4_boot_room_matches_the_oracle_within_the_named_budget() {
     r.view = views.draw_rect().map(|_| ViewRect::of(&views.list[0]));
     let backgrounds = std::sync::Arc::new(mkboot::backgrounds(&game).into());
     r.room(room.colour, &backgrounds);
-    r.layers(true, &room.backgrounds, &backgrounds, (room.width, room.height));
+    r.layers(
+        true,
+        &room.backgrounds,
+        &backgrounds,
+        (room.width, room.height),
+    );
     frame(&mut w, &mut r, &Input::empty(), (room.width, room.height)).expect("frame runs");
 
     // The surface sizes may differ (the oracle's client is 640x480; the
@@ -119,7 +124,11 @@ fn m4_boot_room_matches_the_oracle_within_the_named_budget() {
     let held: Vec<Vec<u32>> = lines
         .iter()
         .filter_map(|l| {
-            let v: Vec<u32> = l.split_whitespace().skip(1).filter_map(|k| k.parse().ok()).collect();
+            let v: Vec<u32> = l
+                .split_whitespace()
+                .skip(1)
+                .filter_map(|k| k.parse().ok())
+                .collect();
             (v.len() == KEY_CODES.len()).then(|| {
                 KEY_CODES
                     .iter()
@@ -134,7 +143,8 @@ fn m4_boot_room_matches_the_oracle_within_the_named_budget() {
         eprintln!("skipped: the journey log is absent or empty (re-run the Wine capture)");
         return;
     }
-    let budget: usize = std::env::var("MONKEYSTORY_REPLAY_FRAMES").ok()
+    let budget: usize = std::env::var("MONKEYSTORY_REPLAY_FRAMES")
+        .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(694);
     let mut fp_at: std::collections::BTreeMap<usize, u64> = Default::default();
@@ -142,7 +152,10 @@ fn m4_boot_room_matches_the_oracle_within_the_named_budget() {
     // ~12 s at 30 fps steps, and captured frames repeat in pairs), so
     // the replay advances the world once per TWO logged frames.
     for (step, keys) in held.iter().take(budget).step_by(2).enumerate() {
-        let input = Input { keys: keys.clone(), ..Input::empty() };
+        let input = Input {
+            keys: keys.clone(),
+            ..Input::empty()
+        };
         frame(&mut w, &mut r, &input, (room.width, room.height)).expect("replay frame runs");
         if step == 49 || step == 199 || step == 346 {
             fp_at.insert(step, r.canvas.fingerprint());
@@ -150,8 +163,14 @@ fn m4_boot_room_matches_the_oracle_within_the_named_budget() {
             r.canvas.save_ppm(pth.to_str().unwrap()).expect("ppm");
             for inst in w.live() {
                 if inst.image_speed != 0.0 {
-                    eprintln!("  step {}: inst {} obj {} img_index {:.2} img_speed {:.2}",
-                        step + 1, inst.id, inst.object, inst.image_index, inst.image_speed);
+                    eprintln!(
+                        "  step {}: inst {} obj {} img_index {:.2} img_speed {:.2}",
+                        step + 1,
+                        inst.id,
+                        inst.object,
+                        inst.image_index,
+                        inst.image_speed
+                    );
                 }
             }
         }
@@ -159,11 +178,19 @@ fn m4_boot_room_matches_the_oracle_within_the_named_budget() {
         // room, carry the persistent instances and the globals, build the
         // new room's world, and rebind the renderer to the new surface.
         if let Some(target) = w.room_change.take() {
-            let slot = if target < 0 { w.current_room.unwrap_or(0) as usize } else { target as usize };
+            let slot = if target < 0 {
+                w.current_room.unwrap_or(0) as usize
+            } else {
+                target as usize
+            };
             let _ = mkboot::end_room(&mut w, false);
             let carried = w.take_persistent();
             let (lives, score, health) = (w.lives, w.score, w.health);
-            let next_room = game.rooms.get(slot).and_then(|r| r.as_ref()).expect("a live slot");
+            let next_room = game
+                .rooms
+                .get(slot)
+                .and_then(|r| r.as_ref())
+                .expect("a live slot");
             let mut next = mkboot::world_with(&game, next_room, carried).expect("the next room");
             next.lives = lives;
             next.score = score;
@@ -177,7 +204,12 @@ fn m4_boot_room_matches_the_oracle_within_the_named_budget() {
             r2.view = views2.draw_rect().map(|_| ViewRect::of(&views2.list[0]));
             let backgrounds2 = std::sync::Arc::new(mkboot::backgrounds(&game).into());
             r2.room(next_room.colour, &backgrounds2);
-            r2.layers(true, &next_room.backgrounds, &backgrounds2, (next_room.width, next_room.height));
+            r2.layers(
+                true,
+                &next_room.backgrounds,
+                &backgrounds2,
+                (next_room.width, next_room.height),
+            );
             w = next;
             r = r2;
             room = next_room;
@@ -185,14 +217,18 @@ fn m4_boot_room_matches_the_oracle_within_the_named_budget() {
     }
     eprintln!(
         "replayed {} logged frames ({} world steps); canvas fingerprints at steps 50/200/347: {:?}",
-        held.len(), held.len().div_ceil(2),
+        held.len(),
+        held.len().div_ceil(2),
         (fp_at.get(&49), fp_at.get(&199), fp_at.get(&346))
     );
     let canvas = r.canvas;
     let path = std::env::temp_dir().join("replay_final.ppm");
     canvas.save_ppm(path.to_str().unwrap()).expect("ppm");
     eprintln!("replay frame written to {}", path.display());
-    let (gw, gh) = (canvas.width.min(oracle.width), canvas.height.min(oracle.height));
+    let (gw, gh) = (
+        canvas.width.min(oracle.width),
+        canvas.height.min(oracle.height),
+    );
     let mut diff = 0usize;
     let mut worst: Vec<(usize, usize, [u8; 4], [u8; 4])> = Vec::new();
     for y in (0..gh as usize).step_by(4) {

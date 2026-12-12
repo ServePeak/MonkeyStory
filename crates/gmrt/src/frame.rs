@@ -41,7 +41,9 @@ fn draw_instance(world: &mut World, id: i32) -> Result<(), Error> {
     // No alpha reset here. `draw_set_alpha` writes the runner's global double
     // and nothing resets it between Draw events; SCOREKEEP's 0.7 reaches the
     // NPC shop at depth -11 exactly as it does in the shipped frames.
-    let Some(inst) = world.get_ref(id) else { return Ok(()) };
+    let Some(inst) = world.get_ref(id) else {
+        return Ok(());
+    };
     let object = inst.object;
     // The lookup walks the object's parent chain (FUN_004b1e34), so a child
     // with no Draw event of its own runs the parent's Draw. Asking the object
@@ -58,7 +60,9 @@ fn draw_instance(world: &mut World, id: i32) -> Result<(), Error> {
             inst.image_xscale,
             inst.image_yscale,
         );
-        world.draw.implicit_sprite(sprite, subimg, x, y, xs, ys, inst.angle);
+        world
+            .draw
+            .implicit_sprite(sprite, subimg, x, y, xs, ys, inst.angle);
         Ok(())
     }
 }
@@ -88,6 +92,7 @@ pub struct Input {
 }
 
 impl Input {
+    /// No input held, at the origin.
     pub fn empty() -> Self {
         Input::default()
     }
@@ -119,8 +124,196 @@ pub struct FrameBackground<'a> {
 
 /// Run one frame without room background layers (tests and headless helpers
 /// that supply their own renderer).
-pub fn frame(world: &mut World, renderer: &mut dyn Renderer, input: &Input, room_size: (u32, u32)) -> Result<(), Error> {
+pub fn frame(
+    world: &mut World,
+    renderer: &mut dyn Renderer,
+    input: &Input,
+    room_size: (u32, u32),
+) -> Result<(), Error> {
     frame_with_background(world, renderer, input, room_size, None)
+}
+
+/// The keyboard/mouse phase of the frame: Escape closes the top window,
+/// then held/pressed/released key and mouse events, enter/leave and wheel
+/// events dispatch. Returns true when a handler warped the room, meaning
+/// the rest of the frame is abandoned.
+fn input_events(world: &mut World) -> Result<bool, Error> {
+    // ---- keyboard / joystick / mouse ----
+    // The edge sets are the world's: `set_input` computed them against the
+    // previous frame, which is what makes Key Press fire once.
+    // The event families and their sub-events, from the runner's event table:
+    // 5 Keyboard (a held key, every frame), 6 Key Press (the frame it goes
+    // down), 7 Key Release. The sub-event is the key code, not an offset.
+    // Escape closes the newest in-game window instead of the process. The
+    // runner's Escape key is a quit key and the game data only binds it to the
+    // menu toggle; a host that quits on Escape makes the game's windows
+    // unclosable with the key every player reaches for. Close through the
+    // window's own close button, then consume the key so the menu does not
+    // toggle underneath the window that just closed. With no window open the
+    // key still reaches the game (Menubutton toggles the menu).
+    if world.input.pressed.contains(&27) && world.close_top_window()? {
+        world.input.pressed.retain(|key| *key != 27);
+        world.input.keys.retain(|key| *key != 27);
+    }
+    // Clones, deliberately: the tables stay in `world.input` for the next
+    // frame's edge derivation and for handlers reading `keyboard_check` /
+    // `mouse_check_button` mid-dispatch. Taking them out emptied the held
+    // mouse table, so the following frame derived no release edge.
+    let held = world.input.keys.clone();
+    let pressed_keys = world.input.pressed.clone();
+    let released_keys = world.input.released.clone();
+    let mouse = world.input.mouse.clone();
+    let mouse_pressed = world.input.mouse_pressed.clone();
+    let mouse_released = world.input.mouse_released.clone();
+    // Event (5,0) is GameMaker's "No key" event. The Monkey's step uses it to
+    // stop after a movement key is released and to put the standing sprite
+    // back when `anim=0`; the runner fires it exactly when no key is held.
+    // Dispatching only the held keys meant this event never ran at all.
+    if held.is_empty() {
+        step_family(world, 5, 0)?;
+        if warped(world) {
+            return Ok(true);
+        }
+    }
+    for key in &held {
+        step_family(world, 5, *key)?;
+        if warped(world) {
+            return Ok(true);
+        }
+    }
+    for key in &pressed_keys {
+        // ev_keypress is family 9, ev_keyrelease 10: the file's groups are GM's
+        // enum (5 keyboard, 6 mouse, 7 other, 8 draw, 9 key press, 10 key
+        // release), not an ordinal of the loader's table.
+        step_family(world, 9, *key)?;
+        if warped(world) {
+            return Ok(true);
+        }
+    }
+    for key in &released_keys {
+        step_family(world, 10, *key)?;
+        if warped(world) {
+            return Ok(true);
+        }
+    }
+    // Mouse sub-events, from the runner's label table: 0/1/2 are the buttons
+    // held, 4/5/6 pressed, 7/8/9 released, 10 enter, 11 leave, and 50.. are the
+    // global variants. Instance events go only to the instances under the
+    // cursor (the engine's hit test); global ones go to everyone.
+    if crate::debug::flags().trace && (!mouse_pressed.is_empty() || !mouse_released.is_empty()) {
+        eprintln!(
+            "mouse held {:?} pressed {:?} released {:?} at {},{}",
+            mouse, mouse_pressed, mouse_released, world.input.mouse_x, world.input.mouse_y
+        );
+    }
+    let hits = world.instances_at(world.input.mouse_x, world.input.mouse_y);
+    let previous = std::mem::take(&mut world.mouse_over);
+    // Move the new set straight in instead of cloning it: `mouse_over` is
+    // written only here, so the enter/leave differences below can read it
+    // back from the world (collected into vecs before any dispatch runs).
+    world.mouse_over = hits.iter().copied().collect();
+    for button in &mouse {
+        step_family_to(world, 6, *button, &hits)?;
+        step_family(world, 6, 50 + *button)?;
+        if warped(world) {
+            return Ok(true);
+        }
+    }
+    for button in &mouse_pressed {
+        if crate::debug::flags().trace {
+            let hits_dbg = world.instances_at(world.input.mouse_x, world.input.mouse_y);
+            for id in &hits_dbg {
+                if let Some(r) = world.get_ref(*id) {
+                    let nm = world
+                        .objects
+                        .get(r.object)
+                        .map(|o| o.name.clone())
+                        .unwrap_or_default();
+                    eprintln!(
+                        "press hit {} ({}) at {},{} bbox {:?}",
+                        id,
+                        nm,
+                        r.x,
+                        r.y,
+                        world.bbox_of(*id)
+                    );
+                }
+            }
+            for i in world.live() {
+                let nm = world
+                    .objects
+                    .get(i.object)
+                    .map(|o| o.name.clone())
+                    .unwrap_or_default();
+                if nm == "Button" {
+                    eprintln!(
+                        "LIVE Button {} at {},{} visible {} bbox {:?}",
+                        i.id,
+                        i.x,
+                        i.y,
+                        i.visible,
+                        world.bbox_of(i.id)
+                    );
+                }
+            }
+        }
+        step_family_to(world, 6, 4 + *button, &hits)?;
+        // 12/13 are the runner's generic global press/release events: it
+        // dispatches them once per pressed/released button, to every instance.
+        step_family(world, 6, 12)?;
+        step_family(world, 6, 53 + *button)?;
+        if warped(world) {
+            return Ok(true);
+        }
+    }
+    for button in &mouse_released {
+        step_family_to(world, 6, 7 + *button, &hits)?;
+        step_family(world, 6, 13)?;
+        step_family(world, 6, 56 + *button)?;
+        if warped(world) {
+            return Ok(true);
+        }
+    }
+    // Mouse enter/leave run AFTER all the button events (the runner's
+    // FUN_0053a280 sits at the end of FUN_0053a43c). The runner delivers
+    // nothing to a dead instance: a NUB the Antihackr spawns under the cursor
+    // and kills in its own Create event still shows up in the enter set, and a
+    // monster killed this frame is still in last frame's set — both must be
+    // skipped, not dispatched.
+    // The runner's enter/leave pass walks the event table's object list, so
+    // instances run object-grouped, not in numeric id order.
+    let mut entering: Vec<i32> = world.mouse_over.difference(&previous).copied().collect();
+    object_grouped(world, &mut entering);
+    for &id in &entering {
+        if world.get_ref(id).map(|i| i.alive).unwrap_or(false) {
+            dispatch(world, id, 6, 10)?;
+        }
+    }
+    let mut leaving: Vec<i32> = previous.difference(&world.mouse_over).copied().collect();
+    object_grouped(world, &mut leaving);
+    for &id in &leaving {
+        if world.get_ref(id).map(|i| i.alive).unwrap_or(false) {
+            dispatch(world, id, 6, 11)?;
+        }
+    }
+    // FUN_0053a280's tail reads the wheel edges and dispatches the two global
+    // wheel events, (6,60) and (6,61), to every instance. The old port had
+    // labelled 60/61 as global enter/leave and dispatched 12/13 on hover; the
+    // event-label table (0051b104) says 60/61 are Mouse Wheel Up/Down, and the
+    // game's job-skill tables listen on exactly those two events.
+    if world.input.wheel_up {
+        step_family(world, 6, 60)?;
+        if warped(world) {
+            return Ok(true);
+        }
+    }
+    if world.input.wheel_down {
+        step_family(world, 6, 61)?;
+        if warped(world) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Run one frame and draw the room's behind background layers after the camera
@@ -176,155 +369,8 @@ pub fn frame_with_background(
     if warped(world) {
         return Ok(());
     }
-    // ---- keyboard / joystick / mouse ----
-    // The edge sets are the world's: `set_input` computed them against the
-    // previous frame, which is what makes Key Press fire once.
-    // The event families and their sub-events, from the runner's event table:
-    // 5 Keyboard (a held key, every frame), 6 Key Press (the frame it goes
-    // down), 7 Key Release. The sub-event is the key code, not an offset.
-    // Escape closes the newest in-game window instead of the process. The
-    // runner's Escape key is a quit key and the game data only binds it to the
-    // menu toggle; a host that quits on Escape makes the game's windows
-    // unclosable with the key every player reaches for. Close through the
-    // window's own close button, then consume the key so the menu does not
-    // toggle underneath the window that just closed. With no window open the
-    // key still reaches the game (Menubutton toggles the menu).
-    if world.input.pressed.contains(&27) && world.close_top_window()? {
-        world.input.pressed.retain(|key| *key != 27);
-        world.input.keys.retain(|key| *key != 27);
-    }
-    // Clones, deliberately: the tables stay in `world.input` for the next
-    // frame's edge derivation and for handlers reading `keyboard_check` /
-    // `mouse_check_button` mid-dispatch. Taking them out emptied the held
-    // mouse table, so the following frame derived no release edge.
-    let held = world.input.keys.clone();
-    let pressed_keys = world.input.pressed.clone();
-    let released_keys = world.input.released.clone();
-    let mouse = world.input.mouse.clone();
-    let mouse_pressed = world.input.mouse_pressed.clone();
-    let mouse_released = world.input.mouse_released.clone();
-    // Event (5,0) is GameMaker's "No key" event. The Monkey's step uses it to
-    // stop after a movement key is released and to put the standing sprite
-    // back when `anim=0`; the runner fires it exactly when no key is held.
-    // Dispatching only the held keys meant this event never ran at all.
-    if held.is_empty() {
-        step_family(world, 5, 0)?;
-        if warped(world) {
-            return Ok(());
-        }
-    }
-    for key in &held {
-        step_family(world, 5, *key)?;
-        if warped(world) {
-            return Ok(());
-        }
-    }
-    for key in &pressed_keys {
-        // ev_keypress is family 9, ev_keyrelease 10: the file's groups are GM's
-        // enum (5 keyboard, 6 mouse, 7 other, 8 draw, 9 key press, 10 key
-        // release), not an ordinal of the loader's table.
-        step_family(world, 9, *key)?;
-        if warped(world) {
-            return Ok(());
-        }
-    }
-    for key in &released_keys {
-        step_family(world, 10, *key)?;
-        if warped(world) {
-            return Ok(());
-        }
-    }
-    // Mouse sub-events, from the runner's label table: 0/1/2 are the buttons
-    // held, 4/5/6 pressed, 7/8/9 released, 10 enter, 11 leave, and 50.. are the
-    // global variants. Instance events go only to the instances under the
-    // cursor (the engine's hit test); global ones go to everyone.
-    if crate::debug::flags().trace && (!mouse_pressed.is_empty() || !mouse_released.is_empty()) {
-        eprintln!("mouse held {:?} pressed {:?} released {:?} at {},{}", mouse, mouse_pressed, mouse_released, world.input.mouse_x, world.input.mouse_y);
-    }
-    let hits = world.instances_at(world.input.mouse_x, world.input.mouse_y);
-    let previous = std::mem::take(&mut world.mouse_over);
-    // Move the new set straight in instead of cloning it: `mouse_over` is
-    // written only here, so the enter/leave differences below can read it
-    // back from the world (collected into vecs before any dispatch runs).
-    world.mouse_over = hits.iter().copied().collect();
-    for button in &mouse {
-        step_family_to(world, 6, *button, &hits)?;
-        step_family(world, 6, 50 + *button)?;
-        if warped(world) {
-            return Ok(());
-        }
-    }
-    for button in &mouse_pressed {
-        if crate::debug::flags().trace {
-            let hits_dbg = world.instances_at(world.input.mouse_x, world.input.mouse_y);
-            for id in &hits_dbg {
-                if let Some(r) = world.get_ref(*id) {
-                    let nm = world.objects.get(r.object as usize).map(|o| o.name.clone()).unwrap_or_default();
-                    eprintln!("press hit {} ({}) at {},{} bbox {:?}", id, nm, r.x, r.y, world.bbox_of(*id));
-                }
-            }
-            for i in world.live() {
-                let nm = world.objects.get(i.object as usize).map(|o| o.name.clone()).unwrap_or_default();
-                if nm == "Button" {
-                    eprintln!("LIVE Button {} at {},{} visible {} bbox {:?}", i.id, i.x, i.y, i.visible, world.bbox_of(i.id));
-                }
-            }
-        }
-        step_family_to(world, 6, 4 + *button, &hits)?;
-        // 12/13 are the runner's generic global press/release events: it
-        // dispatches them once per pressed/released button, to every instance.
-        step_family(world, 6, 12)?;
-        step_family(world, 6, 53 + *button)?;
-        if warped(world) {
-            return Ok(());
-        }
-    }
-    for button in &mouse_released {
-        step_family_to(world, 6, 7 + *button, &hits)?;
-        step_family(world, 6, 13)?;
-        step_family(world, 6, 56 + *button)?;
-        if warped(world) {
-            return Ok(());
-        }
-    }
-    // Mouse enter/leave run AFTER all the button events (the runner's
-    // FUN_0053a280 sits at the end of FUN_0053a43c). The runner delivers
-    // nothing to a dead instance: a NUB the Antihackr spawns under the cursor
-    // and kills in its own Create event still shows up in the enter set, and a
-    // monster killed this frame is still in last frame's set — both must be
-    // skipped, not dispatched.
-    // The runner's enter/leave pass walks the event table's object list, so
-    // instances run object-grouped, not in numeric id order.
-    let mut entering: Vec<i32> = world.mouse_over.difference(&previous).copied().collect();
-    object_grouped(world, &mut entering);
-    for &id in &entering {
-        if world.get_ref(id).map(|i| i.alive).unwrap_or(false) {
-            dispatch(world, id, 6, 10)?;
-        }
-    }
-    let mut leaving: Vec<i32> = previous.difference(&world.mouse_over).copied().collect();
-    object_grouped(world, &mut leaving);
-    for &id in &leaving {
-        if world.get_ref(id).map(|i| i.alive).unwrap_or(false) {
-            dispatch(world, id, 6, 11)?;
-        }
-    }
-    // FUN_0053a280's tail reads the wheel edges and dispatches the two global
-    // wheel events, (6,60) and (6,61), to every instance. The old port had
-    // labelled 60/61 as global enter/leave and dispatched 12/13 on hover; the
-    // event-label table (0051b104) says 60/61 are Mouse Wheel Up/Down, and the
-    // game's job-skill tables listen on exactly those two events.
-    if world.input.wheel_up {
-        step_family(world, 6, 60)?;
-        if warped(world) {
-            return Ok(());
-        }
-    }
-    if world.input.wheel_down {
-        step_family(world, 6, 61)?;
-        if warped(world) {
-            return Ok(());
-        }
+    if input_events(world)? {
+        return Ok(());
     }
     // ---- Step (FUN_0053a8b4(0)) ----
     crate::timing::mark(crate::timing::Phase::InputEvents, &mut __phase_t);
@@ -414,7 +460,9 @@ pub fn frame_with_background(
     for index in 0..animation.len() {
         let (slot, id, frames) = animation[index];
         let wrapped = {
-            let Some(inst) = world.instances.get_mut(slot) else { continue };
+            let Some(inst) = world.instances.get_mut(slot) else {
+                continue;
+            };
             advance_animation(inst, frames)
         };
         if wrapped {
@@ -460,7 +508,7 @@ pub(crate) struct DrawPlanScratch {
     menu_ranges: Vec<(usize, usize)>,
     cursor_ranges: Vec<(usize, usize)>,
     screen_ranges: Vec<(usize, usize)>,
-    ui_roots: std::collections::HashMap<u32, (i32, f64)>,
+    ui_roots: crate::world::U32Map<(i32, f64)>,
     ordered: Vec<OrderedItem>,
 }
 
@@ -469,37 +517,39 @@ pub(crate) struct DrawPlanScratch {
 /// follows them. Keeping the phases separate is what lets the frame loop
 /// honour that order.
 pub(crate) fn dispatch_draw(world: &mut World) -> Result<DrawPlan, Error> {
-// ---- Draw events (FUN_0053ab34), then view follow, then presentation.
-// The runner's Draw events read the view as it stood at the start of the
-// frame. FUN_004bf830 then calls the follow routine FUN_004beca4 BEFORE it
-// presents the draw list, so the world is presented through the camera that
-// just followed the player. FUN_004af130 after that is the animation
-// advance, not a view advance. Keeping the old port order (present, then
-// follow) put both the world and the HUD one frame behind.
-// Draw order is depth descending; at equal depth an INSTANCE draws before
-// a tile (the runner's merge in FUN_004befb4 picks the instance branch on
-// the tie), instances in creation order, tiles in room order.
-world.draw.begin();
-let draw_view = world.views.list.first().copied();
-// The root of each UI plane sets the plane's effective depth. A window's
-// children can carry much deeper data depths (-12/-14, sometimes -20);
-// they must still draw inside their own window's plane rather than being
-// interleaved with the world by depth.
-let mut scratch = world.draw_plan_scratch.replace(DrawPlanScratch::default());
-let mut ui_roots = std::mem::take(&mut scratch.ui_roots);
-ui_roots.clear();
-for inst in world.live() {
-    if inst.ui_group == 0 {
-        continue;
+    // ---- Draw events (FUN_0053ab34), then view follow, then presentation.
+    // The runner's Draw events read the view as it stood at the start of the
+    // frame. FUN_004bf830 then calls the follow routine FUN_004beca4 BEFORE it
+    // presents the draw list, so the world is presented through the camera that
+    // just followed the player. FUN_004af130 after that is the animation
+    // advance, not a view advance. Keeping the old port order (present, then
+    // follow) put both the world and the HUD one frame behind.
+    // Draw order is depth descending; at equal depth an INSTANCE draws before
+    // a tile (the runner's merge in FUN_004befb4 picks the instance branch on
+    // the tie), instances in creation order, tiles in room order.
+    world.draw.begin();
+    let draw_view = world.views.list.first().copied();
+    // The root of each UI plane sets the plane's effective depth. A window's
+    // children can carry much deeper data depths (-12/-14, sometimes -20);
+    // they must still draw inside their own window's plane rather than being
+    // interleaved with the world by depth.
+    let mut scratch = world.draw_plan_scratch.replace(DrawPlanScratch::default());
+    let mut ui_roots = std::mem::take(&mut scratch.ui_roots);
+    ui_roots.clear();
+    for inst in world.live() {
+        if inst.ui_group == 0 {
+            continue;
+        }
+        let root = ui_roots
+            .entry(inst.ui_group)
+            .or_insert((i32::MAX, inst.depth));
+        if inst.id < root.0 {
+            *root = (inst.id, inst.depth);
+        }
     }
-    let root = ui_roots.entry(inst.ui_group).or_insert((i32::MAX, inst.depth));
-    if inst.id < root.0 {
-        *root = (inst.id, inst.depth);
-    }
-}
-let mut ordered = std::mem::take(&mut scratch.ordered);
-ordered.clear();
-for i in world.live().filter(|i| i.visible) {
+    let mut ordered = std::mem::take(&mut scratch.ordered);
+    ordered.clear();
+    for i in world.live().filter(|i| i.visible) {
         let depth = match world.objects.get(i.object).map(|o| o.name.as_str()) {
             // The key configuration is the one modal layer above the HUD:
             // it covers the whole screen and must not be cut by the status
@@ -530,102 +580,125 @@ for i in world.live().filter(|i| i.visible) {
         } else {
             ui_roots.get(&i.ui_group).map(|(_, d)| *d).unwrap_or(depth)
         };
-        ordered.push((plane_depth, i.ui_group, depth, 0u8, i.id, DrawItem::Instance(i.id)));
-}
-for (i, t) in world.tiles.iter().enumerate() {
-    ordered.push((t.7, 0, t.7, 1u8, i as i32, DrawItem::Tile(i)));
-}
-// One lexicographic key for every item, so the order is a total order:
-//   plane depth descending, UI group ascending (older window below newer),
-//   the item's own depth descending (a window's panel under its drawers),
-//   instance-before-tile on a tie, then creation order.
-// A mixed UI/non-UI comparison no longer switches key schemes halfway
-// through, which used to make the comparator non-transitive.
-// Unstable: the comparator is a total order (the last keys are the unique
-// instance id / tile index), so no equal elements exist to reorder, and
-// `sort_by` allocated a 600-entry merge buffer every frame.
-// Pass 23: encoded-key sort (probe_sort_key: 0.68x the tuple comparator
-// on the measured cage shape, order-equivalence asserted there). The
-// key is exactly the comparator above, integerised: plane depth
-// descending (order-preserving bits, reversed), UI group ascending,
-// own depth descending, kind ascending, id ascending. NaN depths —
-// unreachable in this game (depths are data constants) — compare as
-// `partial_cmp`+Equal did against everything, i.e. unordered; the
-// encoding puts them at a fixed end instead. No frame exists where a
-// depth is NaN, so the order is provably the same on every real frame.
-fn ord_bits(f: f64) -> u64 {
-    let b = f.to_bits();
-    if b >> 63 == 1 { !b } else { b | (1u64 << 63) }
-}
-ordered.sort_unstable_by_key(|a| (std::cmp::Reverse(ord_bits(a.0)), a.1, std::cmp::Reverse(ord_bits(a.2)), a.3, a.4));
-// The op ranges of the HUD instances. Only the bottom strip of SCOREKEEP
-// and draw.bars is promoted above the menu/key layers; the rest of those
-// objects is ordinary screen-space content (the pet panel) or world-space
-// content (SCOREKEEP's overhead name).
-let mut hud_ranges = std::mem::take(&mut scratch.hud_ranges);
-hud_ranges.clear();
-// The bottom-right MENU button lives inside the status bar's screen area.
-// The bar is opaque and lifted above the menus, so the button has to come
-// after the lifted strip or it disappears under the bar (its click still
-// works, which is exactly the reported "menu button gone").
-let mut menu_ranges = std::mem::take(&mut scratch.menu_ranges);
-menu_ranges.clear();
-// The key configuration is a modal layer. Its ops are kept separately and
-// appended after the lifted status strip, so the strip cannot cut it.
-let mut key_ranges = std::mem::take(&mut scratch.key_ranges);
-key_ranges.clear();
-// The game's own cursor is a normal instance, but it must never disappear
-// under a window/status bar/menu. Keep its ops last, after every other
-// layer (including the modal key configuration).
-let mut cursor_ranges = std::mem::take(&mut scratch.cursor_ranges);
-cursor_ranges.clear();
-// Windows, menus, the shop, the cursor and HUD objects draw with
-// `view_xview`/`view_yview` already added. They form the overlay layer,
-// which is presented without the camera at all.
-let mut screen_ranges = std::mem::take(&mut scratch.screen_ranges);
-screen_ranges.clear();
-for item in &ordered {
-    let start = world.draw.ops.len();
-    match &item.5 {
-        DrawItem::Tile(i) => {
-            let (x, y, bg, sx, sy, w, h, _) = world.tiles[*i];
-            world.draw.tile(x as f64, y as f64, bg, sx, sy, w, h);
-        }
-        DrawItem::Instance(id) => draw_instance(world, *id)?,
+        ordered.push((
+            plane_depth,
+            i.ui_group,
+            depth,
+            0u8,
+            i.id,
+            DrawItem::Instance(i.id),
+        ));
     }
-    if let DrawItem::Instance(id) = item.5 {
-        // One lookup for all five classifications. They all read the same
-        // instance/object after its Draw event has run, which is why this
-        // stays here rather than moving to the sort pass above.
-        let info = world.get_ref(id).map(|i| {
-            let name = world.objects.get(i.object).map(|o| o.name.as_str()).unwrap_or("");
-            (name, i.ui_group, i.depth)
-        });
-        if let Some((name, ui_group, depth)) = info {
-            if matches!(name, "SCOREKEEP" | "draw.bars") {
-                hud_ranges.push((start, world.draw.ops.len()));
-            }
-            if matches!(name, "Keyconfiggg" | "Configobject" | "Closekeyconfig") {
-                key_ranges.push((start, world.draw.ops.len()));
-            }
-            if name == "Menubutton" {
-                menu_ranges.push((start, world.draw.ops.len()));
-            }
-            if name == "cursorobject" {
-                cursor_ranges.push((start, world.draw.ops.len()));
-            }
-            // SCOREKEEP draws both an overhead world name and the bottom
-            // screen strip; its ops are split by `lifted` below, so the
-            // whole instance is not an overlay. Every other window-band
-            // or UI-depth instance is.
-            let overlay = name != "SCOREKEEP"
-                && (ui_group != 0 || depth <= -16.0 || (-15.0..=-9.0).contains(&depth));
-            if overlay {
-                screen_ranges.push((start, world.draw.ops.len()));
-            }
+    for (i, t) in world.tiles.iter().enumerate() {
+        ordered.push((t.7, 0, t.7, 1u8, i as i32, DrawItem::Tile(i)));
+    }
+    // One lexicographic key for every item, so the order is a total order:
+    //   plane depth descending, UI group ascending (older window below newer),
+    //   the item's own depth descending (a window's panel under its drawers),
+    //   instance-before-tile on a tie, then creation order.
+    // A mixed UI/non-UI comparison no longer switches key schemes halfway
+    // through, which used to make the comparator non-transitive.
+    // Unstable: the comparator is a total order (the last keys are the unique
+    // instance id / tile index), so no equal elements exist to reorder, and
+    // `sort_by` allocated a 600-entry merge buffer every frame.
+    // Pass 23: encoded-key sort (probe_sort_key: 0.68x the tuple comparator
+    // on the measured cage shape, order-equivalence asserted there). The
+    // key is exactly the comparator above, integerised: plane depth
+    // descending (order-preserving bits, reversed), UI group ascending,
+    // own depth descending, kind ascending, id ascending. NaN depths —
+    // unreachable in this game (depths are data constants) — compare as
+    // `partial_cmp`+Equal did against everything, i.e. unordered; the
+    // encoding puts them at a fixed end instead. No frame exists where a
+    // depth is NaN, so the order is provably the same on every real frame.
+    fn ord_bits(f: f64) -> u64 {
+        let b = f.to_bits();
+        if b >> 63 == 1 {
+            !b
+        } else {
+            b | (1u64 << 63)
         }
     }
-}
+    ordered.sort_unstable_by_key(|a| {
+        (
+            std::cmp::Reverse(ord_bits(a.0)),
+            a.1,
+            std::cmp::Reverse(ord_bits(a.2)),
+            a.3,
+            a.4,
+        )
+    });
+    // The op ranges of the HUD instances. Only the bottom strip of SCOREKEEP
+    // and draw.bars is promoted above the menu/key layers; the rest of those
+    // objects is ordinary screen-space content (the pet panel) or world-space
+    // content (SCOREKEEP's overhead name).
+    let mut hud_ranges = std::mem::take(&mut scratch.hud_ranges);
+    hud_ranges.clear();
+    // The bottom-right MENU button lives inside the status bar's screen area.
+    // The bar is opaque and lifted above the menus, so the button has to come
+    // after the lifted strip or it disappears under the bar (its click still
+    // works, which is exactly the reported "menu button gone").
+    let mut menu_ranges = std::mem::take(&mut scratch.menu_ranges);
+    menu_ranges.clear();
+    // The key configuration is a modal layer. Its ops are kept separately and
+    // appended after the lifted status strip, so the strip cannot cut it.
+    let mut key_ranges = std::mem::take(&mut scratch.key_ranges);
+    key_ranges.clear();
+    // The game's own cursor is a normal instance, but it must never disappear
+    // under a window/status bar/menu. Keep its ops last, after every other
+    // layer (including the modal key configuration).
+    let mut cursor_ranges = std::mem::take(&mut scratch.cursor_ranges);
+    cursor_ranges.clear();
+    // Windows, menus, the shop, the cursor and HUD objects draw with
+    // `view_xview`/`view_yview` already added. They form the overlay layer,
+    // which is presented without the camera at all.
+    let mut screen_ranges = std::mem::take(&mut scratch.screen_ranges);
+    screen_ranges.clear();
+    for item in &ordered {
+        let start = world.draw.ops.len();
+        match &item.5 {
+            DrawItem::Tile(i) => {
+                let (x, y, bg, sx, sy, w, h, _) = world.tiles[*i];
+                world.draw.tile(x as f64, y as f64, bg, sx, sy, w, h);
+            }
+            DrawItem::Instance(id) => draw_instance(world, *id)?,
+        }
+        if let DrawItem::Instance(id) = item.5 {
+            // One lookup for all five classifications. They all read the same
+            // instance/object after its Draw event has run, which is why this
+            // stays here rather than moving to the sort pass above.
+            let info = world.get_ref(id).map(|i| {
+                let name = world
+                    .objects
+                    .get(i.object)
+                    .map(|o| o.name.as_str())
+                    .unwrap_or("");
+                (name, i.ui_group, i.depth)
+            });
+            if let Some((name, ui_group, depth)) = info {
+                if matches!(name, "SCOREKEEP" | "draw.bars") {
+                    hud_ranges.push((start, world.draw.ops.len()));
+                }
+                if matches!(name, "Keyconfiggg" | "Configobject" | "Closekeyconfig") {
+                    key_ranges.push((start, world.draw.ops.len()));
+                }
+                if name == "Menubutton" {
+                    menu_ranges.push((start, world.draw.ops.len()));
+                }
+                if name == "cursorobject" {
+                    cursor_ranges.push((start, world.draw.ops.len()));
+                }
+                // SCOREKEEP draws both an overhead world name and the bottom
+                // screen strip; its ops are split by `lifted` below, so the
+                // whole instance is not an overlay. Every other window-band
+                // or UI-depth instance is.
+                let overlay = name != "SCOREKEEP"
+                    && (ui_group != 0 || depth <= -16.0 || (-15.0..=-9.0).contains(&depth));
+                if overlay {
+                    screen_ranges.push((start, world.draw.ops.len()));
+                }
+            }
+        }
+    }
     scratch.ui_roots = ui_roots;
     scratch.ordered = ordered;
     let plan = DrawPlan {
@@ -650,182 +723,196 @@ pub(crate) fn present(
     background: Option<&FrameBackground<'_>>,
     plan: DrawPlan,
 ) -> Result<(), Error> {
-    let DrawPlan { hud_ranges, key_ranges, menu_ranges, cursor_ranges, screen_ranges, draw_view } = plan;
-// FUN_004beca4 (called by FUN_004bf830) updates the camera after the Draw
-// events and before the draw list is handed to the renderer.
-world.update_views();
-// Windows are screen-space UI: after the camera follows, carry every open
-// window by the same delta so its next Draw still lands on the same screen
-// pixel. Stats and the shop also write `view_xview + ...` in their Step, so
-// the carry is overwritten by the same value for them; the skill table and
-// inventory have no such Step and used to slide away with the old view.
-if let (Some(old), Some(new)) = (draw_view, world.views.list.first().copied()) {
-    world.carry_windows_across_camera(
-        (old.xview as f64, old.yview as f64),
-        (new.xview as f64, new.yview as f64),
-    );
-}
-// Backgrounds are drawn after the follow for the same reason the instances
-// are: `FUN_004bf830` calls `FUN_004beca4` before its draw pass. Drawing
-// them from the caller before this function used the old view and made the
-// scenery one frame behind the platforms.
-let view = world.views.draw_rect().map(|_| &world.views.list[0]);
-// Pass 23: `background_layers` (clear + behind paint) runs AFTER the op
-// classification below, not here. Classification is pure world work (it
-// only partitions `draw.ops`/`draw.overlay`); moving the paint after it
-// lets `present` hash the FINAL op lists (overlay already shifted into
-// screen space) and elide the whole raster — clear fill, behind layers
-// and both ops passes — when the signature matches the last rasterised
-// frame. The view handed to the paint is the same followed view computed
-// here, so pixels are unchanged.
-// The status bar is the bottom band of the view the Draw events read. This
-// is a classification, not a coordinate shift: the bar is drawn from the
-// overlay layer with no camera transform.
-let bottom = draw_view
-    .map(|v| v.yview as f64 + v.hview as f64 - 60.0)
-    .unwrap_or(room_size.1 as f64 - 60.0);
-// Range membership by advancing cursors instead of five `.any()` scans
-// per op. Each class's ranges are appended in draw order, so they are
-// sorted and disjoint; an op's index only grows, so one cursor per class
-// answers in O(1) amortised. The precedence (cursor > keyed > menu >
-// hud-lifted > screen) is unchanged, including ops that sit in several
-// classes at once.
-let mut hud_i = 0usize;
-let mut key_i = 0usize;
-let mut menu_i = 0usize;
-let mut cursor_i = 0usize;
-let mut screen_i = 0usize;
-let mut in_range = |ranges: &[(usize, usize)], i: &mut usize, index: usize| {
-    while *i < ranges.len() && index >= ranges[*i].1 {
-        *i += 1;
+    let DrawPlan {
+        hud_ranges,
+        key_ranges,
+        menu_ranges,
+        cursor_ranges,
+        screen_ranges,
+        draw_view,
+    } = plan;
+    // FUN_004beca4 (called by FUN_004bf830) updates the camera after the Draw
+    // events and before the draw list is handed to the renderer.
+    world.update_views();
+    // Windows are screen-space UI: after the camera follows, carry every open
+    // window by the same delta so its next Draw still lands on the same screen
+    // pixel. Stats and the shop also write `view_xview + ...` in their Step, so
+    // the carry is overwritten by the same value for them; the skill table and
+    // inventory have no such Step and used to slide away with the old view.
+    if let (Some(old), Some(new)) = (draw_view, world.views.list.first().copied()) {
+        world.carry_windows_across_camera(
+            (old.xview as f64, old.yview as f64),
+            (new.xview as f64, new.yview as f64),
+        );
     }
-    *i < ranges.len() && index >= ranges[*i].0 && index < ranges[*i].1
-};
-let lifted = |index: usize, op: &crate::draw::Op, hud_i: &mut usize| {
-    // Always commit the probe: expired ranges stay expired for later ops,
-    // and this closure is only consulted for ops no earlier class took.
-    in_range(&hud_ranges, hud_i, index) && op.top() >= bottom
-};
-let cursor = |index: usize, cursor_i: &mut usize| in_range(&cursor_ranges, cursor_i, index);
-let keyed = |index: usize, key_i: &mut usize| in_range(&key_ranges, key_i, index);
-let menu = |index: usize, menu_i: &mut usize| in_range(&menu_ranges, menu_i, index);
-let screen = |index: usize, screen_i: &mut usize| in_range(&screen_ranges, screen_i, index);
-// Six buffers held on the world: clear, fill and reuse. Allocating them per
-// frame threw away their capacity on every present.
-let [world_ops, screen_ops, strip, menu_ops, keys, cursor_ops] = &mut world.draw_scratch;
-for layer in [&mut *world_ops, &mut *screen_ops, &mut *strip, &mut *menu_ops, &mut *keys, &mut *cursor_ops] {
-    layer.clear();
-}
-// Ping-pong the world layer through the two buffers. Taking the ops `Vec`
-// moved its capacity into the iterator and dropped it at the end, while the
-// output buffer started empty and regrew every frame.
-std::mem::swap(&mut world.draw.ops, world_ops);
-for (index, op) in world_ops.drain(..).enumerate() {
-    if cursor(index, &mut cursor_i) {
-        cursor_ops.push(op);
-    } else if keyed(index, &mut key_i) {
-        keys.push(op);
-    } else if menu(index, &mut menu_i) {
-        menu_ops.push(op);
-    } else if lifted(index, &op, &mut hud_i) {
-        strip.push(op);
-    } else if screen(index, &mut screen_i) {
-        screen_ops.push(op);
-    } else {
-        // The world layer output goes into `draw.ops`, the other half of the
-        // ping-pong pair; `world_ops` is being drained.
-        world.draw.ops.push(op);
+    // Backgrounds are drawn after the follow for the same reason the instances
+    // are: `FUN_004bf830` calls `FUN_004beca4` before its draw pass. Drawing
+    // them from the caller before this function used the old view and made the
+    // scenery one frame behind the platforms.
+    let view = world.views.draw_rect().map(|_| &world.views.list[0]);
+    // Pass 23: `background_layers` (clear + behind paint) runs AFTER the op
+    // classification below, not here. Classification is pure world work (it
+    // only partitions `draw.ops`/`draw.overlay`); moving the paint after it
+    // lets `present` hash the FINAL op lists (overlay already shifted into
+    // screen space) and elide the whole raster — clear fill, behind layers
+    // and both ops passes — when the signature matches the last rasterised
+    // frame. The view handed to the paint is the same followed view computed
+    // here, so pixels are unchanged.
+    // The status bar is the bottom band of the view the Draw events read. This
+    // is a classification, not a coordinate shift: the bar is drawn from the
+    // overlay layer with no camera transform.
+    let bottom = draw_view
+        .map(|v| v.yview as f64 + v.hview as f64 - 60.0)
+        .unwrap_or(room_size.1 as f64 - 60.0);
+    // Range membership by advancing cursors instead of five `.any()` scans
+    // per op. Each class's ranges are appended in draw order, so they are
+    // sorted and disjoint; an op's index only grows, so one cursor per class
+    // answers in O(1) amortised. The precedence (cursor > keyed > menu >
+    // hud-lifted > screen) is unchanged, including ops that sit in several
+    // classes at once.
+    let mut hud_i = 0usize;
+    let mut key_i = 0usize;
+    let mut menu_i = 0usize;
+    let mut cursor_i = 0usize;
+    let mut screen_i = 0usize;
+    let in_range = |ranges: &[(usize, usize)], i: &mut usize, index: usize| {
+        while *i < ranges.len() && index >= ranges[*i].1 {
+            *i += 1;
+        }
+        *i < ranges.len() && index >= ranges[*i].0 && index < ranges[*i].1
+    };
+    let lifted = |index: usize, op: &crate::draw::Op, hud_i: &mut usize| {
+        // Always commit the probe: expired ranges stay expired for later ops,
+        // and this closure is only consulted for ops no earlier class took.
+        in_range(&hud_ranges, hud_i, index) && op.top() >= bottom
+    };
+    let cursor = |index: usize, cursor_i: &mut usize| in_range(&cursor_ranges, cursor_i, index);
+    let keyed = |index: usize, key_i: &mut usize| in_range(&key_ranges, key_i, index);
+    let menu = |index: usize, menu_i: &mut usize| in_range(&menu_ranges, menu_i, index);
+    let screen = |index: usize, screen_i: &mut usize| in_range(&screen_ranges, screen_i, index);
+    // Six buffers held on the world: clear, fill and reuse. Allocating them per
+    // frame threw away their capacity on every present.
+    let [world_ops, screen_ops, strip, menu_ops, keys, cursor_ops] = &mut world.draw_scratch;
+    for layer in [
+        &mut *world_ops,
+        &mut *screen_ops,
+        &mut *strip,
+        &mut *menu_ops,
+        &mut *keys,
+        &mut *cursor_ops,
+    ] {
+        layer.clear();
     }
-}
-// The overlay is a separate layer: screen windows/shop first, then the
-// opaque HUD strip, the menu, the modal key configuration and finally the
-// cursor. It is drawn after the world layer without a view, so no camera
-// delta can ever move it.
-// Same ping-pong for the overlay: `screen_ops` holds what this frame
-// classified, `draw.overlay` holds last frame's capacity.
-std::mem::swap(&mut world.draw.overlay, screen_ops);
-world.draw.overlay.extend(strip.drain(..));
-world.draw.overlay.extend(menu_ops.drain(..));
-world.draw.overlay.extend(keys.drain(..));
-world.draw.overlay.extend(cursor_ops.drain(..));
-// The game draws overlays in room coordinates too: their Draw/Step code
-// adds `view_xview`/`view_yview` (or uses `mouse_x`, which is a room
-// coordinate). Convert that old-view space to physical screen space once;
-// this is what pins them while the camera follows. It is not the one-frame
-// `new - old` correction that used to be applied after presentation.
-if let Some(view) = draw_view {
-    if view.xview != 0 || view.yview != 0 {
-        for op in &mut world.draw.overlay {
-            op.shift(-(view.xview as f64), -(view.yview as f64));
+    // Ping-pong the world layer through the two buffers. Taking the ops `Vec`
+    // moved its capacity into the iterator and dropped it at the end, while the
+    // output buffer started empty and regrew every frame.
+    std::mem::swap(&mut world.draw.ops, world_ops);
+    for (index, op) in world_ops.drain(..).enumerate() {
+        if cursor(index, &mut cursor_i) {
+            cursor_ops.push(op);
+        } else if keyed(index, &mut key_i) {
+            keys.push(op);
+        } else if menu(index, &mut menu_i) {
+            menu_ops.push(op);
+        } else if lifted(index, &op, &mut hud_i) {
+            strip.push(op);
+        } else if screen(index, &mut screen_i) {
+            screen_ops.push(op);
+        } else {
+            // The world layer output goes into `draw.ops`, the other half of the
+            // ping-pong pair; `world_ops` is being drained.
+            world.draw.ops.push(op);
         }
     }
-}
-// ---- Pass 23 pre-raster skip: hash the final frame, then paint. ----
-// Armed only by the desktop shell (`world.skip_signature`, HUD off). The
-// signature folds: draw State, both final op lists (world + overlay,
-// overlay already shifted), the followed view, the background inputs,
-// and — via `signature_fold` — the renderer's texture/font/background
-// identities, canvas size and full origins map, plus background offsets
-// AFTER this frame's advance. When it matches the renderer's last
-// rasterised signature the canvas already holds this frame: offsets
-// still advance (parallax), the exact set_view/begin/ops/end sequence
-// still runs, and only the paint is elided (inside the renderer).
-world.frame_skipped = false;
-world.skip_pending_signature = None;
-if world.skip_signature {
-    let mut h = crate::draw::SignatureHasher::default();
-    crate::draw::hash_state(&mut h, &world.draw.state);
-    h.word(world.draw.ops.len() as u64);
-    for op in &world.draw.ops {
-        op.hash_into(&mut h);
+    // The overlay is a separate layer: screen windows/shop first, then the
+    // opaque HUD strip, the menu, the modal key configuration and finally the
+    // cursor. It is drawn after the world layer without a view, so no camera
+    // delta can ever move it.
+    // Same ping-pong for the overlay: `screen_ops` holds what this frame
+    // classified, `draw.overlay` holds last frame's capacity.
+    std::mem::swap(&mut world.draw.overlay, screen_ops);
+    world.draw.overlay.append(strip);
+    world.draw.overlay.append(menu_ops);
+    world.draw.overlay.append(keys);
+    world.draw.overlay.append(cursor_ops);
+    // The game draws overlays in room coordinates too: their Draw/Step code
+    // adds `view_xview`/`view_yview` (or uses `mouse_x`, which is a room
+    // coordinate). Convert that old-view space to physical screen space once;
+    // this is what pins them while the camera follows. It is not the one-frame
+    // `new - old` correction that used to be applied after presentation.
+    if let Some(view) = draw_view {
+        if view.xview != 0 || view.yview != 0 {
+            for op in &mut world.draw.overlay {
+                op.shift(-(view.xview as f64), -(view.yview as f64));
+            }
+        }
     }
-    h.word(0x4f56_4552); // "OVER"
-    h.word(world.draw.overlay.len() as u64);
-    for op in &world.draw.overlay {
-        op.hash_into(&mut h);
+    // ---- Pass 23 pre-raster skip: hash the final frame, then paint. ----
+    // Armed only by the desktop shell (`world.skip_signature`, HUD off). The
+    // signature folds: draw State, both final op lists (world + overlay,
+    // overlay already shifted), the followed view, the background inputs,
+    // and — via `signature_fold` — the renderer's texture/font/background
+    // identities, canvas size and full origins map, plus background offsets
+    // AFTER this frame's advance. When it matches the renderer's last
+    // rasterised signature the canvas already holds this frame: offsets
+    // still advance (parallax), the exact set_view/begin/ops/end sequence
+    // still runs, and only the paint is elided (inside the renderer).
+    world.frame_skipped = false;
+    world.skip_pending_signature = None;
+    if world.skip_signature {
+        let mut h = crate::draw::SignatureHasher::default();
+        crate::draw::hash_state(&mut h, &world.draw.state);
+        h.word(world.draw.ops.len() as u64);
+        for op in &world.draw.ops {
+            op.hash_into(&mut h);
+        }
+        h.word(0x4f56_4552); // "OVER"
+        h.word(world.draw.overlay.len() as u64);
+        for op in &world.draw.overlay {
+            op.hash_into(&mut h);
+        }
+        crate::draw::hash_view(&mut h, view);
+        let empty_layers: &[gmdata::room::BackgroundLayer] = &[];
+        let (bg_colour, bg_layers, bg_room) = match background.as_ref() {
+            Some(b) => (b.colour, b.layers, b.room),
+            None => (0, empty_layers, (0, 0)),
+        };
+        crate::draw::hash_backgrounds(&mut h, bg_colour, bg_layers, bg_room);
+        h.u32(room_size.0);
+        h.u32(room_size.1);
+        if renderer.signature_fold(&mut h, bg_layers) {
+            let sig = h.finish();
+            world.skip_pending_signature = Some(sig);
+            renderer.set_pending_signature(Some(sig));
+        }
     }
-    crate::draw::hash_view(&mut h, view);
-    let empty_layers: &[gmdata::room::BackgroundLayer] = &[];
-    let (bg_colour, bg_layers, bg_room) = match background.as_ref() {
-        Some(b) => (b.colour, b.layers, b.room),
-        None => (0, empty_layers, (0, 0)),
-    };
-    crate::draw::hash_backgrounds(&mut h, bg_colour, bg_layers, bg_room);
-    h.u32(room_size.0);
-    h.u32(room_size.1);
-    if renderer.signature_fold(&mut h, bg_layers) {
-        let sig = h.finish();
-        world.skip_pending_signature = Some(sig);
-        renderer.set_pending_signature(Some(sig));
-    }
-}
-if let Some(sig) = world.skip_pending_signature {
-    // A match elides the paint inside `background_layers`; a mismatch
-    // paints normally and records `sig` as the last rasterised frame.
-    // Offsets advance either way (inside the renderer on a match, in the
-    // behind pass on a mismatch).
-    let _ = sig;
-    if let Some(background) = background.as_ref() {
+    if let Some(sig) = world.skip_pending_signature {
+        // A match elides the paint inside `background_layers`; a mismatch
+        // paints normally and records `sig` as the last rasterised frame.
+        // Offsets advance either way (inside the renderer on a match, in the
+        // behind pass on a mismatch).
+        let _ = sig;
+        if let Some(background) = background.as_ref() {
+            renderer.background_layers(view, background.colour, background.layers, background.room);
+        }
+    } else if let Some(background) = background.as_ref() {
         renderer.background_layers(view, background.colour, background.layers, background.room);
     }
-} else if let Some(background) = background.as_ref() {
-    renderer.background_layers(view, background.colour, background.layers, background.room);
-}
-if renderer.frame_was_skipped() {
-    world.frame_skipped = true;
-}
-renderer.set_view(view);
-renderer.begin(room_size.0, room_size.1);
-renderer.ops(&world.draw.ops);
-renderer.set_view(None);
-renderer.ops(&world.draw.overlay);
-// Foreground room layers are drawn by the caller after `frame`; restore
-// the camera so they still move with the world.
-renderer.set_view(view);
-renderer.end();
-if renderer.frame_was_skipped() {
-    world.frame_skipped = true;
-}
+    if renderer.frame_was_skipped() {
+        world.frame_skipped = true;
+    }
+    renderer.set_view(view);
+    renderer.begin(room_size.0, room_size.1);
+    renderer.ops(&world.draw.ops);
+    renderer.set_view(None);
+    renderer.ops(&world.draw.overlay);
+    // Foreground room layers are drawn by the caller after `frame`; restore
+    // the camera so they still move with the world.
+    renderer.set_view(view);
+    renderer.end();
+    if renderer.frame_was_skipped() {
+        world.frame_skipped = true;
+    }
     // Hand the range vectors back so the next frame reuses their capacity.
     {
         let mut scratch = world.draw_plan_scratch.borrow_mut();
@@ -864,8 +951,8 @@ fn warped(world: &World) -> bool {
 ///   `statsbarthi` uses `(7, 40)` to follow view 0.
 ///
 /// The runner runs the room test first, then per-view tests, each object-grouped.
-    fn boundary_events(world: &mut World) -> Result<(), Error> {
-        // Views snapshot is rebuilt into the world's scratch below.
+fn boundary_events(world: &mut World) -> Result<(), Error> {
+    // Views snapshot is rebuilt into the world's scratch below.
     let (rw, rh) = (world.room_width as f64, world.room_height as f64);
     // One buffer for the whole pass, cleared between tests. The old shape
     // allocated an id vector per view and per test, once per frame.
@@ -941,7 +1028,10 @@ fn warped(world: &World) -> bool {
                 .live()
                 .filter(|inst| match world.bbox_of(inst.id) {
                     Some(b) => {
-                        b.left <= x1 && b.right >= x0 && b.top <= y1 && b.bottom >= y0
+                        b.left <= x1
+                            && b.right >= x0
+                            && b.top <= y1
+                            && b.bottom >= y0
                             && (b.left <= x0 || b.right >= x1 || b.top <= y0 || b.bottom >= y1)
                     }
                     None => false,
@@ -1034,7 +1124,7 @@ fn step_event(world: &mut World, event: u32) -> Result<(), Error> {
 /// the snapshot they survived to Draw on alternate frames and the buttons
 /// visibly flashed.
 fn object_phase(world: &mut World, group: u32, kind: u32) -> Result<(), Error> {
-    let mut outcome = Ok(());
+    let outcome = Ok(());
     // One id buffer for every object in the phase; it used to be a fresh copy
     // per object, and the game has 957 of them.
     let mut ids = std::mem::take(&mut world.dispatch_ids_scratch);
@@ -1083,7 +1173,7 @@ fn object_phase(world: &mut World, group: u32, kind: u32) -> Result<(), Error> {
 /// object whose current sprite has a direction pair follows its horizontal
 /// motion. The player is skipped because its attack/stand animations are
 /// chosen by its state machine.
-    fn face_sprites(world: &mut World) {
+fn face_sprites(world: &mut World) {
     // Read in one immutable pass, write in one mutable pass. The old shape
     // searched the whole vector for each id, twice for every flip.
     let mut changes = std::mem::take(&mut world.face_scratch);
@@ -1092,7 +1182,9 @@ fn object_phase(world: &mut World, group: u32, kind: u32) -> Result<(), Error> {
         if !inst.alive || inst.object == 0 || inst.hspeed == 0.0 {
             continue;
         }
-        let Some(&(left, right)) = world.facing_pairs.get(&inst.sprite_index) else { continue };
+        let Some(&(left, right)) = world.facing_pairs.get(&inst.sprite_index) else {
+            continue;
+        };
         let wanted = if inst.hspeed < 0.0 { left } else { right };
         if wanted != inst.sprite_index {
             changes.push((slot, wanted));

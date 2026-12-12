@@ -9,8 +9,14 @@ use std::time::Instant;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let path = args.first().cloned().unwrap_or_else(|| "gamedata".to_string());
-    let slot: usize = args.get(1).and_then(|s| s.parse().ok()).unwrap_or_else(|| 1);
+    let path = args
+        .first()
+        .cloned()
+        .unwrap_or_else(|| "gamedata".to_string());
+    let slot: usize = args
+        .get(1)
+        .and_then(|s| s.parse().ok())
+        .unwrap_or_else(|| 1);
 
     let t0 = Instant::now();
     eprintln!("loading {path} ...");
@@ -21,7 +27,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let backgrounds = std::sync::Arc::new(mkboot::backgrounds(&game).into());
     eprintln!("tables built; entering room slot {slot} ...");
 
-    let room = game.rooms.get(slot).and_then(|r| r.as_ref())
+    let room = game
+        .rooms
+        .get(slot)
+        .and_then(|r| r.as_ref())
         .ok_or_else(|| format!("room slot {slot} is empty"))?;
     let mut world = mkboot::world_with(&game, room, Vec::new())?;
     world.current_room = Some(slot as i32);
@@ -38,17 +47,42 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     eprintln!("composing first draw ...");
     let t1 = Instant::now();
-    gmrt::frame::draw(&mut world, &mut renderer, (room.width, room.height), Some(&background))?;
+    gmrt::frame::draw(
+        &mut world,
+        &mut renderer,
+        (room.width, room.height),
+        Some(&background),
+    )?;
     eprintln!("first draw done in {:?}; stepping ...", t1.elapsed());
 
     let mut input = gmrt::frame::Input::empty();
     let t2 = Instant::now();
-    gmrt::frame::frame_with_background(&mut world, &mut renderer, &mut input, (room.width, room.height), Some(background))?;
-    eprintln!("step+draw done in {:?}; instances={}", t2.elapsed(), world.count());
+    gmrt::frame::frame_with_background(
+        &mut world,
+        &mut renderer,
+        &mut input,
+        (room.width, room.height),
+        Some(background),
+    )?;
+    eprintln!(
+        "step+draw done in {:?}; instances={}",
+        t2.elapsed(),
+        world.count()
+    );
 
     // Sanity: the composed canvas is not blank.
     let px = &renderer.canvas.pixels;
-    let nonzero = px.iter().take(1_000_000).step_by(997).filter(|&&b| b != 0).count();
-    println!("FIRST_FRAME_OK instances={} sampled_nonzero={}/{}", world.count(), nonzero, px.iter().take(1_000_000).step_by(997).count());
+    let nonzero = px
+        .iter()
+        .take(1_000_000)
+        .step_by(997)
+        .filter(|&&b| b != 0)
+        .count();
+    println!(
+        "FIRST_FRAME_OK instances={} sampled_nonzero={}/{}",
+        world.count(),
+        nonzero,
+        px.iter().take(1_000_000).step_by(997).count()
+    );
     Ok(())
 }

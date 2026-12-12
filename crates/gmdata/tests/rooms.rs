@@ -9,7 +9,8 @@ fn stream() -> Option<gmdata::stream::Stream> {
     let bytes = std::fs::read(executable()?).ok()?;
     let header = find_header(&bytes).expect("a header");
     let preamble = find_preamble(&bytes, header).expect("a preamble");
-    let data = bytes[preamble.payload_offset..preamble.payload_offset + preamble.payload_len].to_vec();
+    let data =
+        bytes[preamble.payload_offset..preamble.payload_offset + preamble.payload_len].to_vec();
     let decoded = unshuffle(&preamble, data).expect("a permutation key");
     Some(parse(&decoded).expect("a stream"))
 }
@@ -47,12 +48,23 @@ fn there_are_78_rooms_each_consumed_exactly() {
 #[test]
 fn monkey_cage_is_the_recorded_room() {
     let list = rooms().expect("fixture present (G1: no vacuous skips)");
-    let r = list.iter().find(|r| r.name == "Monkey Cage").expect("Monkey Cage");
+    let r = list
+        .iter()
+        .find(|r| r.name == "Monkey Cage")
+        .expect("Monkey Cage");
     assert_eq!((r.width, r.height, r.speed), (1300, 550, 30));
     assert_eq!(r.caption, "Monkey Cage: Nub Hunting Ground");
     assert_eq!(r.creation_code.len(), 58);
-    assert!(r.creation_code.contains("sound_loop(HenesysBGM)"), "{:?}", r.creation_code);
-    assert_eq!(r.backgrounds.len(), 8, "GM8 rooms have eight background layers");
+    assert!(
+        r.creation_code.contains("sound_loop(HenesysBGM)"),
+        "{:?}",
+        r.creation_code
+    );
+    assert_eq!(
+        r.backgrounds.len(),
+        8,
+        "GM8 rooms have eight background layers"
+    );
     assert_eq!(r.views.len(), 8, "and eight views");
     assert!(r.views_enabled, "Monkey Cage scrolls");
     assert!(r.tiles.len() > 0, "the room draws tiles");
@@ -72,7 +84,13 @@ fn every_room_has_a_caption_and_sane_dimensions() {
     let list = rooms().expect("fixture present (G1: no vacuous skips)");
     for r in &list {
         assert!(!r.caption.is_empty(), "{} has no caption", r.name);
-        assert!(r.width > 0 && r.height > 0, "{} is {}x{}", r.name, r.width, r.height);
+        assert!(
+            r.width > 0 && r.height > 0,
+            "{} is {}x{}",
+            r.name,
+            r.width,
+            r.height
+        );
     }
     let with_tiles = list.iter().filter(|r| !r.tiles.is_empty()).count();
     assert!(with_tiles > 10, "rooms with tiles: {with_tiles}");
@@ -115,7 +133,11 @@ fn every_layer_names_a_background_that_exists() {
             used.insert(idx);
         }
     }
-    assert!(used.len() >= 30, "the rooms reference {} backgrounds", used.len());
+    assert!(
+        used.len() >= 30,
+        "the rooms reference {} backgrounds",
+        used.len()
+    );
 }
 
 #[test]
@@ -125,9 +147,15 @@ fn the_first_layers_are_the_tiled_scenery_the_room_declares() {
     // Four layers are on, in draw order, and they are the sky, two bands and a
     // scenery strip; the last four hold no background at all.
     let on: Vec<_> = r.backgrounds.iter().take(4).collect();
-    assert_eq!(on.iter().map(|l| l.background).collect::<Vec<_>>(), vec![21, 22, 23, 25]);
+    assert_eq!(
+        on.iter().map(|l| l.background).collect::<Vec<_>>(),
+        vec![21, 22, 23, 25]
+    );
     assert!(on.iter().all(|l| l.enabled && !l.foreground));
-    assert!(r.backgrounds[0].tile_h && r.backgrounds[0].tile_v, "the sky tiles both ways");
+    assert!(
+        r.backgrounds[0].tile_h && r.backgrounds[0].tile_v,
+        "the sky tiles both ways"
+    );
     assert_eq!((r.backgrounds[1].x, r.backgrounds[1].y), (0, 0));
     assert_eq!((r.backgrounds[2].x, r.backgrounds[2].y), (70, 250));
     for l in &r.backgrounds[4..] {

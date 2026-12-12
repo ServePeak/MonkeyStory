@@ -51,7 +51,7 @@ fn payload() -> Vec<u8> {
     push_u32(&mut out, 0); // zero
     push_u32(&mut out, 7); // word
     out.extend_from_slice(&[0u8; 16]); // serial
-    // The constants table: a version, a count, then length-prefixed pairs.
+                                       // The constants table: a version, a count, then length-prefixed pairs.
     push_u32(&mut out, 0x2BC);
     push_u32(&mut out, 1);
     push_u32(&mut out, 1);
@@ -100,10 +100,12 @@ fn main() {
     });
 
     // What the shells do now: decode each record as the walk reaches it.
-    let (walked, rooms_walked) = measure(|| {
-        mkboot::game_from_payload(&payload).expect("the synthetic stream decodes")
-    });
-    assert_eq!(rooms_parsed, rooms_walked, "both paths decode the same rooms");
+    let (walked, rooms_walked) =
+        measure(|| mkboot::game_from_payload(&payload).expect("the synthetic stream decodes"));
+    assert_eq!(
+        rooms_parsed, rooms_walked,
+        "both paths decode the same rooms"
+    );
     assert_eq!(rooms_walked, RECORDS, "one room slot per record");
 
     println!("payload: {held} B");

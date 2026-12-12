@@ -15,7 +15,11 @@ fn bbox(w: usize, h: usize, px: &[u8], strict: bool) -> Option<(usize, usize, us
     for y in 0..h {
         for x in 0..w {
             let c = &px[(y * w + x) * 4..(y * w + x) * 4 + 4];
-            let keep = if strict { c.iter().any(|&b| b != 0) } else { c[3] != 0 };
+            let keep = if strict {
+                c.iter().any(|&b| b != 0)
+            } else {
+                c[3] != 0
+            };
             if keep {
                 any = true;
                 x0 = x0.min(x);
@@ -25,7 +29,11 @@ fn bbox(w: usize, h: usize, px: &[u8], strict: bool) -> Option<(usize, usize, us
             }
         }
     }
-    if any { Some((x0, y0, x1, y1)) } else { None }
+    if any {
+        Some((x0, y0, x1, y1))
+    } else {
+        None
+    }
 }
 
 fn colours_in(px: &[u8], w: usize, rect: (usize, usize, usize, usize)) -> HashSet<u32> {
@@ -41,8 +49,15 @@ fn colours_in(px: &[u8], w: usize, rect: (usize, usize, usize, usize)) -> HashSe
 }
 
 fn measure(label: &str, frames: &[(u32, u32, std::sync::Arc<[u8]>)]) {
-    let (mut raw, mut pal_only, mut strict_crop, mut old_crop, mut strict_both, mut pal_frames, mut crop_frames) =
-        (0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
+    let (
+        mut raw,
+        mut pal_only,
+        mut strict_crop,
+        mut old_crop,
+        mut strict_both,
+        mut pal_frames,
+        mut crop_frames,
+    ) = (0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
     for (w, h, px) in frames {
         let (w, h) = (*w as usize, *h as usize);
         raw += px.len() as u64;
@@ -55,15 +70,26 @@ fn measure(label: &str, frames: &[(u32, u32, std::sync::Arc<[u8]>)]) {
         }
         let full = (0, 0, w - 1, h - 1);
         let n_full = colours_in(px, w, full).len();
-        pal_only += if n_full <= 256 { pal_frames += 1; (w * h) as u64 + n_full as u64 * 4 } else { px.len() as u64 };
+        pal_only += if n_full <= 256 {
+            pal_frames += 1;
+            (w * h) as u64 + n_full as u64 * 4
+        } else {
+            px.len() as u64
+        };
 
         let sb = bbox(w, h, px, true);
-        let sa = sb.map(|(x0, y0, x1, y1)| ((x1 - x0 + 1) * (y1 - y0 + 1)) as u64).unwrap_or(0);
+        let sa = sb
+            .map(|(x0, y0, x1, y1)| ((x1 - x0 + 1) * (y1 - y0 + 1)) as u64)
+            .unwrap_or(0);
         strict_crop += sa * 4;
-        if sb.is_some() && sa < (w * h) as u64 { crop_frames += 1; }
+        if sb.is_some() && sa < (w * h) as u64 {
+            crop_frames += 1;
+        }
 
         let ob = bbox(w, h, px, false);
-        old_crop += ob.map(|(x0, y0, x1, y1)| ((x1 - x0 + 1) * (y1 - y0 + 1)) as u64 * 4).unwrap_or(0);
+        old_crop += ob
+            .map(|(x0, y0, x1, y1)| ((x1 - x0 + 1) * (y1 - y0 + 1)) as u64 * 4)
+            .unwrap_or(0);
 
         match sb {
             None => {}
@@ -75,10 +101,24 @@ fn measure(label: &str, frames: &[(u32, u32, std::sync::Arc<[u8]>)]) {
     }
     let mb = |b: u64| b as f64 / 1e6;
     println!("{label}: distinct={} raw={:.1}MB", frames.len(), mb(raw));
-    println!("  palette-only(8b)   = {:.1}MB  ({pal_frames} frames)", mb(pal_only));
-    println!("  strict-crop RGBA   = {:.1}MB  ({crop_frames} frames shrunk)", mb(strict_crop));
-    println!("  old alpha-crop     = {:.1}MB  (NOT byte-lossless, for delta only)", mb(old_crop));
-    println!("  strict crop+pal8   = {:.1}MB  saves {:.1}MB ({:.0}%)", mb(strict_both), mb(raw - strict_both), 100.0 * (raw - strict_both) as f64 / raw.max(1) as f64);
+    println!(
+        "  palette-only(8b)   = {:.1}MB  ({pal_frames} frames)",
+        mb(pal_only)
+    );
+    println!(
+        "  strict-crop RGBA   = {:.1}MB  ({crop_frames} frames shrunk)",
+        mb(strict_crop)
+    );
+    println!(
+        "  old alpha-crop     = {:.1}MB  (NOT byte-lossless, for delta only)",
+        mb(old_crop)
+    );
+    println!(
+        "  strict crop+pal8   = {:.1}MB  saves {:.1}MB ({:.0}%)",
+        mb(strict_both),
+        mb(raw - strict_both),
+        100.0 * (raw - strict_both) as f64 / raw.max(1) as f64
+    );
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

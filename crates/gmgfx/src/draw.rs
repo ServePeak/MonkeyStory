@@ -82,13 +82,21 @@ fn put_pixel(dst: &mut Canvas, x: i64, y: i64, mut src: [u8; 4], blend: Blend, f
                         v
                     }
                 };
-                dst.set(x, y, [mix(src[0], d[0]), mix(src[1], d[1]), mix(src[2], d[2]), 255]);
+                dst.set(
+                    x,
+                    y,
+                    [mix(src[0], d[0]), mix(src[1], d[1]), mix(src[2], d[2]), 255],
+                );
             }
         }
         Blend::Add => {
             let d = dst.get(x, y);
             let add = |s: u8, d: u8| s.saturating_add(d);
-            dst.set(x, y, [add(src[0], d[0]), add(src[1], d[1]), add(src[2], d[2]), 255]);
+            dst.set(
+                x,
+                y,
+                [add(src[0], d[0]), add(src[1], d[1]), add(src[2], d[2]), 255],
+            );
         }
     }
 }
@@ -130,7 +138,11 @@ fn with_tex_row<R>(tex: &Texture, y: u32, body: impl FnOnce(&[u8], u32) -> R) ->
                         let cw = c.width as usize;
                         let at = r as usize * cw * 4;
                         let end = (at + cw * 4).min(c.indices.len());
-                        if at <= end { body(&c.indices[at..end], c.origin.0) } else { body(&[], 0) }
+                        if at <= end {
+                            body(&c.indices[at..end], c.origin.0)
+                        } else {
+                            body(&[], 0)
+                        }
                     }
                     Some(_) => ROWBUF.with(|cell| {
                         let mut buf = cell.borrow_mut();
@@ -199,7 +211,15 @@ fn with_columns<R>(
 }
 
 /// Draw a texture with its top-left at `(dest_x, dest_y)` and the given scale.
-pub fn blit(dst: &mut Canvas, tex: &Texture, dest_x: f64, dest_y: f64, xscale: f64, yscale: f64, blend: Blend) {
+pub fn blit(
+    dst: &mut Canvas,
+    tex: &Texture,
+    dest_x: f64,
+    dest_y: f64,
+    xscale: f64,
+    yscale: f64,
+    blend: Blend,
+) {
     if tex.width == 0 || tex.height == 0 || xscale == 0.0 || yscale == 0.0 {
         return;
     }
@@ -213,7 +233,9 @@ pub fn blit(dst: &mut Canvas, tex: &Texture, dest_x: f64, dest_y: f64, xscale: f
     // Only the part of the destination rectangle that lands on the canvas: a
     // scale the game produced by dividing by an unset variable would otherwise
     // walk for ever.
-    let Some((dx_start, dx_end, dy_start, dy_end)) = crate::clip::visible(dst.width, dst.height, x0, y0, w, h) else {
+    let Some((dx_start, dx_end, dy_start, dy_end)) =
+        crate::clip::visible(dst.width, dst.height, x0, y0, w, h)
+    else {
         return;
     };
     let f = flags();
@@ -595,7 +617,17 @@ pub fn blit_part_ext(
         if nearest && xscale == 1.0 && yscale == 1.0 {
             // Scale-1 untinted sub-rect: blit_part's dense path already does
             // this with opaque-run copies instead of per-pixel tex.pixel().
-            blit_part(dst, tex, left, top, width, height, dest_x, dest_y, Blend::Normal);
+            blit_part(
+                dst,
+                tex,
+                left,
+                top,
+                width,
+                height,
+                dest_x,
+                dest_y,
+                Blend::Normal,
+            );
             return;
         }
         if nearest {

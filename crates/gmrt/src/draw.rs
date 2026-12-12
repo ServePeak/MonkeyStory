@@ -8,6 +8,7 @@
 /// One drawing call. Colours are GM's BGR integers.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Op {
+    /// A whole sprite frame at a position, optionally scaled.
     Sprite {
         sprite: i32,
         subimg: f64,
@@ -21,6 +22,7 @@ pub enum Op {
         colour: u32,
         alpha: f64,
     },
+    /// A whole sprite stretched into a rectangle.
     SpriteStretched {
         sprite: i32,
         subimg: f64,
@@ -31,6 +33,7 @@ pub enum Op {
         colour: u32,
         alpha: f64,
     },
+    /// A sub-rectangle of a sprite frame.
     SpritePart {
         sprite: i32,
         subimg: f64,
@@ -45,6 +48,7 @@ pub enum Op {
         colour: u32,
         alpha: f64,
     },
+    /// A rectangle outline, or filled when `filled`.
     Rectangle {
         x1: f64,
         y1: f64,
@@ -54,6 +58,7 @@ pub enum Op {
         colour: u32,
         alpha: f64,
     },
+    /// An ellipse outline, or filled when `filled`.
     Ellipse {
         x1: f64,
         y1: f64,
@@ -63,6 +68,7 @@ pub enum Op {
         colour: u32,
         alpha: f64,
     },
+    /// A straight line between two points.
     Line {
         x1: f64,
         y1: f64,
@@ -74,6 +80,7 @@ pub enum Op {
     /// One room tile: a source rectangle of a background texture blitted at
     /// the tile's position. Emitted by the draw pass, depth-sorted with the
     /// instances the way the runner's own draw list is.
+    /// A background tile placed in the room.
     Tile {
         bg: u32,
         sx: u32,
@@ -83,6 +90,7 @@ pub enum Op {
         x: f64,
         y: f64,
     },
+    /// A string drawn with the current font and alignment state.
     Text {
         font: i32,
         text: String,
@@ -142,7 +150,9 @@ impl SignatureHasher {
         self.word(b.len() as u64);
         let mut chunks = b.chunks_exact(8);
         for c in &mut chunks {
-            self.word(u64::from_le_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]]));
+            self.word(u64::from_le_bytes([
+                c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7],
+            ]));
         }
         for &x in chunks.remainder() {
             self.word(x as u64);
@@ -159,7 +169,7 @@ impl SignatureHasher {
 /// folded anyway because it is the frame's drawing identity and the
 /// first op of the next frame inherits it.
 pub fn hash_state(h: &mut SignatureHasher, s: &State) {
-    h.word(0x5354_4154_45); // "STATE"
+    h.word(0x53_54_41_54_45); // "STATE"
     h.u32(s.colour);
     h.f64(s.alpha);
     h.i32(s.font);
@@ -231,7 +241,13 @@ pub struct State {
 impl Default for State {
     fn default() -> Self {
         // GM's defaults: white, opaque, the first font, left/top alignment.
-        State { colour: 0x00FF_FFFF, alpha: 1.0, font: 0, halign: 0, valign: 0 }
+        State {
+            colour: 0x00FF_FFFF,
+            alpha: 1.0,
+            font: 0,
+            halign: 0,
+            valign: 0,
+        }
     }
 }
 
@@ -245,55 +261,165 @@ impl Op {
     pub fn hash_into(&self, h: &mut SignatureHasher) {
         use Op::*;
         match self {
-            Sprite { sprite, subimg, x, y, xscale, yscale, rot, colour, alpha } => {
+            Sprite {
+                sprite,
+                subimg,
+                x,
+                y,
+                xscale,
+                yscale,
+                rot,
+                colour,
+                alpha,
+            } => {
                 h.word(1);
                 h.i32(*sprite);
-                h.f64(*subimg); h.f64(*x); h.f64(*y);
-                h.f64(*xscale); h.f64(*yscale); h.f64(*rot);
-                h.u32(*colour); h.f64(*alpha);
+                h.f64(*subimg);
+                h.f64(*x);
+                h.f64(*y);
+                h.f64(*xscale);
+                h.f64(*yscale);
+                h.f64(*rot);
+                h.u32(*colour);
+                h.f64(*alpha);
             }
-            SpriteStretched { sprite, subimg, x, y, w, h: hh, colour, alpha } => {
+            SpriteStretched {
+                sprite,
+                subimg,
+                x,
+                y,
+                w,
+                h: hh,
+                colour,
+                alpha,
+            } => {
                 h.word(2);
                 h.i32(*sprite);
-                h.f64(*subimg); h.f64(*x); h.f64(*y); h.f64(*w); h.f64(*hh);
-                h.u32(*colour); h.f64(*alpha);
+                h.f64(*subimg);
+                h.f64(*x);
+                h.f64(*y);
+                h.f64(*w);
+                h.f64(*hh);
+                h.u32(*colour);
+                h.f64(*alpha);
             }
-            SpritePart { sprite, subimg, left, top, w, h: hh, x, y, xscale, yscale, colour, alpha } => {
+            SpritePart {
+                sprite,
+                subimg,
+                left,
+                top,
+                w,
+                h: hh,
+                x,
+                y,
+                xscale,
+                yscale,
+                colour,
+                alpha,
+            } => {
                 h.word(3);
                 h.i32(*sprite);
-                h.f64(*subimg); h.f64(*left); h.f64(*top); h.f64(*w); h.f64(*hh);
-                h.f64(*x); h.f64(*y); h.f64(*xscale); h.f64(*yscale);
-                h.u32(*colour); h.f64(*alpha);
+                h.f64(*subimg);
+                h.f64(*left);
+                h.f64(*top);
+                h.f64(*w);
+                h.f64(*hh);
+                h.f64(*x);
+                h.f64(*y);
+                h.f64(*xscale);
+                h.f64(*yscale);
+                h.u32(*colour);
+                h.f64(*alpha);
             }
-            Rectangle { x1, y1, x2, y2, filled, colour, alpha } => {
+            Rectangle {
+                x1,
+                y1,
+                x2,
+                y2,
+                filled,
+                colour,
+                alpha,
+            } => {
                 h.word(4);
-                h.f64(*x1); h.f64(*y1); h.f64(*x2); h.f64(*y2);
+                h.f64(*x1);
+                h.f64(*y1);
+                h.f64(*x2);
+                h.f64(*y2);
                 h.word(if *filled { 1 } else { 0 });
-                h.u32(*colour); h.f64(*alpha);
+                h.u32(*colour);
+                h.f64(*alpha);
             }
-            Ellipse { x1, y1, x2, y2, filled, colour, alpha } => {
+            Ellipse {
+                x1,
+                y1,
+                x2,
+                y2,
+                filled,
+                colour,
+                alpha,
+            } => {
                 h.word(5);
-                h.f64(*x1); h.f64(*y1); h.f64(*x2); h.f64(*y2);
+                h.f64(*x1);
+                h.f64(*y1);
+                h.f64(*x2);
+                h.f64(*y2);
                 h.word(if *filled { 1 } else { 0 });
-                h.u32(*colour); h.f64(*alpha);
+                h.u32(*colour);
+                h.f64(*alpha);
             }
-            Line { x1, y1, x2, y2, colour, alpha } => {
+            Line {
+                x1,
+                y1,
+                x2,
+                y2,
+                colour,
+                alpha,
+            } => {
                 h.word(6);
-                h.f64(*x1); h.f64(*y1); h.f64(*x2); h.f64(*y2);
-                h.u32(*colour); h.f64(*alpha);
+                h.f64(*x1);
+                h.f64(*y1);
+                h.f64(*x2);
+                h.f64(*y2);
+                h.u32(*colour);
+                h.f64(*alpha);
             }
-            Tile { bg, sx, sy, w, h: hh, x, y } => {
+            Tile {
+                bg,
+                sx,
+                sy,
+                w,
+                h: hh,
+                x,
+                y,
+            } => {
                 h.word(7);
-                h.u32(*bg); h.u32(*sx); h.u32(*sy); h.u32(*w); h.u32(*hh);
-                h.f64(*x); h.f64(*y);
+                h.u32(*bg);
+                h.u32(*sx);
+                h.u32(*sy);
+                h.u32(*w);
+                h.u32(*hh);
+                h.f64(*x);
+                h.f64(*y);
             }
-            Text { font, text, x, y, colour, alpha, halign, valign } => {
+            Text {
+                font,
+                text,
+                x,
+                y,
+                colour,
+                alpha,
+                halign,
+                valign,
+            } => {
                 h.word(8);
                 h.i32(*font);
                 h.bytes(text.as_bytes());
-                h.f64(*x); h.f64(*y);
-                h.u32(*colour); h.f64(*alpha);
-                h.i32(*halign); h.i32(*valign);
+                h.f64(*x);
+                h.f64(*y);
+                h.u32(*colour);
+                h.f64(*alpha);
+                h.i32(*halign);
+                h.i32(*valign);
             }
         }
     }
@@ -330,7 +456,9 @@ impl Op {
             | Op::SpritePart { y, .. }
             | Op::Text { y, .. }
             | Op::Tile { y, .. } => *y,
-            Op::Rectangle { y1, y2, .. } | Op::Ellipse { y1, y2, .. } | Op::Line { y1, y2, .. } => y1.min(*y2),
+            Op::Rectangle { y1, y2, .. } | Op::Ellipse { y1, y2, .. } | Op::Line { y1, y2, .. } => {
+                y1.min(*y2)
+            }
         }
     }
 }
@@ -350,6 +478,7 @@ pub struct DrawList {
 }
 
 impl DrawList {
+    /// Start a new frame's op list, discarding the previous frame's.
     pub fn begin(&mut self) {
         self.ops.clear();
         self.overlay.clear();
@@ -362,18 +491,36 @@ impl DrawList {
         // NPC shop drawn after it at depth -11).
     }
 
+    /// Append one recorded draw call, in dispatch order.
     pub fn push(&mut self, op: Op) {
         self.ops.push(op);
     }
 
     /// One room tile: a source rectangle of a background blitted at its place.
     pub fn tile(&mut self, x: f64, y: f64, bg: u32, sx: u32, sy: u32, w: u32, h: u32) {
-        self.push(Op::Tile { bg, sx, sy, w, h, x, y });
+        self.push(Op::Tile {
+            bg,
+            sx,
+            sy,
+            w,
+            h,
+            x,
+            y,
+        });
     }
 
     /// The instance's implicit draw: an object with a sprite and no Draw event
     /// has its sprite drawn at its position, scaled and rotated as it stands.
-    pub fn implicit_sprite(&mut self, sprite: i32, subimg: f64, x: f64, y: f64, xscale: f64, yscale: f64, rot: f64) {
+    pub fn implicit_sprite(
+        &mut self,
+        sprite: i32,
+        subimg: f64,
+        x: f64,
+        y: f64,
+        xscale: f64,
+        yscale: f64,
+        rot: f64,
+    ) {
         if sprite < 0 {
             return;
         }

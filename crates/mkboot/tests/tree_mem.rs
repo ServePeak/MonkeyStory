@@ -28,7 +28,11 @@ fn collect(dir: &Path) -> HashMap<String, Arc<[u8]>> {
             if path.is_dir() {
                 walk(base, &path, map);
             } else {
-                let rel = path.strip_prefix(base).unwrap().to_string_lossy().replace('\\', "/");
+                let rel = path
+                    .strip_prefix(base)
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/");
                 let bytes: Arc<[u8]> = std::fs::read(&path).unwrap().into();
                 map.insert(rel, bytes);
             }
@@ -45,26 +49,58 @@ fn load_tree_from_matches_load_tree() {
         return;
     };
     let files = collect(&dir);
-    assert!(files.contains_key("index.bin"), "index.bin missing from collected tree");
-    assert!(files.contains_key("records.bin"), "records.bin missing from collected tree");
+    assert!(
+        files.contains_key("index.bin"),
+        "index.bin missing from collected tree"
+    );
+    assert!(
+        files.contains_key("records.bin"),
+        "records.bin missing from collected tree"
+    );
 
     let fs_game = mkboot::tree::load_tree(&dir).expect("fs load_tree");
     let read = |path: &str| files.get(path).map(Arc::clone);
     let mem_game = mkboot::tree::load_tree_from(&read).expect("in-memory load_tree_from");
 
     // Room order identical.
-    assert_eq!(fs_game.room_order, mem_game.room_order, "room_order differs");
+    assert_eq!(
+        fs_game.room_order, mem_game.room_order,
+        "room_order differs"
+    );
     // Slot counts identical.
-    assert_eq!(fs_game.rooms.len(), mem_game.rooms.len(), "rooms slot count differs");
-    assert_eq!(fs_game.sprites.len(), mem_game.sprites.len(), "sprites slot count differs");
-    assert_eq!(fs_game.objects.len(), mem_game.objects.len(), "objects slot count differs");
-    assert_eq!(fs_game.sounds.len(), mem_game.sounds.len(), "sounds slot count differs");
+    assert_eq!(
+        fs_game.rooms.len(),
+        mem_game.rooms.len(),
+        "rooms slot count differs"
+    );
+    assert_eq!(
+        fs_game.sprites.len(),
+        mem_game.sprites.len(),
+        "sprites slot count differs"
+    );
+    assert_eq!(
+        fs_game.objects.len(),
+        mem_game.objects.len(),
+        "objects slot count differs"
+    );
+    assert_eq!(
+        fs_game.sounds.len(),
+        mem_game.sounds.len(),
+        "sounds slot count differs"
+    );
     // First ordered room: same name + dims.
     let first = *fs_game.room_order.first().expect("room_order non-empty") as usize;
-    let fs_room = fs_game.rooms[first].as_ref().expect("first room present (fs)");
-    let mem_room = mem_game.rooms[first].as_ref().expect("first room present (mem)");
+    let fs_room = fs_game.rooms[first]
+        .as_ref()
+        .expect("first room present (fs)");
+    let mem_room = mem_game.rooms[first]
+        .as_ref()
+        .expect("first room present (mem)");
     assert_eq!(fs_room.name, mem_room.name);
-    assert_eq!((fs_room.width, fs_room.height), (mem_room.width, mem_room.height));
+    assert_eq!(
+        (fs_room.width, fs_room.height),
+        (mem_room.width, mem_room.height)
+    );
     // A lazy sprite frame resolves identically (dims + pixel bytes length).
     let (fs_spr, mem_spr) = fs_game
         .sprites

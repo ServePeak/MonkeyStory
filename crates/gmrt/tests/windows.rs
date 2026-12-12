@@ -31,25 +31,67 @@ fn a_new_window_draws_above_the_whole_older_window() {
     let size = (world.room_width, world.room_height);
 
     // S opens Stats; K opens the skill window at the current mouse position.
-    frame(&mut world, &mut rec, &Input { pressed: vec![83], ..Input::empty() }, size).expect("S");
+    frame(
+        &mut world,
+        &mut rec,
+        &Input {
+            pressed: vec![83],
+            ..Input::empty()
+        },
+        size,
+    )
+    .expect("S");
     for _ in 0..4 {
         frame(&mut world, &mut rec, &Input::empty(), size).expect("Stats alarm");
     }
-    frame(&mut world, &mut rec, &Input { pressed: vec![75], mouse_x: 230.0, mouse_y: 170.0, ..Input::empty() }, size).expect("K");
+    frame(
+        &mut world,
+        &mut rec,
+        &Input {
+            pressed: vec![75],
+            mouse_x: 230.0,
+            mouse_y: 170.0,
+            ..Input::empty()
+        },
+        size,
+    )
+    .expect("K");
     for _ in 0..6 {
-        frame(&mut world, &mut rec, &Input { mouse_x: 230.0, mouse_y: 170.0, ..Input::empty() }, size).expect("Skill alarm");
+        frame(
+            &mut world,
+            &mut rec,
+            &Input {
+                mouse_x: 230.0,
+                mouse_y: 170.0,
+                ..Input::empty()
+            },
+            size,
+        )
+        .expect("Skill alarm");
     }
 
     let find = |name: &str| {
-        world.live().find(|i| world.objects.get(i.object).map(|o| o.name == name).unwrap_or(false))
+        world.live().find(|i| {
+            world
+                .objects
+                .get(i.object)
+                .map(|o| o.name == name)
+                .unwrap_or(false)
+        })
     };
     let stats = find("Stats").expect("Stats opened");
     let skill = find("Skilltable").expect("Skill opened");
     let stats_sprite = world.objects[stats.object].sprite;
     let skill_sprite = world.objects[skill.object].sprite;
-    assert_ne!(stats_sprite, skill_sprite, "the two windows have different panels");
+    assert_ne!(
+        stats_sprite, skill_sprite,
+        "the two windows have different panels"
+    );
     assert!(stats.ui_group > 0, "Stats is a window plane");
-    assert!(skill.ui_group > stats.ui_group, "the newer window has the newer plane");
+    assert!(
+        skill.ui_group > stats.ui_group,
+        "the newer window has the newer plane"
+    );
 
     // Pick a Stats child that draws a sprite no Skill child uses: the Stats
     // drawer's own label sprite is unique, while the shared close button is
@@ -60,9 +102,9 @@ fn a_new_window_draws_above_the_whole_older_window() {
         .map(|i| world.objects[i.object].sprite)
         .find(|sprite| {
             *sprite >= 0
-                && !world
-                    .live()
-                    .any(|i| i.ui_group == skill.ui_group && world.objects[i.object].sprite == *sprite)
+                && !world.live().any(|i| {
+                    i.ui_group == skill.ui_group && world.objects[i.object].sprite == *sprite
+                })
         })
         .expect("a Stats child with its own label sprite");
     let stats_child = world
@@ -108,31 +150,98 @@ fn escape_closes_the_newest_window_not_the_game() {
     let size = (world.room_width, world.room_height);
 
     let has = |world: &gmrt::world::World, name: &str| {
-        world
-            .live()
-            .any(|i| world.objects.get(i.object).map(|o| o.name == name).unwrap_or(false))
+        world.live().any(|i| {
+            world
+                .objects
+                .get(i.object)
+                .map(|o| o.name == name)
+                .unwrap_or(false)
+        })
     };
 
-    frame(&mut world, &mut rec, &Input { pressed: vec![83], ..Input::empty() }, size).expect("S");
+    frame(
+        &mut world,
+        &mut rec,
+        &Input {
+            pressed: vec![83],
+            ..Input::empty()
+        },
+        size,
+    )
+    .expect("S");
     for _ in 0..4 {
         frame(&mut world, &mut rec, &Input::empty(), size).expect("Stats alarm");
     }
-    frame(&mut world, &mut rec, &Input { pressed: vec![75], mouse_x: 230.0, mouse_y: 170.0, ..Input::empty() }, size).expect("K");
+    frame(
+        &mut world,
+        &mut rec,
+        &Input {
+            pressed: vec![75],
+            mouse_x: 230.0,
+            mouse_y: 170.0,
+            ..Input::empty()
+        },
+        size,
+    )
+    .expect("K");
     for _ in 0..6 {
-        frame(&mut world, &mut rec, &Input { mouse_x: 230.0, mouse_y: 170.0, ..Input::empty() }, size).expect("Skill alarm");
+        frame(
+            &mut world,
+            &mut rec,
+            &Input {
+                mouse_x: 230.0,
+                mouse_y: 170.0,
+                ..Input::empty()
+            },
+            size,
+        )
+        .expect("Skill alarm");
     }
-    assert!(has(&world, "Stats") && has(&world, "Skilltable"), "both windows open");
+    assert!(
+        has(&world, "Stats") && has(&world, "Skilltable"),
+        "both windows open"
+    );
 
-    frame(&mut world, &mut rec, &Input { pressed: vec![27], ..Input::empty() }, size).expect("Escape");
-    assert!(!has(&world, "Skilltable"), "Escape closed the newest window");
+    frame(
+        &mut world,
+        &mut rec,
+        &Input {
+            pressed: vec![27],
+            ..Input::empty()
+        },
+        size,
+    )
+    .expect("Escape");
+    assert!(
+        !has(&world, "Skilltable"),
+        "Escape closed the newest window"
+    );
     assert!(has(&world, "Stats"), "and left the older window open");
     assert!(!world.quit, "Escape did not quit the game");
 
-    frame(&mut world, &mut rec, &Input { pressed: vec![27], ..Input::empty() }, size).expect("Escape");
+    frame(
+        &mut world,
+        &mut rec,
+        &Input {
+            pressed: vec![27],
+            ..Input::empty()
+        },
+        size,
+    )
+    .expect("Escape");
     assert!(!has(&world, "Stats"), "the second Escape closed Stats");
     assert!(!world.quit, "Escape still did not quit the game");
 
-    frame(&mut world, &mut rec, &Input { pressed: vec![27], ..Input::empty() }, size).expect("Escape");
+    frame(
+        &mut world,
+        &mut rec,
+        &Input {
+            pressed: vec![27],
+            ..Input::empty()
+        },
+        size,
+    )
+    .expect("Escape");
     assert!(!world.quit, "Escape with no window open never quits");
 }
 
@@ -159,18 +268,43 @@ fn escape_closes_the_most_recently_opened_of_menu_and_window() {
     let mut rec = Recording::default();
     let size = (world.room_width, world.room_height);
     let has = |world: &gmrt::world::World, name: &str| {
-        world
-            .live()
-            .any(|i| world.objects.get(i.object).map(|o| o.name == name).unwrap_or(false))
+        world.live().any(|i| {
+            world
+                .objects
+                .get(i.object)
+                .map(|o| o.name == name)
+                .unwrap_or(false)
+        })
     };
     let esc = |world: &mut gmrt::world::World, rec: &mut Recording| {
-        frame(world, rec, &Input { pressed: vec![27], ..Input::empty() }, size).expect("Escape")
+        frame(
+            world,
+            rec,
+            &Input {
+                pressed: vec![27],
+                ..Input::empty()
+            },
+            size,
+        )
+        .expect("Escape")
     };
 
     esc(&mut world, &mut rec);
-    assert!(has(&world, "Menuchoices"), "Escape with no window opens the menu");
+    assert!(
+        has(&world, "Menuchoices"),
+        "Escape with no window opens the menu"
+    );
 
-    frame(&mut world, &mut rec, &Input { pressed: vec![83], ..Input::empty() }, size).expect("S");
+    frame(
+        &mut world,
+        &mut rec,
+        &Input {
+            pressed: vec![83],
+            ..Input::empty()
+        },
+        size,
+    )
+    .expect("S");
     for _ in 0..4 {
         frame(&mut world, &mut rec, &Input::empty(), size).expect("Stats alarm");
     }
@@ -182,6 +316,9 @@ fn escape_closes_the_most_recently_opened_of_menu_and_window() {
     assert!(has(&world, "Menuchoices"), "the older menu stays open");
 
     esc(&mut world, &mut rec);
-    assert!(!has(&world, "Menuchoices"), "with no window left, Escape closes the menu");
+    assert!(
+        !has(&world, "Menuchoices"),
+        "with no window left, Escape closes the menu"
+    );
     assert!(!world.quit, "Escape never quits the game");
 }

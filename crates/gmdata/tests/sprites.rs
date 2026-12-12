@@ -9,7 +9,8 @@ fn sprites() -> Option<Vec<Sprite>> {
     let bytes = std::fs::read(executable()?).ok()?;
     let header = find_header(&bytes).expect("a header");
     let preamble = find_preamble(&bytes, header).expect("a preamble");
-    let data = bytes[preamble.payload_offset..preamble.payload_offset + preamble.payload_len].to_vec();
+    let data =
+        bytes[preamble.payload_offset..preamble.payload_offset + preamble.payload_len].to_vec();
     let decoded = unshuffle(&preamble, data).expect("a permutation key");
     let stream = parse(&decoded).expect("a stream");
     Some(
@@ -32,7 +33,10 @@ fn there_are_907_sprites_and_each_is_consumed_exactly() {
 #[test]
 fn monkeyattack_has_fifteen_frames_and_fifteen_masks() {
     let list = sprites().expect("fixture present (G1: no vacuous skips)");
-    let s = list.iter().find(|s| s.name == "Monkeyattack").expect("Monkeyattack");
+    let s = list
+        .iter()
+        .find(|s| s.name == "Monkeyattack")
+        .expect("Monkeyattack");
     assert_eq!(s.frames.len(), 15);
     assert!(s.transparent, "transparent means one mask per frame");
     assert_eq!(s.masks.len(), 15);
@@ -54,7 +58,10 @@ fn the_mask_count_follows_the_transparent_flag() {
             opaque += 1;
         }
     }
-    assert!(opaque > 0 || list.iter().all(|s| s.transparent), "the flag discriminates");
+    assert!(
+        opaque > 0 || list.iter().all(|s| s.transparent),
+        "the flag discriminates"
+    );
 }
 
 #[test]
@@ -65,14 +72,30 @@ fn bitmap_area_matches_its_pixel_bytes_or_is_zero() {
         for f in &s.frames {
             let want = f.width as usize * f.height as usize * 4;
             if want == 0 {
-                assert!(f.pixels().is_empty(), "{} has pixels for an empty area", s.name);
+                assert!(
+                    f.pixels().is_empty(),
+                    "{} has pixels for an empty area",
+                    s.name
+                );
             } else {
-                assert_eq!(f.pixels().len(), want, "{} frame {}x{}", s.name, f.width, f.height);
+                assert_eq!(
+                    f.pixels().len(),
+                    want,
+                    "{} frame {}x{}",
+                    s.name,
+                    f.width,
+                    f.height
+                );
                 nonempty += 1;
             }
         }
         for m in &s.masks {
-            assert_eq!(m.pixels.len(), m.width as usize * m.height as usize, "{} mask", s.name);
+            assert_eq!(
+                m.pixels.len(),
+                m.width as usize * m.height as usize,
+                "{} mask",
+                s.name
+            );
         }
     }
     assert!(nonempty > 0);

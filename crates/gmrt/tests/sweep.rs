@@ -21,8 +21,16 @@ fn script(frame: usize) -> Input {
     const KEYS: [u32; 8] = [37, 39, 38, 40, 32, 90, 88, 13];
     let key = KEYS[(frame / 4) % KEYS.len()];
     let held = if frame % 8 < 6 { vec![key] } else { vec![] };
-    let pressed = if frame % 4 == 0 { vec![key] } else { vec![] };
-    let button = if frame % 7 == 0 { vec![0] } else { vec![] };
+    let pressed = if frame.is_multiple_of(4) {
+        vec![key]
+    } else {
+        vec![]
+    };
+    let button = if frame.is_multiple_of(7) {
+        vec![0]
+    } else {
+        vec![]
+    };
     Input {
         keys: held,
         pressed,
@@ -60,7 +68,12 @@ fn every_room_runs_the_scripted_input() {
         mkboot::start(&mut world, room).expect("the room starts");
         let mut recording = Recording::default();
         for f in 0..frames {
-            match frame(&mut world, &mut recording, &script(f), (room.width, room.height)) {
+            match frame(
+                &mut world,
+                &mut recording,
+                &script(f),
+                (room.width, room.height),
+            ) {
                 Ok(()) => {}
                 Err(e) => {
                     failures.push((format!("{slot} ({}) frame {f}", room.name), e.to_string()));
@@ -77,7 +90,10 @@ fn every_room_runs_the_scripted_input() {
         rooms += 1;
     }
     assert!(rooms > 70, "the game's rooms were probed: {rooms}");
-    assert!(failures.is_empty(), "rooms with a missing behaviour: {failures:#?}");
+    assert!(
+        failures.is_empty(),
+        "rooms with a missing behaviour: {failures:#?}"
+    );
     eprintln!("sweep: {rooms} rooms, {frames} frames each, {warped} warps asked for");
 }
 
@@ -99,7 +115,12 @@ fn every_room_starts() {
                     continue;
                 }
                 let mut recording = Recording::default();
-                if let Err(e) = frame(&mut world, &mut recording, &Input::empty(), (room.width, room.height)) {
+                if let Err(e) = frame(
+                    &mut world,
+                    &mut recording,
+                    &Input::empty(),
+                    (room.width, room.height),
+                ) {
                     failures.push(format!("{slot} ({}): {e}", room.name));
                 }
             }
@@ -108,7 +129,10 @@ fn every_room_starts() {
         rooms += 1;
     }
     assert_eq!(rooms, 78, "the game's rooms");
-    assert!(failures.is_empty(), "rooms that do not start: {failures:#?}");
+    assert!(
+        failures.is_empty(),
+        "rooms that do not start: {failures:#?}"
+    );
 }
 
 /// Every key event the game binds, dispatched in every room.
@@ -129,7 +153,11 @@ fn every_room_runs_every_bound_key() {
             }
         }
     }
-    assert!(bound.len() > 30, "the game binds a keyboard: {}", bound.len());
+    assert!(
+        bound.len() > 30,
+        "the game binds a keyboard: {}",
+        bound.len()
+    );
 
     let mut failures: Vec<String> = Vec::new();
     let mut dispatched = 0;
@@ -145,7 +173,10 @@ fn every_room_runs_every_bound_key() {
             let ids: Vec<i32> = world.live().map(|i| i.id).collect();
             for id in ids {
                 if let Err(e) = world.dispatch_event(id, *group, *key as u32) {
-                    failures.push(format!("{slot} ({}): key {key} family {group}: {e}", room.name));
+                    failures.push(format!(
+                        "{slot} ({}): key {key} family {group}: {e}",
+                        room.name
+                    ));
                     break;
                 }
                 dispatched += 1;
@@ -156,7 +187,10 @@ fn every_room_runs_every_bound_key() {
             world.quit = false;
         }
     }
-    assert!(failures.is_empty(), "keys with a missing behaviour: {failures:#?}");
+    assert!(
+        failures.is_empty(),
+        "keys with a missing behaviour: {failures:#?}"
+    );
     eprintln!("key probe: {dispatched} event dispatches");
 }
 
@@ -175,13 +209,19 @@ fn no_room_draws_through_more_than_one_view() {
         let Some(room) = room else { continue };
         let visible = room.views.iter().filter(|v| v.visible).count();
         if visible > 1 {
-            multi.push(format!("{slot} ({}) has {visible} visible views", room.name));
+            multi.push(format!(
+                "{slot} ({}) has {visible} visible views",
+                room.name
+            ));
         }
         if visible == 1 {
             enabled += 1;
         }
     }
-    assert!(multi.is_empty(), "rooms the front end would half-draw: {multi:?}");
+    assert!(
+        multi.is_empty(),
+        "rooms the front end would half-draw: {multi:?}"
+    );
     assert!(enabled > 50, "rooms that do draw through a view: {enabled}");
 }
 
@@ -202,25 +242,29 @@ fn every_code_body_the_game_carries_parses() {
     let mut bodies = 0;
     let mut failures: Vec<String> = Vec::new();
 
-    let mut check_statement = |site: String, text: &str, failures: &mut Vec<String>, bodies: &mut usize| {
-        if text.trim().is_empty() {
-            return;
-        }
-        *bodies += 1;
-        if let Err(e) = gmvm::parser::parse(text) {
-            failures.push(format!("{site}: {e}"));
-        }
-    };
-    let mut check_expression = |site: String, raw: &str, failures: &mut Vec<String>, bodies: &mut usize| {
-        if raw.trim().is_empty() {
-            return;
-        }
-        *bodies += 1;
-        let wrapped = format!("__parameter = ({raw})");
-        if gmvm::parser::parse(&wrapped).is_err() && world.resource_reference(raw).is_none() {
-            failures.push(format!("{site}: {raw:?} is neither an expression nor a resource reference"));
-        }
-    };
+    let check_statement =
+        |site: String, text: &str, failures: &mut Vec<String>, bodies: &mut usize| {
+            if text.trim().is_empty() {
+                return;
+            }
+            *bodies += 1;
+            if let Err(e) = gmvm::parser::parse(text) {
+                failures.push(format!("{site}: {e}"));
+            }
+        };
+    let mut check_expression =
+        |site: String, raw: &str, failures: &mut Vec<String>, bodies: &mut usize| {
+            if raw.trim().is_empty() {
+                return;
+            }
+            *bodies += 1;
+            let wrapped = format!("__parameter = ({raw})");
+            if gmvm::parser::parse(&wrapped).is_err() && world.resource_reference(raw).is_none() {
+                failures.push(format!(
+                    "{site}: {raw:?} is neither an expression nor a resource reference"
+                ));
+            }
+        };
 
     for (i, o) in game.objects.iter().enumerate() {
         let Some(o) = o else { continue };
@@ -234,32 +278,57 @@ fn every_code_body_the_game_carries_parses() {
                     continue;
                 }
                 if a.f0c == 6 {
-                    if let (Some(target), Some(value)) = (a.str_params.first(), a.str_params.get(1)) {
+                    if let (Some(target), Some(value)) = (a.str_params.first(), a.str_params.get(1))
+                    {
                         let text = if a.relative {
                             format!("{target} = {target} + ({value})")
                         } else {
                             format!("{target} = {value}")
                         };
-                        check_statement(format!("{site} assign"), &text, &mut failures, &mut bodies);
+                        check_statement(
+                            format!("{site} assign"),
+                            &text,
+                            &mut failures,
+                            &mut bodies,
+                        );
                     }
                 }
                 for (index, param) in a.str_params.iter().enumerate() {
                     // Type 0 is an expression; 1 and 2 are strings, 3 and 4
                     // dropdowns, 5 a sprite, 6 a sound.
                     if a.int_params.get(index).copied().unwrap_or(0) == 0 {
-                        check_expression(format!("{site} parameter {index}"), param, &mut failures, &mut bodies);
+                        check_expression(
+                            format!("{site} parameter {index}"),
+                            param,
+                            &mut failures,
+                            &mut bodies,
+                        );
                     }
                 }
             }
         }
     }
     for s in game.scripts.iter().flatten() {
-        check_statement(format!("script ({})", s.name), &s.source, &mut failures, &mut bodies);
+        check_statement(
+            format!("script ({})", s.name),
+            &s.source,
+            &mut failures,
+            &mut bodies,
+        );
     }
     for r in game.rooms.iter().flatten() {
-        check_statement(format!("room ({}) creation", r.name), &r.creation_code, &mut failures, &mut bodies);
+        check_statement(
+            format!("room ({}) creation", r.name),
+            &r.creation_code,
+            &mut failures,
+            &mut bodies,
+        );
     }
     assert!(bodies > 2000, "bodies checked: {bodies}");
-    assert!(failures.is_empty(), "{} of {bodies} bodies do not parse: {failures:#?}", failures.len());
+    assert!(
+        failures.is_empty(),
+        "{} of {bodies} bodies do not parse: {failures:#?}",
+        failures.len()
+    );
     eprintln!("parsed {bodies} bodies");
 }

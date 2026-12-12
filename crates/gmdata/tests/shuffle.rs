@@ -8,7 +8,8 @@ fn payload() -> Option<(Vec<u8>, gmdata::container::Preamble)> {
     let bytes = std::fs::read(executable()?).ok()?;
     let header = find_header(&bytes).expect("a header");
     let preamble = find_preamble(&bytes, header).expect("a preamble");
-    let data = bytes[preamble.payload_offset..preamble.payload_offset + preamble.payload_len].to_vec();
+    let data =
+        bytes[preamble.payload_offset..preamble.payload_offset + preamble.payload_len].to_vec();
     Some((data, preamble))
 }
 
@@ -33,7 +34,10 @@ fn the_key_is_a_permutation() {
 #[test]
 fn the_payload_runs_to_the_end_of_the_file() {
     let (data, p) = payload().expect("fixture present (G1: no vacuous skips)");
-    assert_eq!(p.payload_offset + p.payload_len, std::fs::metadata(executable().unwrap()).unwrap().len() as usize);
+    assert_eq!(
+        p.payload_offset + p.payload_len,
+        std::fs::metadata(executable().unwrap()).unwrap().len() as usize
+    );
     assert_eq!(data.len(), 49_650_613);
 }
 

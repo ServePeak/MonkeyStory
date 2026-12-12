@@ -48,9 +48,17 @@ fn a_save_restores_the_stats_and_the_room() {
         inst.vars.insert("petlevel".into(), Value::Real(5.0));
     }
 
-    let saved = gmrt::builtins::call(&mut world, "game_save", &[Value::Str("roundtrip.msav".into())])
-        .expect("the save runs");
-    assert_eq!(saved, Value::Real(1.0), "the runner answers whether it wrote");
+    let saved = gmrt::builtins::call(
+        &mut world,
+        "game_save",
+        &[Value::Str("roundtrip.msav".into())],
+    )
+    .expect("the save runs");
+    assert_eq!(
+        saved,
+        Value::Real(1.0),
+        "the runner answers whether it wrote"
+    );
     let path = dir.join("roundtrip.msav");
     assert!(path.exists(), "the file is there: {}", path.display());
 
@@ -58,8 +66,12 @@ fn a_save_restores_the_stats_and_the_room() {
     world.score = 0.0;
     world.lives = 0.0;
     world.health = 0.0;
-    let restored = gmrt::builtins::call(&mut world, "game_load", &[Value::Str("roundtrip.msav".into())])
-        .expect("the load runs");
+    let restored = gmrt::builtins::call(
+        &mut world,
+        "game_load",
+        &[Value::Str("roundtrip.msav".into())],
+    )
+    .expect("the load runs");
     assert_eq!(restored, Value::Real(1.0), "and answers whether it read");
     assert_eq!(world.score, 1234.0, "score");
     assert_eq!(world.lives, 3.0, "lives");
@@ -98,12 +110,20 @@ fn a_load_restores_the_player_and_the_globals_after_the_room_is_rebuilt() {
         inst.vars.insert("petlevel".into(), Value::Real(9.0));
         inst.vars.insert("name".into(), Value::Str("monkey".into()));
     }
-    saved_world.globals.insert("hprand".into(), Value::Real(42.5));
-    saved_world.globals.insert("caption".into(), Value::Str("hero".into()));
+    saved_world
+        .globals
+        .insert("hprand".into(), Value::Real(42.5));
+    saved_world
+        .globals
+        .insert("caption".into(), Value::Str("hero".into()));
     let saved_count = saved_world.count();
     assert_eq!(
-        gmrt::builtins::call(&mut saved_world, "game_save", &[Value::Str("resume.msav".into())])
-            .expect("the save runs"),
+        gmrt::builtins::call(
+            &mut saved_world,
+            "game_save",
+            &[Value::Str("resume.msav".into())]
+        )
+        .expect("the save runs"),
         Value::Real(1.0)
     );
 
@@ -115,8 +135,12 @@ fn a_load_restores_the_player_and_the_globals_after_the_room_is_rebuilt() {
     loaded.lives = 0.0;
     loaded.health = 0.0;
     assert_eq!(
-        gmrt::builtins::call(&mut loaded, "game_load", &[Value::Str("resume.msav".into())])
-            .expect("the load runs"),
+        gmrt::builtins::call(
+            &mut loaded,
+            "game_load",
+            &[Value::Str("resume.msav".into())]
+        )
+        .expect("the load runs"),
         Value::Real(1.0)
     );
     assert!(loaded.apply_pending_load(), "the save applies to its room");
@@ -134,9 +158,19 @@ fn a_load_restores_the_player_and_the_globals_after_the_room_is_rebuilt() {
         assert_eq!(inst.vars.get("name"), Some(&Value::Str("monkey".into())));
     }
     assert_eq!(loaded.globals.get("hprand"), Some(&Value::Real(42.5)));
-    assert_eq!(loaded.globals.get("caption"), Some(&Value::Str("hero".into())));
-    assert_eq!(loaded.count(), saved_count, "the room instance dump came back");
-    assert!(loaded.pending_load.is_none(), "the pending save is consumed");
+    assert_eq!(
+        loaded.globals.get("caption"),
+        Some(&Value::Str("hero".into()))
+    );
+    assert_eq!(
+        loaded.count(),
+        saved_count,
+        "the room instance dump came back"
+    );
+    assert!(
+        loaded.pending_load.is_none(),
+        "the pending save is consumed"
+    );
 }
 
 #[test]
@@ -156,7 +190,10 @@ fn a_save_for_another_game_is_rejected() {
         .expect("the load runs");
     assert_eq!(answer, Value::Real(0.0), "the id mismatch rejects the save");
     assert_eq!(world.score, 1.0, "and no counters were applied");
-    assert!(world.room_change.is_none(), "and no room change was requested");
+    assert!(
+        world.room_change.is_none(),
+        "and no room change was requested"
+    );
 }
 
 #[test]
@@ -178,8 +215,12 @@ fn loading_a_file_that_is_not_there_answers_zero() {
     let _ = std::fs::create_dir_all(&dir);
     let mut world = cage_world(&game);
     world.audio_dir = dir;
-    let answer = gmrt::builtins::call(&mut world, "game_load", &[Value::Str("nothing.msav".into())])
-        .expect("the call runs");
+    let answer = gmrt::builtins::call(
+        &mut world,
+        "game_load",
+        &[Value::Str("nothing.msav".into())],
+    )
+    .expect("the call runs");
     assert_eq!(answer, Value::Real(0.0), "nothing was loaded");
     assert!(world.room_change.is_none(), "and nothing moved");
 }
@@ -205,17 +246,22 @@ fn the_load_object_checks_the_file_before_loading_it() {
             }
         }
     }
-    assert!(code.contains("file_exists"), "the object's own code: {code:?}");
+    assert!(
+        code.contains("file_exists"),
+        "the object's own code: {code:?}"
+    );
     assert!(code.contains("game_load"), "and it loads");
 
     let dir = std::env::temp_dir().join("monkeystory-save-test-exists");
     let _ = std::fs::create_dir_all(&dir);
     let mut world = cage_world(&game);
     world.audio_dir = dir;
-    let missing = gmrt::builtins::call(&mut world, "file_exists", &[Value::Str("nope.msav".into())])
-        .expect("the call runs");
+    let missing =
+        gmrt::builtins::call(&mut world, "file_exists", &[Value::Str("nope.msav".into())])
+            .expect("the call runs");
     assert_eq!(missing, Value::Real(0.0), "a file that is not there");
-    gmrt::builtins::call(&mut world, "game_save", &[Value::Str("here.msav".into())]).expect("saved");
+    gmrt::builtins::call(&mut world, "game_save", &[Value::Str("here.msav".into())])
+        .expect("saved");
     let there = gmrt::builtins::call(&mut world, "file_exists", &[Value::Str("here.msav".into())])
         .expect("the call runs");
     assert_eq!(there, Value::Real(1.0), "a file that is");
@@ -232,8 +278,7 @@ fn a_save_naming_a_room_that_does_not_exist_is_rejected() {
     let _ = std::fs::create_dir_all(&dir);
     let mut world = cage_world(&game);
     world.audio_dir = dir.clone();
-    gmrt::builtins::call(&mut world, "game_save", &[Value::Str("bad.msav".into())])
-        .expect("saved");
+    gmrt::builtins::call(&mut world, "game_save", &[Value::Str("bad.msav".into())]).expect("saved");
     let path = dir.join("bad.msav");
     let mut save = gmrt::save::read(&path).expect("readable").expect("a save");
     save.room = 9_999;
@@ -266,12 +311,20 @@ fn loading_carries_the_filename_into_the_cursor_object() {
         .position(|o| o.name == "cursorobject")
         .expect("the persistent cursor object");
     let cursor = world.create(cursor_object);
-    world.get(cursor).unwrap().vars.insert("name".into(), Value::Str("".into()));
+    world
+        .get(cursor)
+        .unwrap()
+        .vars
+        .insert("name".into(), Value::Str("".into()));
 
     let saved = gmrt::builtins::call(&mut world, "game_save", &[Value::Str("resume.msav".into())])
         .expect("the save runs");
     assert_eq!(saved, Value::Real(1.0));
-    world.get(cursor).unwrap().vars.insert("name".into(), Value::Str("".into()));
+    world
+        .get(cursor)
+        .unwrap()
+        .vars
+        .insert("name".into(), Value::Str("".into()));
 
     let loaded = gmrt::builtins::call(&mut world, "game_load", &[Value::Str("resume.msav".into())])
         .expect("the load runs");
@@ -335,7 +388,10 @@ fn loading_restores_motion_sprite_and_alarms() {
     next.audio_dir = dir;
     next.pending_load = Some(pending);
     assert!(next.apply_pending_load());
-    let inst = next.live().find(|i| i.object == object).expect("the restored instance");
+    let inst = next
+        .live()
+        .find(|i| i.object == object)
+        .expect("the restored instance");
     assert_eq!(inst.hspeed, 3.5);
     assert_eq!(inst.vspeed, -2.25);
     assert_eq!(inst.sprite_index, 42);
@@ -363,19 +419,34 @@ fn loading_carries_the_filename_across_the_room_handover() {
         .position(|o| o.name == "cursorobject")
         .expect("the persistent cursor object");
     let cursor = world.create(cursor_object);
-    world.get(cursor).unwrap().vars.insert("name".into(), Value::Str("".into()));
-    gmrt::builtins::call(&mut world, "game_save", &[Value::Str("handover.msav".into())])
-        .expect("the save runs");
+    world
+        .get(cursor)
+        .unwrap()
+        .vars
+        .insert("name".into(), Value::Str("".into()));
+    gmrt::builtins::call(
+        &mut world,
+        "game_save",
+        &[Value::Str("handover.msav".into())],
+    )
+    .expect("the save runs");
     // The save on disk has the empty name; loading it must still carry the
     // filename it was loaded from.
-    gmrt::builtins::call(&mut world, "game_load", &[Value::Str("handover.msav".into())])
-        .expect("the load runs");
+    gmrt::builtins::call(
+        &mut world,
+        "game_load",
+        &[Value::Str("handover.msav".into())],
+    )
+    .expect("the load runs");
     let pending = world.pending_load.clone().expect("the pending dump");
 
     let mut next = cage_world(&game);
     next.audio_dir = dir;
     next.pending_load = Some(pending);
-    assert!(next.apply_pending_load(), "the dump applies to the destination");
+    assert!(
+        next.apply_pending_load(),
+        "the dump applies to the destination"
+    );
     let name = next
         .live()
         .find(|i| next.objects.get(i.object).map(|o| o.name.as_str()) == Some("cursorobject"))
@@ -397,7 +468,11 @@ fn empty_string_vars_survive_a_save_load() {
     world.audio_dir = dir.clone();
     let player = world.live().next().expect("an instance").id;
     world.globals.insert("typed".into(), Value::Str("".into()));
-    world.get(player).expect("the player").vars.insert("amount".into(), Value::Str("".into()));
+    world
+        .get(player)
+        .expect("the player")
+        .vars
+        .insert("amount".into(), Value::Str("".into()));
 
     gmrt::builtins::call(&mut world, "game_save", &[Value::Str("empty".into())])
         .expect("the save runs");
@@ -421,7 +496,11 @@ fn empty_string_vars_survive_a_save_load() {
     let back = gmrt::save::read(&path).expect("readable").expect("a save");
     let path2 = dir.join("empty2");
     gmrt::save::write(&path2, &back).expect("rewrite");
-    assert_eq!(bytes1, std::fs::read(&path2).expect("rewritten"), "byte stability");
+    assert_eq!(
+        bytes1,
+        std::fs::read(&path2).expect("rewritten"),
+        "byte stability"
+    );
 }
 
 /// The runner keeps exactly one room-state word: `game_load` writes it (-300)
@@ -453,20 +532,32 @@ fn a_room_change_after_a_load_drops_the_load() {
 
     load(&mut world);
     gmrt::builtins::call(&mut world, "room_restart", &[]).expect("the restart runs");
-    assert!(world.pending_load.is_none(), "room_restart dropped the load");
+    assert!(
+        world.pending_load.is_none(),
+        "room_restart dropped the load"
+    );
 
     load(&mut world);
     gmrt::builtins::call(&mut world, "room_goto_next", &[]).expect("the walker runs");
-    assert!(world.pending_load.is_none(), "room_goto_next dropped the load");
+    assert!(
+        world.pending_load.is_none(),
+        "room_goto_next dropped the load"
+    );
 
     load(&mut world);
     gmrt::builtins::call(&mut world, "room_goto_previous", &[]).expect("the walker runs");
-    assert!(world.pending_load.is_none(), "room_goto_previous dropped the load");
+    assert!(
+        world.pending_load.is_none(),
+        "room_goto_previous dropped the load"
+    );
 
     // The restart and end states overwrite the state word too.
     load(&mut world);
     gmrt::builtins::call(&mut world, "game_restart", &[]).expect("game_restart runs");
-    assert!(world.pending_load.is_none(), "game_restart dropped the load");
+    assert!(
+        world.pending_load.is_none(),
+        "game_restart dropped the load"
+    );
     assert!(world.room_change.is_none(), "and superseded any warp");
 
     load(&mut world);
@@ -483,7 +574,12 @@ fn a_room_change_after_a_load_drops_the_load() {
 /// "nothing happens".
 #[test]
 fn room_order_end_ends_the_game() {
-    for name in ["room_goto_next", "action_next_room", "room_goto_previous", "action_previous_room"] {
+    for name in [
+        "room_goto_next",
+        "action_next_room",
+        "room_goto_previous",
+        "action_previous_room",
+    ] {
         let mut w = World::default();
         let got = gmrt::builtins::call(&mut w, name, &[]).expect("the walker returns normally");
         assert_eq!(got, Value::Real(0.0), "{name}");

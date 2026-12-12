@@ -35,10 +35,21 @@ static A: Counting = Counting;
 struct NoHost;
 
 impl Host for NoHost {
-    fn instance_get(&mut self, _: Who, _: &str, _: Option<u32>) -> Result<Option<Value>, gmvm::error::Error> {
+    fn instance_get(
+        &mut self,
+        _: Who,
+        _: &str,
+        _: Option<u32>,
+    ) -> Result<Option<Value>, gmvm::error::Error> {
         Ok(None)
     }
-    fn instance_set(&mut self, _: Who, _: &str, _: Option<u32>, _: Value) -> Result<bool, gmvm::error::Error> {
+    fn instance_set(
+        &mut self,
+        _: Who,
+        _: &str,
+        _: Option<u32>,
+        _: Value,
+    ) -> Result<bool, gmvm::error::Error> {
         Ok(false)
     }
     fn call(&mut self, _: &str, _: &[Value]) -> Result<Value, gmvm::error::Error> {
@@ -52,7 +63,10 @@ impl Host for NoHost {
 }
 
 fn main() {
-    let runs: usize = std::env::var("RUNS").ok().and_then(|v| v.parse().ok()).unwrap_or(100_000);
+    let runs: usize = std::env::var("RUNS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(100_000);
     let mut host = NoHost;
     let args = [Value::Real(1.0), Value::Real(2.0), Value::Real(3.0)];
     let mut acc = 0.0;
@@ -70,7 +84,9 @@ fn main() {
                 sum += v;
             }
         }
-        scope.set("total", None, Who::Self_, &mut host, Value::Real(sum)).ok();
+        scope
+            .set("total", None, Who::Self_, &mut host, Value::Real(sum))
+            .ok();
         acc += sum;
         scope.pop_block();
     }

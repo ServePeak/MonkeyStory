@@ -18,10 +18,23 @@ struct Fake {
 }
 
 impl Host for Fake {
-    fn instance_get(&mut self, _w: Who, name: &str, index: Option<u32>) -> Result<Option<Value>, Error> {
-        Ok(Some(self.vars.get(&key(name, index)).cloned().unwrap_or(r(0.0))))
+    fn instance_get(
+        &mut self,
+        _w: Who,
+        name: &str,
+        index: Option<u32>,
+    ) -> Result<Option<Value>, Error> {
+        Ok(Some(
+            self.vars.get(&key(name, index)).cloned().unwrap_or(r(0.0)),
+        ))
     }
-    fn instance_set(&mut self, _w: Who, name: &str, index: Option<u32>, v: Value) -> Result<bool, Error> {
+    fn instance_set(
+        &mut self,
+        _w: Who,
+        name: &str,
+        index: Option<u32>,
+        v: Value,
+    ) -> Result<bool, Error> {
         self.vars.insert(key(name, index), v);
         Ok(true)
     }
@@ -52,7 +65,9 @@ fn run_with(scripts: &[(&str, &str)], program: &str) -> (Fake, Result<(), Error>
         for (name, src) in scripts {
             interp.add_script(*name, parse(src).expect("script parses"));
         }
-        interp.run(&parse(program).expect("program parses")).map(|_| ())
+        interp
+            .run(&parse(program).expect("program parses"))
+            .map(|_| ())
     };
     (host, result)
 }
@@ -61,7 +76,10 @@ fn run_with(scripts: &[(&str, &str)], program: &str) -> (Fake, Result<(), Error>
 fn a_script_reads_its_arguments_and_missing_ones_are_zero() {
     // The game's own get_nth is `return argument0 div argument1 mod 10;`
     // 37 div 2 = 18; 18 mod 10 = 8.
-    let (host, res) = run_with(&[("get_nth", "return argument0 div argument1 mod 10;")], "__x = get_nth(37, 2);");
+    let (host, res) = run_with(
+        &[("get_nth", "return argument0 div argument1 mod 10;")],
+        "__x = get_nth(37, 2);",
+    );
     res.unwrap();
     assert_eq!(host.vars["__x"], r(8.0));
 
@@ -87,7 +105,10 @@ fn argument_count_comes_from_the_call_site() {
 fn scripts_call_scripts_and_recursion_terminates() {
     let (host, res) = run_with(
         &[
-            ("fact", "if argument0 <= 1 then return 1; return argument0 * fact(argument0 - 1);"),
+            (
+                "fact",
+                "if argument0 <= 1 then return 1; return argument0 * fact(argument0 - 1);",
+            ),
             ("twice", "return double(argument0);"),
             ("double", "return argument0 * 2;"),
         ],
@@ -102,12 +123,19 @@ fn scripts_call_scripts_and_recursion_terminates() {
 fn a_script_wins_over_a_builtin_of_the_same_name() {
     let (host, res) = run_with(&[("abs", "return 99;")], "__a = abs(-5);");
     res.unwrap();
-    assert_eq!(host.vars["__a"], r(99.0), "the script table is consulted first");
+    assert_eq!(
+        host.vars["__a"],
+        r(99.0),
+        "the script table is consulted first"
+    );
 }
 
 #[test]
 fn an_unknown_name_goes_to_the_host() {
     let (host, res) = run_with(&[], "__a = mystery(1, 2, 3);");
     res.unwrap();
-    assert_eq!(host.log.last().unwrap(), "mystery/[Real(1.0), Real(2.0), Real(3.0)]");
+    assert_eq!(
+        host.log.last().unwrap(),
+        "mystery/[Real(1.0), Real(2.0), Real(3.0)]"
+    );
 }

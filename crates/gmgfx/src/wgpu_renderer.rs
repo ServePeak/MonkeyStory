@@ -91,7 +91,10 @@ impl GpuRenderer {
                 compatible_surface: None,
             })
             .await?;
-        let (device, queue) = adapter.request_device(&wgpu::DeviceDescriptor::default(), None).await.ok()?;
+        let (device, queue) = adapter
+            .request_device(&wgpu::DeviceDescriptor::default(), None)
+            .await
+            .ok()?;
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("gmgfx"),
             source: wgpu::ShaderSource::Wgsl(SHADER.into()),
@@ -174,15 +177,31 @@ impl GpuRenderer {
             min_filter: wgpu::FilterMode::Nearest,
             ..Default::default()
         });
-        Some(GpuRenderer { device, queue, pipeline, sampler })
+        Some(GpuRenderer {
+            device,
+            queue,
+            pipeline,
+            sampler,
+        })
     }
 
     /// Draw one textured quad into `target` and read every pixel back.
     /// `at` is the destination top-left in pixels, `size` the destination size,
     /// and the source texture is sampled whole.
-    pub fn draw_quad(&self, target: &Canvas, tex: &[u8], tex_size: (u32, u32), at: (f32, f32), scale: (f32, f32)) -> Vec<u8> {
+    pub fn draw_quad(
+        &self,
+        target: &Canvas,
+        tex: &[u8],
+        tex_size: (u32, u32),
+        at: (f32, f32),
+        scale: (f32, f32),
+    ) -> Vec<u8> {
         let (w, h) = (target.width, target.height);
-        let extent = wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 };
+        let extent = wgpu::Extent3d {
+            width: w,
+            height: h,
+            depth_or_array_layers: 1,
+        };
         let color = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("target"),
             size: extent,
@@ -190,18 +209,33 @@ impl GpuRenderer {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::Bgra8Unorm,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::COPY_SRC
+                | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
         self.queue.write_texture(
-            wgpu::ImageCopyTexture { texture: &color, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+            wgpu::ImageCopyTexture {
+                texture: &color,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
             &target.pixels,
-            wgpu::ImageDataLayout { offset: 0, bytes_per_row: Some(w * 4), rows_per_image: Some(h) },
+            wgpu::ImageDataLayout {
+                offset: 0,
+                bytes_per_row: Some(w * 4),
+                rows_per_image: Some(h),
+            },
             extent,
         );
         let sheet = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("sheet"),
-            size: wgpu::Extent3d { width: tex_size.0, height: tex_size.1, depth_or_array_layers: 1 },
+            size: wgpu::Extent3d {
+                width: tex_size.0,
+                height: tex_size.1,
+                depth_or_array_layers: 1,
+            },
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
@@ -210,10 +244,23 @@ impl GpuRenderer {
             view_formats: &[],
         });
         self.queue.write_texture(
-            wgpu::ImageCopyTexture { texture: &sheet, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+            wgpu::ImageCopyTexture {
+                texture: &sheet,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
             tex,
-            wgpu::ImageDataLayout { offset: 0, bytes_per_row: Some(tex_size.0 * 4), rows_per_image: Some(tex_size.1) },
-            wgpu::Extent3d { width: tex_size.0, height: tex_size.1, depth_or_array_layers: 1 },
+            wgpu::ImageDataLayout {
+                offset: 0,
+                bytes_per_row: Some(tex_size.0 * 4),
+                rows_per_image: Some(tex_size.1),
+            },
+            wgpu::Extent3d {
+                width: tex_size.0,
+                height: tex_size.1,
+                depth_or_array_layers: 1,
+            },
         );
         // A copy of the destination is sampled by the fragment shader so the
         // composite uses the rasterizer's integer division, not wgpu's rounded
@@ -229,9 +276,18 @@ impl GpuRenderer {
             view_formats: &[],
         });
         self.queue.write_texture(
-            wgpu::ImageCopyTexture { texture: &prev, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+            wgpu::ImageCopyTexture {
+                texture: &prev,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
             &target.pixels,
-            wgpu::ImageDataLayout { offset: 0, bytes_per_row: Some(w * 4), rows_per_image: Some(h) },
+            wgpu::ImageDataLayout {
+                offset: 0,
+                bytes_per_row: Some(w * 4),
+                rows_per_image: Some(h),
+            },
             extent,
         );
         let view = color.create_view(&wgpu::TextureViewDescriptor::default());
@@ -239,7 +295,19 @@ impl GpuRenderer {
         let prev_view = prev.create_view(&wgpu::TextureViewDescriptor::default());
 
         let mut uniform = [0u8; 32];
-        for (i, v) in [w as f32, h as f32, at.0, at.1, scale.0, scale.1, tex_size.0 as f32, tex_size.1 as f32].iter().enumerate() {
+        for (i, v) in [
+            w as f32,
+            h as f32,
+            at.0,
+            at.1,
+            scale.0,
+            scale.1,
+            tex_size.0 as f32,
+            tex_size.1 as f32,
+        ]
+        .iter()
+        .enumerate()
+        {
             uniform[i * 4..i * 4 + 4].copy_from_slice(&v.to_le_bytes());
         }
         let ubo = self.device.create_buffer(&wgpu::BufferDescriptor {
@@ -253,29 +321,48 @@ impl GpuRenderer {
             label: Some("gmgfx"),
             layout: &self.pipeline.get_bind_group_layout(0),
             entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&sheet_view) },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.sampler) },
-                wgpu::BindGroupEntry { binding: 2, resource: ubo.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&prev_view) },
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&sheet_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&self.sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: ubo.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(&prev_view),
+                },
             ],
         });
 
         // copy_texture_to_buffer requires a 256-byte row alignment.
-        let row = ((w * 4 + 255) / 256) * 256;
+        let row = (w * 4).div_ceil(256) * 256;
         let readback = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("readback"),
             size: (row as u64) * (h as u64),
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
-        let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("gmgfx") });
+        let mut enc = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("gmgfx"),
+            });
         {
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("gmgfx"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: &view,
                     resolve_target: None,
-                    ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
                 })],
                 depth_stencil_attachment: None,
                 timestamp_writes: None,
@@ -286,10 +373,19 @@ impl GpuRenderer {
             pass.draw(0..6, 0..1);
         }
         enc.copy_texture_to_buffer(
-            wgpu::ImageCopyTexture { texture: &color, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+            wgpu::ImageCopyTexture {
+                texture: &color,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
             wgpu::ImageCopyBuffer {
                 buffer: &readback,
-                layout: wgpu::ImageDataLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: Some(h) },
+                layout: wgpu::ImageDataLayout {
+                    offset: 0,
+                    bytes_per_row: Some(row),
+                    rows_per_image: Some(h),
+                },
             },
             extent,
         );

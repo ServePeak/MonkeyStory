@@ -33,17 +33,46 @@ fn main() {
     let mut new_canvas = Canvas::new(w, h);
     for ty in 0..rows {
         for tx in 0..cols {
-            blit(&mut old_canvas, &tex, (tx * 32) as f64, (ty * 32) as f64, 1.0, 1.0, Blend::Normal);
+            blit(
+                &mut old_canvas,
+                &tex,
+                (tx * 32) as f64,
+                (ty * 32) as f64,
+                1.0,
+                1.0,
+                Blend::Normal,
+            );
         }
     }
-    blit_tiled(&mut new_canvas, &tex, 0.0, 0.0, 1.0, 1.0, cols, rows, Blend::Normal);
-    assert_eq!(old_canvas, new_canvas, "the single-pass grid changed the drawn bytes");
+    blit_tiled(
+        &mut new_canvas,
+        &tex,
+        0.0,
+        0.0,
+        1.0,
+        1.0,
+        cols,
+        rows,
+        Blend::Normal,
+    );
+    assert_eq!(
+        old_canvas, new_canvas,
+        "the single-pass grid changed the drawn bytes"
+    );
 
     let start = Instant::now();
     for _ in 0..RUNS {
         for ty in 0..rows {
             for tx in 0..cols {
-                blit(&mut old_canvas, &tex, (tx * 32) as f64, (ty * 32) as f64, 1.0, 1.0, Blend::Normal);
+                blit(
+                    &mut old_canvas,
+                    &tex,
+                    (tx * 32) as f64,
+                    (ty * 32) as f64,
+                    1.0,
+                    1.0,
+                    Blend::Normal,
+                );
             }
         }
     }
@@ -51,7 +80,17 @@ fn main() {
 
     let start = Instant::now();
     for _ in 0..RUNS {
-        blit_tiled(&mut new_canvas, &tex, 0.0, 0.0, 1.0, 1.0, cols, rows, Blend::Normal);
+        blit_tiled(
+            &mut new_canvas,
+            &tex,
+            0.0,
+            0.0,
+            1.0,
+            1.0,
+            cols,
+            rows,
+            Blend::Normal,
+        );
     }
     let new_ns = start.elapsed().as_nanos() as f64 / RUNS as f64;
 

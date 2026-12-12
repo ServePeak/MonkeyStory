@@ -31,7 +31,7 @@ fn m7_port_bytes_match_the_twins_msav() {
         instances: Vec::new(), // the twin harness's room dump has none
         globals: Vec::new(),   // the twin harness's globals block is empty
         trailing: [777, 888],
-        room_count: 0,  // the runner's trailing dwords
+        room_count: 0, // the runner's trailing dwords
         named_globals: Vec::new(),
         instance_state: Vec::new(),
         string_globals: Vec::new(),

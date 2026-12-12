@@ -85,7 +85,7 @@ impl Scope {
     }
 
     /// Return a frame's capacity to the pool for the next script call.
-    pub fn return_frame(&mut self, mut frame: Vec<(Rc<str>, Value)>) {
+    fn return_frame(&mut self, mut frame: Vec<(Rc<str>, Value)>) {
         frame.clear();
         self.pool.push(frame);
     }

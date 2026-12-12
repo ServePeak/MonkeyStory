@@ -8,7 +8,8 @@ fn stream() -> Option<Stream> {
     let bytes = std::fs::read(executable()?).ok()?;
     let header = find_header(&bytes).expect("a header");
     let preamble = find_preamble(&bytes, header).expect("a preamble");
-    let data = bytes[preamble.payload_offset..preamble.payload_offset + preamble.payload_len].to_vec();
+    let data =
+        bytes[preamble.payload_offset..preamble.payload_offset + preamble.payload_len].to_vec();
     let decoded = unshuffle(&preamble, data).expect("a permutation key");
     Some(parse(&decoded).expect("a stream"))
 }
@@ -36,7 +37,12 @@ fn every_empty_slot_decodes_to_four_zero_bytes() {
     for record in s.sections.iter().flat_map(|x| x.records.iter()) {
         let d = record.decode().expect("decodes");
         if d.name.is_none() {
-            assert_eq!(d.payload, vec![0, 0, 0, 0], "stored in {} bytes", record.stored.len());
+            assert_eq!(
+                d.payload,
+                vec![0, 0, 0, 0],
+                "stored in {} bytes",
+                record.stored.len()
+            );
         }
     }
 }
@@ -66,5 +72,8 @@ fn every_record_decodes() {
         }
         assert!(!payload.is_empty(), "a record decodes to nothing");
     }
-    assert!(decoded_from_zlib > 0, "at least one record is stored compressed");
+    assert!(
+        decoded_from_zlib > 0,
+        "at least one record is stored compressed"
+    );
 }

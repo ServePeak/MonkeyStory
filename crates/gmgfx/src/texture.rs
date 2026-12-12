@@ -19,12 +19,20 @@ pub struct Texture {
 impl Texture {
     /// A raw BGRA texture over `pixels` (the test/bench shape).
     pub fn raw(width: u32, height: u32, pixels: std::sync::Arc<[u8]>) -> Self {
-        Texture { width, height, storage: PixelStorage::Raw(pixels) }
+        Texture {
+            width,
+            height,
+            storage: PixelStorage::Raw(pixels),
+        }
     }
 
     /// The texture over a bitmap's storage (shared, never copied).
     pub fn from_bitmap(bitmap: &Bitmap) -> Self {
-        Texture { width: bitmap.width, height: bitmap.height, storage: bitmap.storage.clone() }
+        Texture {
+            width: bitmap.width,
+            height: bitmap.height,
+            storage: bitmap.storage.clone(),
+        }
     }
 
     /// The exact BGRA bytes: `width * height * 4`. A lazy blob inflates (and
@@ -41,7 +49,9 @@ impl Texture {
                 // helper also `get_or_init`s this same lock, so calling it from
                 // inside this closure would deadlock (OnceLock re-entry). The
                 // `expand_lazy` helper is the non-reentrant inflate+compact.
-                let _ = l.resolved.get_or_init(|| gmdata::sprite::expand_lazy(self.width, self.height, l));
+                let _ = l
+                    .resolved
+                    .get_or_init(|| gmdata::sprite::expand_lazy(self.width, self.height, l));
                 l.resolved.get().unwrap_or(&self.storage)
             }
             other => other,
@@ -84,7 +94,9 @@ impl SpriteTable {
     }
 
     pub fn insert(&mut self, slot: i32, frames: Vec<Texture>) {
-        let Ok(slot) = usize::try_from(slot) else { return };
+        let Ok(slot) = usize::try_from(slot) else {
+            return;
+        };
         if self.slots.len() <= slot {
             self.slots.resize_with(slot + 1, || None);
         }
@@ -192,9 +204,21 @@ mod tests {
             masks: Vec::new(),
         };
         let texture = texture_from_sprite(&sprite, 0).expect("a frame");
-        assert_eq!(texture.pixels(), sprite.frames[0].pixels(), "the texture expands to the frame's bytes");
-        assert_eq!(texture.resident_len(), pixels.len(), "the texture shares the frame's storage");
-        assert_eq!(std::sync::Arc::strong_count(&pixels), 3, "frame, local and texture");
+        assert_eq!(
+            texture.pixels(),
+            sprite.frames[0].pixels(),
+            "the texture expands to the frame's bytes"
+        );
+        assert_eq!(
+            texture.resident_len(),
+            pixels.len(),
+            "the texture shares the frame's storage"
+        );
+        assert_eq!(
+            std::sync::Arc::strong_count(&pixels),
+            3,
+            "frame, local and texture"
+        );
     }
 
     /// Regression: `Texture::resolved_storage` used to call
@@ -219,7 +243,14 @@ mod tests {
             })),
         };
         let resolved = tex.resolved_storage();
-        assert!(!matches!(resolved, PixelStorage::Lazy(_)), "resolved, not lazy");
-        assert_eq!(tex.pixels().as_ref(), raw.as_slice(), "inflates to the stored bytes");
+        assert!(
+            !matches!(resolved, PixelStorage::Lazy(_)),
+            "resolved, not lazy"
+        );
+        assert_eq!(
+            tex.pixels().as_ref(),
+            raw.as_slice(),
+            "inflates to the stored bytes"
+        );
     }
 }

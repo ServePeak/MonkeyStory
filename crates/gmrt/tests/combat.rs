@@ -37,7 +37,10 @@ fn load() -> Option<(mkboot::Game, gmdata::stream::Stream)> {
 }
 
 fn slot_of(game: &mkboot::Game, name: &str) -> usize {
-    *game.resources.get(name).unwrap_or_else(|| panic!("the {name} resource")) as usize
+    *game
+        .resources
+        .get(name)
+        .unwrap_or_else(|| panic!("the {name} resource")) as usize
 }
 
 fn value(world: &World, id: i32, name: &str) -> f64 {
@@ -101,7 +104,10 @@ fn the_attack_key_swings_and_starts_its_cooldown() {
 
     // One frame with Ctrl pressed: `keyboard_check_pressed(17)` is true for it.
     let mut recording = Recording::default();
-    let input = Input { pressed: vec![17], ..Input::empty() };
+    let input = Input {
+        pressed: vec![17],
+        ..Input::empty()
+    };
     let size = (world.room_width, world.room_height);
     frame(&mut world, &mut recording, &input, size).expect("the frame runs");
 
@@ -127,7 +133,11 @@ fn the_attack_key_swings_and_starts_its_cooldown() {
         banana.y,
         player_inst.y
     );
-    assert_eq!(value(&world, player, "cooldown"), 1.0, "and started its cooldown");
+    assert_eq!(
+        value(&world, player, "cooldown"),
+        1.0,
+        "and started its cooldown"
+    );
     // The swing itself is gated, not charged (`if MP > round(3-...)-1`), but
     // the full cage runs the game's own MP upkeep through applies-to-Monkey
     // writes (`MP = MP + (-round(3-...))` in a created instance's create
@@ -140,7 +150,10 @@ fn the_attack_key_swings_and_starts_its_cooldown() {
         mana_before - 3.0,
         "the swing is gated but the cage's own MP upkeep (round(3)) lands on the Monkey"
     );
-    assert!(value(&world, player, "cooltime") > 0.0, "and it armed the cooldown alarm");
+    assert!(
+        value(&world, player, "cooltime") > 0.0,
+        "and it armed the cooldown alarm"
+    );
     assert!(
         recorder
             .calls()
@@ -218,7 +231,10 @@ fn the_jump_key_only_jumps_from_the_ground() {
         panic!("the player never landed on a solid at ({x}, {y}); the jump precondition cannot be tested");
     }
 
-    let input = Input { pressed: vec![18], ..Input::empty() };
+    let input = Input {
+        pressed: vec![18],
+        ..Input::empty()
+    };
     frame(&mut world, &mut recording, &input, size).expect("the frame runs");
     // vspeed is a builtin field (the GML writes it through the runtime), not
     // an entry in the instance's own variable map.
@@ -326,16 +342,29 @@ fn the_direction_pad_picks_a_marked_direction() {
     };
     world.self_id = id;
 
-    let mut move_with = |world: &mut World, pad: &str, speed: f64| -> Result<f64, String> {
-        gmrt::builtins::call(world, "action_move", &[Value::Str(pad.into()), Value::Real(speed)])
-            .map(|_| world.get_ref(id).map(|i| i.direction()).unwrap_or(f64::NAN))
-            .map_err(|e| e.to_string())
+    let move_with = |world: &mut World, pad: &str, speed: f64| -> Result<f64, String> {
+        gmrt::builtins::call(
+            world,
+            "action_move",
+            &[Value::Str(pad.into()), Value::Real(speed)],
+        )
+        .map(|_| world.get_ref(id).map(|i| i.direction()).unwrap_or(f64::NAN))
+        .map_err(|e| e.to_string())
     };
 
     // The game's own pads: right, left, and both.
-    assert!((move_with(&mut world, "000001000", 3.0).unwrap() - 0.0).abs() < 1e-9, "6 = right");
-    assert!((move_with(&mut world, "000100000", 3.0).unwrap() - 180.0).abs() < 1e-9, "4 = left");
-    assert!((move_with(&mut world, "000010000", 3.0).unwrap() - 0.0).abs() < 1e-9, "5 = stop, so no direction");
+    assert!(
+        (move_with(&mut world, "000001000", 3.0).unwrap() - 0.0).abs() < 1e-9,
+        "6 = right"
+    );
+    assert!(
+        (move_with(&mut world, "000100000", 3.0).unwrap() - 180.0).abs() < 1e-9,
+        "4 = left"
+    );
+    assert!(
+        (move_with(&mut world, "000010000", 3.0).unwrap() - 0.0).abs() < 1e-9,
+        "5 = stop, so no direction"
+    );
     assert_eq!(world.get_ref(id).unwrap().speed(), 0.0, "and no speed");
 
     // Every roll of the two-marked pad lands on one of the two, never elsewhere.
@@ -345,7 +374,11 @@ fn the_direction_pad_picks_a_marked_direction() {
             (angle - 0.0).abs() < 1e-9 || (angle - 180.0).abs() < 1e-9,
             "left or right only, got {angle}"
         );
-        assert_eq!(world.get_ref(id).unwrap().speed(), 3.0, "at the asked speed");
+        assert_eq!(
+            world.get_ref(id).unwrap().speed(),
+            3.0,
+            "at the asked speed"
+        );
     }
 
     // A pad with no mark is a no-op: after the length check, the runner finds
@@ -355,8 +388,15 @@ fn the_direction_pad_picks_a_marked_direction() {
     }
     let angle = move_with(&mut world, "000000000", 9.0).expect("an unmarked pad is accepted");
     let inst = world.get_ref(id).unwrap();
-    assert!((angle - 33.0).abs() < 1e-9, "the direction is unchanged: {angle}");
-    assert!((inst.speed() - 2.0).abs() < 1e-9, "the speed is unchanged: {}", inst.speed());
+    assert!(
+        (angle - 33.0).abs() < 1e-9,
+        "the direction is unchanged: {angle}"
+    );
+    assert!(
+        (inst.speed() - 2.0).abs() < 1e-9,
+        "the speed is unchanged: {}",
+        inst.speed()
+    );
 }
 
 /// `action_if_dice`, which the game uses 512 times: the parameter is a "one in N"
@@ -367,7 +407,9 @@ fn the_direction_pad_picks_a_marked_direction() {
 fn the_dice_chance_is_one_in_the_parameter() {
     let mut world = World::default();
     let roll = |world: &mut World, chance: f64| -> f64 {
-        match gmrt::builtins::call(world, "action_if_dice", &[Value::Real(chance)]).expect("the call runs") {
+        match gmrt::builtins::call(world, "action_if_dice", &[Value::Real(chance)])
+            .expect("the call runs")
+        {
             Value::Real(n) => n,
             _ => -1.0,
         }
@@ -378,9 +420,16 @@ fn the_dice_chance_is_one_in_the_parameter() {
         assert_eq!(hits, 20, "a chance of {chance} always succeeds");
     }
     // The game's own values, rolled many times: about one in N, not all of them.
-    for (chance, low, high) in [(2.0, 0.35, 0.65), (3.0, 0.2, 0.45), (20.0, 0.0, 0.15), (50.0, 0.0, 0.1)] {
+    for (chance, low, high) in [
+        (2.0, 0.35, 0.65),
+        (3.0, 0.2, 0.45),
+        (20.0, 0.0, 0.15),
+        (50.0, 0.0, 0.1),
+    ] {
         let rolls = 4000;
-        let hits: usize = (0..rolls).filter(|_| roll(&mut world, chance) == 1.0).count();
+        let hits: usize = (0..rolls)
+            .filter(|_| roll(&mut world, chance) == 1.0)
+            .count();
         let rate = hits as f64 / rolls as f64;
         assert!(
             rate >= low && rate <= high,
@@ -458,19 +507,30 @@ fn a_monsters_damage_reaches_the_players_health() {
     assert_eq!(argument, Value::Real(-37.0));
     world.action_relative = damage.relative;
     gmrt::builtins::call(&mut world, "action_set_health", &[argument]).expect("the action runs");
-    assert_eq!(world.health, 63.0, "100 minus the 37 the game's record subtracts");
+    assert_eq!(
+        world.health, 63.0,
+        "100 minus the 37 the game's record subtracts"
+    );
 
     world.action_relative = true;
-    gmrt::builtins::call(&mut world, "action_set_score", &[Value::Real(5.0)]).expect("the action runs");
-    gmrt::builtins::call(&mut world, "action_set_score", &[Value::Real(5.0)]).expect("the action runs");
-    assert_eq!(world.score, 10.0, "score adds up rather than being overwritten");
+    gmrt::builtins::call(&mut world, "action_set_score", &[Value::Real(5.0)])
+        .expect("the action runs");
+    gmrt::builtins::call(&mut world, "action_set_score", &[Value::Real(5.0)])
+        .expect("the action runs");
+    assert_eq!(
+        world.score, 10.0,
+        "score adds up rather than being overwritten"
+    );
     world.action_relative = false;
-    gmrt::builtins::call(&mut world, "action_set_score", &[Value::Real(3.0)]).expect("the action runs");
+    gmrt::builtins::call(&mut world, "action_set_score", &[Value::Real(3.0)])
+        .expect("the action runs");
     assert_eq!(world.score, 3.0, "and sets when the record is absolute");
 
     // Reading it back through another instance sees the same global.
     use gmvm::host::Host;
-    let seen = world.object_get("Monkey", "health", None).expect("the read runs");
+    let seen = world
+        .object_get("Monkey", "health", None)
+        .expect("the read runs");
     assert_eq!(seen, Value::Real(63.0), "Monkey.health is the global");
 }
 
@@ -498,7 +558,8 @@ fn a_bounce_reverses_the_axis_that_hit() {
     let mut runway = None;
     'search: for y in (0..h).step_by(4) {
         for x in (0..w - 80).step_by(4) {
-            let clear = (0..60).all(|d| !world.collides_at(mover, x as f64 + d as f64, y as f64, false));
+            let clear =
+                (0..60).all(|d| !world.collides_at(mover, x as f64 + d as f64, y as f64, false));
             if clear {
                 runway = Some((x as f64, y as f64));
                 break 'search;
@@ -529,13 +590,21 @@ fn a_bounce_reverses_the_axis_that_hit() {
     }
     // precise=1 (back out), against_all=0 (solid instances only) — the
     // parameter order every `action_bounce(1,0)` record in this game uses.
-    gmrt::builtins::call(&mut world, "action_bounce", &[Value::Real(1.0), Value::Real(0.0)])
-        .expect("the bounce runs");
+    gmrt::builtins::call(
+        &mut world,
+        "action_bounce",
+        &[Value::Real(1.0), Value::Real(0.0)],
+    )
+    .expect("the bounce runs");
     let inst = world.get_ref(mover).expect("the mover");
     assert!(inst.hspeed < 0.0, "it turned around: {}", inst.hspeed);
     assert_eq!(inst.vspeed, 0.0, "and left the vertical alone");
     let after = world.bbox_of(mover).expect("a box");
-    assert!(after.left < wall_left, "and it is out of the wall: {} vs {wall_left}", after.left);
+    assert!(
+        after.left < wall_left,
+        "and it is out of the wall: {} vs {wall_left}",
+        after.left
+    );
 }
 
 /// Kills: a Banana that flies at y=0, a hit that leaves the NUB alive, a
@@ -594,7 +663,11 @@ fn a_thrown_banana_kills_a_nub_and_scores() {
         .find(|i| world.objects[i.object].name == "Monkeydirection")
         .map(|i| i.id);
     if let Some(d) = direction {
-        world.get(d).unwrap().vars.insert("direction".into(), Value::Real(0.0));
+        world
+            .get(d)
+            .unwrap()
+            .vars
+            .insert("direction".into(), Value::Real(0.0));
     }
 
     // A NUB right in front of the banana's flight path.
@@ -622,8 +695,14 @@ fn a_thrown_banana_kills_a_nub_and_scores() {
     let size = (world.room_width, world.room_height);
     frame(&mut world, &mut recording, &Input::empty(), size).expect("the first step");
     let score_before = world.score;
-    assert_eq!(score_before, 314.0, "the cage's first Step seeds the score baseline");
-    let input = Input { pressed: vec![17], ..Input::empty() };
+    assert_eq!(
+        score_before, 314.0,
+        "the cage's first Step seeds the score baseline"
+    );
+    let input = Input {
+        pressed: vec![17],
+        ..Input::empty()
+    };
     frame(&mut world, &mut recording, &input, size).expect("the swing");
     for _ in 0..40 {
         frame(&mut world, &mut recording, &Input::empty(), size).expect("the flight");
@@ -689,9 +768,17 @@ fn a_bounce_against_solid_only_ignores_a_non_solid_instance() {
     }
 
     // precise=1, against_all=0: the non-solid wall is not an obstacle.
-    gmrt::builtins::call(&mut world, "action_bounce", &[Value::Real(1.0), Value::Real(0.0)])
-        .expect("the bounce runs");
-    assert_eq!(world.get_ref(mover).unwrap().hspeed, 4.0, "non-solid ignored");
+    gmrt::builtins::call(
+        &mut world,
+        "action_bounce",
+        &[Value::Real(1.0), Value::Real(0.0)],
+    )
+    .expect("the bounce runs");
+    assert_eq!(
+        world.get_ref(mover).unwrap().hspeed,
+        4.0,
+        "non-solid ignored"
+    );
 
     // precise=1, against_all=1: now it is, and the bounce reverses hspeed.
     if let Ok(mut inst) = world.get(mover) {
@@ -714,8 +801,12 @@ fn a_bounce_against_solid_only_ignores_a_non_solid_instance() {
         inst.xprevious = px;
         inst.yprevious = py;
     }
-    gmrt::builtins::call(&mut world, "action_bounce", &[Value::Real(1.0), Value::Real(1.0)])
-        .expect("the bounce runs");
+    gmrt::builtins::call(
+        &mut world,
+        "action_bounce",
+        &[Value::Real(1.0), Value::Real(1.0)],
+    )
+    .expect("the bounce runs");
     assert!(world.get_ref(mover).unwrap().hspeed < 0.0, "solid counted");
 }
 
@@ -744,7 +835,8 @@ fn a_bounce_probes_the_full_motion_vector() {
     let mut runway = None;
     'search: for y in (0..h).step_by(4) {
         for x in (0..w - 80).step_by(4) {
-            let clear = (0..60).all(|d| !world.collides_at(mover, x as f64 + d as f64, y as f64, false));
+            let clear =
+                (0..60).all(|d| !world.collides_at(mover, x as f64 + d as f64, y as f64, false));
             if clear {
                 runway = Some((x as f64, y as f64));
                 break 'search;
@@ -767,7 +859,10 @@ fn a_bounce_probes_the_full_motion_vector() {
     }
     let right = world.bbox_of(mover).expect("a box").right;
     let gap = wall_left - right;
-    assert!(gap >= 2.0, "the mover needs a gap before the wall, got {gap}");
+    assert!(
+        gap >= 2.0,
+        "the mover needs a gap before the wall, got {gap}"
+    );
     let speed = gap + 4.0;
     if let Ok(mut inst) = world.get(mover) {
         inst.hspeed = speed;
@@ -776,8 +871,12 @@ fn a_bounce_probes_the_full_motion_vector() {
 
     // precise=0, against_all=0: the next full step ends four pixels inside
     // the wall, so the horizontal probe alone must find it.
-    gmrt::builtins::call(&mut world, "action_bounce", &[Value::Real(0.0), Value::Real(0.0)])
-        .expect("the bounce runs");
+    gmrt::builtins::call(
+        &mut world,
+        "action_bounce",
+        &[Value::Real(0.0), Value::Real(0.0)],
+    )
+    .expect("the bounce runs");
     let inst = world.get_ref(mover).expect("the mover");
     assert_eq!(inst.hspeed, -speed, "the full-vector probe hits the wall");
     assert_eq!(inst.vspeed, 0.0, "and the vertical is untouched");
@@ -810,7 +909,8 @@ fn a_precise_bounce_restores_the_previous_position_and_reverses_the_heading() {
     let mut runway = None;
     'search: for y in (0..h).step_by(4) {
         for x in (0..w - 80).step_by(4) {
-            let clear = (0..60).all(|d| !world.collides_at(mover, x as f64 + d as f64, y as f64, false));
+            let clear =
+                (0..60).all(|d| !world.collides_at(mover, x as f64 + d as f64, y as f64, false));
             if clear {
                 runway = Some((x as f64, y as f64));
                 break 'search;
@@ -833,15 +933,23 @@ fn a_precise_bounce_restores_the_previous_position_and_reverses_the_heading() {
         inst.set_speed_direction(0.0, 0.0);
     }
 
-    gmrt::builtins::call(&mut world, "action_bounce", &[Value::Real(1.0), Value::Real(0.0)])
-        .expect("the bounce runs");
+    gmrt::builtins::call(
+        &mut world,
+        "action_bounce",
+        &[Value::Real(1.0), Value::Real(0.0)],
+    )
+    .expect("the bounce runs");
     let inst = world.get_ref(mover).expect("the mover");
     assert_eq!(
         (inst.x, inst.y),
         (x + 30.0, y),
         "the collision backs up to the last free position"
     );
-    assert_eq!(inst.direction(), 180.0, "the blocked arc reverses the heading");
+    assert_eq!(
+        inst.direction(),
+        180.0,
+        "the blocked arc reverses the heading"
+    );
     assert_eq!((inst.hspeed, inst.vspeed), (0.0, 0.0), "speed is unchanged");
 }
 
@@ -892,13 +1000,19 @@ fn a_monsters_contact_step_damages_a_vulnerable_player_once() {
     }
     world.health = 100.0;
     world.self_id = monster;
-    world.dispatch_event(monster, 3, 0).expect("the monster's step runs");
+    world
+        .dispatch_event(monster, 3, 0)
+        .expect("the monster's step runs");
     assert!(
         world.health < 100.0,
         "contact with a vulnerable player subtracts Monkey.damagetaken (health {})",
         world.health
     );
-    assert_eq!(value(&world, player, "Invincible"), 1.0, "the hit sets hit-stun");
+    assert_eq!(
+        value(&world, player, "Invincible"),
+        1.0,
+        "the hit sets hit-stun"
+    );
 
     // The same contact with the invulnerability buff active does not damage:
     // the guard's vulnerable branch is skipped, and no second hit lands.
@@ -910,8 +1024,13 @@ fn a_monsters_contact_step_damages_a_vulnerable_player_once() {
     }
     world.health = 100.0;
     world.self_id = monster;
-    world.dispatch_event(monster, 3, 0).expect("the monster's step runs");
-    assert_eq!(world.health, 100.0, "invincibility suppresses the contact hit");
+    world
+        .dispatch_event(monster, 3, 0)
+        .expect("the monster's step runs");
+    assert_eq!(
+        world.health, 100.0,
+        "invincibility suppresses the contact hit"
+    );
 }
 
 /// Kills: reading `action_if`'s first parameter as a bare truthiness test.
@@ -935,8 +1054,13 @@ fn a_monster_that_reverses_at_a_block_faces_its_new_direction() {
     let block = world
         .live()
         .find(|i| {
-            world.objects.get(i.object).map(|o| o.name == "Monsterblock").unwrap_or(false)
-                && i.x > 1200.0 && i.y > 280.0
+            world
+                .objects
+                .get(i.object)
+                .map(|o| o.name == "Monsterblock")
+                .unwrap_or(false)
+                && i.x > 1200.0
+                && i.y > 280.0
         })
         .expect("the right-hand Monsterblock");
     let (bx, by) = (block.x, block.y);
@@ -954,8 +1078,12 @@ fn a_monster_that_reverses_at_a_block_faces_its_new_direction() {
 
     let mut r = Recording::default();
     frame(&mut world, &mut r, &Input::empty(), (640, 550)).unwrap();
-    let mut inst = world.get(nub).unwrap();
-    assert!(inst.hspeed < 0.0, "the block reversed the monster: hspeed={}", inst.hspeed);
+    let inst = world.get(nub).unwrap();
+    assert!(
+        inst.hspeed < 0.0,
+        "the block reversed the monster: hspeed={}",
+        inst.hspeed
+    );
     assert_eq!(
         inst.sprite_index, 16,
         "the left-facing EnemyStand after reversing, not the right-facing sprite"
@@ -984,8 +1112,13 @@ fn a_monster_that_bounces_off_the_left_wall_turns_to_face_right() {
     let block = world
         .live()
         .find(|i| {
-            world.objects.get(i.object).map(|o| o.name == "Monsterblock").unwrap_or(false)
-                && i.x < 100.0 && i.y > 280.0
+            world
+                .objects
+                .get(i.object)
+                .map(|o| o.name == "Monsterblock")
+                .unwrap_or(false)
+                && i.x < 100.0
+                && i.y > 280.0
         })
         .expect("the left-hand Monsterblock");
     let (bx, by) = (block.x, block.y);
@@ -1002,8 +1135,12 @@ fn a_monster_that_bounces_off_the_left_wall_turns_to_face_right() {
 
     let mut r = Recording::default();
     frame(&mut world, &mut r, &Input::empty(), (640, 550)).unwrap();
-    let mut inst = world.get(nub).unwrap();
-    assert!(inst.hspeed > 0.0, "the block reversed the monster: hspeed={}", inst.hspeed);
+    let inst = world.get(nub).unwrap();
+    assert!(
+        inst.hspeed > 0.0,
+        "the block reversed the monster: hspeed={}",
+        inst.hspeed
+    );
     assert_eq!(
         inst.sprite_index, 19,
         "the deliberate facing pass turns the monster to match its new hspeed"
@@ -1079,12 +1216,7 @@ fn duplicate_directional_sprite_names_do_not_cross_pair_different_masks() {
         .expect("a room");
     let world = mkboot::booted_world(&game, room).expect("a world");
     for (slot, &(left, right)) in world.facing_pairs.iter() {
-        let size = |s: i32| {
-            world
-                .sprites
-                .get(&s)
-                .map(|info| (info.width, info.height))
-        };
+        let size = |s: i32| world.sprites.get(&s).map(|info| (info.width, info.height));
         assert_eq!(
             size(*slot),
             size(left),
@@ -1098,10 +1230,9 @@ fn duplicate_directional_sprite_names_do_not_cross_pair_different_masks() {
     }
     // The specific collision: 60 is WalkR 49x64 and must pair with 59, not
     // with the 41x34 WalkR at 500.
-    if let (Some(&(left, right)), Some(info)) = (
-        world.facing_pairs.get(&60),
-        world.sprites.get(&60),
-    ) {
+    if let (Some(&(left, right)), Some(info)) =
+        (world.facing_pairs.get(&60), world.sprites.get(&60))
+    {
         assert_eq!((info.width, info.height), (49.0, 64.0));
         assert_eq!(left, 59);
         assert_eq!(right, 60);
@@ -1118,7 +1249,11 @@ fn an_npc_with_irregular_direction_names_still_gets_a_facing_pair() {
     let city = game
         .rooms
         .iter()
-        .position(|r| r.as_ref().map(|r| r.name == "MonkeyCageCity").unwrap_or(false))
+        .position(|r| {
+            r.as_ref()
+                .map(|r| r.name == "MonkeyCageCity")
+                .unwrap_or(false)
+        })
         .expect("the town");
     let room = game.rooms[city].as_ref().unwrap();
     let world = mkboot::booted_world(&game, room).expect("a world");

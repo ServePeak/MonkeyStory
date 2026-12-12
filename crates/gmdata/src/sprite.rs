@@ -19,6 +19,7 @@ use crate::stream::{latin1, need, u32_at, Decoded};
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
+/// The sprite record version this reader implements.
 pub const SPRITE_VERSION: u32 = 800;
 
 /// How a bitmap's bytes are held in RAM. Every variant expands back to
@@ -109,9 +110,7 @@ impl PixelStorage {
     pub fn resident_len(&self) -> usize {
         match self {
             PixelStorage::Raw(p) => p.len(),
-            PixelStorage::Compact(c) => {
-                c.indices.len() + c.palette.as_ref().map_or(0, |p| p.len())
-            }
+            PixelStorage::Compact(c) => c.indices.len() + c.palette.as_ref().map_or(0, |p| p.len()),
             PixelStorage::Lazy(l) => match l.resolved.get() {
                 Some(s) => s.resident_len(),
                 None => l.blob.len(),
@@ -153,10 +152,18 @@ pub fn compact_rgba(width: u32, height: u32, pixels: Arc<[u8]>) -> PixelStorage 
         for (x, c) in row.chunks_exact(4).enumerate() {
             if c != [0, 0, 0, 0] {
                 any = true;
-                if x < x0 { x0 = x; }
-                if x > x1 { x1 = x; }
-                if y < y0 { y0 = y; }
-                if y > y1 { y1 = y; }
+                if x < x0 {
+                    x0 = x;
+                }
+                if x > x1 {
+                    x1 = x;
+                }
+                if y < y0 {
+                    y0 = y;
+                }
+                if y > y1 {
+                    y1 = y;
+                }
             }
         }
     }
@@ -270,7 +277,9 @@ fn expand_compact(width: u32, height: u32, c: &CompactPixels) -> Arc<[u8]> {
             for row in 0..ch {
                 for col in 0..cw {
                     let i = row * cw + col;
-                    let Some(&idx) = c.indices.get(i) else { continue };
+                    let Some(&idx) = c.indices.get(i) else {
+                        continue;
+                    };
                     let p = idx as usize * 4;
                     if p + 4 > pal.len() {
                         continue;
@@ -291,8 +300,7 @@ fn expand_compact(width: u32, height: u32, c: &CompactPixels) -> Arc<[u8]> {
 /// another `get_or_init` on that lock. (Calling `resolve_storage` there
 /// deadlocks — it `get_or_init`s the same lock.)
 pub fn expand_lazy(width: u32, height: u32, l: &LazyPixels) -> PixelStorage {
-    let raw = miniz_oxide::inflate::decompress_to_vec_zlib(&l.blob)
-        .unwrap_or_else(|_| Vec::new());
+    let raw = crate::inflate::decompress(&l.blob).unwrap_or_default();
     if raw.len() != l.raw_len {
         // A corrupt blob expands to nothing rather than panicking the draw
         // loop; the tree loader validates lengths at first touch in tests.
@@ -312,7 +320,10 @@ pub fn resolve_storage(width: u32, height: u32, storage: &PixelStorage) -> Pixel
     match storage {
         PixelStorage::Lazy(l) => {
             let _ = l.resolved.get_or_init(|| resolve_lazy(width, height, l));
-            l.resolved.get().cloned().unwrap_or_else(|| PixelStorage::Raw(Arc::from(&[][..])))
+            l.resolved
+                .get()
+                .cloned()
+                .unwrap_or_else(|| PixelStorage::Raw(Arc::from(&[][..])))
         }
         other => other.clone(),
     }
@@ -323,7 +334,9 @@ impl PartialEq for PixelStorage {
         match (self, other) {
             (PixelStorage::Raw(a), PixelStorage::Raw(b)) => a == b,
             (PixelStorage::Compact(a), PixelStorage::Compact(b)) => a == b,
-            (PixelStorage::Lazy(a), PixelStorage::Lazy(b)) => a.blob == b.blob && a.raw_len == b.raw_len,
+            (PixelStorage::Lazy(a), PixelStorage::Lazy(b)) => {
+                a.blob == b.blob && a.raw_len == b.raw_len
+            }
             _ => false,
         }
     }
@@ -411,7 +424,11 @@ impl Bitmap {
     /// atlas shape): `width * height * (4 for RGBA, 1 for coverage)` bytes
     /// as stored.
     pub fn raw(width: u32, height: u32, pixels: Arc<[u8]>) -> Self {
-        Bitmap { width, height, storage: PixelStorage::Raw(pixels) }
+        Bitmap {
+            width,
+            height,
+            storage: PixelStorage::Raw(pixels),
+        }
     }
 
     /// The exact stored bytes: `width * height * 4` for RGBA frames, the
@@ -426,7 +443,9 @@ impl Bitmap {
     pub fn resolved_storage(&self) -> &PixelStorage {
         match &self.storage {
             PixelStorage::Lazy(l) => {
-                let _ = l.resolved.get_or_init(|| resolve_lazy(self.width, self.height, l));
+                let _ = l
+                    .resolved
+                    .get_or_init(|| resolve_lazy(self.width, self.height, l));
                 l.resolved.get().unwrap_or(&self.storage)
             }
             other => other,
@@ -510,7 +529,10 @@ impl MaskPixels {
                 words[i >> 6] |= 1u64 << (i & 63);
             }
         }
-        MaskPixels { words: words.into(), bits: bytes.len() }
+        MaskPixels {
+            words: words.into(),
+            bits: bytes.len(),
+        }
     }
 
     /// The unpacked pixel count (the old `pixels.len()`).
@@ -538,7 +560,10 @@ impl MaskPixels {
             buf[..take].copy_from_slice(&packed[at..at + take]);
             *w = u64::from_le_bytes(buf);
         }
-        MaskPixels { words: words.into(), bits }
+        MaskPixels {
+            words: words.into(),
+            bits,
+        }
     }
 
     /// The packed form: one bit per pixel, little-endian word order.
@@ -565,7 +590,13 @@ impl MaskPixels {
     /// the other, so the AND is meaningful at any relative shift. Bits
     /// past `bits` read as zero (the trailing word is zero-filled),
     /// matching `has`.
-    pub fn overlaps_bits(&self, a_base: usize, other: &MaskPixels, b_base: usize, len: usize) -> bool {
+    pub fn overlaps_bits(
+        &self,
+        a_base: usize,
+        other: &MaskPixels,
+        b_base: usize,
+        len: usize,
+    ) -> bool {
         fn word_at(words: &[u64], pos: usize) -> u64 {
             let idx = pos >> 6;
             let off = pos & 63;
@@ -580,7 +611,11 @@ impl MaskPixels {
         let mut done = 0usize;
         while done < len {
             let take = (len - done).min(64);
-            let mask = if take == 64 { u64::MAX } else { (1u64 << take) - 1 };
+            let mask = if take == 64 {
+                u64::MAX
+            } else {
+                (1u64 << take) - 1
+            };
             let wa = word_at(&self.words, a_base + done);
             let wb = word_at(&other.words, b_base + done);
             if wa & wb & mask != 0 {
@@ -724,8 +759,15 @@ mod overlap_tests {
     fn mask(w: usize, h: usize, seed: u64) -> MaskPixels {
         // byte-per-pixel alpha>0 source, as from_bytes expects
         let mut s = seed;
-        let mut rnd = move || { s ^= s << 13; s ^= s >> 17; s ^= s << 5; s };
-        let bytes: Vec<u8> = (0..w * h).map(|_| if rnd() % 3 == 0 { 255 } else { 0 }).collect();
+        let mut rnd = move || {
+            s ^= s << 13;
+            s ^= s >> 17;
+            s ^= s << 5;
+            s
+        };
+        let bytes: Vec<u8> = (0..w * h)
+            .map(|_| if rnd() % 3 == 0 { 255 } else { 0 })
+            .collect();
         MaskPixels::from_bytes(&bytes)
     }
 
@@ -733,19 +775,34 @@ mod overlap_tests {
     fn overlaps_bits_matches_the_scalar_scan() {
         // widths exercise every word-alignment phase; offsets are arbitrary
         // flat-stream positions, including mid-word and cross-row starts.
-        for (wa, ha) in [(1usize, 1usize), (7, 5), (63, 3), (64, 2), (65, 4), (130, 7), (192, 3)] {
+        for (wa, ha) in [
+            (1usize, 1usize),
+            (7, 5),
+            (63, 3),
+            (64, 2),
+            (65, 4),
+            (130, 7),
+            (192, 3),
+        ] {
             let a = mask(wa, ha, 0x1234_5678_9abc_def0 ^ (wa as u64));
             let b = mask(wa, ha, 0xfedc_ba98_7654_3210 ^ (ha as u64));
             for shift_a in [0usize, 1, 31, 63, 64, 65, 127] {
                 for len in [0usize, 1, 31, 63, 64, 65, 130] {
-                    if shift_a + len > wa * ha { continue; }
+                    if shift_a + len > wa * ha {
+                        continue;
+                    }
                     let expected = (0..len).any(|k| a.has(shift_a + k) && b.has(shift_a + k));
                     // b read at a different base with the same relative shift
                     let shift_b = shift_a / 2;
-                    if shift_b + len > wa * ha { continue; }
+                    if shift_b + len > wa * ha {
+                        continue;
+                    }
                     let expected_b = (0..len).any(|k| a.has(shift_a + k) && b.has(shift_b + k));
-                    assert_eq!(a.overlaps_bits(shift_a, &b, shift_b, len), expected_b,
-                        "wa={wa} shift_a={shift_a} shift_b={shift_b} len={len}");
+                    assert_eq!(
+                        a.overlaps_bits(shift_a, &b, shift_b, len),
+                        expected_b,
+                        "wa={wa} shift_a={shift_a} shift_b={shift_b} len={len}"
+                    );
                     let _ = expected;
                 }
             }

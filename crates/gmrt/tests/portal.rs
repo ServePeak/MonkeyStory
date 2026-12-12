@@ -30,7 +30,11 @@ fn standing_on_the_teleporter_plate_and_pressing_up_changes_room() {
     mkboot::start(&mut w, room).expect("start");
     w.audio = Box::new(gmsnd::backend::NullBackend::new());
 
-    let player = w.live().find(|i| i.object == 0).map(|i| i.id).expect("Monkey");
+    let player = w
+        .live()
+        .find(|i| i.object == 0)
+        .map(|i| i.id)
+        .expect("Monkey");
     let tele = w
         .live()
         .find(|i| w.objects[i.object].name == "TeleportNEXT")
@@ -53,14 +57,21 @@ fn standing_on_the_teleporter_plate_and_pressing_up_changes_room() {
 
     let mut rec = Recording::default();
     let size = (w.room_width, w.room_height);
-    let input = Input { pressed: vec![38], ..Input::empty() };
+    let input = Input {
+        pressed: vec![38],
+        ..Input::empty()
+    };
     frame(&mut w, &mut rec, &input, size).expect("frame");
     assert!(
         w.room_change.is_some(),
         "Up on the plate ran action_next_room (room_change {:?})",
         w.room_change
     );
-    assert_ne!(w.room_change, Some(cage as i32), "and it left the Monkey Cage");
+    assert_ne!(
+        w.room_change,
+        Some(cage as i32),
+        "and it left the Monkey Cage"
+    );
 }
 
 /// The room the plate asks for is a real, different room, and entering it does
@@ -82,7 +93,11 @@ fn the_portal_enters_the_next_room_not_the_same_one() {
     mkboot::start(&mut w, room).expect("start");
     w.audio = Box::new(gmsnd::backend::NullBackend::new());
 
-    let player = w.live().find(|i| i.object == 0).map(|i| i.id).expect("Monkey");
+    let player = w
+        .live()
+        .find(|i| i.object == 0)
+        .map(|i| i.id)
+        .expect("Monkey");
     let tele = w
         .live()
         .find(|i| w.objects[i.object].name == "TeleportNEXT")
@@ -97,11 +112,22 @@ fn the_portal_enters_the_next_room_not_the_same_one() {
     }
     let mut rec = Recording::default();
     let source_size = (w.room_width, w.room_height);
-    frame(&mut w, &mut rec, &Input { pressed: vec![38], ..Input::empty() }, source_size)
-        .expect("the teleporter frame");
+    frame(
+        &mut w,
+        &mut rec,
+        &Input {
+            pressed: vec![38],
+            ..Input::empty()
+        },
+        source_size,
+    )
+    .expect("the teleporter frame");
     let target = w.room_change.expect("the plate asked for a room") as usize;
     let target_room = game.rooms[target].as_ref().expect("the target room");
-    assert_eq!(target_room.name, "Monkey Cage 2", "the room order's next room");
+    assert_eq!(
+        target_room.name, "Monkey Cage 2",
+        "the room order's next room"
+    );
     assert_ne!(target, cage, "and it is not the source slot");
 
     let _ = mkboot::end_room(&mut w, false);
@@ -109,14 +135,17 @@ fn the_portal_enters_the_next_room_not_the_same_one() {
     let mut next = mkboot::world_with(&game, target_room, carried).expect("destination world");
     next.current_room = Some(target as i32);
     mkboot::start_with(&mut next, target_room, false).expect("destination start");
-    assert_eq!(next.current_room, Some(target as i32), "the new world knows its room");
+    assert_eq!(
+        next.current_room,
+        Some(target as i32),
+        "the new world knows its room"
+    );
 
     // Standing still in the destination must not warp again: the plate is a
     // Key Press on Up, not a room-start/step trigger.
     let destination_size = (next.room_width, next.room_height);
     for _ in 0..60 {
-        frame(&mut next, &mut rec, &Input::empty(), destination_size)
-            .expect("destination frame");
+        frame(&mut next, &mut rec, &Input::empty(), destination_size).expect("destination frame");
     }
     // The destination's spawners have released real enemies, and they are
     // moving rather than frozen against the ledge the teleporter drops onto.
@@ -132,7 +161,11 @@ fn the_portal_enters_the_next_room_not_the_same_one() {
         enemies.iter().any(|i| i.speed() > 0.0),
         "at least one enemy is moving, not stuck on the platform edge"
     );
-    assert_eq!(next.current_room, Some(target as i32), "still in the destination room");
+    assert_eq!(
+        next.current_room,
+        Some(target as i32),
+        "still in the destination room"
+    );
     assert!(next.room_change.is_none(), "and no warp was requested");
 }
 
@@ -154,7 +187,11 @@ fn the_key_that_entered_the_portal_is_not_held_after_the_room_change() {
     let mut w = mkboot::booted_world(&game, room).expect("world");
     w.current_room = Some(cage as i32);
     mkboot::start(&mut w, room).expect("start");
-    let player = w.live().find(|i| i.object == 0).map(|i| i.id).expect("Monkey");
+    let player = w
+        .live()
+        .find(|i| i.object == 0)
+        .map(|i| i.id)
+        .expect("Monkey");
     let tele = w
         .live()
         .find(|i| w.objects[i.object].name == "TeleportNEXT")
@@ -169,7 +206,11 @@ fn the_key_that_entered_the_portal_is_not_held_after_the_room_change() {
     }
     let mut rec = Recording::default();
     let size = (w.room_width, w.room_height);
-    let enter = Input { keys: vec![38], pressed: vec![38], ..Input::empty() };
+    let enter = Input {
+        keys: vec![38],
+        pressed: vec![38],
+        ..Input::empty()
+    };
     frame(&mut w, &mut rec, &enter, size).expect("enter the portal");
     let target = w.room_change.expect("a destination") as usize;
     let _ = mkboot::end_room(&mut w, false);
@@ -183,22 +224,34 @@ fn the_key_that_entered_the_portal_is_not_held_after_the_room_change() {
     // frame, as it did on the portal frame. The room entry cleared the
     // runner's table, so the handover records that outgoing held state and
     // none of these frames may see it held or pressed.
-    let held = Input { keys: vec![38], ..Input::empty() };
+    let held = Input {
+        keys: vec![38],
+        ..Input::empty()
+    };
     next.stale_held_input(&held);
     let next_size = (next.room_width, next.room_height);
     for _ in 0..8 {
         frame(&mut next, &mut rec, &held, next_size).expect("destination frame");
     }
-    assert!(!next.key_held(38), "the entry key is not held in the new room");
+    assert!(
+        !next.key_held(38),
+        "the entry key is not held in the new room"
+    );
     assert!(!next.key_pressed(38), "and it is not a fresh press");
-    assert!(next.room_change.is_none(), "the held Up did not press the return portal");
+    assert!(
+        next.room_change.is_none(),
+        "the held Up did not press the return portal"
+    );
 
     // One more entry by the player, after releasing and pressing Up again, is a
     // real edge and must still return: the room-entry reset must not swallow
     // it.
     frame(&mut next, &mut rec, &Input::empty(), next_size).expect("key released");
     frame(&mut next, &mut rec, &enter, next_size).expect("a real new Up press");
-    assert!(next.room_change.is_some(), "a fresh Up press still uses the portal");
+    assert!(
+        next.room_change.is_some(),
+        "a fresh Up press still uses the portal"
+    );
 }
 
 /// A carried persistent instance replaces the room's own record of the same
@@ -217,7 +270,11 @@ fn a_carried_player_does_not_duplicate_the_rooms_own_monkey() {
     let mut source = mkboot::booted_world(&game, room).expect("world");
     source.current_room = Some(cage as i32);
     mkboot::start(&mut source, room).expect("start");
-    let player = source.live().find(|i| i.object == 0).map(|i| i.id).expect("Monkey");
+    let player = source
+        .live()
+        .find(|i| i.object == 0)
+        .map(|i| i.id)
+        .expect("Monkey");
     let carried = source
         .live()
         .find(|i| i.id == player)

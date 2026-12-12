@@ -11,7 +11,7 @@ use crate::scope::Scope as Vars;
 use crate::value::Value;
 
 #[derive(Debug, PartialEq)]
-pub enum Signal {
+enum Signal {
     Normal,
     Exit,
     Break,
@@ -19,6 +19,7 @@ pub enum Signal {
     Return(Value),
 }
 
+/// The interpreter state: the host, the scope stack and the script table.
 pub struct Interp<'h> {
     pub vars: Vars,
     pub host: &'h mut dyn Host,
@@ -51,11 +52,12 @@ fn empty_scripts() -> std::rc::Rc<std::collections::HashMap<String, std::rc::Rc<
 }
 
 /// The runner's argument registers.
-pub const ARGUMENT_SLOTS: usize = 16;
+const ARGUMENT_SLOTS: usize = 16;
 /// How deep scripts may nest before the VM gives up, like a stack overflow.
-pub const MAX_DEPTH: usize = 4096;
+const MAX_DEPTH: usize = 4096;
 
 impl<'h> Interp<'h> {
+    /// A fresh interpreter over `host` (borrowed for the interpreter's life).
     pub fn new(host: &'h mut dyn Host) -> Self {
         Interp {
             vars: Vars::new(),
@@ -157,7 +159,12 @@ impl<'h> Interp<'h> {
                 }
                 Ok(Signal::Normal)
             }
-            Stmt::For { init, cond, step, body } => {
+            Stmt::For {
+                init,
+                cond,
+                step,
+                body,
+            } => {
                 self.vars.push_block();
                 let result = (|| {
                     if let Some(i) = init {
@@ -261,7 +268,11 @@ impl<'h> Interp<'h> {
                 let v = self.eval(value)?;
                 let (name, scope, idx_exprs) = match target {
                     Expr::Var { name, scope, index } => (name, scope, index),
-                    Expr::ObjectVar { object, field, index } => {
+                    Expr::ObjectVar {
+                        object,
+                        field,
+                        index,
+                    } => {
                         // Object.field = value writes that object's instance.
                         // Compound operators read the current value through the
                         // same qualified path first — `Monkey.fakehp += 1` is
@@ -283,7 +294,9 @@ impl<'h> Interp<'h> {
                         self.host.object_set(object, field, idx, final_value)?;
                         return Ok(Signal::Normal);
                     }
-                    other => return Err(Error::Message(leak(format!("cannot assign to {other:?}")))),
+                    other => {
+                        return Err(Error::Message(leak(format!("cannot assign to {other:?}"))))
+                    }
                 };
                 let idx = if idx_exprs.is_empty() {
                     None
@@ -328,6 +341,7 @@ impl<'h> Interp<'h> {
         }
     }
 
+    /// Evaluate one expression in the current scope.
     pub fn eval(&mut self, e: &Expr) -> Result<Value, Error> {
         match e {
             Expr::Num(n) => Ok(Value::Real(*n)),
@@ -354,7 +368,9 @@ impl<'h> Interp<'h> {
             Expr::Unary { op, rhs } => {
                 let v = self.eval(rhs)?;
                 match (op, v) {
-                    (UnOp::Not, Value::Real(n)) => Ok(Value::Real(if n >= 0.5 { 0.0 } else { 1.0 })),
+                    (UnOp::Not, Value::Real(n)) => {
+                        Ok(Value::Real(if n >= 0.5 { 0.0 } else { 1.0 }))
+                    }
                     (UnOp::Neg, Value::Real(n)) => Ok(Value::Real(-n)),
                     (UnOp::Plus, v @ Value::Real(_)) => Ok(v),
                     (UnOp::BNot, Value::Real(n)) => Ok(Value::Real(!(n as i64) as f64)),
@@ -366,7 +382,11 @@ impl<'h> Interp<'h> {
                 let b = self.eval(rhs)?;
                 apply(*op, &a, &b)
             }
-            Expr::ObjectVar { object, field, index } => {
+            Expr::ObjectVar {
+                object,
+                field,
+                index,
+            } => {
                 let idx = if index.is_empty() {
                     None
                 } else {
@@ -396,7 +416,8 @@ impl<'h> Interp<'h> {
                 // handlers) still resolve through the host without a table
                 // verdict, so this cannot reject an action the game uses.
                 if crate::registry::lookup(name).is_some() {
-                    let r = crate::registry::check_call(name, vals.len(), false).and_then(|()| self.host.call(name, &vals));
+                    let r = crate::registry::check_call(name, vals.len(), false)
+                        .and_then(|()| self.host.call(name, &vals));
                     self.put_vals(vals);
                     return r;
                 }
@@ -409,13 +430,19 @@ impl<'h> Interp<'h> {
 }
 
 impl<'h> Interp<'h> {
+    /// Register a script body under a name; returns its slot.
     pub fn add_script(&mut self, name: impl Into<String>, body: Vec<Stmt>) {
         std::rc::Rc::make_mut(&mut self.scripts).insert(name.into(), std::rc::Rc::new(body));
     }
 
     /// Call a script: bind `argument0..15` (missing ones read 0, as the runner
     /// zeroes the rest of its buffer), run the body, take its return value.
-    pub fn call_script(&mut self, name: &str, body: &[Stmt], args: &[Value]) -> Result<Value, Error> {
+    pub fn call_script(
+        &mut self,
+        name: &str,
+        body: &[Stmt],
+        args: &[Value],
+    ) -> Result<Value, Error> {
         if self.depth >= MAX_DEPTH {
             return Err(Error::Message("script recursion too deep"));
         }
@@ -429,9 +456,9 @@ impl<'h> Interp<'h> {
         match result {
             Ok(Signal::Return(v)) => Ok(v),
             Ok(Signal::Normal) | Ok(Signal::Exit) => Ok(Value::Real(0.0)),
-            Ok(Signal::Break) | Ok(Signal::Continue) => Err(Error::Message(
-                leak(format!("break or continue escaped script {name}")),
-            )),
+            Ok(Signal::Break) | Ok(Signal::Continue) => Err(Error::Message(leak(format!(
+                "break or continue escaped script {name}"
+            )))),
             Err(e) => Err(e),
         }
     }

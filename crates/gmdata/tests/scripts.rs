@@ -10,7 +10,8 @@ fn sections() -> Option<Stream> {
     let bytes = std::fs::read(executable()?).ok()?;
     let header = find_header(&bytes).expect("a header");
     let preamble = find_preamble(&bytes, header).expect("a preamble");
-    let data = bytes[preamble.payload_offset..preamble.payload_offset + preamble.payload_len].to_vec();
+    let data =
+        bytes[preamble.payload_offset..preamble.payload_offset + preamble.payload_len].to_vec();
     let decoded = unshuffle(&preamble, data).expect("a permutation key");
     Some(parse(&decoded).expect("a stream"))
 }
@@ -30,8 +31,19 @@ fn there_are_fourteen_scripts() {
     let list = scripts().expect("fixture present (G1: no vacuous skips)");
     let names: Vec<&str> = list.iter().map(|s| s.name.as_str()).collect();
     assert_eq!(names.len(), 14, "{names:?}");
-    for expected in ["healthbar", "mpbar", "expbar", "Debug", "get_nth", "slotre", "FangBladedraw"] {
-        assert!(names.contains(&expected), "{expected} missing from {names:?}");
+    for expected in [
+        "healthbar",
+        "mpbar",
+        "expbar",
+        "Debug",
+        "get_nth",
+        "slotre",
+        "FangBladedraw",
+    ] {
+        assert!(
+            names.contains(&expected),
+            "{expected} missing from {names:?}"
+        );
     }
 }
 
@@ -50,5 +62,9 @@ fn line_endings_are_crlf_and_not_normalised() {
     let list = scripts().expect("fixture present (G1: no vacuous skips)");
     let debug = list.iter().find(|s| s.name == "Debug").expect("Debug");
     assert_eq!(debug.source.matches("\r\n").count(), 204);
-    assert_eq!(debug.source.matches('\n').count(), 204, "no lone LF may appear");
+    assert_eq!(
+        debug.source.matches('\n').count(),
+        204,
+        "no lone LF may appear"
+    );
 }

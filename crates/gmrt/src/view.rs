@@ -17,6 +17,7 @@
 //!
 //! No part of this is a GM-manual guess: the routine's own branches are above.
 
+#[cfg(test)]
 use crate::instance::Instance;
 
 /// One view, the runner's `CView`.
@@ -65,6 +66,9 @@ impl From<&gmdata::room::View> for View {
 }
 
 /// The view state the runtime carries for the current room.
+/// `(x, y, w, h, port x, port y, port w, port h)` of a view's draw rect.
+pub type DrawRect = (i32, i32, i32, i32, i32, i32, i32, i32);
+
 #[derive(Debug, Clone, Default)]
 pub struct Views {
     pub enabled: bool,
@@ -74,6 +78,7 @@ pub struct Views {
 }
 
 impl Views {
+    /// The room's view list as the runner enables it (first view on).
     pub fn from_room(room: &gmdata::room::Room) -> Self {
         Views {
             enabled: room.views_enabled,
@@ -84,12 +89,14 @@ impl Views {
 
     /// The rectangle the frame is drawn through, or `None` when the room shows
     /// itself whole: `(x, y, width, height, port x, port y, port w, port h)`.
-    pub fn draw_rect(&self) -> Option<(i32, i32, i32, i32, i32, i32, i32, i32)> {
+    pub fn draw_rect(&self) -> Option<DrawRect> {
         let v = self.list.first()?;
         if !self.enabled || !v.visible || v.wview <= 0 || v.hview <= 0 {
             return None;
         }
-        Some((v.xview, v.yview, v.wview, v.hview, v.xport, v.yport, v.wport, v.hport))
+        Some((
+            v.xview, v.yview, v.wview, v.hview, v.xport, v.yport, v.wport, v.hport,
+        ))
     }
 
     /// The window the frame is presented in: the first visible view's port, or
@@ -167,13 +174,21 @@ fn step_axis(origin: i32, target: f64, size: i32, border: i32, speed: i32, room:
 
 /// The instance a view follows, if one is alive. Kept for callers that do not
 /// have the object table; `World::view_target` is the parent/id-aware lookup.
-pub fn follower<'a>(instances: impl Iterator<Item = &'a Instance>, object: i32) -> Option<(f64, f64)> {
+/// Test-only since the views moved onto `World::view_target`.
+#[cfg(test)]
+fn follower<'a>(instances: impl Iterator<Item = &'a Instance>, object: i32) -> Option<(f64, f64)> {
     if object < 0 {
         return None;
     }
     instances
         .filter(|i| i.alive)
-        .find(|i| if object >= 100_000 { i.id == object } else { i.object == object as usize })
+        .find(|i| {
+            if object >= 100_000 {
+                i.id == object
+            } else {
+                i.object == object as usize
+            }
+        })
         .map(|i| (i.x, i.y))
 }
 
@@ -267,7 +282,11 @@ mod tests {
 
     #[test]
     fn the_draw_rect_is_the_first_visible_view() {
-        let mut v = Views { enabled: true, list: vec![view()], current: 0 };
+        let mut v = Views {
+            enabled: true,
+            list: vec![view()],
+            current: 0,
+        };
         assert_eq!(v.draw_rect(), Some((0, 0, 640, 550, 0, 0, 640, 550)));
         assert_eq!(v.surface(1300, 550), (640, 550));
         v.list[0].visible = false;

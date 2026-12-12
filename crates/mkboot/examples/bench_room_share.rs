@@ -81,9 +81,14 @@ fn room() -> Room {
             .collect(),
         // The cage's 615 placed instances, as the room record holds them.
         instances: (0..615)
-            .map(|i| Instance { fields: [i, 0, 0, 0], name: String::new() })
+            .map(|i| Instance {
+                fields: [i, 0, 0, 0],
+                name: String::new(),
+            })
             .collect(),
-        tiles: (0..TILES).map(|i| Tile([i as u32, 0, 3, 0, 0, 32, 32, 0, 0])).collect(),
+        tiles: (0..TILES)
+            .map(|i| Tile([i as u32, 0, 3, 0, 0, 32, 32, 0, 0]))
+            .collect(),
     }
 }
 

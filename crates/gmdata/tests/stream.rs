@@ -8,7 +8,8 @@ fn stream() -> Option<Stream> {
     let bytes = std::fs::read(executable()?).ok()?;
     let header = find_header(&bytes).expect("a header");
     let preamble = find_preamble(&bytes, header).expect("a preamble");
-    let data = bytes[preamble.payload_offset..preamble.payload_offset + preamble.payload_len].to_vec();
+    let data =
+        bytes[preamble.payload_offset..preamble.payload_offset + preamble.payload_len].to_vec();
     let decoded = unshuffle(&preamble, data).expect("a permutation key");
     Some(parse(&decoded).expect("a stream"))
 }

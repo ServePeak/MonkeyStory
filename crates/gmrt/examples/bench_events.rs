@@ -73,7 +73,8 @@ fn build(instances: usize, actions: usize) -> World {
             group: 3,
             kind: 0,
             actions: (0..actions).map(action).collect(),
-        }].into(),
+        }]
+        .into(),
     });
     for _ in 0..instances {
         w.create(0);

@@ -49,3 +49,25 @@ gamedata/
 web/gamedata.pack
 web/monkeystory_web.js
 web/monkeystory_web_bg.wasm
+
+# Build artefacts that must never be committed (history purge 2026-12-12:
+# these paths were committed before this rule existed).
+packaging/MonkeyStory.app/**
+android/monkey.apk
+android/monkey.apk.idsig
+android/debug.keystore
+twin/twin_test
+twin/test_loader
+twin/test_math
+twin/test_save
+twin/test_boot
+twin/test_world
+twin/test_surface
+twin/test_list_alloc
+twin/test_z_value
+twin/twin_render_boot
+decompile/MonkeyStoryv400.pe.bin
+**/*.profraw
+/cq
+/freebuff/
+docs/rs.log

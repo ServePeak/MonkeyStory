@@ -64,7 +64,10 @@ fn main() {
         if sprites.get(slot).is_some() {
             found += 1;
         }
-        if backgrounds.get(&(*slot as u32 % (BACKGROUND_SLOTS + 2))).is_some() {
+        if backgrounds
+            .get(&(*slot as u32 % (BACKGROUND_SLOTS + 2)))
+            .is_some()
+        {
             found += 1;
         }
     }
@@ -76,7 +79,10 @@ fn main() {
         if sprite_table.get(slot).is_some() {
             found_table += 1;
         }
-        if background_table.get(&(*slot as u32 % (BACKGROUND_SLOTS + 2))).is_some() {
+        if background_table
+            .get(&(*slot as u32 % (BACKGROUND_SLOTS + 2)))
+            .is_some()
+        {
             found_table += 1;
         }
     }

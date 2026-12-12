@@ -103,8 +103,7 @@ fn main() {
     });
 
     // What `Game::object_events` caches once for the whole game.
-    let shared: Vec<Arc<Vec<Event>>> =
-        records.iter().map(|r| Arc::new(r.events.clone())).collect();
+    let shared: Vec<Arc<Vec<Event>>> = records.iter().map(|r| Arc::new(r.events.clone())).collect();
 
     measure("shared trees (new path)", ROOMS, || {
         let defs: Vec<ObjectDef> = records
@@ -119,9 +118,15 @@ fn main() {
     });
 
     // Copy-on-write still isolates a mutation (tests and authored events).
-    let mut a = ObjectDef::from_shared_events(records[0].name.clone(), &records[0], Arc::clone(&shared[0]));
-    let b = ObjectDef::from_shared_events(records[0].name.clone(), &records[0], Arc::clone(&shared[0]));
-    a.events.push(Event { group: 8, kind: 0, actions: vec![] });
+    let mut a =
+        ObjectDef::from_shared_events(records[0].name.clone(), &records[0], Arc::clone(&shared[0]));
+    let b =
+        ObjectDef::from_shared_events(records[0].name.clone(), &records[0], Arc::clone(&shared[0]));
+    a.events.push(Event {
+        group: 8,
+        kind: 0,
+        actions: vec![],
+    });
     assert_eq!(a.events.len(), 13, "the write lands on a private copy");
     assert_eq!(b.events.len(), 12, "the other handle is untouched");
     assert_eq!(shared[0].len(), 12, "and the game cache is untouched");

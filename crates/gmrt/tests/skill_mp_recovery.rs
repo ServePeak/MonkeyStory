@@ -17,7 +17,13 @@ use gmrt::render::Recording;
 fn find(world: &gmrt::world::World, name: &str) -> Option<i32> {
     world
         .live()
-        .find(|i| world.objects.get(i.object).map(|o| o.name == name).unwrap_or(false))
+        .find(|i| {
+            world
+                .objects
+                .get(i.object)
+                .map(|o| o.name == name)
+                .unwrap_or(false)
+        })
         .map(|i| i.id)
 }
 
@@ -41,7 +47,12 @@ fn the_mp_recovery_preview_stays_on_its_panel() {
     frame(
         &mut world,
         &mut Recording::default(),
-        &Input { pressed: vec![75], mouse_x: 230.0, mouse_y: 170.0, ..Input::empty() },
+        &Input {
+            pressed: vec![75],
+            mouse_x: 230.0,
+            mouse_y: 170.0,
+            ..Input::empty()
+        },
         size,
     )
     .expect("K opens the skill window");

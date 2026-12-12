@@ -24,7 +24,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     let distinct_bytes: u64 = frames.iter().map(|f| f.pixels().len() as u64).sum();
-    println!("distinct frames={} rgba_bytes={distinct_bytes}", frames.len());
+    println!(
+        "distinct frames={} rgba_bytes={distinct_bytes}",
+        frames.len()
+    );
 
     // 1. Palette sizes.
     let mut hist: BTreeMap<usize, (usize, u64)> = BTreeMap::new(); // colours -> (frames, px)
@@ -125,25 +128,40 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         100.0 * kept_px as f64 / total_px.max(1) as f64
     );
 
-
     // 2b. Combined: indexed8 (or RGBA) of the cropped frame.
-    let (mut comb, mut comb_pal, mut comb_rgba) = (0u64, 0u64, 0u64);
+    let (mut comb_pal, mut comb_rgba) = (0u64, 0u64);
     for f in &frames {
         let (w, h) = (f.width as usize, f.height as usize);
-        if w == 0 || h == 0 { continue; }
+        if w == 0 || h == 0 {
+            continue;
+        }
         let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0usize, 0usize);
         let mut any = false;
         let mut colours: HashSet<u32> = HashSet::new();
-        for y in 0..h { for x in 0..w {
-            let c = &f.pixels()[(y*w+x)*4..(y*w+x)*4+4];
-            if c[3] != 0 { any = true; x0=x0.min(x); y0=y0.min(y); x1=x1.max(x); y1=y1.max(y); colours.insert(u32::from_le_bytes([c[0],c[1],c[2],c[3]])); }
-        } }
-        if !any { continue; }
-        let area = ((x1-x0+1)*(y1-y0+1)) as u64;
-        if colours.len() <= 256 { comb_pal += area + colours.len() as u64*4; }
-        else { comb_rgba += area*4; }
+        for y in 0..h {
+            for x in 0..w {
+                let c = &f.pixels()[(y * w + x) * 4..(y * w + x) * 4 + 4];
+                if c[3] != 0 {
+                    any = true;
+                    x0 = x0.min(x);
+                    y0 = y0.min(y);
+                    x1 = x1.max(x);
+                    y1 = y1.max(y);
+                    colours.insert(u32::from_le_bytes([c[0], c[1], c[2], c[3]]));
+                }
+            }
+        }
+        if !any {
+            continue;
+        }
+        let area = ((x1 - x0 + 1) * (y1 - y0 + 1)) as u64;
+        if colours.len() <= 256 {
+            comb_pal += area + colours.len() as u64 * 4;
+        } else {
+            comb_rgba += area * 4;
+        }
     }
-    comb = comb_pal + comb_rgba;
+    let comb = comb_pal + comb_rgba;
     println!("combined crop+indexed8: palette={comb_pal} rgba={comb_rgba} total={comb} (vs RGBA {distinct_bytes})");
     // 3. Static per-room usage: room instance objects -> their sprite slots.
     let sprite_bytes = |slot: usize| -> u64 {
@@ -159,13 +177,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         bytes
     };
     let obj_sprite = |obj: usize| -> Option<usize> {
-        game.objects.get(obj).and_then(|o| o.as_ref()).map(|o| o.f04 as usize)
+        game.objects
+            .get(obj)
+            .and_then(|o| o.as_ref())
+            .map(|o| o.f04 as usize)
     };
     let mut all_obj_sprites: HashSet<usize> = HashSet::new();
     for o in game.objects.iter().flatten() {
-        if o.f04 >= 0 {
-            all_obj_sprites.insert(o.f04 as usize);
-        }
+        all_obj_sprites.insert(o.f04 as usize);
     }
     let mut union_bytes = 0u64;
     let mut seen_all: HashSet<usize> = HashSet::new();

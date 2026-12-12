@@ -29,7 +29,13 @@ fn a_tiled_grid_matches_one_blit_per_tile() {
     let tex = texture(8, 8);
     let mut old = Canvas::new(64, 48);
     let mut new = Canvas::new(64, 48);
-    let offsets = [(0.0, 0.0), (-5.0, -7.0), (37.5, 21.25), (60.0, 40.0), (-300.0, 10.0)];
+    let offsets = [
+        (0.0, 0.0),
+        (-5.0, -7.0),
+        (37.5, 21.25),
+        (60.0, 40.0),
+        (-300.0, 10.0),
+    ];
     let grids = [(1i64, 1i64), (4, 3), (9, 7)];
     for &(x, y) in &offsets {
         for &(cols, rows) in &grids {
@@ -63,7 +69,15 @@ fn a_scaled_grid_falls_back_byte_identically() {
     let mut new = Canvas::new(64, 48);
     for ty in 0..4 {
         for tx in 0..6 {
-            blit(&mut old, &tex, (tx * 12) as f64, (ty * 12) as f64, 1.5, 1.5, Blend::Normal);
+            blit(
+                &mut old,
+                &tex,
+                (tx * 12) as f64,
+                (ty * 12) as f64,
+                1.5,
+                1.5,
+                Blend::Normal,
+            );
         }
     }
     blit_tiled(&mut new, &tex, 0.0, 0.0, 1.5, 1.5, 6, 4, Blend::Normal);

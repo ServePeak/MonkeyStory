@@ -12,7 +12,8 @@ fn sprite_record_96_port_view() {
     let bytes = std::fs::read(&path).unwrap();
     let header = find_header(&bytes).unwrap();
     let preamble = find_preamble(&bytes, header).unwrap();
-    let data = bytes[preamble.payload_offset..preamble.payload_offset + preamble.payload_len].to_vec();
+    let data =
+        bytes[preamble.payload_offset..preamble.payload_offset + preamble.payload_len].to_vec();
     let decoded = unshuffle(&preamble, data).unwrap();
     let stream = parse(&decoded).unwrap();
     // The record at STREAM ordinal 96 of the sprites section.
@@ -25,9 +26,13 @@ fn sprite_record_96_port_view() {
             match rec.decode() {
                 Ok(d) => match read(&d) {
                     Ok(sp) => {
-                        println!("sprite 96: name {:?} origin {:?} frames {} dims {:?}",
-                                 sp.name, sp.origin, sp.frames.len(),
-                                 sp.frames.first().map(|f| (f.width, f.height)));
+                        println!(
+                            "sprite 96: name {:?} origin {:?} frames {} dims {:?}",
+                            sp.name,
+                            sp.origin,
+                            sp.frames.len(),
+                            sp.frames.first().map(|f| (f.width, f.height))
+                        );
                         if let Some(f) = sp.frames.first() {
                             println!("frame0 first 8 px:");
                             for x in 0..8usize {

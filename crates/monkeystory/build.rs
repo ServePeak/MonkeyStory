@@ -22,7 +22,10 @@ fn main() {
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
     let ico = manifest.join("../../packaging/icons/monkeystory.ico");
     if !ico.is_file() {
-        println!("cargo:warning=monkeystory icon: {} not found, building without an exe icon", ico.display());
+        println!(
+            "cargo:warning=monkeystory icon: {} not found, building without an exe icon",
+            ico.display()
+        );
         return;
     }
     println!("cargo:rerun-if-changed={}", ico.display());
@@ -38,30 +41,41 @@ fn main() {
     // an absolute path with forward slashes works for both windres and rc.
     let ico_abs = ico.to_string_lossy().replace('\\', "/");
     if let Err(e) = std::fs::write(&rc_path, format!("1 ICON \"{ico_abs}\"\n")) {
-        println!("cargo:warning=monkeystory icon: cannot write {}: {e}", rc_path.display());
+        println!(
+            "cargo:warning=monkeystory icon: cannot write {}: {e}",
+            rc_path.display()
+        );
         return;
     }
     // Try each candidate in order: a stale or broken first hit must not
     // silently drop the icon, so failure moves on to the next tool.
     let mut last_err = String::new();
     for windres in &candidates {
-    let mut cmd = Command::new(windres);
-    // rc.exe (MSVC Resource Compiler) has a different CLI than windres.
-    let is_rc = windres.file_name().is_some_and(|n| n.to_string_lossy().contains("rc")) || windres.to_string_lossy().contains("rc.exe");
-    if is_rc {
-        cmd.arg("/fo").arg(&obj_path).arg(&rc_path);
-    } else {
-        cmd.arg("-O").arg("coff").arg("-i").arg(&rc_path).arg("-o").arg(&obj_path);
-    }
-    match cmd.status() {
-        Ok(status) if status.success() && obj_path.is_file() => {
-            println!("cargo:rustc-link-arg={}", obj_path.display());
-            return;
+        let mut cmd = Command::new(windres);
+        // rc.exe (MSVC Resource Compiler) has a different CLI than windres.
+        let is_rc = windres
+            .file_name()
+            .is_some_and(|n| n.to_string_lossy().contains("rc"))
+            || windres.to_string_lossy().contains("rc.exe");
+        if is_rc {
+            cmd.arg("/fo").arg(&obj_path).arg(&rc_path);
+        } else {
+            cmd.arg("-O")
+                .arg("coff")
+                .arg("-i")
+                .arg(&rc_path)
+                .arg("-o")
+                .arg(&obj_path);
         }
-        other => {
-            last_err = format!("{} failed ({other:?})", windres.display());
+        match cmd.status() {
+            Ok(status) if status.success() && obj_path.is_file() => {
+                println!("cargo:rustc-link-arg={}", obj_path.display());
+                return;
+            }
+            other => {
+                last_err = format!("{} failed ({other:?})", windres.display());
+            }
         }
-    }
     }
     println!("cargo:warning=monkeystory icon: {last_err}, building without an exe icon");
 }
@@ -73,7 +87,13 @@ fn windres_candidates() -> Vec<PathBuf> {
             candidates.push(PathBuf::from(w));
         }
     }
-    for name in ["x86_64-w64-mingw32-windres", "windres", "llvm-windres", "rc.exe", "rc"] {
+    for name in [
+        "x86_64-w64-mingw32-windres",
+        "windres",
+        "llvm-windres",
+        "rc.exe",
+        "rc",
+    ] {
         candidates.push(PathBuf::from(name));
     }
     // Bare names are resolved through PATH by Command; existence here is

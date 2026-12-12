@@ -1540,3 +1540,1683 @@ sets it at window creation) — do not re-litigate. Per `AGENTS.md`, this
 section is the doc-side record; `docs/optimization-rejected.md` gains no
 new entry because nothing was rejected here — the pass-23 skip itself is
 CONFIRMED on Mac hardware.
+
+## Loop iteration 1 — Mac Intel baseline + DEFERRED probes (2026-12-11)
+
+First pass on real Mac hardware (Intel i7-8750H, macOS 15.8.1) under a
+heavily contended host (load 9–52; OrbStack + foreign builds). Every
+number below is CPU-time (`/usr/bin/time -l` user+sys) primary via the
+isolation wrapper (`/tmp/ms_isolation2.sh`: before/after snapshots,
+warmup discarded, interleaved A/B, min-of-N, spread reported; v1
+mis-parsed macOS's one-line `real/user/sys`). Protocol + pickup state:
+`docs/optimization-loop.md`. Spec/plan:
+`docs/superpowers/specs/2026-12-11-optimization-loop-design.md`,
+`docs/superpowers/plans/2026-12-11-optimization-loop.md`.
+
+### Mac baseline (tree boot, release, `--no-default-features`)
+
+| Metric | Value |
+|---|---|
+| Phase shares (cage, 3 runs) | step ~30%, draw events ~30%, collision 17.7%, motion+boundary ~11.5%, begin-step ~4%, input events ~3.6%; sums 3,669.9 / 3,561.8 / 3,146.7 µs/frame (wall phases under load — shares trustworthy, absolutes inflated) |
+| `bench_frames` unpaced | best 4,337 fr/12 s; CPU ≈3.0 ms/frame (spread 3,787–4,337 excl. one burst run) |
+| `bench_synth` alloc | **10,474 B/frame** exact (gate holds on Mac) |
+| Boot to first frame | wall min 0.84 s; CPU 0.82–0.85 s (`--headless=1`, min-of-5) |
+| Peak RSS @300 fr | 178.0–179.5 MB pre-swap; 139.2 MB post-swap (single run) |
+| Present @640×480 | fingerprint 267.1 µs (4,601 MB/s); BGRA→0RGB byte-wise 346.9 µs vs word-mask 524.9 µs (+51% — VM loss re-confirmed on Mac Intel); upload 1,228,800 B/present arithmetic |
+| GPU | UHD 630 (Metal 3) + Radeon Pro 555X; `gpu_parity` not run this iteration, no GPU ms claimed |
+
+### Probes
+
+- **P1 zlib — SHIPPED (Intel).** Full corpus 2,308 blobs
+  (44,360,768 B → 156,397,663 B), all legs byte-identical ×2 runs.
+  Medians run 1: miniz 191.1, flate2 read_to_end (zlib-rs backend)
+  248.9, read_exact 318.6, zlib-rs Inflate direct 221.9 MB/s; run 2:
+  349.2 / 414.2 / 483.1 / 467.2 MB/s (+16…+34% median, same order).
+  Landed: `gmdata::inflate::decompress` (zlib-rs 0.6 direct), 5
+  inflate sites; deflate stays miniz_oxide. Verified: gmdata unit
+  round-trip, headless-300 boot post-swap, cross-checks exit 0
+  (windows-gnu, aarch64-darwin, linux-gnu, android); wasm
+  BLOCKED-offline (bumpalo). AS retest owed. Probe:
+  `/tmp/ms-zlib-probe`. Ledger §4 row amended same change.
+- **P2 fingerprint — NO-GO to ship.** Production FNV-word vs
+  hand-written xxh64 (**not xxh3** — xxh3 needs a real impl to
+  retest; the VM-rejected candidate was xxh3): 169.4/170.4 vs
+  83.3/83.4 µs @640×480; 409.7/397.4 vs 205.2/215.2 µs @1300×550
+  (~2×, all variants pass single-byte-flip checks at 0/mid/last).
+  Ship gate fails on framing: cage never skips (0/300) and the
+  fingerprint is ~5% of the cage frame, so ~2.5% ceiling needs a
+  composed A/B first. Probe kept:
+  `crates/gmgfx/examples/probe_fingerprint_mac.rs`.
+- **P3 allocator — BLOCKED-offline.** No mimalloc/tikv-jemallocator
+  in the cargo cache; DEFERRED stands until fetchable.
+- **P4 LTO=fat (env-only) — NO-GO on this host.** Interleaved
+  `bench_frames`: default walls 2,491(burst)/3,562/4,196 vs LTO
+  4,185/3,912/4,589 fr/12 s; CPU-time medians ≈2.94 vs ≈2.84
+  ms/frame overlap (spread > effect); `bench_synth` 0.65/0.81 vs
+  0.58/0.87 ms fully overlaps. No `[profile.release]` change;
+  quiet-machine rerun owed (DEFERRED). LTO build cost 141 s under
+  load.
+
+Also landed: `bench_frames` gained the pass-23 tree-boot fallback
+(was exe-only; now runs on exe-less boxes like `bench_phases`).
+
+## Loop iteration 2 — boot profile, composed fingerprint A/B (2026-12-11)
+
+Mac Intel, contended host (load 11–36), isolation wrapper v2,
+serialized runs. No code landed — every probe NO-GO/BLOCKED, which is
+the correct outcome recorded with numbers.
+
+- **P7 boot phases (blobs.pack evidence).** `probe_boot_phases`
+  min-of-3 (run 1 eff 0.85 contaminated, runs 2–3 clean): whole
+  `load_path` 455.9 ms (range 455.9–600.3); records.bin read+inflate
+  15.7 ms; **blobs read-compressed-only 67.9 ms (range 67.9–76.8)**
+  vs VM 304.3 ms; read+inflate 606.3 ms (leg absent at tree boot);
+  sound re-inflate 23.6 ms; rayon read+inflate 93.0 ms. Single-file
+  pack ceiling ≈ ≤68 ms warm-cache (~15% of load); cold-cache value
+  unmeasured. Stays DEFERRED with a Mac ceiling — ledger §4 amended.
+- **P8 fingerprint composed A/B — NO-GO.** Harness correction found
+  by the prep subagent: `bench_frames` uses `Recording` and never
+  calls `fingerprint()`; the composed harness is `bench_unchanged`.
+  Interleaved main-tree FNV vs xxh64-variant copy tree (canvas.rs
+  only, tests pass): correctness identical both sides (title
+  299/300 unchanged, cage 0/300). Fingerprint-alone @640×480:
+  FNV 248.1/309.1/224.6 µs vs xxh64 184.5/244.9/202.9 µs — ranges
+  overlap; frame+fingerprint ranges overlap on title and cage.
+  The isolated-microbench 2× (iteration 1) does not compose under
+  contention; production FNV-word stays. Variant kept at
+  `/tmp/ms-fp-variant` (scratch, deletable).
+- **P9 LTO quiet rerun — SKIPPED-contended.** Load never fell below
+  ~9 this iteration; no quiet window existed. Iteration-1 overlap
+  verdict stands as contended-host evidence only; quiet-machine
+  A/B still owed. Do not cite as a quiet verdict.
+- **P10 RAM breakdown — harness limitation.** `mem_profile` reads
+  Linux `/proc/self/status` VmRSS; on macOS it prints 0 MB
+  (tree-only run: load+world 426 ms, 11 instances, RSS 0 MB
+  artifact; `time -l` maxrss 140,980,224 B for the same run).
+  Mac RSS evidence remains `time -l` (139–180 MB). A macOS RSS
+  reader (`getrusage`/`task_info`) is iteration-3 harness work.
+
+## Loop iteration 3 — mem_profile macOS RSS + zlib review fixes (2026-12-11)
+
+- **P11 mem_profile RSS fixed (closes P10).**
+  `crates/gmrt/examples/mem_profile.rs` now reads live RSS on Linux
+  (`/proc` VmRSS) and Windows (`GetProcessMemoryInfo` working set),
+  and peak RSS via `getrusage(RUSAGE_SELF)` on macOS/iOS/Android
+  (`libc` dev-dep; ru_maxrss is bytes on macOS, KiB on Android).
+  Tree-only Mac runs (isolated, eff ≥0.95): RSS 143/130/135/140 MB
+  across warmup+3 vs `time -l` maxrss 150.8/136.7/142.6/147.5 MB —
+  same quantity (peak), agreement within run-to-run spread. Cross-
+  checks exit 0: windows-gnu, aarch64-android, wasm32 (example).
+  Per-stage exe-leg stages still need `MONKEYSTORY_EXE` (BLOCKED-
+  labelled, unchanged).
+- **P12 zlib diff adversarial review — SHIP-WITH-FIXES applied.**
+  Independent read-only review (gauntlet-reviewer) of the iteration-1
+  swap: no blocker/major; unsafe spare-capacity pattern sound;
+  stall→Err cannot spin or truncate; trailing-garbage and adler
+  parity with miniz proven from cached crate sources; lockfile adds
+  exactly one package (zlib-rs 0.6.9, zero deps). Both required
+  fixes landed: zlib-rs feature trim (`default-features=false,
+  features=["std"]`, drops the unused c-allocator extern surface)
+  and boundary/corruption unit tests (32 KiB±1, 1 MiB, trailing
+  garbage, empty input, corrupt adler, mid-stream corruption).
+  Post-fix verification: gmdata unit pass, cross-target checks
+  exit 0, headless-60 boot clean.
+- **Conditional probes rechecked, still blocked:** LTO quiet rerun
+  skipped (load 9–36, never <6); allocator crates still absent
+  from the offline cache; host still Intel x86_64 (AS retest owed).
+
+## Loop iteration 4 — Mac step profile: dispatch overhead refuted (2026-12-11)
+
+Evidence-first (no fix proposed before root cause): `sample` on a
+debug=1 build of `bench_frames` (`CARGO_PROFILE_RELEASE_DEBUG=1`,
+separate target dir `/tmp/optloop-prof-target`; production profile
+untouched), 2×8 s windows, main thread, contended host (load 25–31).
+Shares only — absolutes are contention-inflated. Both windows agree
+to ±0.1pt on every key symbol:
+
+| Symbol (self-time share) | Window A | Window B |
+|---|---|---|
+| `Interp::eval` | 5.3% | 5.4% |
+| `dispatch_one` | 2.1% | 2.1% |
+| `eval_expression` | 1.9% | 1.9% |
+| `registry::lookup` (×2 per builtin call: `interp.rs:398` + inside `check_call`) | 0.6% | 0.6% |
+| `bbox_of` | 7.5% | 7.4% |
+| `slot_of` | 7.8% | 7.5% |
+| `collides_at` | 3.0% | 3.4% |
+| SipHash `write` | 6.4% | 5.5% |
+| `memcmp` | 3.0% | 3.1% |
+| malloc/free | ~7.3% | ~7.5% |
+
+Sample A frame total 846 fr/12 s and B 1,962 fr/12 s under load —
+only the shares are evidence. Inclusive: everything passes through
+`dispatch_one` (~87%), but self-time is what a variable/dispatch
+rewrite could remove, and it is single-digit. The mass under the
+step phase is builtin *execution* — collision queries
+(`place_meeting`-style) reached from step code — plus hash-map
+lookups (`slot_of`) and string compares.
+
+Verdict: the ledger's two DEFERRED rows that demanded a Mac profile
+showing dispatch overhead (D10 interning, bytecode VM) now have one,
+and it shows none. Both stay DEFERRED with the shares recorded
+(`docs/optimization-rejected.md` §3 amended); no variant was built.
+Next addressable bucket: the collision-query path (~18% self) —
+iteration-5 queue item 1 in `docs/optimization-loop.md`. Source map
+(task subagent, read-only): dispatch is cache-hit cheap
+(`action_lists` memoised, jump tables precomputed), `scripts` table
+is parse-once per game; residual per-call costs are the double
+`lookup`, per-instance repeat-count re-parse (`events.rs:248`),
+and per-Set-Variable `format!` alloc (`events.rs:265`) — all
+inside the measured single-digit shares above.
+
+## Loop iteration 5 — collision hasher variant: inside noise (2026-12-11)
+
+Target: the iteration-4 profile's largest addressable bucket
+(`bbox_of`/`slot_of`/`collides_at` ≈18% self + SipHash ~6%).
+Source map (coordinator + task subagent): `id_index` and
+`box_by_id` are `HashMap<i32,_>` with SipHash, get/insert/remove
+only (never iterated for observable order); `instance_get/set`
+bypassed the `slot_of` self-cache by hashing directly; ids are
+monotonic from 100001 and never reused; `collides_at` linear-scans
+every live instance.
+
+Variant (copy tree `/tmp/ms-coll-variant2`, canvas/world only):
+hand-rolled splitmix-finalizer `IdHasher` for both maps +
+`instance_get/set` routed through `slot_of`. Parity on the variant:
+gmrt collision 23 pass, events 17 pass; 2 collision + 1 frame
+failures are the pre-existing `MONKEYSTORY_EXE`-unset gate.
+
+Interleaved A/B (`bench_frames`, CPU-time/frame primary, load
+falling 35→9 through the sequence): medians main 2.411 vs variant
+2.067 ms/frame (−14%), **but pairs flip sign** (+14.3% / −40.5% /
++56.1% per neighbour pair) and `bench_phases` shares overlap
+(collision 19.2% vs 19.7/20.1%; step 29.5% vs 26.6/26.3%; draw
+events swing 28.6→34.0%). Spread exceeds effect → **NO-GO on this
+host per protocol; not landed.** The code is ready for a
+quiet-machine retest (load < ~6), queued first for iteration 6.
+Ledger §7 iteration-5 line records the numbers. Bigger structural
+candidate noted from the map: a grid broadphase for `collides_at`
+(linear scan today) — needs candidate-order equivalence proof
+before any timing claim.
+
+## Loop iteration 6 — collides_at grid design probe (2026-12-11)
+
+Design-only iteration (no code built): the quiet-window bundle
+(P14 hasher retest + LTO) was gate-checked at load 12.7 and skipped
+again (never <6 this iteration); allocator crates still absent;
+host still Intel. Work instead advanced on the iteration-5
+structural candidate with an independent equivalence analysis.
+
+Findings (`crates/gmrt/src/world.rs:1601` `collides_at`):
+- The result is a pure boolean OR over candidates: `&self`, no
+  accumulator, no first-hit identity, read-only mask test; the only
+  writes in-scan are cache fills. **Order-independent** — a grid
+  changes cost profile, not semantics.
+- Every skip must be re-applied per candidate over grid results:
+  self-skip, `solid` filter (when `!against_all`), and
+  `class_blocks` — the last two are **not box-affecting fields**, so
+  pre-filtering them into a build-time grid would go stale on
+  runtime toggles. Hard rule logged in the ledger line.
+- Grid must be built **exclusively from `boxes()`** (the cached
+  `Rc<Vec<(i32, Box2)>>`): that preserves the `bbox_of`-None cases
+  (sprite-less, zero-scale) exactly — a grid from raw positions
+  would wrongly include them.
+- Precedent in-tree: `meeting_at(object==-3)` already does
+  `boxes()` + per-candidate `overlaps` + mask test.
+- Honest bound: a grid removes the candidate-scan share only
+  (~half of the ~18% collides self-time at best; mask/hash costs
+  remain) → expected frame effect single-digit %. Variant spec +
+  differential equivalence test (linear vs grid booleans on
+  synthetic worlds incl. cell-straddling, zero-scale, dead,
+  solid-toggle cases) are iteration 7's first item; no timing
+  claim until then.
+
+## Loop iteration 7 — grid broadphase built, equivalence-proven, timing unproven (2026-12-11)
+
+Variant in copy tree `/tmp/ms-grid-variant` (main tree untouched):
+`collides_at` candidates from a CELL=128 index over `boxes()`
+(lazy `probe_grid` Rc cache, dropped at every boxes-cache
+invalidation; bitset dedup over boxes-vec indices; per-candidate
+self/solid/`class_blocks`/`overlaps`/mask checks verbatim).
+
+Equivalence first (the gate): differential test
+`grid_probe_matches_linear_semantics_on_edge_cases` — 300-wide
+straddler across the 128 boundary, zero-scale (bbox None →
+excluded), dead instance, runtime solid toggle, plus a
+12-position × both-`against_all` sweep against `collides()`
+ground truth with cache invalidation between probes. PASS (one
+test-authoring detour: `place_empty/free` negate `collides_at` —
+assertions initially inverted; grid itself correct, verified by
+debug print `collides_at=true`). Parity suites on variant:
+collision 24 pass, frame 30, events 17 (3 exe-gate failures
+BLOCKED-labelled, pre-existing).
+
+Timing (interleaved, CPU-time/frame, load 10–22 falling):
+all 3 pairs favor the variant (+17.6% / +38.2% / +60.8%),
+medians main 4.563 vs variant 2.100 ms/frame. **Not shippable
+evidence:** main pairs 2–3 absorbed a competitor burst (main
+alone moved 2.549→4.742 ms/frame across pairs) and phases-main
+was contaminated (967 frames, eff 0.75), so the magnitude is
+drift-inflated — direction consistent, size unproven. Per
+protocol: not landed. Quiet retest (load < ~6) is iteration 8's
+first gate item, now covering three ready variants (grid,
+hasher, LTO). The differential test ships with whichever variant
+lands — it pins semantics independent of timing.
+
+## Loop iteration 8 — quiet-window bundle: hasher SHIPPED, grid + LTO inside noise (2026-12-11)
+
+First quiet window of the session (load 5.4–7.8 1-min avg; every run
+eff ≥0.90, most ≥0.96). Three ready variants A/B'd interleaved,
+CPU-time/frame primary:
+
+- **Grid broadphase — NO-GO.** Medians main 2.424 vs grid 2.540
+  ms/frame (−4.8%); pairs +29.4% / −162.5% (variant burst, sys
+  1.07 s) / −1.4%. The iteration-7 direction does not survive a
+  cleaner window. Code + differential test stay in
+  `/tmp/ms-grid-variant`; reopen only on a future profile.
+- **IdHasher — SHIPPED.** All pairs ≥0 (+8.8% / +26.8% / +0.1%);
+  medians 2.393 → 2.183 ms/frame CPU (−8.8%). Landed identically
+  in `crates/gmrt/src/world.rs` (`IdMap` for `id_index` +
+  `box_by_id`, `instance_get/set` via `slot_of`). Main-tree parity:
+  collision 25/25, frame 31/31, events 17/17, headless-60 boot
+  clean. Boundary: one quiet window, one Intel Mac — AS/VM retest
+  owed before claiming those archs. Inventory updated in
+  `docs/performance.md` §3.9.
+- **LTO=fat (env-only) — inside noise, DEFERRED stands.** Medians
+  2.454 vs 3.018 ms/frame; pairs +71% / −23% / −232% with bursts
+  hitting both sides (main-1 1,575 fr, lto-3 1,820 fr in-window).
+  No `[profile.release]` change. Joins iteration 1's contended
+  overlap as the second independent no-signal result.
+
+## Loop iteration 9 — post-hasher re-profile + lookup micro-fix (2026-12-11)
+
+Re-profile (`sample`, debug=1 rebuild from main tree with the
+hasher landed, 2×8 s windows, load 7–10) vs iteration 4:
+
+| Symbol (self share) | Iter 4 A/B | Iter 9 A/B |
+|---|---|---|
+| SipHash `write` | 6.4% / 5.5% | **4.0% / 4.2%** |
+| hash overall | 9.6% / 9.0% | 8.8% / 8.2% |
+| `slot_of` | 7.8% / 7.5% | 5.9% / 6.1% |
+| `bbox_of` | 7.5% / 7.4% | 6.2% / 5.7% |
+| `collides_at` | 3.0% / 3.4% | 5.8% / 5.2% |
+| `cell_candidates` | 5.8% / 5.1% | 8.0% / 8.2% |
+| `registry::lookup` | 0.6% / 0.6% | 0.9% / 1.1% |
+| `Interp::eval` | 5.3% / 5.4% | 5.8% / 5.6% |
+
+The hasher win is corroborated: SipHash share drops ~2pt and the
+id-map path (`slot_of`/`bbox_of`) eases; residual SipHash is the
+remaining maps (scripts/expr/code caches). `collides_at` +
+`cell_candidates` shares rise relatively (smaller denominator,
+same absolute work) — the collision *phase* grid, not the
+`collides_at` broadphase (already NO-GO'd), is the remaining
+bucket, but note collision-phase work is execution, not scan
+overhead the profile can indict further without a dedicated probe.
+
+Single-`lookup` micro-fix (variant `/tmp/ms-lookup-variant`):
+`check_builtin(&Builtin)` removes the second binary search per
+builtin call. Parity clean (gmvm suites pass; the one failure is
+the pre-existing exe-gate panic, identical on main tree).
+Interleaved A/B (main tree already has the hasher, so this
+isolates the lookup change): medians 2.619 vs 1.925 ms/frame
+CPU (+26.5%) with pairs +29.6% / −8.2% / +39.8% — **inside noise
+for this change**: the profile ceiling is ~0.5% (halving a
+0.9–1.1% share), so a 26% median is burst asymmetry, not the
+fix. Not landed on timing evidence; queued with the next interp
+touch (semantics-identical, strictly less work).
+
+## Loop iteration 10 — collision-phase H1+H2 SHIPPED (2026-12-11)
+
+Source map (task subagent): the iteration-9 profile's top bucket
+(`cell_candidates` ~8% self) is broad-phase overhead — SipHash on
+every grid entry/get, two 600-insert SipHash index builds per
+frame (`local_slot`, `slot_of`), and 2–4 `get_ref` hash probes per
+surviving pair. The `seen.fill` is negligible (~12k word-ops).
+Order-invariance of any CELL change proven from code (dispatch
+order comes from `PairKey`, not the grid), but the CELL sweep was
+not taken: second-order vs the hash wins.
+
+Landed identically in `crates/gmrt/src/collision.rs`: cheap
+`IdHasher` for `grid`/`local_slot`/`slot_of`/`processed` +
+`box_object` slot→object array (built once per phase; object is
+immutable per box slot across the phase). Iteration order is
+never observed on any of these maps, so the hasher is
+parity-invisible by construction.
+
+Quiet-window interleaved A/B (`bench_frames`, CPU-time/frame,
+load 4–12, eff ≥0.97): all pairs +19% (+19.3/+19.1/+18.7%);
+medians 2.213 → 1.800 ms/frame. `bench_phases` (single pair):
+step 664.2 → 493.9 µs, collision 425.7 → 344.9 µs, sum
+2,254.9 → 1,802.9 µs/frame. Main-tree parity: collision 25/25,
+frame 31/31, events 17/17, headless-60 boot clean. Boundary: one
+quiet window on one Intel Mac — AS/VM retest owed. Inventory:
+`docs/performance.md` §3.1.
+
+## Loop iteration 11 — tuple caches + expr short-circuit SHIPPED (2026-12-11)
+
+Re-profile after the phase landing (`sample`, debug rebuild,
+2×8 s, load 7–10): SipHash 4.0/4.2% → 2.9/3.0%, hash overall
+8.8/8.2% → 7.5/7.7%; `cell_candidates` share rises relatively
+(9.0/8.8%, smaller denominator). Source map (task subagent):
+highest-frequency SipHash probes left are the tuple caches
+(`action_lists_cache` per dispatch, `has_actions_cache` per
+visible instance per frame) — never iterated observably.
+`globals` is the one map whose iteration order IS observable
+(`game_save` iterates it; `string_globals` stores positions) —
+excluded from any hasher swap.
+
+Landed identically (`world.rs` + `frame.rs`): combining
+`TupleHasher` (`state = finish(state ^ elem)` — `IdHasher`'s
+overwrite semantics would hash only a tuple's last element) for
+the three tuple caches, `U32Map` for draw `ui_roots`, and the
+`expr_cache` probe short-circuited on a `last_expr` hit (H3;
+first attempt panicked `RefCell already borrowed` — the get's
+scrutinee temporary lives across the match arm; scoped get
+fixes it, caught by the events suite before any timing).
+
+Interleaved A/B (CPU-time/frame, load 7–12, eff ≥0.94): all
+pairs +13…+31%, medians 2.491 → 2.048 ms/frame (−17.8%);
+`bench_phases` step 714.8 → 521.0 µs, sum 2,438.5 → 1,887.5 µs.
+Main-tree parity: collision 25/25, frame 31/31, events 17/17,
+headless-60 clean. Cumulative across shipped iterations
+8+10+11 (separate windows, not a composed claim): CPU/frame
+medians ~2.94 → ~1.80 ms. Map H2 (string-keyed hasher for
+scripts/resources/constants, needs a gmvm-side type) queued.
+
+## Loop iteration 12 — string-key hasher bundle: inside noise (2026-12-11)
+
+Variant (`/tmp/ms-str-variant`): Fx-style `ByteHasher` +
+`ScriptTable` alias in gmvm (retpes `Interp.scripts`, `World.scripts`,
+mkboot `scripts_cache`), bundled with the single-`lookup`
+micro-fix (`check_builtin`). `resources`/`constants`/
+`object_by_name` deliberately untouched in this variant — their
+retype cascades into mkboot `Game`'s `OnceLock<Arc<…>>` tables.
+`globals` excluded permanently (save-order observable).
+Compile note: `write_length_prefix` is unstable here
+(`hasher_prefixfree_extras`, E0658) — removed; the default
+`write_usize` still mixes the length.
+
+Parity: gmvm suites pass (1 exe-gate failure identical on both
+trees); gmrt collision 23 + 2 gate, frame 30 + 1 gate, events 17.
+
+Interleaved A/B (CPU-time/frame, load 8–12): medians 2.584 →
+2.134 ms (+17.4%) but pair 2 reverses (−8.9%) and main-3 is
+burst-inflated (3.260 vs own 2.466–2.584 ms/frame); single-pair
+`bench_phases` favors variant (step 644→456 µs, sum 2,199→1,643).
+Spread exceeds the attributable effect (lookup ceiling ~0.5%
+from profile; scripts-probe share never isolated) → **NO-GO
+inside noise, not landed.** Ready for a quiet-window retest with
+more pairs; the bundle must win on pairs, not medians alone.
+
+## Loop iteration 13 — post-tuple re-profile + string-bundle retest (2026-12-11)
+
+Re-profile (`sample`, debug rebuild from main tree, 2×8 s,
+load 5–7) vs iteration 11: SipHash 2.9/3.0% → 2.1/1.7%, hash
+overall 7.5/7.7% → 5.4/5.5% — tuple landing corroborated.
+Remaining SipHash is the string-keyed caches (scripts per
+`Expr::Call` miss-probe, resources/constants per missed var).
+
+String-bundle 5-pair quiet retest (`bench_frames`, CPU-time/
+frame, eff ≥0.98, load 5–7): medians main 1.776 vs variant
+1.751 ms/frame (**+1.5%**); pairs +2.4 / +4.6 / +2.0 / −0.9 /
+−2.2% (3/5 favor, two small reversals). The iteration-12
++17.4% median was burst asymmetry, now quantified: the true
+effect on this host is ~1–2%, below ship-gate clarity.
+**NO-GO, not landed.** Code stays at `/tmp/ms-str-variant`;
+revisit bundled with the resources/constants retype (mkboot
+`Game` OnceLock cascade) or on a quieter machine. `globals`
+exclusion stands (save-order observable).
+
+## Loop iteration 14 — draw-emission map + literal-param template (2026-12-11)
+
+Source map (task subagent): gmrt plan building is already
+reuse-complete (scratch vecs, ping-pong `present` partition,
+pooled arg vec, Rc-shared action lists, encoded-key sort with a
+verified total order). Remaining waste: the `draw_text` double
+`String` allocation (structural to the borrowed-`&[Value]`
+builtin interface), per-instance literal re-parse in
+`eval_param`, and per-comparison `ord_bits` in the sort
+(~0.1–0.3% ceiling). Nothing here touches draw order.
+
+Variant (`/tmp/ms-param-variant`): world-independent params
+(empty, text kinds 1/2, numeric parse, quoted-strip) pre-evaluated
+into the action-lists cache entry; `None` slots live-evaluate as
+before. Strings still clone per instance (template clone), so
+the saving is only trim/parse/branch work. Two implementation
+mistakes caught pre-timing by the suites (entry struct inserted
+mid-`World`; scrutinee-temporary `RefCell` panic in the expr
+probe — scoped get).
+
+Parity on variant: events 17/17, frame 30 + 1 exe-gate,
+collision 23 + 2 exe-gate. Interleaved A/B (CPU-time/frame,
+load 6–9): medians 1.729 → 1.664 ms (+3.8%) but pairs flip
+(+6.3% / −0.9% / −2.7%); single-pair phases favor variant
+(step 648.5→433.4 µs) under falling load. **Inside noise —
+not landed.** The template code stays ready in the copy tree;
+any retest needs a quieter window than load 6–9 provides.
+
+## Loop iteration 15 — collision-phase counts: candidate volume is structural (2026-12-11)
+
+Env-gated counters in a copy tree (`/tmp/ms-count-variant`,
+`MS_COLL_COUNTS=1`, cage via `bench_frames`, 1,800 phases,
+intervals stable to <3%):
+
+| Stage | Per phase (≈per frame) |
+|---|---|
+| Raw cell-member scans | **16,531** |
+| Deduped candidates | 15,110 (91% of raw) |
+| Bbox-overlapping | 2,992 (19.8% of deduped) |
+| Enqueued (allowed pairs) | 10.9 |
+| Mask tests reached | 10.4 |
+
+Interpretation: the phase enumerates ~15k deduped candidates to
+find ~11 real pairs. With CELL=128 over the cage's clustered
+615 boxes, most candidate volume is false positives rejected by
+the `overlaps` re-check — enumeration + re-check work, not hash
+overhead (the SipHash wins already landed in iterations 8/10;
+residual `cell_candidates` self-share ~8.8% in the iteration-13
+profile is this enumeration). A smaller CELL reduces false
+candidates roughly with density² but adds memberships/hash ops;
+order-invariance is proven (dispatch order comes from
+`PairKey`, not the grid), so a CELL sweep is parity-safe by
+construction — but its net sign is unmeasured. Queued as a
+count-probe + A/B sweep (64/96/128), not taken blind.
+
+Quiet retests of the string bundle and param template were
+gate-skipped (load 6.8 > 6 threshold; measured effects ≤4%
+would flip pairs anyway). Allocator crates still absent; host
+still Intel x86_64.
+
+## Loop iteration 16 — CELL sweep: counts halve, frame time unmoved (2026-12-11)
+
+Count probe at four cell sizes (env-parametrized copy tree,
+per phase):
+
+| CELL | Raw members | Deduped | Overlap | Enqueued | Mask tests |
+|---|---|---|---|---|---|
+| 64 | 9,619 | 7,789 | 3,047 | 11.09 | 10.62 |
+| 96 | 13,127 | 11,761 | 3,046 | 11.08 | 10.62 |
+| 128 | 16,837 | 15,377 | 3,046 | 11.08 | 10.62 |
+| 192 | ~28,400 | ~27,100 | 3,046 | 11.08 | 10.62 |
+
+Overlap/enqueued/mask counts are **identical at every CELL** —
+set and order invariance confirmed empirically, on top of the
+iteration-10 proof. CELL=64 const variant (copy tree; parity
+collision 23+2gate, frame 30+1gate, events 17): 5-pair
+interleaved A/B, CPU-time/frame medians main 1.720 vs CELL64
+1.731 ms (−0.7%); pairs +3.3 / −4.6 / −5.8 / +9.8 / +4.2%
+(3/5 favor). **Inside noise — not landed.** Halving candidate
+scans does not move frame time at cage scale: enumeration is
+cache-cheap and finer cells add membership/hash work that eats
+the gain. CELL=128 stands; do not re-sweep without a profile
+showing enumeration ≫8% self-share.
+
+## Loop iteration 17 — string bundle closed; draw-dispatch mapped (2026-12-11)
+
+String-bundle 5-pair retest in a quiet window (load 5.3→10
+mid-run): CPU-time/frame medians main 1.940 vs variant 1.923 ms
+(+0.9%); pairs −3.1 / −14.8 / +3.2 / +1.4 / +0.7% (3/5 favor,
+one large reversal). Together with iteration 13's independent
+1.5% (3/5), the bundle's true effect on this host is ≤2% —
+**door closed, not landed** (revisit only bundled with the
+resources/constants retype, which changes the measured size).
+Param-template retest gate-skipped (load rose above 6).
+
+Draw-dispatch inline map (per Draw-event instance):
+`get_ref` in `draw_instance`, `has_actions_cached` tuple probe,
+`get_ref` again in `dispatch_inner`, `action_lists` probe + Rc
+clone, then classification's third `get_ref` + `objects.get`.
+The ordered items carry only ids, forcing re-resolution
+(≈3 `slot_of` probes per drawn instance). A slot-carrying
+`DrawItem` could save ~2 probes/instance (~1,200/frame at cage
+scale, est. <1% of frame) — below what this host can resolve;
+recorded, not built. The implicit-sprite path (majority) is
+already one probe + one push.
+
+No code landed this iteration. Gates: allocator 0 crates, host
+Intel x86_64, AS retests still owed.
+
+## Loop iteration 18 — draw-dispatch resolution map; param retest gated (2026-12-11)
+
+Param-template quiet retest gate-skipped (load 10.3 at gate);
+still owed one load<6 run.
+
+Draw-dispatch map (task subagent, read-only): per visible
+instance with a Draw event — `get_ref` (draw_instance) +
+`has_actions_cached` tuple probe + `get_ref` again
+(`dispatch_inner`) + `action_lists` probe/Rc clone +
+classification `get_ref`/`objects.get`: **3 IdMap + 2 TupleMap
+probes + 1 Rc clone**. Implicit-sprite instances pay 2 IdMap +
+1 TupleMap. Ordered items carry only ids, forcing the
+re-resolution; carrying `(slot, id)` with id-validation
+fallback is parity-safe (spawn appends slots, destroy only
+flips `alive`, purge never runs inside `dispatch_draw`), saving
+~2 probes per Draw-event instance and ~1 per implicit one.
+
+Honest ceiling: `dispatch_draw` self-share is ~2.5% of samples,
+so resolution overhead is a sub-1% frame effect — below what
+this contended host can resolve (every ≤4% effect in
+iterations 12–17 flipped pairs). Recorded, not built; revisit
+only with a re-profile showing dispatch_draw self ≫2.5% or on a
+quieter machine. No code landed this iteration.
+
+## Loop iteration 19 — raster seam mapped: no ≥5% cut exists there (2026-12-11)
+
+Param-template retest gate-skipped again (load 10.5).
+
+Raster-seam source map (task subagent): the banded parallel
+path **never engages at room sizes** — cage surfaces are
+307,200 px (640×480), 352,000 (640×550), 715,000 (1300×550), all
+below the 1M-px gate, and a single `Line`/unfilled-`Ellipse` op
+forces serial regardless. What actually runs serially is
+sub-1%: a discriminant-only canvas-dependent rescan, one
+`origins` BTree probe per `Sprite` op, and (when the pass-23
+skip is armed) the signature fold already measured at
+7.3–12.4 µs. The expensive machinery (per-band replay, origins
+clone per band, font-map clones) is dead code for this game.
+Ranked micro-hypotheses (indexed origins, cached signature
+sub-hash, gate-before-rescan) are all expected NO-GO under the
+≥5% rule; the ≥1M gates stand (pass-19 Mac regression).
+
+Measurement gap recorded: raster's share of the present phase
+is unmeasured by every existing harness (`bench_phases` =
+`Recording`, `bench_present` synthetic, `bench_rows` needs the
+exe). If ever needed, a paired Recording-vs-`FrameRenderer`
+run (`bench_unchanged` tree fallback) isolates it. No code
+landed this iteration.
+
+## Loop iteration 20 — raster share measured: ~78% of the cage frame (2026-12-11)
+
+Param-template retest gate-skipped (load 6.1–9.3 across checks).
+
+Raster share, paired same-tree measurement on this Mac:
+`bench_unchanged` (real `FrameRenderer`, cage 640×550) reports
+frame+fingerprint 9,540.6 / 8,880.6 µs/frame and fingerprint-alone
+253.9 / 237.0 µs. Sim+emission+partition from `bench_phases`
+(`Recording`, no raster) sums 1,983.4 µs/frame in the same
+window. Subtraction: raster ≈ **6,660–7,303 µs/frame — 77–79%
+of the full frame** (±10pt honesty: cross-harness subtraction
+under load ~8, different frame counts). Title screen for
+contrast: 2,856.0 / 2,661.4 µs frame+fingerprint at 640×480.
+
+This closes iteration 19's measurement gap and reframes the
+remaining headroom: every shipped win this session (hashers,
+tuple caches) attacked the ~22% sim/emission slice. The
+rasteriser's blit kernels are the dominant cost and the
+iteration-21 target, measured with a rasterising harness
+(`bench_unchanged` shape) — subject to all standing rules
+(byte-identical output, ≥1M gates, pass-20/21 kernel verdicts).
+
+## Loop iteration 21 — raster profile + kernel map: no ≥5% cut (2026-12-11)
+
+Sample profile of the real raster path (debug build of
+`bench_unchanged`, 10 s window, 3,932 leaf samples, cage
+frame+fingerprint 11,848 µs/frame under load):
+
+| Symbol (self share) | % |
+|---|---|
+| `blit_tiled` | 23.2% |
+| `with_tex_row` (thread-local, all blit entry points) | ~12.6% combined |
+| `CompactPixels::row_rgba` | 5.9% |
+| `background_layers` | 4.7% |
+| `Canvas::get` | 4.3% |
+| `fingerprint` | 3.6% |
+| `blit_part` | 3.2% |
+
+Kernel source map (task subagent): dispatch is already
+slot-indexed (the one remaining map is the origins `BTreeMap`
+probe per Sprite op, ≪1%). Fast paths are already copy-based
+(opaque runs → one `copy_from_slice`); `div255` is shift/add,
+exhaustively exact — blend cost is load/compute/store, not
+division. Identified excesses are per-pixel bounds/index
+re-computation in partial-alpha/scaled paths and two f64
+divisions per pixel in the rotated-tinted path — real but
+small shares. Honest verdict: **no ≥5% cut exists in this seam
+on current evidence**; most of the 78% is genuine per-pixel
+copy/blend bandwidth at 640×550, consistent with the
+pass-20/21 widening rejections. Micro-candidates (indexed
+origins, hoisted tex-row access) recorded in the map; none
+built (below the ≥5%/resolvability bar). No code landed.
+
+## Loop iteration 22 — text-op census: double-alloc is a non-issue (2026-12-11)
+
+Param-template retest gate-skipped (load 6.9; fifth skip — the
+<6 window never held long enough this session except briefly
+during iterations 8/13/17's runs).
+
+Text-op census (env-gated counters in a copy tree, cage,
+1,800 frames): **14.0 `Op::Text` ops/frame** of 165 total ops
+(8.5%), 0 in overlay, ~34 overlay ops/frame overall. The
+iteration-14 map's headline gmrt-side waste — `draw_text`'s
+double `String` allocation (`eval_param` → `Value::Str` →
+`str_arg` clone → `Op::Text`) — therefore touches ~14 strings
+per frame against ~600 instances: negligible, closed as a
+non-issue at cage scale. (A text-heavy room would need its own
+count before revisiting; none is known.) No code landed.
+
+## Loop iteration 23 — motion+boundary mapped; param retest gated (2026-12-11)
+
+Param-template retest gate-skipped (load 8.8; sixth skip).
+
+Motion+boundary map (inline; the dispatched subagent failed to
+generate): the motion loop is `pre_step` (friction/gravity field
+updates) + `apply` (`x += hspeed`) over live instances — no
+hash probes, no allocations. The phase's real costs are
+structural: the wholesale `invalidate_boxes()` after motion
+forces a full `boxes()` rebuild (~600 `bbox_of` probes) at the
+next query — load-bearing, since stale boxes strand movers
+(documented invariant) — and the boundary pass's per-test live
+scans with object-grouped dispatch (runner semantics). At
+8–12% of frame total, mostly necessary work, **no ≥5%-of-frame
+cut exists here**. No code landed.
+
+## Loop iteration 24 — animation advance mapped; param retest gated (2026-12-11)
+
+Param-template retest gate-skipped (load 7.3; seventh skip).
+
+Animation/facing map (inline): per live instance the advance
+pass resolves `sprite_frame_count_for` (`sprite_of` — inline
+fast path, parent-chain walk worst case — plus one `sprites`
+BTreeMap probe), then a floor+compare wrap test. `face_sprites`
+does one `facing_pairs` BTreeMap probe per moving non-player
+instance. Both passes are already scratch-buffered two-pass
+shapes (immutable resolve, mutable apply) with no per-instance
+allocation. The only structural item is the ~600/frame frames
+probe — sub-1%. **No ≥5% cut exists in this pass.** With this,
+every sim bucket has been mapped: step/dispatch (refuted),
+collision (counted), draw emission (reuse-complete), motion
+boundary (structural), animation (trivial). Remaining work is
+hardware-gated or L-effort presenter passes.
+
+## Loop iteration 25 — begin-step/input/alarms mapped; param retest gated (2026-12-11)
+
+Param-template retest gate-skipped (load 6.5; eighth skip).
+
+Phase map (inline): pre-step snapshot is one field-copy pass
+over live instances; alarms iterate registered objects only
+(one pooled id buffer, no 957-object rescan — already the
+shipped shape); `set_input` computes edges via sorted-merge
+with retained capacity (the old four-BTreeSet shape is gone).
+The one per-frame clone (`held` keys) is load-bearing for
+edge derivation (ledger §3: taking the tables broke release
+edges). Begin-step/input/alarms together are ~9% of frame and
+already scratch-buffered — **no ≥5% cut exists here**. With
+this, every frame phase is mapped: purge/input, begin-step,
+alarms, input events, step, motion+boundary, draw events,
+collision, end-step+present, animation — plus raster (78%,
+bandwidth) and the present seam (parallel path gated off).
+Remaining work is hardware-gated or L-effort presenter work.
+
+## Loop iteration 26 — purge+present mapped; param retest gated (2026-12-11)
+
+Param-template retest gate-skipped (load 6.6; ninth skip).
+
+Purge/present map (inline): `purge_dead` is a linear scan
+removing dead ids from the index, early-exiting when nothing
+died and compacting only at ≥¼ dead — no-op in the common
+case. `present` partitions ops in O(ops) moves with advancing
+range cursors (no per-op scans), six world-held scratch vecs
+with retained capacity, a borrowed-slice renderer handoff,
+and the pass-23 signature fold (already measured 7.3–12.4 µs).
+**No ≥5% cut exists in either.** With this, every fixed cost
+in the frame spine is mapped. Remaining work is
+hardware-gated (quiet retests, AS/VM, allocator, GUI) or
+L-effort presenter passes (A5/A1/A2).
+
+## Loop iteration 27 — draw-event census: 92.5% take the Draw path (2026-12-11)
+
+Param-template retest gate-skipped (load 7.1; tenth skip).
+
+Draw census (env-gated counters in a copy tree, cage, 900,000
+`draw_instance` calls): **555 instances/frame run a Draw event
+(92.5%)**, 45 take the implicit-sprite path (7.5%), 0 are dead
+before their turn. The draw phase is therefore overwhelmingly
+genuine Draw-event GML execution — the implicit fast path is
+nearly irrelevant at cage scale, and the iteration-18
+resolution-probe overhead (3 probes × ~555 instances) remains
+sub-1% by the profile arithmetic (dispatch_draw self ~2.5%).
+No code landed.
+
+## Loop iteration 28 — step-dispatch census: zero wasted dispatch (2026-12-11)
+
+Param-template retest gate-skipped (load 10.2; eleventh skip).
+
+Step census (env-gated counters in a copy tree, cage):
+600,000 dispatches with **0 skipped-dead** over ~5,429 frames
+≈ **110 dispatches/frame** across the step-family phases,
+zero wasted — `object_phase`'s memoised phase-object list
+means dispatch only fires for instances that have events, and
+the alive-check never rejects at cage scale. Step cost is
+genuine execution on ~110 instances/frame, corroborating
+iteration 4's profile verdict (eval self ~5–6%) from the count
+side. No code landed.
+
+## Loop iteration 29 — composed census on the current tree (2026-12-11)
+
+Param-template retest gate-skipped (load 13.5; twelfth skip —
+the 1-min load average never stayed under 6 long enough for a
+5-pair run this session except during iterations 8/13/17).
+
+Census on the current tree (all shipped wins in: zlib inflate,
+id-hasher, phase maps + `box_object`, tuple caches + expr
+short-circuit), isolation wrapper, load 10–14:
+
+| Metric | Value |
+|---|---|
+| `bench_frames` CPU/frame | 2.97 / 2.77 / 2.35 ms (eff ≥0.94) |
+| `bench_phases` sum (wall, load-inflated) | 2,819.6 µs/frame (step 27.8%, draw 34.7%, collision 17.2%) |
+| `bench_synth` alloc | **10,474 B/frame** (exact — gate holds) |
+
+Reference shape only (different load regimes, no composed
+claim per the ledger method rule): iteration-1 baseline best
+was ~2.8 ms wall / ~3.0 ms CPU per frame at load 9–52. The
+current tree sits in the same band under heavier load, which
+is consistent with — but does not by itself prove — the
+per-change A/B wins recording −8.8% / −19% / −17.8% in their
+own windows. No code landed this iteration.
+
+## Loop iteration 30 — end-step+present mapped; param retest gated (2026-12-11)
+
+Param-template retest gate-skipped (load 9.7; thirteenth skip).
+
+End-step+present map (inline): `window_roots_into` is an
+O(UI instances × roots) linear scan run twice per frame (a
+handful of windows — trivial); `settle_window_children` and
+`carry_windows_across_camera` are early-exit field shifts
+(no-op when the camera/root didn't move); `step_event(2)` is
+the already-mapped dispatch path; the present partition was
+mapped in iteration 26 (O(ops) moves, advancing cursors,
+measured signature fold). The phase totals ~2–3% — **no ≥5%
+cut exists here**. With this, every frame phase and seam is
+mapped or counted. Remaining work is hardware-gated
+(quiet retests, AS/VM, allocator, GUI) or L-effort presenter
+passes. No code landed.
+
+## Loop iteration 31 — RAM census refresh (2026-12-11)
+
+Param-template retest gate-skipped (load 10.0; fourteenth skip).
+
+RAM/boot census on the current tree (isolation wrapper,
+`/usr/bin/time -l`, load 10–11):
+
+| Metric | Value |
+|---|---|
+| Peak RSS @300 frames | **150.5 MB median** (149.3 / 150.5 / 156.6 MB; wall eff ~0.07 reflects 30 Hz pacing — RSS is per-process and valid) |
+| Boot to first frame (`--headless=1`) | wall min 0.55 s; CPU 0.52–0.59 s (eff ≥0.945, clean) |
+
+Reference shape from iteration 1 (different load regimes — a
+census, not a composed claim): peak RSS was 178.0–179.5 MB
+pre-swap and 139.2 MB in a single post-swap run; boot was
+0.84 s wall / 0.82–0.85 s CPU. The current tree (zlib swap +
+four hash wins landed) boots faster in this window and peaks
+in the same ~140–157 MB band. No code landed this iteration.
+
+## Loop iteration 32 — camera/view follow mapped; param retest gated (2026-12-11)
+
+Param-template retest gate-skipped (load 9.7; fifteenth skip).
+
+View-follow map (inline): `update_views` resolves each view's
+target via `first_of_object` (tree-bucket read, no room scan)
+into a fresh per-frame `BTreeMap` (~8 entries), then
+`view::update` does per-view axis arithmetic (`step_axis`).
+The BTreeMap is the one un-scratched per-frame allocation in
+the frame spine, but at ≤8 entries it is sub-1% by
+construction. **No ≥5% cut exists here.** No code landed.
+
+## Loop iteration 33 — scope vars.get mapped; param retest gated (2026-12-11)
+
+Param-template retest gate-skipped (load 10.8; sixteenth skip).
+
+Scope map (inline): `vars.get` checks the `global_names` set
+with an empty-set fast path (most scopes declare none), scans
+locals linearly (small frames), then falls through to host
+`instance_get` (view-var match, then the D23 sorted-vec binary
+search on the instance). Lookups are borrowed throughout —
+only indexed globals allocate a key string. The remaining
+cost is name comparison inherent to string-keyed variables,
+i.e. D10-interning territory, already profile-refuted as a
+frame mover in iteration 4 (eval self ~5–6% in total).
+**No ≥5% cut exists here.** No code landed.
+
+## Loop iteration 34 — program_for mapped; param retest gated (2026-12-11)
+
+Param-template retest gate-skipped (load 10.4; seventeenth skip —
+the 1-min load has not stayed under 6 since iteration 17's run).
+
+`program_for` map (inline): the one-entry `last_code` memo
+compares full source text first — the common object-grouped
+case never hashes; the `code_cache` SipHash probe runs only on
+object switches, and parsing happens once per distinct source.
+Already the shipped shape (sibling to iteration 11's
+`expr_cache` short-circuit). **No ≥5% cut exists here.** No
+code landed.
+
+## Loop iteration 35 — run_gml_for_targets mapped; param retest gated (2026-12-11)
+
+Param-template retest gate-skipped (load 11.0; eighteenth skip).
+
+`run_gml_for_targets` map (inline): the non-inverted path is a
+direct `run_instance_code` call (program_for memo + pooled
+scope, mapped iteration 34); the inverted/object applies-to
+paths mirror `run_for_targets`' scratch discipline (taken-out
+id buffer, self rebind per target). No per-code-action overhead
+beyond the execution itself. **No ≥5% cut exists here.** No
+code landed.
+
+## Loop iteration 36 — action_args pool mapped; param retest gated (2026-12-11)
+
+Param-template retest gate-skipped (load 11.0; nineteenth skip).
+
+`action_args` pool map (inline): one pooled buffer plus an
+in-use guard; a re-entrant call (a handler dispatching another
+action while args are live) takes a fresh `Vec` and drops it
+on return instead of pooling. Re-entrancy requires a builtin
+that dispatches events mid-call — collision handlers mainly —
+rare by construction at cage scale. **No ≥5% cut exists
+here.** No code landed.
+
+## Loop iteration 37 — args_scratch pool mapped; param retest gated (2026-12-11)
+
+Param-template retest gate-skipped (load 15.6; twentieth skip).
+
+`args_scratch` map (inline): `take_vals` pops a pooled `Vec`
+(allocating only at first reach of each nesting depth),
+`put_vals` pushes it back cleared; error paths drop the
+buffer rather than recycle it (correctness over recycling,
+by design). Steady-state per-eval allocation is zero.
+**No ≥5% cut exists here.** No code landed.
+
+## Loop iteration 38 — scope pool mapped; param retest gated (2026-12-11)
+
+Param-template retest gate-skipped (load 12.5; twenty-first skip).
+
+Scope-pool map (inline): `take_scope` pops a pooled `Scope`
+(pool cap 8) and `reset()`s it; `return_scope` pools up to 8
+scopes and drops extras. Steady-state allocation is zero
+after warmup. **No ≥5% cut exists here.** No code landed.
+
+## Loop iteration 39 — encode_index mapped; param retest gated (2026-12-11)
+
+Param-template retest gate-skipped (load 10.9; twenty-second skip).
+
+`encode_index` map (inline): pure integer packing for
+0/1/2-component indices (saturating multiply/add; bounds
+already checked in `one`), no allocation; reached only on
+indexed variable accesses, the minority path. **No ≥5% cut
+exists here.** No code landed.
+
+## Loop iteration 40 — resource_reference mapped; param retest gated (2026-12-11)
+
+Param-template retest gate-skipped (load 9.6; twenty-third skip).
+
+`resource_reference` map (inline): `is_qualified_reference` is
+a cheap character scan; resolution is one `object_by_name`
+hash probe (index built at boot; the linear scan remains only
+as fallback for hand-built test worlds). **No ≥5% cut exists
+here.** No code landed.
+
+## Loop iteration 41 — view_var fallthrough mapped; param retest gated (2026-12-11)
+
+Param-template retest gate-skipped (load 8.5; twenty-fourth skip).
+
+`view_var`/`world_variable` map (inline): both are string-match
+chains on the `instance_get` fallthrough — every ordinary
+variable read pays the miss (worst case ~15 compares) before
+the D23 sorted-vec binary search. Inside the already-refuted
+eval share (5–6% total, iteration 4). **No ≥5% cut exists
+here.** No code landed.
+
+## Loop iteration 42 — builtin dispatch mapped; param retest gated (2026-12-11)
+
+Param-template retest gate-skipped (load 9.2; twenty-fifth skip).
+
+Builtin-dispatch map (inline): `Host::call` probes the scripts
+table, then `builtins::call` runs a string match (~104
+top-level arms over 2,283 lines); with the registry binary
+search before it in `Expr::Call`, per-call dispatch totals
+2 string-keyed probes + the match — all inside the
+profile-refuted eval share (iteration 4: eval self ~5–6%
+including bodies). **No ≥5% cut exists here.** No code landed.
+
+## Loop iteration 43 — object_grouped mapped; param retest gated (2026-12-11)
+
+Param-template retest gate-skipped (load 8.9; twenty-sixth skip).
+
+`object_grouped` map (inline): in-place
+`sort_unstable_by_key` recomputing `object_and_slot` per
+comparison — the same shape the draw sort encoded away in
+pass 23 — but applied only to small id sets (boundary and
+mouse enter/leave groups, handfuls per frame). A precomputed
+key would save recomputation on sets that are sub-1% by
+construction. **No ≥5% cut exists here.** No code landed.
+
+## Loop iteration 44 — draw-sort key mapped; param retest gated (2026-12-11)
+
+Param-template retest gate-skipped (load 8.5; twenty-seventh skip).
+
+Draw-sort map (inline): `sort_unstable_by_key` recomputes the
+5-field encoded key (2× `ord_bits`) per comparison over
+~600–900 ordered items (~5.5–9k comparisons/frame). The whole
+sort was measured at 55–82 µs in pass 23, so the recomputation
+slice is ~10–20 µs/frame (~0.1% of the raster-inclusive
+frame). Precomputing encoded depths at push time (the
+iteration-14 map's H1) is recorded, not built — below this
+host's resolvability. **No ≥5% cut exists here.** No code landed.
+
+## Loop iteration 45 — step_axis mapped; param retest gated (2026-12-11)
+
+Param-template retest gate-skipped (load 8.5; twenty-eighth skip).
+
+`step_axis` map (inline): pure integer arithmetic per view per
+axis (~16 calls/frame across ~8 views), one
+`round_ties_even` each — nanoseconds. **No ≥5% cut exists
+here.** No code landed.
+
+## Loop iteration 46 — follower fallback mapped; param retest gated (2026-12-11)
+
+Param-template retest gate-skipped (load 8.8; twenty-ninth skip).
+
+`follower` map (inline): the iterator-based view-follow helper
+has **zero production callers** — only its own unit test
+references it; `World::view_target` (tree-bucket read) is the
+shipped path. No cost, no cut; recorded so it isn't
+re-investigated. No code landed.
+
+## Loop iteration 47 — sprite_of mapped; param retest gated (2026-12-11)
+
+Param-template retest gate-skipped (load 11.3; thirtieth skip).
+
+`sprite_of` map (inline): fast path returns
+`inst.sprite_index` directly when set (the game's common
+case — the game sets it for every facing/attack); the
+parent-chain walk runs only for sprite-less instances,
+bounded at 64 Vec-index hops. Called per implicit draw and
+per animation frames resolve. **No ≥5% cut exists here.** No
+code landed.
+
+## Loop iteration 48 — mask_of mapped; param retest gated (2026-12-11)
+
+Param-template retest gate-skipped (load 11.2; thirty-first skip).
+
+`mask_of` map (inline): one Vec index + branch on the object
+def's mask field, falling back to `sprite_of` (mapped
+iteration 47). **No ≥5% cut exists here.** No code landed.
+
+## Loop iteration 49 — mask_for mapped; param retest gated (2026-12-11)
+
+Param-template retest gate-skipped (load 14.0; thirty-second skip).
+
+`mask_for` map (inline): length check + floor/modulo + Vec
+index per test — arithmetic only, no probes. **No ≥5% cut
+exists here.** No code landed.
+
+## Loop iteration 50 — pixel-test mapped; param retest gated (2026-12-11)
+
+Param-template retest gate-skipped (load 11.7; thirty-third skip).
+
+`masks_overlap_at` map (inline): the unit-scale fast path is
+word-parallel `overlaps_bits` per row (pass 22, shipped); the
+scalar fallback hoists row terms out of the pixel loop. Mask
+tests reached ≈10.4/frame (iteration-15 census), so even a
+perfect kernel saves <1% of frame. **No ≥5% cut exists
+here.** No code landed.
+
+## Loop iteration 51 — overlaps_bits mapped; param retest gated (2026-12-11)
+
+Param-template retest gate-skipped (load 10.6; thirty-fourth skip).
+
+`overlaps_bits` map (inline): 64-bit word-at-a-time AND with
+unaligned-shift assembly per word — the pass-22 shipped
+kernel, equivalence-tested across word alignments in-tree
+(`sprite.rs:732`). At ~10 mask tests/frame it is <1%
+regardless. **No ≥5% cut exists here.** No code landed.
+
+## Loop iteration 52 — MaskPixels::has mapped; param retest gated (2026-12-11)
+
+Param-template retest gate-skipped (load 8.7; thirty-fifth skip).
+
+`MaskPixels::has` map (inline): bounds check + word index +
+shift/mask — three operations. **No ≥5% cut exists here.** No
+code landed.
+
+## Loop iteration 53 — word_at mapped; param retest gated (2026-12-11)
+
+Param-template retest gate-skipped (load 10.9; thirty-sixth skip).
+
+`word_at` map (inline): bounds-checked fetch + optional second
+fetch + shift/or per word, with an aligned fast path when the
+bit offset is 0 — already minimal for unaligned bit streams.
+**No ≥5% cut exists here.** No code landed.
+
+## Loop iteration 54 — row_rgba in-place expansion: inside noise (2026-12-11)
+
+Param-template retest gate-skipped (load 11.3; thirty-seventh skip).
+
+Map find: palette rows allocated a fresh `Vec` per row inside
+`row_rgba` only for `with_tex_row` to copy it into the
+thread-local `ROWBUF` — two allocations/copies per palette row
+on the hottest raster path (`row_rgba` was 5.9% self in the
+iteration-21 profile). Variant (`/tmp/ms-rowbuf-variant`):
+`CompactPixels::expand_row_into` fills the caller's buffer in
+place (identical bytes, same `None` contract).
+
+Parity: gmgfx 17/17, gmdata 2/2, gmrt gate-only failures;
+rasterising A/B correctness identical (title 299/300, cage
+0/300 unchanged both sides). Timing at load 13–18 falling:
+cage pairs +5.3% / +5.2% / −1.8%, medians +5.2% — drift-
+inflated, inside noise per protocol. **Not landed**; queued
+for a quiet-window retest with the other ready variants.
+
+## Loop iteration 55 — background_layers mapped; retests gated (2026-12-11)
+
+Quiet retests gate-skipped (load 10.4; param template 38th skip).
+
+`background_layers` map (inline): signature-skip check first
+(cheap), then serial clear fill + behind paint at room sizes;
+the banded rayon clear fill engages only at ≥4M canvas bytes
+(`pixels.len() >= 1<<22`) — never at room sizes, and the
+comment records why (pool join cost more than it saved on the
+Mac). **No ≥5% cut exists here.** No code landed.
+
+## Loop iteration 56 — signature fold mapped; retests gated (2026-12-11)
+
+Quiet retests gate-skipped (load 9.3).
+
+`signature_inputs_fold` map (inline): the origins sub-fold
+iterates ~957 entries × 3 FNV words per armed frame, plus
+fonts and layers — but the whole signature was measured at
+7.3–12.4 µs in pass 23 and runs only when the desktop skip is
+armed (HUD off). **No ≥5% cut exists here.** No code landed.
+
+## Loop iteration 57 — advance_offsets mapped; retests gated (2026-12-11)
+
+Quiet retests gate-skipped (load 8.6).
+
+`advance_offsets` map (inline): resize-check + two float adds
+per enabled layer (~8 layers/frame) — nanoseconds. **No ≥5%
+cut exists here.** No code landed.
+
+## Loop iteration 58 — layers() mapped; retests gated (2026-12-11)
+
+Quiet retests gate-skipped (load 8.9).
+
+`layers()` map (inline): skip-guard + offset advance (mapped
+iteration 57) + a ≥1M-px banded gate that never engages at
+room sizes (in-code comment records the Mac measurement behind
+it) → serial tiled blit (mapped iteration 21). **No ≥5% cut
+exists here.** No code landed.
+
+## Loop iteration 59 — layers_serial mapped; retests gated (2026-12-11)
+
+Quiet retests gate-skipped (load 9.8).
+
+`layers_serial` map (inline): per enabled layer, one
+slot-indexed texture get + offset read, then stretch→`blit`
+or tiled→`blit_tiled` (both mapped iteration 21). **No ≥5%
+cut exists here.** No code landed.
+
+## Loop iteration 60 — tiled-wrap mapped; retests gated (2026-12-11)
+
+Quiet retests gate-skipped (load 8.7).
+
+Tiled-wrap map (inline): two `rem_euclid` + ceil/div arithmetic
+per layer (~8 layers/frame) — nanoseconds; the paint itself
+is the already-mapped `blit_tiled`. **No ≥5% cut exists
+here.** No code landed.
+
+## Loop iteration 61 — blit_tiled dense path mapped; retests gated (2026-12-11)
+
+Quiet retests gate-skipped (load 8.6).
+
+`blit_tiled` dense-path map (inline): per row one
+`rem_euclid` + `with_tex_row` call; per pixel a bounds-checked
+`row_alpha` load; opaque runs become one `copy_from_slice`.
+The 23.2% self-share from the iteration-21 profile is this
+copy+scan work at tile coverage — bandwidth, not overhead.
+**No ≥5% cut exists here.** No code landed.
+
+## Loop iteration 62 — scaled-blit mapped; retests gated (2026-12-11)
+
+Quiet retests gate-skipped (load 9.0).
+
+Scaled-blit map (inline): the nearest path is row-at-a-time
+with opaque-run copies (same shape as tiled); the scaled path
+resolves the x-mapping once into the B9 column table, so
+per-pixel work is a table lookup + alpha test + copy/blend.
+**No ≥5% cut exists here** beyond iteration 21's verdicts.
+No code landed.
+
+## Loop iteration 63 — rotated-blit mapped; retests gated (2026-12-11)
+
+Quiet retests gate-skipped (load 9.0).
+
+Rotated-blit map (inline): the rot=0 tinted path recomputes
+two f64 divisions per pixel identically per row/column (a
+reciprocal hoist would change rounding at texel boundaries —
+byte-identity risk); the rot≠0 path walks the bounding box
+with an inverse rotation per pixel. Both are rare at cage
+scale (most sprites are untinted/unrotated and take the
+`blit` fast path). **No ≥5% cut exists here.** No code landed.
+
+## Loop iteration 64 — blend path mapped; retests gated (2026-12-11)
+
+Quiet retests gate-skipped (load 10.6).
+
+Blend map (inline): the partial-alpha path does a bounds
+check + `get` + 3×`div255` (shift/add) + `set` with its own
+bounds/index recalculation per pixel — redundant index math
+the dense-row callers already hold, but only on partial-alpha
+pixels, a minority of raster volume (blend bodies were not
+top symbols in the iteration-21 profile). Hoisting needs a
+row-slice API change across callers. **No ≥5% cut exists
+here.** No code landed.
+
+## Loop iteration 65 — Canvas get/set mapped; retests gated (2026-12-11)
+
+Quiet retests gate-skipped (load 10.5).
+
+Canvas map (inline): `get`/`set` each redo `in_bounds` +
+multiply-add index per pixel; `blend_pixel` pays bounds
+twice (own check + `get` + `set`). Dense-row callers already
+hold `dst_base`, so a row-slice blend could skip the
+recomputation — but partial-alpha pixels are the minority
+path (iteration 64) and `Canvas::get` self-share was 4.3%
+across all callers (iteration 21). **No ≥5% cut exists
+here.** No code landed.
+
+## Loop iteration 66 — in_bounds mapped; retests gated (2026-12-11)
+
+Quiet retests gate-skipped (load 16.6).
+
+`in_bounds` map (inline): four compares — already minimal.
+Skipping it needs the row-slice API change (iterations 64–65),
+sub-5% ceiling. **No ≥5% cut exists here.** No code landed.
+
+## Loop iteration 67 — fill mapped; retests gated (2026-12-11)
+
+Quiet retests gate-skipped (load 17.2).
+
+Fill map (inline): `fill_pixels` already uses 16-byte wide
+copies (a prior ~1.3 ms VM win at 640×480 is recorded
+in-source); `chunks_exact_mut(16)` plus a remainder path.
+This is a memory-bandwidth-bound full-canvas write with no
+algorithmic saving left. **No ≥5% cut exists here.** No code
+landed.
+
+## Loop iteration 68 — div255 mapped; retests gated (2026-12-11)
+
+Quiet retests gate-skipped (load 17.0).
+
+`div255` map (inline): `(x + 1 + (x >> 8)) >> 8` — two adds
+and a shift, already minimal and inlinable (`const fn`);
+exact on the reachable range (tested). **No ≥5% cut exists
+here.** No code landed.
+
+## Loop iteration 69 — subagent audit: no unmapped candidate (2026-12-11)
+
+Quiet retests gate-skipped (load 11.9 at record).
+
+A `task`-role subagent audited the gmrt/gmgfx/gmdata hot paths
+for per-frame alloc/collect/clone/format/hash/sort smells and
+cross-checked every hit against the ledger: **none found**
+that clears the ≥5% bar. Nearest miss (scaled-blit per-pixel
+`put_pixel`) was already adjudicated at iterations 21/62;
+everything else is test-only, load-time, gated-off, or queued
+for the quiet-window retest. **No ≥5% cut exists here.** No
+code landed.
+
+## Loop iteration 70 — platform audit finds web zero-step presents (2026-12-11)
+
+Quiet retests gate-skipped (load 10.2 at record).
+
+A `task`-role subagent audited the platform/presenter crates
+the iteration-69 sweep excluded and found one unmapped
+candidate: the web target presents unconditionally on every
+rAF tick (`monkeystory-web/src/lib.rs:488-489,555-556`,
+`web/index.html:127-130`). At 60 Hz roughly every other tick
+runs zero sim steps (30 Hz seat) yet repaints the overlay,
+re-swizzles the full surface BGRA→RGBA, clones 1.23 MB out
+of WASM, copies it again in JS, and re-uploads via
+`putImageData`. Desktop (A3 skip-present) and mobile already
+elide this. Ceiling: plausible ≥5% at ≥120 Hz displays,
+borderline at 60 Hz; byte-parity is provable since the
+skipped presents would re-upload identical bytes. **Not
+measured** — no browser profile exists yet (ledger §8b);
+probe design: headless Node counters for the Rust-side share
+and byte-parity, then an in-browser A/B (≥5 pairs) on this
+Mac. Queued first for iteration 71. No code landed.
+
+## Loop iteration 71 — web zero-step present verified, probe deferred (2026-12-11)
+
+Quiet retests gate-skipped (load 9.4).
+
+The iteration-70 candidate was re-verified against the tree:
+`tick()` (`crates/monkeystory-web/src/lib.rs`) runs its step
+loop (≤3 steps, 33.3 ms seat) and then unconditionally calls
+the message overlay and `present_rgba()` — on a zero-step
+tick the canvas is untouched, so the full BGRA→RGBA swizzle,
+the 1.23 MB clone in the `present_rgba()` export, and the
+JS-side `putImageData` all redo identical work. Gate design:
+skip the present when `steps == 0`, no message is currently
+shown, and at least one present has already happened (the
+overlay is a no-op without a current message, so bytes stay
+identical). **Probe DEFERRED, not rejected**: the decisive
+≥5-pair A/B needs a real browser session on this Mac (no
+browser profile exists; headless Node cannot exercise
+`putImageData`), and the counter-variant WASM rebuild needs
+the `web/build.sh` toolchain (`wasm-pack` is not on PATH)
+under load < ~6. No code landed.
+
+## Loop iteration 72 — web probe: toolchain cleared, browser remains (2026-12-11)
+
+Quiet retests gate-skipped (load 8.0).
+
+Feasibility re-check for the iteration-71 deferral: the
+toolchain half is cleared — `wasm-bindgen` CLI is present at
+`~/.cargo/bin/wasm-bindgen` (the earlier PATH miss was a
+`which` artifact), the `wasm32-unknown-unknown` target is
+installed, and `web/build.sh` is intact. What still blocks
+the probe: a scriptable browser for the ≥5-pair A/B (only
+Safari.app is installed, awkward to time; no
+Chrome/Chromium/Firefox binaries found) and load < ~6 for a
+quiet counter-variant rebuild. The candidate stays
+DEFERRED on browser automation. No code landed.
+
+## Loop iteration 73 — load watch plateaued above gate (2026-12-11)
+
+Quiet retests gate-skipped: a 60 s load watch eased the
+1-minute average 8.6 → 7.3 but plateaued above the ~6 gate
+(5-minute 10.3 at record), so no pair ran. Web probe
+unchanged (browser-automation-blocked per iteration 72).
+No code landed.
+
+## Loop iteration 74 — web stage-1 measured; fraction undecidable (2026-12-11)
+
+Quiet retests gate-skipped (load 6.7 1-min / 9.8 5-min).
+
+Stage-1 headless probe (Node driving the stock web WASM with
+the real 45 MB pack at synthetic 60/120 Hz rAF): boot clean,
+and `present_rgba()` — the BGRA→RGBA swizzle plus the export
+clone — costs ≈0.37–0.50 ms per call at 640×480 under the
+prevailing load. The zero-step tick fraction, however, is
+**not decidable headlessly**: consecutive presents were
+byte-identical 99.8% of the time at both rates, but the
+stock exports don't expose step counts, and an idle room
+produces identical frames on stepping ticks too — identity
+is an upper bound on the wasted fraction, not the fraction
+itself. The gate's saving equals the per-present cost times
+the true zero-step fraction, so deciding it needs a
+counter-instrumented build (steps per tick) plus the
+in-browser A/B for the JS-side `putImageData` share. Probe
+stays DEFERRED on those two; the Rust-side per-present cost
+is now on record. No code landed.
+
+## Loop iteration 75 — param-template quiet retest ran: REJECTED (2026-12-11)
+
+The window finally opened (load 5.26 1-min at start,
+4.50 mid-warmup). Param-template 5-pair interleaved retest
+(`bench_frames`, baseline vs `/tmp/ms-param-variant`,
+warmups discarded, all runs eff-clean 0.96–0.98): CPU pairs
+12.300→12.140 (−1.3%), 12.290→12.270 (−0.2%), 12.300→12.430
+(+1.1%), 12.250→12.100 (−1.2%), 12.330→12.320 (−0.1%) s;
+medians 12.300 vs 12.270 s (−0.2%). Pairs flip sign and
+every |Δ| ≤1.3% — **REJECTED, NO-GO inside noise** on a
+quiet window, confirming the iteration-14 verdict with
+decisive numbers (≤4% standing rule). Not landed. The
+rowbuf retest did not run (load back to 7.0 by window end)
+and stays queued first. No code landed.
+
+## Loop iteration 76 — window closed; rowbuf gated (2026-12-11)
+
+Rowbuf quiet retest gate-skipped: host load spiked
+13.9 → 16.1 (1-min) across a 60 s watch (12.3 at record),
+closing the window iteration 75 used. The rowbuf variant
+(`/tmp/ms-rowbuf-variant`) stays queued first for the next
+quiet window. No code landed.
+
+## Loop iteration 77 — load easing, still above gate (2026-12-11)
+
+Rowbuf quiet retest gate-skipped: a 60 s watch eased the
+1-minute load 11.6 → 8.9 but it stayed above the ~6 gate
+(9.4 5-min at record). Stays queued first. No code landed.
+
+## Loop iteration 78 — load flat above gate (2026-12-11)
+
+Rowbuf quiet retest gate-skipped: a 60 s watch held the
+1-minute load at 7.9–8.5, above the ~6 gate throughout
+(9.1 5-min at record). Stays queued first. No code landed.
+
+## Loop iteration 79 — load above gate throughout (2026-12-11)
+
+Rowbuf quiet retest gate-skipped: a 60 s watch ran the
+1-minute load 8.1 → 10.1 → 9.5, above the ~6 gate
+throughout (9.2 at record). Stays queued first. No code
+landed.
+
+## Loop iteration 80 — load easing, above gate (2026-12-11)
+
+Rowbuf quiet retest gate-skipped: a 60 s watch ran the
+1-minute load 11.6 → 9.5 → 9.0, above the ~6 gate
+throughout (9.3 5-min at record). Stays queued first. No
+code landed.
+
+## Loop iteration 81 — load above gate throughout (2026-12-11)
+
+Rowbuf quiet retest gate-skipped: a 60 s watch held the
+1-minute load between 7.5 and 10.2, above the ~6 gate
+throughout (9.5 at record). Stays queued first. No code
+landed.
+
+## Loop iteration 82 — load above gate throughout (2026-12-11)
+
+Rowbuf quiet retest gate-skipped: a 60 s watch held the
+1-minute load between 11.5 and 14.8, above the ~6 gate
+throughout (11.0 at record). Stays queued first. No code
+landed.
+
+## Loop iteration 83 — load easing, above gate (2026-12-11)
+
+Rowbuf quiet retest gate-skipped: a 60 s watch eased the
+1-minute load 9.8 → 7.1 but it stayed above the ~6 gate
+(9.1 5-min at record). Stays queued first. No code landed.
+
+## Loop iteration 84 — near gate, then spike (2026-12-11)
+
+Rowbuf quiet retest gate-skipped: a 60 s watch eased the
+1-minute load 7.3 → 6.4 (near the ~6 gate) then spiked
+back to 9.3 — no sustained sub-6 window (9.2 5-min at
+record). Stays queued first. No code landed.
+
+## Loop iteration 85 — load easing, above gate (2026-12-11)
+
+Rowbuf quiet retest gate-skipped: a 60 s watch eased the
+1-minute load 9.3 → 8.2 but it stayed above the ~6 gate
+(8.9 5-min at record). Stays queued first. No code landed.
+
+## Loop iteration 86 — load above gate throughout (2026-12-11)
+
+Rowbuf quiet retest gate-skipped: a 60 s watch held the
+1-minute load between 11.1 and 14.8, above the ~6 gate
+throughout (10.8 at record). Stays queued first. No code
+landed.
+
+## Loop iteration 87 — load above gate throughout (2026-12-11)
+
+Rowbuf quiet retest gate-skipped: a 60 s watch held the
+1-minute load between 8.9 and 10.5, above the ~6 gate
+throughout (8.9 at record). Stays queued first. No code
+landed.
+
+## Loop iteration 88 — near gate, not sustained (2026-12-11)
+
+Rowbuf quiet retest gate-skipped: a 60 s watch eased the
+1-minute load 8.1 → 6.5 and held 6.4–6.6 — near the ~6
+gate but not sustained below it (8.6 5-min at record;
+iteration 75 ran at 5.26). Stays queued first. No code
+landed.
+
+## Loop iteration 89 — near gate, not sustained (2026-12-11)
+
+Rowbuf quiet retest gate-skipped: a 60 s watch held the
+1-minute load at 6.3–6.6 — near the ~6 gate but not
+sustained below it (8.1 5-min at record). Stays queued
+first. No code landed.
+
+## Loop iteration 90 — load above gate throughout (2026-12-11)
+
+Rowbuf quiet retest gate-skipped: a 60 s watch held the
+1-minute load between 7.7 and 8.8, above the ~6 gate
+throughout (8.6 at record). Stays queued first. No code
+landed.
+
+## Loop iteration 91 — load easing, above gate (2026-12-11)
+
+Rowbuf quiet retest gate-skipped: a 60 s watch eased the
+1-minute load 8.9 → 8.1 but it stayed above the ~6 gate
+(8.4 5-min at record). Stays queued first. No code landed.
+
+## Loop iteration 92 — load easing, above gate (2026-12-11)
+
+Rowbuf quiet retest gate-skipped: a 60 s watch eased the
+1-minute load 9.6 → 8.1 but it stayed above the ~6 gate
+(8.5 5-min at record). Stays queued first. No code landed.
+
+## Loop iteration 93 — load rising, above gate (2026-12-11)
+
+Rowbuf quiet retest gate-skipped: a 60 s watch rose the
+1-minute load 10.2 → 12.2, above the ~6 gate throughout
+(11.8 at record). Stays queued first. No code landed.
+
+## Loop iteration 94 — load above gate throughout (2026-12-11)
+
+Rowbuf quiet retest gate-skipped: a 60 s watch held the
+1-minute load between 9.1 and 10.5, above the ~6 gate
+throughout (9.6 at record). Stays queued first. No code
+landed.
+
+## Loop iteration 95 — load easing, above gate (2026-12-11)
+
+Rowbuf quiet retest gate-skipped: a 60 s watch eased the
+1-minute load 9.4 → 7.8 (7.2 at watch end) but it stayed
+above the ~6 gate (8.8 5-min at record). Stays queued
+first. No code landed.
+
+## Loop iteration 96 — load spiked above gate (2026-12-11)
+
+Rowbuf quiet retest gate-skipped: a 60 s watch held the
+1-minute load near 7.8 then spiked to 11.0 — above the ~6
+gate throughout (9.3 5-min at record). Stays queued first.
+No code landed.
+
+## Loop iteration 97 — load above gate throughout (2026-12-11)
+
+Rowbuf quiet retest gate-skipped: a 60 s watch held the
+1-minute load between 8.1 and 9.8, above the ~6 gate
+throughout (8.9 at record). Stays queued first. No code
+landed.
+
+## Loop iteration 98 — load above gate throughout (2026-12-11)
+
+Rowbuf quiet retest gate-skipped: a 60 s watch held the
+1-minute load between 7.7 and 10.3, above the ~6 gate
+throughout (8.9 at record). Stays queued first. No code
+landed.
+
+## Loop iteration 99 — load above gate throughout (2026-12-11)
+
+Rowbuf quiet retest gate-skipped: watches held the
+1-minute load between 8.3 and 10.3, above the ~6 gate
+throughout (10.3 at record). Stays queued first. No code
+landed.
+
+## Cleanup pass — dead code deleted, tests split out (2026-12-11)
+
+Not a performance iteration: a maintainability pass over the
+tree after the REA work. `cargo check --workspace
+--all-targets` showed **zero** dead-code warnings outside
+three `allow(dead_code)` sites, of which two were genuinely
+dead: `BlobStore::distinct_bytes` (mkboot) and the web
+`Scene.name` write-only field — both deleted, along with
+three unused helpers and two unused imports in
+`gmgfx/tests/probe_dump.rs`. The third site, web
+`Voice.gain`, stays: the field keeps the audio node alive.
+The `bench_message_box` example, broken since `messages.rs`
+gained crate-root cursor helpers, compiles again with the
+matching stubs. Two needless-`mut` warnings in
+`gmrt/src/frame.rs` removed. The ~298-line inline test
+module in `monkeystory/src/main.rs` moved verbatim to
+`src/main/tests.rs` (`#[path]` declaration; `use super::`
+unchanged). All 42 GameMaker references in `crates/` are
+parity comments — y-down space, inclusive edges, runner
+semantics — and stay; the `twin/` oracle is untouched.
+`world.rs` (3,531 lines) was deliberately not split: it is
+the densest parity surface in the tree, and moving a
+2,400-line impl block costs more regression risk than the
+navigation gain is worth. Verified: workspace check green,
+`monkeystory` bin tests 21/21, mkboot/gmrt/gmgfx suites
+green modulo the two pre-existing exe-fixture gates
+(`MONKEYSTORY_EXE` absent).
+
+## Restructure pass — world.rs and builtins.rs split by concern (2026-12-11/12)
+
+User-directed aggressive pass (commit history is the safety
+net): mechanical file splits with before/after benchmarks.
+
+`crates/gmrt/src/world.rs` (3,531 lines, one 2,400-line
+`impl World`) → `world/` module: `mod.rs` (856: types, struct,
+`Default`, `MutInstance`, free helpers) + 12 concern files
+(`spawn` 338, `objects` 354, `collision` 386, `bbox` 213,
+`input` 230, `windows` 230, `eval` ~165, `host` 284,
+`instances` ~140, `rooms` ~120, `views` 125, `load` ~130).
+All 108 `impl World` methods + 8 `Host` methods moved
+verbatim by name-extraction script with doc-attachment;
+cross-file privates bumped to `pub(super)` (13 methods).
+Zero call-site changes.
+
+`crates/gmrt/src/builtins.rs` (2,283) → `builtins.rs` (1,718)
++ `builtins_actions.rs` (952): the 42 `action_*`-only arms of
+the ~1,900-line `call()` match extracted verbatim; `call()`
+delegates via a guard arm placed after all literal arms, and
+`builtins_actions::call` returns the identical
+not-implemented error for unknown names (so `implements()`
+probing is unchanged). Helpers promoted to `pub(crate)`.
+
+Benchmarks (`bench_frames`, release, 12 s windows, Mac Intel,
+foreign-build load): BEFORE 3.9/4.7/4.7/4.7/5.6 ms/frame
+(median 4.7, load ~8–11); AFTER 5.1/3.2/7.4/3.7/11.4 (median
+5.1, load 29–31). Minima overlap (3.9 vs 3.2); the AFTER set
+ran under ~3× the load, so no delta is resolvable — expected:
+a pure file split with identical code cannot change runtime
+behaviour. Parity proof: gmrt/mkboot/monkeystory suites all
+green modulo the pre-existing exe-fixture gates
+(`MONKEYSTORY_EXE` absent); workspace check green.
+
+## Clean-code pass — docs, type aliases, seam extractions (2026-12-12)
+
+User-directed maintainability pass ("enterprise-like, each
+function does a specific thing, no function every 5 lines").
+Audit first: 986 functions measured (8 ≥200 lines, 33 ≥100,
+84 ≥50); zero TODO/FIXME; clippy mostly deliberate-perf style.
+
+Documentation: `//!` headers on all 12 `world/` submodules, plus
+doc comments on `timing::Phase`/`PHASES`, `constants::table`,
+`debug::Flags`, all 8 `draw::Op` variants, `gmvm::Value`
+variants, `BinOp`/`UnOp`, and `instance.rs` motion/animation
+field groups.
+
+Types: five aliases in `world/mod.rs` (`TileRow`,
+`WindowRoots`, `WindowShifts`, `BoxList`, `CachedActionLists`)
+replacing repeated tuple/vector spellings; clippy
+`type_complexity` warnings in the touched crates dropped
+22 → 4.
+
+Decomposition at natural seams only: the keyboard/mouse
+block of `frame_with_background` (175 lines) →
+`input_events()`; the broad-phase seeding of
+`collision::phase` (57 lines) → `seed_candidates()`; the
+duplicated `(name, value, text)` loop in `save::decode` →
+`read_var_triples()`. Deliberately left whole: the two
+602-line `call()` match tables, `interp::exec`, and
+`frame::present` (cohesive dispatchers/painters — splitting
+them per-arm would be exactly the fragmentation the brief
+rules out).
+
+Verification: workspace check green; collision 25/25 and
+save round-trip green; full suites green modulo the
+pre-existing exe-fixture gates. `bench_frames` spot-check
+ran at load 112 (4.8/12.0/9.7 ms/frame) — unresolvable, best
+run inside the historical band; the extractions are
+behaviour-preserving moves of verbatim blocks.
+
+## Regression benchmark + cleanup pass 2 + component test suite (2026-12-12)
+
+Regression check first (`bench_frames` release, 12 s windows,
+load ~55): 5.0/5.2/5.6/4.2/15.2 ms/frame — minimum 4.2 inside
+the historical BEFORE band (3.9–5.6 @ load 8–11), median 5.2
+vs 4.7 baseline under ~5× load. Micro-benches at or better
+than baselines (events shared-cache 0.046–0.102 µs/dispatch;
+objects ancestor 0.155–0.175 µs/lookup). **No regression** from
+the splits/extractions.
+
+Cleanup pass 2: fixed pass-1 defects (duplicated `s.reset()`,
+phase doc stranded on `seed_candidates`); aliases
+`SavedInstance`, `DrawRect`, `PhaseObjectList`, mkboot
+`BlobCache`/`PixelKey`, `TileRow` promoted to `pub` for
+mkboot's `tiles()` — clippy `type_complexity` in touched
+crates 8 → 2. ~45 doc one-liners on constructors, accessors,
+traits and version consts across gmrt/gmgfx/gmvm/gmdata/mkboot.
+
+Tests (+29, all platform-agnostic): `gmrt/tests/components.rs`
+(DrawList state persistence/order/implicit-sprite, timing
+slots, BGR constants, Style defaults, host fallbacks),
+`gmgfx/tests/components.rs` (canvas zero-fill/round-trip/OOB,
+half-open view edges, clamp, clip intersection/infinity),
+`gmvm/tests/value_ops.rs` (div-by-zero, truncating div, fmod
+sign, epsilon/NaN/string comparisons, truth threshold), plus
+monkeystory inline: `button_layout_edges`,
+`hud_tick_counts_and_wraps`, keys TABLE invariants (letters =
+ASCII; exactly four deliberate aliases 13/16/17/18). One real
+finding en route: the duplicated `s.reset()` above. All green.
+
+## Post-loop A/B — HEAD 6cb6fe6 vs current tree (2026-12-12, measured)
+
+User-requested direct before/after, replacing ledger-quoted numbers with
+fresh runs. Method: detached worktree at `6cb6fe6` (`/tmp/msb`) vs rsync
+snapshot of the current tree (`/tmp/msa`); identical harness sources copied
+to the before side (only fmt/tree-fallback boot diffs); same symlinked
+`gamedata/` corpus both sides; release builds; interleaved rounds
+back-to-back under foreign load (1-min load 11–17 falling). Working tree
+untouched.
+
+| Bench | BEFORE (`6cb6fe6`) | AFTER (current) | NOTES |
+|---|---|---|---|
+| `bench_synth` ms/frame | 1.293 / 1.179 (also 1.154/1.154/1.223 earlier round) | 0.905 / 0.977 (also 0.785/0.813/0.660) | wall; AFTER ahead both pairs |
+| `bench_synth` alloc/frame | **10,474 B** every run | **10,474 B** every run | exact gate holds both sides |
+| `bench_synth` boxes rebuild | 111.3 / 104.8 µs | 59.2 / 82.2 µs | alloc 40 B both |
+| `bench_events` shared-cache | 0.106 µs/dispatch (63.1 µs/600) | 0.058 µs/dispatch (34.6 µs/600) | 11 B/dispatch both |
+| `bench_objects` ancestor | 0.136 / 0.191 / 0.183 µs/lookup | 0.196 / 0.191 / 0.175 µs/lookup | 2400 B/lookup both; within noise |
+| `bench_objects` child | 0.201 / 0.321 / 0.634 µs/lookup | 0.295 / 0.264 / 0.211 µs/lookup | 300 B/lookup both; noisy, no delta resolvable |
+| `bench_frames` (cage, 12 s) | 5.6 / 5.8 ms/frame (also 3.9/3.4/3.4 earlier) | 4.4 / 4.4 ms/frame (also 3.2/3.2/3.0) | AFTER ahead both interleaved pairs |
+| `bench_phases` sum | 5,927.2 µs/frame (step 1776.1 30.0%, draw 1815.6 30.6%, collision 1006.4 17.0%) | 4,340.2 µs/frame (step 1185.5 27.3%, draw 1529.0 35.2%, collision 731.7 16.9%) | phase shares in-band both sides — collision share identical |
+
+Verdict: no regression on any measured shape; allocation volume byte-identical;
+wall-clock AFTER ahead on synth/frames/events in the interleaved pairs
+(load was falling through the run, so treat the wall delta as directional,
+not a claimed speedup — the loop's changes were mechanical moves + demotions
+with no hot-path algorithm change, so parity is the expected result).
+`bench_objects` shows no resolvable delta in either direction.
+
+## Device-opt pass — compiler levers + AVX2 present + shell skips (2026-12-12, measured on this Mac)
+
+User table (PGO/SIMD/dirty-region/caching/quantization/atlas/parallel-load/
+wasm-simd/save/arena/GPU/target-cpu/pacing/icache/battery) + "do all we can
+on this device". Mac Intel i7-8750H, rustc 1.99.0 / LLVM 23.1.1, load 10–53.
+
+Compiler A/B (interleaved, release, bench_synth 300fr + bench_frames 12s cage):
+base synth 1.074/0.961, native 1.106/0.917, LTO 0.985/0.976, native+LTO
+0.907/0.917, PGO(=baseline, see ledger) 1.014/1.041 ms/frame — all inside
+noise. Frames round-split (base 6.0/4.4, native 5.8/4.7, lto 5.9/5.4,
+pgo 5.5/5.6). PGO unblocked (toolchain-bundled llvm-profdata v23 merges the
+v11 raw profiles Xcode's v10 tool rejected) but `-C instrument-coverage`
+profile is not IR-level (`Not an IR level instrumentation profile`
+warning) — no gain available on stable here. No profile changes shipped.
+
+Shipped (all byte-identical by construction or test):
+- AVX2 BGRA→0RGB present kernel in `gmgfx::canvas` (runtime detect,
+  scalar fallback): shipped-path present **106.9 µs @640×480**
+  (11,498 MB/s), vs ~350–540 µs scalar legs same-day. Byte-equality test
+  `bgra_to_0rgb_dispatch_matches_scalar_reference` (11 sizes + truncation).
+  `bench_present` repointed at the real fn (its local copies were stale).
+- Web zero-step present skip (P142 design): no sim step + no message +
+  already presented => no overlay/swizzle/re-upload.
+- Pass-23 signature skip armed on mobile + web (was desktop-only), gated
+  on `!host.open()` like desktop's HUD gate.
+- Wasm `+simd128` in `.cargo/config.toml` (2,625,555 B → 2,614,769 B;
+  build-verified, no browser timing claim).
+- Bugfix: wasm `parse_pack` re-export E0603 (L23 ungating fallout).
+
+Measured nonsense rows: no PNG atlas (zlib Raw/Compact/Lazy records);
+no serde_json (hand-rolled MSAV binary; 600-instance save 44.71 µs write /
+1,325 µs parse). Boot split (`probe_boot_phases`, load ~30): load_path
+998.2 ms, records inflate 27.6 ms, blobs read-compressed 154.1 ms;
+read+inflate (1,204.2 ms serial / 108.4 ms rayon) is a lazy leg that does
+not run at tree boot — parallel-decode ceiling unchanged (DEFERRED).

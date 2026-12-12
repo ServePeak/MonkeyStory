@@ -8,6 +8,9 @@ fn dump_rust_payload() {
     let payload = bytes[preamble.payload_offset..].to_vec();
     let decoded = gmdata::container::unshuffle(&preamble, payload).unwrap();
     std::fs::write("/tmp/rust_payload.bin", &decoded).unwrap();
-    println!("rust payload: {} bytes, first dword {:02x?}",
-             decoded.len(), &decoded[0..4]);
+    println!(
+        "rust payload: {} bytes, first dword {:02x?}",
+        decoded.len(),
+        &decoded[0..4]
+    );
 }

@@ -3,14 +3,15 @@
 //! The authority for every layout here is the runner's own loader, documented
 //! under `decompile/notes/`; see `monkeystory-rust/docs/superpowers/specs/`.
 
-pub mod container;
 pub mod background;
+pub mod container;
+pub mod fixtures;
 pub mod font;
+pub mod inflate;
+pub mod inventory;
 pub mod object;
 pub mod room;
 pub mod script;
 pub mod sound;
 pub mod sprite;
-pub mod inventory;
 pub mod stream;
-pub mod fixtures;

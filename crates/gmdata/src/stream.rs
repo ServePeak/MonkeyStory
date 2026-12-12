@@ -61,8 +61,7 @@ impl RecordView<'_> {
 
 fn payload_of(stored: &[u8]) -> Result<Vec<u8>, Error> {
     if stored.len() > 2 && ZLIB_HEADERS.iter().any(|h| *h == &stored[..2]) {
-        miniz_oxide::inflate::decompress_to_vec_zlib(stored)
-            .map_err(|e| Error::Inflate(format!("{e:?}")))
+        crate::inflate::decompress(stored)
     } else {
         Ok(stored.to_vec())
     }
@@ -76,8 +75,7 @@ fn payload_of(stored: &[u8]) -> Result<Vec<u8>, Error> {
 fn decode_stored(stored: &[u8]) -> Result<Decoded, Error> {
     let inflated: Vec<u8>;
     let bytes: &[u8] = if stored.len() > 2 && ZLIB_HEADERS.iter().any(|h| *h == &stored[..2]) {
-        inflated = miniz_oxide::inflate::decompress_to_vec_zlib(stored)
-            .map_err(|e| Error::Inflate(format!("{e:?}")))?;
+        inflated = crate::inflate::decompress(stored)?;
         &inflated
     } else {
         stored
@@ -263,9 +261,10 @@ where
         while scan + 8 <= bytes.len() {
             let count = u32_at(bytes, scan + 4) as usize;
             if u32_at(bytes, scan) == 700 && count > 0 && count <= room_slots {
-                let fits = (0..count)
-                    .all(|k| scan + 8 + k * 4 + 4 <= bytes.len()
-                        && (u32_at(bytes, scan + 8 + k * 4) as usize) < room_slots);
+                let fits = (0..count).all(|k| {
+                    scan + 8 + k * 4 + 4 <= bytes.len()
+                        && (u32_at(bytes, scan + 8 + k * 4) as usize) < room_slots
+                });
                 if fits {
                     for k in 0..count {
                         room_order.push(u32_at(bytes, scan + 8 + k * 4));

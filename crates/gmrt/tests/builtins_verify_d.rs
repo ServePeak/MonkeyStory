@@ -42,7 +42,14 @@ fn world() -> World {
     // 16x16 sprite, origin 8,8: instance at (x,y) occupies [x-8, x+7].
     w.sprites.insert(
         0,
-        SpriteInfo { width: 16.0, height: 16.0, xorigin: 8.0, yorigin: 8.0, masks: vec![], frames: 1 },
+        SpriteInfo {
+            width: 16.0,
+            height: 16.0,
+            xorigin: 8.0,
+            yorigin: 8.0,
+            masks: vec![],
+            frames: 1,
+        },
     );
     w
 }
@@ -53,10 +60,7 @@ fn real(n: f64) -> Value {
 
 fn close(got: Value, want: f64, what: &str) {
     match got {
-        Value::Real(v) => assert!(
-            (v - want).abs() < 1e-9,
-            "{what}: want {want}, got {v}"
-        ),
+        Value::Real(v) => assert!((v - want).abs() < 1e-9, "{what}: want {want}, got {v}"),
         other => panic!("{what}: expected real, got {other:?}"),
     }
 }
@@ -145,8 +149,15 @@ fn irandom_consumes_a_draw_even_for_a_zero_range() {
 #[test]
 fn power_is_exponentiation_not_multiplication() {
     let mut w = World::default();
-    assert_eq!(w.call("power", &[real(2.0), real(10.0)]).unwrap(), real(1024.0));
-    close(w.call("power", &[real(9.0), real(0.5)]).unwrap(), 3.0, "power(9, .5)");
+    assert_eq!(
+        w.call("power", &[real(2.0), real(10.0)]).unwrap(),
+        real(1024.0)
+    );
+    close(
+        w.call("power", &[real(9.0), real(0.5)]).unwrap(),
+        3.0,
+        "power(9, .5)",
+    );
 }
 
 /// Kills: a radian-based sin/cos (sin(90 rad) = 0.894, not 1).
@@ -164,17 +175,39 @@ fn trig_takes_degrees() {
 #[test]
 fn lengthdir_negates_y_for_the_y_down_screen() {
     let mut w = World::default();
-    close(w.call("lengthdir_x", &[real(10.0), real(0.0)]).unwrap(), 10.0, "x at 0");
-    close(w.call("lengthdir_y", &[real(10.0), real(0.0)]).unwrap(), 0.0, "y at 0");
-    close(w.call("lengthdir_x", &[real(10.0), real(90.0)]).unwrap(), 0.0, "x at 90");
+    close(
+        w.call("lengthdir_x", &[real(10.0), real(0.0)]).unwrap(),
+        10.0,
+        "x at 0",
+    );
+    close(
+        w.call("lengthdir_y", &[real(10.0), real(0.0)]).unwrap(),
+        0.0,
+        "y at 0",
+    );
+    close(
+        w.call("lengthdir_x", &[real(10.0), real(90.0)]).unwrap(),
+        0.0,
+        "x at 90",
+    );
     close(
         w.call("lengthdir_y", &[real(10.0), real(90.0)]).unwrap(),
         -10.0,
         "y at 90 points up on screen",
     );
     // 3-4-5 at dir 90-ish composition: dir arctan2 style check on 37 deg.
-    close(w.call("lengthdir_x", &[real(5.0), real(53.13010235415598)]).unwrap(), 3.0, "x 3-4-5");
-    close(w.call("lengthdir_y", &[real(5.0), real(53.13010235415598)]).unwrap(), -4.0, "y 3-4-5");
+    close(
+        w.call("lengthdir_x", &[real(5.0), real(53.13010235415598)])
+            .unwrap(),
+        3.0,
+        "x 3-4-5",
+    );
+    close(
+        w.call("lengthdir_y", &[real(5.0), real(53.13010235415598)])
+            .unwrap(),
+        -4.0,
+        "y 3-4-5",
+    );
 }
 
 /// `table_00551db4`/`table_00551e48` round the component with the x87 round
@@ -208,8 +241,9 @@ fn move_towards_point_scales_the_direction_by_speed() {
     let mut w = world();
     let id = w.create(0);
     w.self_id = id;
-    w.call("move_towards_point", &[real(30.0), real(40.0), real(10.0)]).unwrap();
-    let mut inst = w.get(id).unwrap();
+    w.call("move_towards_point", &[real(30.0), real(40.0), real(10.0)])
+        .unwrap();
+    let inst = w.get(id).unwrap();
     close(Value::Real(inst.hspeed), 6.0, "hspeed");
     close(Value::Real(inst.vspeed), 8.0, "vspeed");
 }
@@ -226,8 +260,14 @@ fn instance_destroy_removes_only_the_caller() {
     let c = w.create(2);
     w.self_id = a;
     w.call("instance_destroy", &[]).unwrap();
-    assert!(!w.get_ref(a).map(|i| i.alive).unwrap_or(false), "the caller is gone");
-    assert!(w.get_ref(b).map(|i| i.alive).unwrap_or(false), "the other instance of the same object survives");
+    assert!(
+        !w.get_ref(a).map(|i| i.alive).unwrap_or(false),
+        "the caller is gone"
+    );
+    assert!(
+        w.get_ref(b).map(|i| i.alive).unwrap_or(false),
+        "the other instance of the same object survives"
+    );
     assert!(w.get_ref(c).map(|i| i.alive).unwrap_or(false));
     assert_eq!(w.count(), 2);
 }
@@ -240,25 +280,61 @@ fn instance_number_counts_only_live_instances() {
     let a = w.create(0);
     let b1 = w.create(1);
     let b2 = w.create(1);
-    close(w.call("instance_number", &[real(1.0)]).unwrap(), 2.0, "two live b instances");
+    close(
+        w.call("instance_number", &[real(1.0)]).unwrap(),
+        2.0,
+        "two live b instances",
+    );
     // FUN_004e40f0's >=100000 branch is an exact instance id, not an object
     // slot: `with (id)` and `instance_number(id)` must find that one instance.
-    close(w.call("instance_number", &[real(b2 as f64)]).unwrap(), 1.0, "a concrete instance id");
-    close(w.call("instance_number", &[real(-3.0)]).unwrap(), 3.0, "all = every live instance");
+    close(
+        w.call("instance_number", &[real(b2 as f64)]).unwrap(),
+        1.0,
+        "a concrete instance id",
+    );
+    close(
+        w.call("instance_number", &[real(-3.0)]).unwrap(),
+        3.0,
+        "all = every live instance",
+    );
     w.destroy(b1);
-    close(w.call("instance_number", &[real(1.0)]).unwrap(), 1.0, "destroyed instance no longer counts");
+    close(
+        w.call("instance_number", &[real(1.0)]).unwrap(),
+        1.0,
+        "destroyed instance no longer counts",
+    );
     // -1 asks about self: 1 while self is alive, 0 once it is gone.
     w.self_id = a;
-    close(w.call("instance_number", &[real(-1.0)]).unwrap(), 1.0, "self alive");
+    close(
+        w.call("instance_number", &[real(-1.0)]).unwrap(),
+        1.0,
+        "self alive",
+    );
     w.destroy(a);
-    close(w.call("instance_number", &[real(-1.0)]).unwrap(), 0.0, "self destroyed");
+    close(
+        w.call("instance_number", &[real(-1.0)]).unwrap(),
+        0.0,
+        "self destroyed",
+    );
     // -2 asks about other.
     w.other_id = b2;
-    close(w.call("instance_number", &[real(-2.0)]).unwrap(), 1.0, "other alive");
+    close(
+        w.call("instance_number", &[real(-2.0)]).unwrap(),
+        1.0,
+        "other alive",
+    );
     w.destroy(b2);
-    close(w.call("instance_number", &[real(-2.0)]).unwrap(), 0.0, "other destroyed");
+    close(
+        w.call("instance_number", &[real(-2.0)]).unwrap(),
+        0.0,
+        "other destroyed",
+    );
     // An object index with no live instances is 0, not an error.
-    close(w.call("instance_number", &[real(2.0)]).unwrap(), 0.0, "object c has no instances");
+    close(
+        w.call("instance_number", &[real(2.0)]).unwrap(),
+        0.0,
+        "object c has no instances",
+    );
 }
 
 /// Kills: center-to-center distance (208/234), euclidean box distance,
@@ -281,22 +357,46 @@ fn distance_to_object_is_the_box_gap_on_the_diagonal() {
         o.y = 116.0;
     }
     w.self_id = me;
-    close(w.call("distance_to_object", &[real(1.0)]).unwrap(), (193.0f64 * 193.0 + 93.0 * 93.0).sqrt(), "Euclidean box gap diagonal");
+    close(
+        w.call("distance_to_object", &[real(1.0)]).unwrap(),
+        (193.0f64 * 193.0 + 93.0 * 93.0).sqrt(),
+        "Euclidean box gap diagonal",
+    );
     // A different object id does not match: -3 matches any.
-    close(w.call("distance_to_object", &[real(2.0)]).unwrap(), 1000000.0, "no match sentinel");
-    close(w.call("distance_to_object", &[real(-3.0)]).unwrap(), (193.0f64 * 193.0 + 93.0 * 93.0).sqrt(), "any object matches");
+    close(
+        w.call("distance_to_object", &[real(2.0)]).unwrap(),
+        1000000.0,
+        "no match sentinel",
+    );
+    close(
+        w.call("distance_to_object", &[real(-3.0)]).unwrap(),
+        (193.0f64 * 193.0 + 93.0 * 93.0).sqrt(),
+        "any object matches",
+    );
     // The argument is rounded by the x87 round (`FUN_00403498`): 1.5 is
     // object 2, which has no instances — a truncating read would answer
     // object 1's diagonal instead.
-    close(w.call("distance_to_object", &[real(1.5)]).unwrap(), 1000000.0, "a fractional argument is rounded");
+    close(
+        w.call("distance_to_object", &[real(1.5)]).unwrap(),
+        1000000.0,
+        "a fractional argument is rounded",
+    );
     // `-2` is the event's `other` instance (`FUN_0055b538`'s -2 branch),
     // not "no match": the runner passes it straight to the distance
     // routine (`FUN_0055b438`).
     w.other_id = other;
-    close(w.call("distance_to_object", &[real(-2.0)]).unwrap(), (193.0f64 * 193.0 + 93.0 * 93.0).sqrt(), "other instance distance");
+    close(
+        w.call("distance_to_object", &[real(-2.0)]).unwrap(),
+        (193.0f64 * 193.0 + 93.0 * 93.0).sqrt(),
+        "other instance distance",
+    );
     // A null other answers the sentinel, as `FUN_0055b438` does.
     w.other_id = 0;
-    close(w.call("distance_to_object", &[real(-2.0)]).unwrap(), 1000000.0, "no other instance");
+    close(
+        w.call("distance_to_object", &[real(-2.0)]).unwrap(),
+        1000000.0,
+        "no other instance",
+    );
 }
 
 // ---- strings / runtime compile ----
@@ -307,9 +407,15 @@ fn distance_to_object_is_the_box_gap_on_the_diagonal() {
 fn sprite_get_name_returns_the_data_name() {
     let mut w = World::default();
     w.sprite_names.insert(7, "FangBlade".into());
-    assert_eq!(w.call("sprite_get_name", &[real(7.0)]).unwrap(), Value::Str("FangBlade".into()));
+    assert_eq!(
+        w.call("sprite_get_name", &[real(7.0)]).unwrap(),
+        Value::Str("FangBlade".into())
+    );
     w.sprite_names.insert(12, "s_empty".into());
-    assert_eq!(w.call("sprite_get_name", &[real(12.0)]).unwrap(), Value::Str("s_empty".into()));
+    assert_eq!(
+        w.call("sprite_get_name", &[real(12.0)]).unwrap(),
+        Value::Str("s_empty".into())
+    );
 }
 
 /// The game builds sprite names at runtime and resolves them through
@@ -334,7 +440,8 @@ fn execute_string_resolves_a_sprite_asset_name() {
     };
     let source = format!("return {name}C;");
     assert_eq!(
-        w.call("execute_string", &[Value::Str(source.as_str().into())]).unwrap(),
+        w.call("execute_string", &[Value::Str(source.as_str().into())])
+            .unwrap(),
         Value::Real(7.0),
         "the constructed sprite name resolves to its slot"
     );
@@ -350,13 +457,69 @@ fn execute_string_resolves_a_sprite_asset_name() {
 #[test]
 fn point_distance_and_direction_use_the_gm_trig_conventions() {
     let mut w = world();
-    close(w.call("point_distance", &[real(0.0), real(0.0), real(3.0), real(4.0)]).unwrap(), 5.0, "3-4-5 distance");
-    close(w.call("point_direction", &[real(0.0), real(0.0), real(10.0), real(0.0)]).unwrap(), 0.0, "right is 0");
-    close(w.call("point_direction", &[real(0.0), real(0.0), real(0.0), real(-10.0)]).unwrap(), 90.0, "up is 90");
-    close(w.call("point_direction", &[real(0.0), real(0.0), real(-10.0), real(0.0)]).unwrap(), 180.0, "left is 180");
-    close(w.call("point_direction", &[real(0.0), real(0.0), real(0.0), real(10.0)]).unwrap(), 270.0, "down is 270");
-    close(w.call("point_direction", &[real(0.0), real(0.0), real(10.0), real(10.0)]).unwrap(), 315.0, "down-right is 315");
-    close(w.call("point_direction", &[real(0.0), real(0.0), real(0.0), real(0.0)]).unwrap(), 0.0, "the zero vector is 0");
+    close(
+        w.call(
+            "point_distance",
+            &[real(0.0), real(0.0), real(3.0), real(4.0)],
+        )
+        .unwrap(),
+        5.0,
+        "3-4-5 distance",
+    );
+    close(
+        w.call(
+            "point_direction",
+            &[real(0.0), real(0.0), real(10.0), real(0.0)],
+        )
+        .unwrap(),
+        0.0,
+        "right is 0",
+    );
+    close(
+        w.call(
+            "point_direction",
+            &[real(0.0), real(0.0), real(0.0), real(-10.0)],
+        )
+        .unwrap(),
+        90.0,
+        "up is 90",
+    );
+    close(
+        w.call(
+            "point_direction",
+            &[real(0.0), real(0.0), real(-10.0), real(0.0)],
+        )
+        .unwrap(),
+        180.0,
+        "left is 180",
+    );
+    close(
+        w.call(
+            "point_direction",
+            &[real(0.0), real(0.0), real(0.0), real(10.0)],
+        )
+        .unwrap(),
+        270.0,
+        "down is 270",
+    );
+    close(
+        w.call(
+            "point_direction",
+            &[real(0.0), real(0.0), real(10.0), real(10.0)],
+        )
+        .unwrap(),
+        315.0,
+        "down-right is 315",
+    );
+    close(
+        w.call(
+            "point_direction",
+            &[real(0.0), real(0.0), real(0.0), real(0.0)],
+        )
+        .unwrap(),
+        0.0,
+        "the zero vector is 0",
+    );
 }
 
 /// Kills: a no-op returning 0, or an eval that compiles but does not run in
@@ -368,11 +531,13 @@ fn execute_string_evaluates_and_assigns_in_instance_context() {
     let id = w.create(0);
     w.self_id = id;
     close(
-        w.call("execute_string", &[Value::Str("return 6*7;".into())]).unwrap(),
+        w.call("execute_string", &[Value::Str("return 6*7;".into())])
+            .unwrap(),
         42.0,
         "return value",
     );
-    w.call("execute_string", &[Value::Str("magic = 7;".into())]).unwrap();
+    w.call("execute_string", &[Value::Str("magic = 7;".into())])
+        .unwrap();
     assert_eq!(
         w.get(id).unwrap().vars.get("magic"),
         Some(&Value::Real(7.0)),
@@ -388,16 +553,23 @@ fn execute_string_binds_extra_arguments_as_argument0_n() {
     let id = w.create(0);
     w.self_id = id;
     close(
-        w.call("execute_string", &[
-            Value::Str("return argument0 + argument1;".into()),
-            real(5.0),
-            real(3.0),
-        ])
+        w.call(
+            "execute_string",
+            &[
+                Value::Str("return argument0 + argument1;".into()),
+                real(5.0),
+                real(3.0),
+            ],
+        )
         .unwrap(),
         8.0,
         "argument0 + argument1",
     );
-    w.call("execute_string", &[Value::Str("got = argument0;".into()), real(11.0)]).unwrap();
+    w.call(
+        "execute_string",
+        &[Value::Str("got = argument0;".into()), real(11.0)],
+    )
+    .unwrap();
     assert_eq!(
         w.get(id).unwrap().vars.get("got"),
         Some(&Value::Real(11.0)),
@@ -433,21 +605,43 @@ fn instance_change_creates_a_new_instance_and_copies_state() {
         inst.vars.insert("carry".into(), Value::Real(9.0));
     }
     w.call("instance_change", &[real(1.0), real(1.0)]).unwrap();
-    assert!(!w.get_ref(old).map(|i| i.alive).unwrap_or(false), "the old instance is destroyed");
+    assert!(
+        !w.get_ref(old).map(|i| i.alive).unwrap_or(false),
+        "the old instance is destroyed"
+    );
     assert_eq!(w.count(), 1, "exactly one instance remains");
     let replacement = w.live().next().cloned().expect("the replacement is live");
     let new = replacement.id;
     assert_ne!(new, old, "the replacement is a NEW instance id");
     assert_eq!(replacement.object, 1, "it is now object b");
     assert_eq!(replacement.x, 40.0, "position carried over");
-    assert_eq!(replacement.vars.get("carry"), Some(&Value::Real(9.0)), "user vars carried over");
-    assert_eq!(replacement.last_direction, 123.0, "the direction is carried over");
+    assert_eq!(
+        replacement.vars.get("carry"),
+        Some(&Value::Real(9.0)),
+        "user vars carried over"
+    );
+    assert_eq!(
+        replacement.last_direction, 123.0,
+        "the direction is carried over"
+    );
     assert_eq!(replacement.alarms[3], 7, "armed alarms are carried over");
-    assert_eq!(replacement.image_xscale, 2.0, "animation state is carried over");
-    assert_eq!(replacement.sprite_index, def_sprite, "the sprite is the new object's");
+    assert_eq!(
+        replacement.image_xscale, 2.0,
+        "animation state is carried over"
+    );
+    assert_eq!(
+        replacement.sprite_index, def_sprite,
+        "the sprite is the new object's"
+    );
     assert_eq!(replacement.solid, def_solid, "solidity is the new object's");
-    assert_eq!(replacement.visible, def_visible, "visibility is the new object's");
-    assert_eq!(replacement.depth, def_depth, "depth is the new object's, not the old one's");
+    assert_eq!(
+        replacement.visible, def_visible,
+        "visibility is the new object's"
+    );
+    assert_eq!(
+        replacement.depth, def_depth,
+        "depth is the new object's, not the old one's"
+    );
     assert_eq!(w.self_id, new, "self follows the new instance");
 }
 
@@ -456,9 +650,14 @@ fn instance_change_into_a_missing_object_is_an_error() {
     let mut w = world();
     let old = w.create(0);
     w.self_id = old;
-    let err = w.call("instance_change", &[real(9999.0), real(1.0)]).unwrap_err();
+    let err = w
+        .call("instance_change", &[real(9999.0), real(1.0)])
+        .unwrap_err();
     assert!(format!("{err}").contains("non-existing object"), "{err}");
-    assert!(w.get_ref(old).map(|i| i.alive).unwrap_or(false), "the caller survives a rejected change");
+    assert!(
+        w.get_ref(old).map(|i| i.alive).unwrap_or(false),
+        "the caller survives a rejected change"
+    );
 }
 
 /// Kills: truncating the object argument. `FUN_0055c888` rounds it through
@@ -470,7 +669,8 @@ fn instance_change_rounds_the_object_argument() {
     let mut w = world();
     let old = w.create(0);
     w.self_id = old;
-    w.call("instance_change", &[real(1.6), real(0.0)]).expect("the change runs");
+    w.call("instance_change", &[real(1.6), real(0.0)])
+        .expect("the change runs");
     let new = w.get_ref(w.self_id).expect("the replacement");
     assert_eq!(new.object, 2, "1.6 rounds to object 2");
 }
@@ -483,7 +683,8 @@ fn action_change_object_rounds_the_object_argument() {
     let mut w = world();
     let old = w.create(0);
     w.self_id = old;
-    w.call("action_change_object", &[real(1.6), real(0.0)]).expect("the action runs");
+    w.call("action_change_object", &[real(1.6), real(0.0)])
+        .expect("the action runs");
     let new = w.get_ref(w.self_id).expect("the replacement");
     assert_eq!(new.object, 2, "1.6 rounds to object 2");
 }
@@ -504,7 +705,9 @@ fn action_create_object_rounds_the_object_argument() {
     assert_eq!(w.get_ref(id).unwrap().object, 2, "1.6 rounds to object 2");
 
     let before = w.count();
-    let err = w.call("action_create_object", &[real(2.6), real(0.0), real(0.0)]).unwrap_err();
+    let err = w
+        .call("action_create_object", &[real(2.6), real(0.0), real(0.0)])
+        .unwrap_err();
     assert!(format!("{err}").contains("non-existing object"), "{err}");
     assert_eq!(w.count(), before, "2.6 rounds to the missing object 3");
 }
@@ -522,7 +725,10 @@ fn action_create_object_motion_rounds_the_object_argument() {
         &[real(1.6), real(10.0), real(20.0), real(3.0), real(90.0)],
     )
     .expect("the action runs");
-    let spawned = w.live().find(|i| i.object == 2).expect("object 2 was created");
+    let spawned = w
+        .live()
+        .find(|i| i.object == 2)
+        .expect("object 2 was created");
     assert_eq!((spawned.x, spawned.y), (10.0, 20.0));
 
     let before = w.count();
@@ -557,11 +763,20 @@ fn draw_set_alpha_clamps_to_the_unit_range() {
 fn draw_set_color_rounds_like_the_runner_before_masking() {
     let mut w = World::default();
     w.call("draw_set_color", &[real(0.6)]).unwrap();
-    assert_eq!(w.draw.state.colour, 1, "0.6 rounds to 1, it does not truncate");
+    assert_eq!(
+        w.draw.state.colour, 1,
+        "0.6 rounds to 1, it does not truncate"
+    );
     w.call("draw_set_color", &[real(2.5)]).unwrap();
-    assert_eq!(w.draw.state.colour, 2, "ties round to even, as FUN_00403498");
+    assert_eq!(
+        w.draw.state.colour, 2,
+        "ties round to even, as FUN_00403498"
+    );
     w.call("draw_set_color", &[real(-1.0)]).unwrap();
-    assert_eq!(w.draw.state.colour, 0x00FF_FFFF, "-1 wraps and masks to white");
+    assert_eq!(
+        w.draw.state.colour, 0x00FF_FFFF,
+        "-1 wraps and masks to white"
+    );
 }
 
 /// GML `draw_sprite` is the runner's opaque white quad path
@@ -574,8 +789,13 @@ fn draw_set_color_rounds_like_the_runner_before_masking() {
 fn draw_sprite_is_opaque_white_and_ignores_the_draw_state() {
     let mut w = World::default();
     w.call("draw_set_alpha", &[real(0.25)]).unwrap();
-    w.call("draw_set_color", &[real(0x0000_00FF as f64)]).unwrap();
-    w.call("draw_sprite", &[real(0.0), real(0.0), real(10.0), real(20.0)]).unwrap();
+    w.call("draw_set_color", &[real(0x0000_00FF as f64)])
+        .unwrap();
+    w.call(
+        "draw_sprite",
+        &[real(0.0), real(0.0), real(10.0), real(20.0)],
+    )
+    .unwrap();
     match w.draw.ops.last() {
         Some(Op::Sprite { colour, alpha, .. }) => {
             assert_eq!(*colour, 0x00FF_FFFF, "white, not the draw colour");
@@ -597,14 +817,32 @@ fn draw_sprite_stretched_is_opaque_white_and_ignores_the_draw_state() {
     w.self_id = id;
     w.get(id).unwrap().image_index = 2.0;
     w.call("draw_set_alpha", &[real(0.25)]).unwrap();
-    w.call("draw_set_color", &[real(0x0000_00FF as f64)]).unwrap();
+    w.call("draw_set_color", &[real(0x0000_00FF as f64)])
+        .unwrap();
     w.call(
         "draw_sprite_stretched",
-        &[real(3.0), real(-1.0), real(10.0), real(20.0), real(64.0), real(32.0)],
+        &[
+            real(3.0),
+            real(-1.0),
+            real(10.0),
+            real(20.0),
+            real(64.0),
+            real(32.0),
+        ],
     )
     .unwrap();
     match w.draw.ops.last() {
-        Some(Op::SpriteStretched { sprite, subimg, x, y, w: _ww, h: _h, colour, alpha, .. }) => {
+        Some(Op::SpriteStretched {
+            sprite,
+            subimg,
+            x,
+            y,
+            w: _ww,
+            h: _h,
+            colour,
+            alpha,
+            ..
+        }) => {
             assert_eq!(*sprite, 3);
             assert_eq!(*subimg, 2.0, "-1 means the caller's current frame");
             assert_eq!(*x, 10.0);
@@ -627,7 +865,16 @@ fn draw_sprite_part_with_a_negative_subimage_uses_the_callers_frame() {
     w.get(id).unwrap().image_index = 3.0;
     w.call(
         "draw_sprite_part",
-        &[real(980.0), real(-1.0), real(0.0), real(0.0), real(40.0), real(14.0), real(5.0), real(6.0)],
+        &[
+            real(980.0),
+            real(-1.0),
+            real(0.0),
+            real(0.0),
+            real(40.0),
+            real(14.0),
+            real(5.0),
+            real(6.0),
+        ],
     )
     .unwrap();
     match w.draw.ops.last() {
@@ -645,13 +892,19 @@ fn draw_sprite_part_with_a_negative_subimage_uses_the_callers_frame() {
 #[test]
 fn draw_sprite_part_uses_white_not_the_draw_state() {
     let mut w = World::default();
-    w.call("draw_set_color", &[real(0x0000_00FF as f64)]).unwrap();
+    w.call("draw_set_color", &[real(0x0000_00FF as f64)])
+        .unwrap();
     w.call(
         "draw_sprite_part",
         &[
-            real(980.0), real(0.0),
-            real(0.0), real(0.0), real(105.0), real(14.0),
-            real(10.0), real(20.0),
+            real(980.0),
+            real(0.0),
+            real(0.0),
+            real(0.0),
+            real(105.0),
+            real(14.0),
+            real(10.0),
+            real(20.0),
         ],
     )
     .unwrap();
@@ -677,9 +930,14 @@ fn draw_sprite_part_is_opaque_white_and_ignores_the_draw_state() {
     w.call(
         "draw_sprite_part",
         &[
-            real(980.0), real(0.0),
-            real(0.0), real(0.0), real(105.0), real(14.0),
-            real(10.0), real(20.0),
+            real(980.0),
+            real(0.0),
+            real(0.0),
+            real(0.0),
+            real(105.0),
+            real(14.0),
+            real(10.0),
+            real(20.0),
         ],
     )
     .unwrap();
@@ -698,22 +956,42 @@ fn draw_sprite_part_is_opaque_white_and_ignores_the_draw_state() {
 fn draw_sprite_part_ext_carries_its_own_colour_and_alpha() {
     let mut w = World::default();
     // A non-white draw state: the op must NOT inherit it.
-    w.call("draw_set_color", &[real(0x0011_2233 as f64)]).unwrap();
+    w.call("draw_set_color", &[real(0x0011_2233 as f64)])
+        .unwrap();
     w.call("draw_set_alpha", &[real(0.5)]).unwrap();
     w.call(
         "draw_sprite_part_ext",
         &[
-            real(3.0), real(2.0),      // sprite, subimg
-            real(4.0), real(5.0),      // left, top
-            real(6.0), real(7.0),      // w, h
-            real(10.0), real(20.0),    // x, y
-            real(2.0), real(3.0),      // xscale, yscale
-            real(0x00AB_CDEF as f64), real(0.25), // colour, alpha
+            real(3.0),
+            real(2.0), // sprite, subimg
+            real(4.0),
+            real(5.0), // left, top
+            real(6.0),
+            real(7.0), // w, h
+            real(10.0),
+            real(20.0), // x, y
+            real(2.0),
+            real(3.0), // xscale, yscale
+            real(0x00AB_CDEF as f64),
+            real(0.25), // colour, alpha
         ],
     )
     .unwrap();
     match w.draw.ops.last() {
-        Some(Op::SpritePart { sprite, subimg, left, top, w: ww, h: hh, x, y, xscale, yscale, colour, alpha }) => {
+        Some(Op::SpritePart {
+            sprite,
+            subimg,
+            left,
+            top,
+            w: ww,
+            h: hh,
+            x,
+            y,
+            xscale,
+            yscale,
+            colour,
+            alpha,
+        }) => {
             assert_eq!(*sprite, 3);
             assert_eq!(*subimg, 2.0);
             assert_eq!((*left, *top, *ww, *hh), (4.0, 5.0, 6.0, 7.0));
@@ -731,10 +1009,24 @@ fn draw_sprite_part_ext_carries_its_own_colour_and_alpha() {
 #[test]
 fn sprite_draws_wrap_the_sub_image_into_range() {
     let mut w = World::default();
-    w.sprites.insert(0, SpriteInfo { width: 8.0, height: 8.0, xorigin: 0.0, yorigin: 0.0, masks: vec![], frames: 4 });
+    w.sprites.insert(
+        0,
+        SpriteInfo {
+            width: 8.0,
+            height: 8.0,
+            xorigin: 0.0,
+            yorigin: 0.0,
+            masks: vec![],
+            frames: 4,
+        },
+    );
     // -1 is GM's "use the instance's image_index" (0 here), not a wrap.
     for (given, expected) in [(-1.0, 0.0), (4.0, 0.0), (5.0, 1.0), (2.0, 2.0)] {
-        w.call("draw_sprite", &[real(0.0), real(given), real(0.0), real(0.0)]).unwrap();
+        w.call(
+            "draw_sprite",
+            &[real(0.0), real(given), real(0.0), real(0.0)],
+        )
+        .unwrap();
         match w.draw.ops.last() {
             Some(Op::Sprite { subimg, .. }) => {
                 assert_eq!(*subimg, expected, "subimg {given} wraps to {expected}");
@@ -756,7 +1048,14 @@ fn sprite_draws_wrap_the_sub_image_into_range() {
 #[test]
 fn gml_sprite_draws_round_the_sprite_and_the_subimage() {
     let mut w = World::default();
-    let frame = SpriteInfo { width: 8.0, height: 8.0, xorigin: 0.0, yorigin: 0.0, masks: vec![], frames: 4 };
+    let frame = SpriteInfo {
+        width: 8.0,
+        height: 8.0,
+        xorigin: 0.0,
+        yorigin: 0.0,
+        masks: vec![],
+        frames: 4,
+    };
     w.sprites.insert(1, frame.clone());
     w.sprites.insert(2, frame);
     let id = w.create(0);
@@ -764,7 +1063,11 @@ fn gml_sprite_draws_round_the_sprite_and_the_subimage() {
     w.get(id).unwrap().image_index = 1.0;
     // 2.4 -> 2, 2.5 -> 2 (ties-even), 2.6 -> 3.
     for (given, expected) in [(2.4, 2.0), (2.5, 2.0), (2.6, 3.0)] {
-        w.call("draw_sprite", &[real(1.0), real(given), real(0.0), real(0.0)]).unwrap();
+        w.call(
+            "draw_sprite",
+            &[real(1.0), real(given), real(0.0), real(0.0)],
+        )
+        .unwrap();
         match w.draw.ops.last() {
             Some(Op::Sprite { sprite, subimg, .. }) => {
                 assert_eq!(*sprite, 1);
@@ -776,14 +1079,21 @@ fn gml_sprite_draws_round_the_sprite_and_the_subimage() {
     // Rounding happens before the negative test: -0.4 rounds to 0 and draws
     // frame 0; -0.6 rounds to -1 and takes the instance's frame, floored.
     for (given, expected) in [(-0.4, 0.0), (-0.6, 1.0)] {
-        w.call("draw_sprite", &[real(1.0), real(given), real(0.0), real(0.0)]).unwrap();
+        w.call(
+            "draw_sprite",
+            &[real(1.0), real(given), real(0.0), real(0.0)],
+        )
+        .unwrap();
         match w.draw.ops.last() {
-            Some(Op::Sprite { subimg, .. }) => assert_eq!(*subimg, expected, "subimg {given} draws {expected}"),
+            Some(Op::Sprite { subimg, .. }) => {
+                assert_eq!(*subimg, expected, "subimg {given} draws {expected}")
+            }
             other => panic!("expected a Sprite op, got {other:?}"),
         }
     }
     // The sprite slot rounds too: 1.6 is sprite 2, not sprite 1.
-    w.call("draw_sprite", &[real(1.6), real(0.0), real(0.0), real(0.0)]).unwrap();
+    w.call("draw_sprite", &[real(1.6), real(0.0), real(0.0), real(0.0)])
+        .unwrap();
     match w.draw.ops.last() {
         Some(Op::Sprite { sprite, .. }) => assert_eq!(*sprite, 2),
         other => panic!("expected a Sprite op, got {other:?}"),
@@ -792,9 +1102,15 @@ fn gml_sprite_draws_round_the_sprite_and_the_subimage() {
     w.call(
         "draw_sprite_ext",
         &[
-            real(1.6), real(2.6),
-            real(0.0), real(0.0), real(1.0), real(1.0),
-            real(0.0), real(0x00FF_FFFF as f64), real(1.0),
+            real(1.6),
+            real(2.6),
+            real(0.0),
+            real(0.0),
+            real(1.0),
+            real(1.0),
+            real(0.0),
+            real(0x00FF_FFFF as f64),
+            real(1.0),
         ],
     )
     .unwrap();
@@ -815,15 +1131,32 @@ fn gml_sprite_draws_round_the_sprite_and_the_subimage() {
 #[test]
 fn the_dnd_draw_sprite_rounds_the_sprite_and_floors_the_subimage() {
     let mut w = World::default();
-    let frame = SpriteInfo { width: 8.0, height: 8.0, xorigin: 0.0, yorigin: 0.0, masks: vec![], frames: 4 };
+    let frame = SpriteInfo {
+        width: 8.0,
+        height: 8.0,
+        xorigin: 0.0,
+        yorigin: 0.0,
+        masks: vec![],
+        frames: 4,
+    };
     w.sprites.insert(1, frame.clone());
     w.sprites.insert(2, frame);
     let id = w.create(0);
     w.self_id = id;
     w.get(id).unwrap().image_index = 2.7;
-    w.call("action_draw_sprite", &[real(1.6), real(10.0), real(20.0), real(1.7)]).unwrap();
+    w.call(
+        "action_draw_sprite",
+        &[real(1.6), real(10.0), real(20.0), real(1.7)],
+    )
+    .unwrap();
     match w.draw.ops.last() {
-        Some(Op::Sprite { sprite, subimg, x, y, .. }) => {
+        Some(Op::Sprite {
+            sprite,
+            subimg,
+            x,
+            y,
+            ..
+        }) => {
             assert_eq!(*sprite, 2, "the sprite slot rounds to nearest");
             assert_eq!(*subimg, 1.0, "the action floors the sub-image");
             assert_eq!((*x, *y), (10.0, 20.0));
@@ -831,7 +1164,11 @@ fn the_dnd_draw_sprite_rounds_the_sprite_and_floors_the_subimage() {
         other => panic!("expected a Sprite op, got {other:?}"),
     }
     // -1 (all 40 records) takes the caller's frame, floored: 2.7 -> 2.
-    w.call("action_draw_sprite", &[real(1.0), real(0.0), real(0.0), real(-1.0)]).unwrap();
+    w.call(
+        "action_draw_sprite",
+        &[real(1.0), real(0.0), real(0.0), real(-1.0)],
+    )
+    .unwrap();
     match w.draw.ops.last() {
         Some(Op::Sprite { subimg, .. }) => assert_eq!(*subimg, 2.0),
         other => panic!("expected a Sprite op, got {other:?}"),
@@ -858,7 +1195,11 @@ fn instance_create_is_absolute_and_records_the_start_position() {
     };
     let inst = w.get_ref(id).expect("the new instance");
     assert_eq!((inst.x, inst.y), (10.0, 20.0), "absolute, not 410/320");
-    assert_eq!((inst.xstart, inst.ystart), (10.0, 20.0), "start is the spawn");
+    assert_eq!(
+        (inst.xstart, inst.ystart),
+        (10.0, 20.0),
+        "start is the spawn"
+    );
     assert_eq!((inst.xprevious, inst.yprevious), (10.0, 20.0));
 }
 
@@ -868,7 +1209,9 @@ fn instance_create_into_a_missing_object_is_an_error() {
     let me = w.create(0);
     w.self_id = me;
     let before = w.count();
-    let err = w.call("instance_create", &[real(0.0), real(0.0), real(9999.0)]).unwrap_err();
+    let err = w
+        .call("instance_create", &[real(0.0), real(0.0), real(9999.0)])
+        .unwrap_err();
     assert!(format!("{err}").contains("non-existing object"), "{err}");
     assert_eq!(w.count(), before, "nothing was created");
 }
@@ -896,7 +1239,9 @@ fn instance_create_rounds_the_object_argument() {
     assert_eq!(w.get_ref(id).unwrap().object, 2, "2.5 ties to 2");
 
     let before = w.count();
-    let err = w.call("instance_create", &[real(0.0), real(0.0), real(2.6)]).unwrap_err();
+    let err = w
+        .call("instance_create", &[real(0.0), real(0.0), real(2.6)])
+        .unwrap_err();
     assert!(format!("{err}").contains("non-existing object"), "{err}");
     assert_eq!(w.count(), before, "2.6 rounds to the missing object 3");
 }
@@ -914,7 +1259,8 @@ fn place_meeting_resolves_self_and_other() {
         w.get(id).unwrap().y = 8.0;
     }
     assert_eq!(
-        w.call("place_meeting", &[real(8.0), real(8.0), real(-1.0)]).unwrap(),
+        w.call("place_meeting", &[real(8.0), real(8.0), real(-1.0)])
+            .unwrap(),
         real(1.0),
         "-1 asks for self's object"
     );
@@ -924,7 +1270,8 @@ fn place_meeting_resolves_self_and_other() {
     w.get(b).unwrap().x = 8.0;
     w.get(b).unwrap().y = 8.0;
     assert_eq!(
-        w.call("place_meeting", &[real(8.0), real(8.0), real(-2.0)]).unwrap(),
+        w.call("place_meeting", &[real(8.0), real(8.0), real(-2.0)])
+            .unwrap(),
         real(1.0),
         "-2 asks for other's object"
     );
@@ -948,7 +1295,8 @@ fn place_meeting_rounds_the_object_argument() {
     w.get(c).unwrap().y = 1000.0;
 
     assert_eq!(
-        w.call("place_meeting", &[real(8.0), real(8.0), real(1.6)]).unwrap(),
+        w.call("place_meeting", &[real(8.0), real(8.0), real(1.6)])
+            .unwrap(),
         real(0.0),
         "1.6 rounds to object 2, which is far"
     );
@@ -958,12 +1306,14 @@ fn place_meeting_rounds_the_object_argument() {
     w.get(c).unwrap().x = 8.0;
     w.get(c).unwrap().y = 8.0;
     assert_eq!(
-        w.call("place_meeting", &[real(8.0), real(8.0), real(1.5)]).unwrap(),
+        w.call("place_meeting", &[real(8.0), real(8.0), real(1.5)])
+            .unwrap(),
         real(1.0),
         "1.5 ties to 2, and c is here"
     );
     assert_eq!(
-        w.call("place_meeting", &[real(8.0), real(8.0), real(1.6)]).unwrap(),
+        w.call("place_meeting", &[real(8.0), real(8.0), real(1.6)])
+            .unwrap(),
         real(1.0),
         "1.6 rounds to 2, and c is here"
     );
@@ -988,12 +1338,14 @@ fn action_if_object_rounds_the_object_argument() {
     w.get(c).unwrap().y = 8.0;
 
     assert_eq!(
-        w.call("action_if_object", &[real(1.6), real(8.0), real(8.0)]).unwrap(),
+        w.call("action_if_object", &[real(1.6), real(8.0), real(8.0)])
+            .unwrap(),
         real(1.0),
         "1.6 rounds to object 2, which is here"
     );
     assert_eq!(
-        w.call("action_if_object", &[real(2.6), real(8.0), real(8.0)]).unwrap(),
+        w.call("action_if_object", &[real(2.6), real(8.0), real(8.0)])
+            .unwrap(),
         real(0.0),
         "2.6 rounds to missing object 3, not object 2"
     );
@@ -1016,7 +1368,8 @@ fn action_if_empty_rounds_the_object_argument() {
     assert!(!w.get_ref(c).unwrap().solid, "the instance is not solid");
 
     assert_eq!(
-        w.call("action_if_empty", &[real(320.0), real(240.0), real(0.6)]).unwrap(),
+        w.call("action_if_empty", &[real(320.0), real(240.0), real(0.6)])
+            .unwrap(),
         real(0.0),
         "0.6 rounds to object 1, the all-instances branch"
     );
@@ -1031,7 +1384,8 @@ fn action_if_empty_rounds_the_object_argument() {
 fn draw_text_formats_a_real_like_the_runner() {
     let mut w = World::default();
     w.self_id = w.create(0);
-    w.call("draw_text", &[real(0.0), real(0.0), real(12.5)]).unwrap();
+    w.call("draw_text", &[real(0.0), real(0.0), real(12.5)])
+        .unwrap();
     match &w.draw.ops[0] {
         Op::Text { text, .. } => assert_eq!(text, "12.50"),
         other => panic!("expected a text op, got {other:?}"),
@@ -1055,10 +1409,19 @@ fn the_overhead_name_draws_left_aligned_at_the_monkey() {
     w.run_instance_code("draw_text(Monkey.x+25,Monkey.y+69,txt);")
         .expect("the draw runs");
     match &w.draw.ops[0] {
-        Op::Text { text, x, y, halign, .. } => {
+        Op::Text {
+            text, x, y, halign, ..
+        } => {
             assert_eq!(text, "Buffy");
-            assert_eq!((*x, *y), (125.0, 269.0), "drawn at Monkey.x+25, Monkey.y+69");
-            assert_eq!(*halign, 0, "the runner's default halign is left (DAT_0058f2b4 = 0)");
+            assert_eq!(
+                (*x, *y),
+                (125.0, 269.0),
+                "drawn at Monkey.x+25, Monkey.y+69"
+            );
+            assert_eq!(
+                *halign, 0,
+                "the runner's default halign is left (DAT_0058f2b4 = 0)"
+            );
         }
         other => panic!("expected a text op, got {other:?}"),
     }
@@ -1067,12 +1430,26 @@ fn the_overhead_name_draws_left_aligned_at_the_monkey() {
 #[test]
 fn string_of_a_string_is_the_same_string() {
     let mut w = World::default();
-    let got = w.call("string", &[Value::Str("Monkey".into())]).expect("string runs");
-    assert_eq!(got, Value::Str("Monkey".into()), "the string branch is a copy");
+    let got = w
+        .call("string", &[Value::Str("Monkey".into())])
+        .expect("string runs");
+    assert_eq!(
+        got,
+        Value::Str("Monkey".into()),
+        "the string branch is a copy"
+    );
     let got = w.call("string", &[Value::Real(12.0)]).expect("string runs");
-    assert_eq!(got, Value::Str("12".into()), "an integral real is formatted without a fraction");
+    assert_eq!(
+        got,
+        Value::Str("12".into()),
+        "an integral real is formatted without a fraction"
+    );
     let got = w.call("string", &[Value::Real(12.5)]).expect("string runs");
-    assert_eq!(got, Value::Str("12.50".into()), "a fractional real keeps two decimals");
+    assert_eq!(
+        got,
+        Value::Str("12.50".into()),
+        "a fractional real keeps two decimals"
+    );
 }
 
 /// `table_00551338` compares the x87-rounded integer against the raw real
@@ -1088,12 +1465,20 @@ fn string_only_drops_the_decimals_for_an_exact_integer() {
         (-100.0000000001, "-100.00"),
         (1e-10, "0.00"),
     ] {
-        let got = w.call("string", &[Value::Real(value)]).expect("string runs");
+        let got = w
+            .call("string", &[Value::Real(value)])
+            .expect("string runs");
         assert_eq!(got, Value::Str(expected.into()), "string({value})");
     }
     // The exact values keep the integer form.
-    let got = w.call("string", &[Value::Real(100.0)]).expect("string runs");
-    assert_eq!(got, Value::Str("100".into()), "an exact integer keeps the integer form");
+    let got = w
+        .call("string", &[Value::Real(100.0)])
+        .expect("string runs");
+    assert_eq!(
+        got,
+        Value::Str("100".into()),
+        "an exact integer keeps the integer form"
+    );
 }
 
 /// The hspeed/vspeed setters behind `action_set_hspeed`/`action_set_vspeed`
@@ -1113,13 +1498,15 @@ fn a_same_value_speed_write_keeps_the_stored_heading() {
         assert!(inst.set("direction", &real(90.0)), "zero-speed heading 90");
         assert_eq!((inst.hspeed, inst.vspeed), (0.0, 0.0));
     }
-    w.call("action_set_hspeed", &[real(0.0)]).expect("the action runs");
+    w.call("action_set_hspeed", &[real(0.0)])
+        .expect("the action runs");
     assert_eq!(
         w.get_ref(id).unwrap().direction(),
         90.0,
         "hspeed = 0 with hspeed already 0: the guarded setter is a no-op"
     );
-    w.call("action_set_hspeed", &[real(5.0)]).expect("the action runs");
+    w.call("action_set_hspeed", &[real(5.0)])
+        .expect("the action runs");
     assert_eq!(
         w.get_ref(id).unwrap().direction(),
         0.0,
@@ -1138,17 +1525,34 @@ fn a_same_value_speed_write_keeps_the_stored_heading() {
 #[test]
 fn the_font_and_alignment_parameters_round() {
     let mut w = world();
-    w.call("action_font", &[real(2.6), real(1.6)]).expect("the action runs");
-    assert_eq!(w.draw.state.font, 3, "2.6 rounds to font 3 (truncation gives 2)");
-    assert_eq!(w.draw.state.halign, 2, "1.6 rounds to right (truncation gives centre)");
-    w.call("draw_set_font", &[real(2.6)]).expect("draw_set_font runs");
+    w.call("action_font", &[real(2.6), real(1.6)])
+        .expect("the action runs");
+    assert_eq!(
+        w.draw.state.font, 3,
+        "2.6 rounds to font 3 (truncation gives 2)"
+    );
+    assert_eq!(
+        w.draw.state.halign, 2,
+        "1.6 rounds to right (truncation gives centre)"
+    );
+    w.call("draw_set_font", &[real(2.6)])
+        .expect("draw_set_font runs");
     assert_eq!(w.draw.state.font, 3, "the GML wrapper rounds its font too");
-    w.call("draw_set_halign", &[real(1.6)]).expect("draw_set_halign runs");
-    assert_eq!(w.draw.state.halign, 2, "the GML wrapper rounds its alignment");
-    w.call("draw_set_valign", &[real(1.6)]).expect("draw_set_valign runs");
+    w.call("draw_set_halign", &[real(1.6)])
+        .expect("draw_set_halign runs");
+    assert_eq!(
+        w.draw.state.halign, 2,
+        "the GML wrapper rounds its alignment"
+    );
+    w.call("draw_set_valign", &[real(1.6)])
+        .expect("draw_set_valign runs");
     assert_eq!(w.draw.state.valign, 2, "draw_set_valign rounds too");
     // 2.6 rounds to 3, which the setter clamps to left; a truncating cast
     // would keep the in-range 2 and never reach the clamp.
-    w.call("draw_set_halign", &[real(2.6)]).expect("draw_set_halign runs");
-    assert_eq!(w.draw.state.halign, 0, "3 clamps to left (truncation would keep 2)");
+    w.call("draw_set_halign", &[real(2.6)])
+        .expect("draw_set_halign runs");
+    assert_eq!(
+        w.draw.state.halign, 0,
+        "3 clamps to left (truncation would keep 2)"
+    );
 }

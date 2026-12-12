@@ -37,7 +37,12 @@ fn main() {
     r.view = views.draw_rect().map(|_| ViewRect::of(&views.list[0]));
     let backgrounds = std::sync::Arc::new(mkboot::backgrounds(&game).into());
     r.room(room.colour, &backgrounds);
-    r.layers(true, &room.backgrounds, &backgrounds, (room.width, room.height));
+    r.layers(
+        true,
+        &room.backgrounds,
+        &backgrounds,
+        (room.width, room.height),
+    );
 
     const FRAMES: u32 = 300;
     let (cw, ch) = (r.canvas.width, r.canvas.height);

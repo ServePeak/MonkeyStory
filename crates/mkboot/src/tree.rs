@@ -23,6 +23,7 @@
 use crate::{assemble, share_pixels};
 use gmdata::background::Background;
 use gmdata::font::Font;
+use gmdata::inflate;
 use gmdata::object::{Action, Event, Object};
 use gmdata::room::{BackgroundLayer, Instance, Room, Tile, View};
 use gmdata::script::Script;
@@ -125,7 +126,9 @@ struct BlobStore {
 
 impl BlobStore {
     fn new() -> Self {
-        BlobStore { entries: HashMap::new() }
+        BlobStore {
+            entries: HashMap::new(),
+        }
     }
     /// Register `bytes` under its content key; returns the key.
     fn intern(&mut self, w: u32, h: u32, bytes: &Arc<[u8]>) -> (u32, u32, usize, u64) {
@@ -144,31 +147,28 @@ impl BlobStore {
             if let Some(parent) = path.parent() {
                 std::fs::create_dir_all(parent)?;
             }
-            std::fs::write(&path, miniz_oxide::deflate::compress_to_vec_zlib(bytes, ZLIB_LEVEL))?;
+            std::fs::write(
+                &path,
+                miniz_oxide::deflate::compress_to_vec_zlib(bytes, ZLIB_LEVEL),
+            )?;
         }
         Ok(())
     }
     /// Load+inflate a blob through a reader (`load_tree_from` path).
     /// Both the fs delegate and web readers go through here, so failure
     /// messages name the key identically.
-    fn load_via(read: &dyn Fn(&str) -> Option<Arc<[u8]>>, hash: u64) -> Result<Arc<[u8]>, Box<dyn std::error::Error>> {
+    fn load_via(
+        read: &dyn Fn(&str) -> Option<Arc<[u8]>>,
+        hash: u64,
+    ) -> Result<Arc<[u8]>, Box<dyn std::error::Error>> {
         let rel = blob_rel(hash);
         let key = rel.to_string_lossy().replace('\\', "/");
         let stored = read(&key).ok_or_else(|| format!("blob {key}: missing"))?;
-        let raw = miniz_oxide::inflate::decompress_to_vec_zlib(&stored)
-            .map_err(|e| format!("blob {key}: {e:?}"))?;
+        let raw = inflate::decompress(&stored).map_err(|e| format!("blob {key}: {e}"))?;
         Ok(raw.into())
     }
     fn len(&self) -> usize {
         self.entries.len()
-    }
-    #[allow(dead_code)]
-    fn distinct_bytes(&self) -> usize {
-        let mut s: std::collections::HashSet<usize> = Default::default();
-        for v in self.entries.values() {
-            s.insert(v.as_ptr() as *const u8 as usize);
-        }
-        s.len()
     }
 }
 // ---------- record packing (instructions only) ----------
@@ -339,18 +339,63 @@ fn write_manifest(dir: &Path, game: &crate::Game) -> Result<(), Box<dyn std::err
 
 fn section_name(game: &crate::Game, id: usize, slot: usize) -> (bool, String) {
     match id {
-        crate::SOUNDS => game.sounds.get(slot).and_then(|o| o.as_ref().map(|s| s.name.clone())).map(|n| (true, n)).unwrap_or((false, String::new())),
-        crate::SPRITES => game.sprites.get(slot).and_then(|o| o.as_ref().map(|s| s.name.clone())).map(|n| (true, n)).unwrap_or((false, String::new())),
-        crate::BACKGROUNDS => game.backgrounds.get(slot).and_then(|o| o.as_ref().map(|s| s.name.clone())).map(|n| (true, n)).unwrap_or((false, String::new())),
-        crate::SCRIPTS => game.scripts.get(slot).and_then(|o| o.as_ref().map(|s| s.name.clone())).map(|n| (true, n)).unwrap_or((false, String::new())),
-        crate::FONTS => game.fonts.get(slot).and_then(|o| o.as_ref().map(|s| s.name.clone())).map(|n| (true, n)).unwrap_or((false, String::new())),
-        crate::OBJECTS => game.objects.get(slot).and_then(|o| o.as_ref().map(|s| s.name.clone())).map(|n| (true, n)).unwrap_or((false, String::new())),
-        crate::ROOMS => game.rooms.get(slot).and_then(|o| o.as_ref().map(|s| s.name.clone())).map(|n| (true, n)).unwrap_or((false, String::new())),
+        crate::SOUNDS => game
+            .sounds
+            .get(slot)
+            .and_then(|o| o.as_ref().map(|s| s.name.clone()))
+            .map(|n| (true, n))
+            .unwrap_or((false, String::new())),
+        crate::SPRITES => game
+            .sprites
+            .get(slot)
+            .and_then(|o| o.as_ref().map(|s| s.name.clone()))
+            .map(|n| (true, n))
+            .unwrap_or((false, String::new())),
+        crate::BACKGROUNDS => game
+            .backgrounds
+            .get(slot)
+            .and_then(|o| o.as_ref().map(|s| s.name.clone()))
+            .map(|n| (true, n))
+            .unwrap_or((false, String::new())),
+        crate::SCRIPTS => game
+            .scripts
+            .get(slot)
+            .and_then(|o| o.as_ref().map(|s| s.name.clone()))
+            .map(|n| (true, n))
+            .unwrap_or((false, String::new())),
+        crate::FONTS => game
+            .fonts
+            .get(slot)
+            .and_then(|o| o.as_ref().map(|s| s.name.clone()))
+            .map(|n| (true, n))
+            .unwrap_or((false, String::new())),
+        crate::OBJECTS => game
+            .objects
+            .get(slot)
+            .and_then(|o| o.as_ref().map(|s| s.name.clone()))
+            .map(|n| (true, n))
+            .unwrap_or((false, String::new())),
+        crate::ROOMS => game
+            .rooms
+            .get(slot)
+            .and_then(|o| o.as_ref().map(|s| s.name.clone()))
+            .map(|n| (true, n))
+            .unwrap_or((false, String::new())),
         _ => (false, String::new()),
     }
 }
 
-fn read_manifest_bytes(bytes: &[u8]) -> Result<(u32, Vec<u32>, Vec<(String, String)>, Vec<(usize, Vec<SlotMeta>)>), Box<dyn std::error::Error>> {
+fn read_manifest_bytes(
+    bytes: &[u8],
+) -> Result<
+    (
+        u32,
+        Vec<u32>,
+        Vec<(String, String)>,
+        Vec<(usize, Vec<SlotMeta>)>,
+    ),
+    Box<dyn std::error::Error>,
+> {
     let mut c = Cur::new(bytes);
     if c.take(8)? != MAGIC.as_slice() {
         return Err("index.bin: bad magic".into());
@@ -503,55 +548,74 @@ pub fn load_tree(dir: &Path) -> Result<crate::Game, Box<dyn std::error::Error>> 
 /// are tree-relative with `/` separators (`index.bin`, `records.bin`,
 /// `blobs/<hh>/<hash>.z`). Missing keys produce the same style of error
 /// as the fs path. `load_tree(dir)` delegates here with an fs reader.
-pub fn load_tree_from(read: &dyn Fn(&str) -> Option<Arc<[u8]>>) -> Result<crate::Game, Box<dyn std::error::Error>> {
+pub fn load_tree_from(
+    read: &dyn Fn(&str) -> Option<Arc<[u8]>>,
+) -> Result<crate::Game, Box<dyn std::error::Error>> {
     let index = read("index.bin").ok_or("index.bin: missing")?;
     let (game_id, room_order, constants, sections) = read_manifest_bytes(&index)?;
     let slot_count = |id: usize| -> usize {
-        sections.iter().find(|(s, _)| *s == id).map(|(_, v)| v.len()).unwrap_or(0)
+        sections
+            .iter()
+            .find(|(s, _)| *s == id)
+            .map(|(_, v)| v.len())
+            .unwrap_or(0)
     };
     let present = |id: usize, slot: usize| -> bool {
-        sections.iter().find(|(s, _)| *s == id).and_then(|(_, v)| v.get(slot)).map(|m| m.present).unwrap_or(false)
+        sections
+            .iter()
+            .find(|(s, _)| *s == id)
+            .and_then(|(_, v)| v.get(slot))
+            .map(|m| m.present)
+            .unwrap_or(false)
     };
     let name_of = |id: usize, slot: usize| -> String {
-        sections.iter().find(|(s, _)| *s == id).and_then(|(_, v)| v.get(slot)).map(|m| m.name.clone()).unwrap_or_default()
+        sections
+            .iter()
+            .find(|(s, _)| *s == id)
+            .and_then(|(_, v)| v.get(slot))
+            .map(|m| m.name.clone())
+            .unwrap_or_default()
     };
     let nb = |id: usize| -> usize { (0..slot_count(id)).filter(|&s| present(id, s)).count() };
 
     let stored = read("records.bin").ok_or("records.bin: missing")?;
-    let raw = miniz_oxide::inflate::decompress_to_vec_zlib(&stored)
-        .map_err(|e| format!("records.bin: {e:?}"))?;
+    let raw = inflate::decompress(&stored).map_err(|e| format!("records.bin: {e}"))?;
     let mut c = Cur::new(&raw);
 
-    let mut blob_cache: HashMap<(u32, u32, usize, u64), Vec<Arc<[u8]>>> = HashMap::new();
-    let mut load_blob = |w: u32, h: u32, c: &mut Cur<'_>| -> Result<Arc<[u8]>, Box<dyn std::error::Error>> {
-        let hash = c.u64()?;
-        let len = c.u32()? as usize;
-        let raw = BlobStore::load_via(read, hash)?;
-        if raw.len() != len {
-            return Err(format!("blob {hash:016x}: {} bytes, manifest says {len}", raw.len()).into());
-        }
-        Ok(share_pixels(&mut blob_cache, w, h, raw))
-    };
+    let mut blob_cache: crate::BlobCache = HashMap::new();
+    let mut load_blob =
+        |w: u32, h: u32, c: &mut Cur<'_>| -> Result<Arc<[u8]>, Box<dyn std::error::Error>> {
+            let hash = c.u64()?;
+            let len = c.u32()? as usize;
+            let raw = BlobStore::load_via(read, hash)?;
+            if raw.len() != len {
+                return Err(
+                    format!("blob {hash:016x}: {} bytes, manifest says {len}", raw.len()).into(),
+                );
+            }
+            Ok(share_pixels(&mut blob_cache, w, h, raw))
+        };
     // Lazy pixel blobs: read the compressed file now (that is the point —
     // the inflated RGBA is not resident), keep only the zlib bytes, and
     // inflate+compact on first touch. The record's `len` is the inflated
     // length, checked at resolve. Duplicate frames share one blob Arc via
     // the same content cache, so they inflate once.
-    let mut lazy_cache: HashMap<(u32, u32, usize, u64), Vec<Arc<[u8]>>> = HashMap::new();
-    let mut load_blob_lazy = |w: u32, h: u32, c: &mut Cur<'_>| -> Result<PixelStorage, Box<dyn std::error::Error>> {
-        let hash = c.u64()?;
-        let len = c.u32()? as usize;
-        let rel = blob_rel(hash);
-        let key = rel.to_string_lossy().replace('\\', "/");
-        let stored = read(&key).ok_or_else(|| format!("blob {key}: missing"))?;
-        let stored: Arc<[u8]> = stored;
-        let shared = share_pixels(&mut lazy_cache, w, h, stored);
-        Ok(PixelStorage::Lazy(Box::new(LazyPixels {
-            blob: shared,
-            raw_len: len,
-            resolved: Arc::new(std::sync::OnceLock::new()),
-        })))
-    };
+    let mut lazy_cache: crate::BlobCache = HashMap::new();
+    let mut load_blob_lazy =
+        |w: u32, h: u32, c: &mut Cur<'_>| -> Result<PixelStorage, Box<dyn std::error::Error>> {
+            let hash = c.u64()?;
+            let len = c.u32()? as usize;
+            let rel = blob_rel(hash);
+            let key = rel.to_string_lossy().replace('\\', "/");
+            let stored = read(&key).ok_or_else(|| format!("blob {key}: missing"))?;
+            let stored: Arc<[u8]> = stored;
+            let shared = share_pixels(&mut lazy_cache, w, h, stored);
+            Ok(PixelStorage::Lazy(Box::new(LazyPixels {
+                blob: shared,
+                raw_len: len,
+                resolved: Arc::new(std::sync::OnceLock::new()),
+            })))
+        };
 
     // sounds
     let mut sounds: Vec<Option<Sound>> = Vec::with_capacity(slot_count(crate::SOUNDS));
@@ -569,7 +633,18 @@ pub fn load_tree_from(read: &dyn Fn(&str) -> Option<Arc<[u8]>>) -> Result<crate:
         let volume = c.f64()?;
         let pan = c.f64()?;
         let field14 = c.u32()?;
-        sounds.push(Some(Sound { name: String::new(), field4, extension, original_file, embedded, audio, field18, volume, pan, field14 }));
+        sounds.push(Some(Sound {
+            name: String::new(),
+            field4,
+            extension,
+            original_file,
+            embedded,
+            audio,
+            field18,
+            volume,
+            pan,
+            field14,
+        }));
     }
     // sprites
     let mut sprites: Vec<Option<Sprite>> = Vec::with_capacity(slot_count(crate::SPRITES));
@@ -583,7 +658,11 @@ pub fn load_tree_from(read: &dyn Fn(&str) -> Option<Arc<[u8]>>) -> Result<crate:
             let w = c.u32()?;
             let h = c.u32()?;
             let storage = load_blob_lazy(w, h, &mut c)?;
-            frames.push(Bitmap { width: w, height: h, storage });
+            frames.push(Bitmap {
+                width: w,
+                height: h,
+                storage,
+            });
         }
         let nm = c.count()?;
         let mut masks = Vec::with_capacity(nm);
@@ -607,20 +686,37 @@ pub fn load_tree_from(read: &dyn Fn(&str) -> Option<Arc<[u8]>>) -> Result<crate:
                 pixels: MaskPixels::from_packed(&packed, bits),
             });
         }
-        sprites.push(Some(Sprite { name: String::new(), origin: (ox, oy), frames, transparent, masks }));
+        sprites.push(Some(Sprite {
+            name: String::new(),
+            origin: (ox, oy),
+            frames,
+            transparent,
+            masks,
+        }));
     }
     // backgrounds
-    let mut backgrounds: Vec<Option<Background>> = Vec::with_capacity(slot_count(crate::BACKGROUNDS));
+    let mut backgrounds: Vec<Option<Background>> =
+        Vec::with_capacity(slot_count(crate::BACKGROUNDS));
     for _ in 0..nb(crate::BACKGROUNDS) {
         let w = c.u32()?;
         let h = c.u32()?;
         let storage = load_blob_lazy(w, h, &mut c)?;
-        backgrounds.push(Some(Background { name: String::new(), bitmap: Bitmap { width: w, height: h, storage } }));
+        backgrounds.push(Some(Background {
+            name: String::new(),
+            bitmap: Bitmap {
+                width: w,
+                height: h,
+                storage,
+            },
+        }));
     }
     // scripts
     let mut scripts: Vec<Option<Script>> = Vec::with_capacity(slot_count(crate::SCRIPTS));
     for _ in 0..nb(crate::SCRIPTS) {
-        scripts.push(Some(Script { name: String::new(), source: c.string()? }));
+        scripts.push(Some(Script {
+            name: String::new(),
+            source: c.string()?,
+        }));
     }
     // fonts
     let mut fonts: Vec<Option<Font>> = Vec::with_capacity(slot_count(crate::FONTS));
@@ -668,55 +764,136 @@ pub fn load_tree_from(read: &dyn Fn(&str) -> Option<Arc<[u8]>>) -> Result<crate:
     }
     c.done()?;
 
-
     // Names in, slots placed. (Records were packed present-only, in
     // slot order, so a cursor walks present slots.)
-    fn place<T>(n_slots: usize, present: impl Fn(usize) -> bool, mut items: impl Iterator<Item = T>) -> Vec<Option<T>> {
-        (0..n_slots).map(|s| if present(s) { items.next() } else { None }).collect()
+    fn place<T>(
+        n_slots: usize,
+        present: impl Fn(usize) -> bool,
+        mut items: impl Iterator<Item = T>,
+    ) -> Vec<Option<T>> {
+        (0..n_slots)
+            .map(|s| if present(s) { items.next() } else { None })
+            .collect()
     }
-    let sounds: Vec<Option<Sound>> = place(slot_count(crate::SOUNDS), |s| present(crate::SOUNDS, s), sounds.into_iter().flatten())
-        .into_iter()
-        .enumerate()
-        .map(|(i, o)| o.map(|mut s| { s.name = name_of(crate::SOUNDS, i); s }))
-        .collect();
+    let sounds: Vec<Option<Sound>> = place(
+        slot_count(crate::SOUNDS),
+        |s| present(crate::SOUNDS, s),
+        sounds.into_iter().flatten(),
+    )
+    .into_iter()
+    .enumerate()
+    .map(|(i, o)| {
+        o.map(|mut s| {
+            s.name = name_of(crate::SOUNDS, i);
+            s
+        })
+    })
+    .collect();
 
-    let sprites: Vec<Option<Sprite>> = place(slot_count(crate::SPRITES), |s| present(crate::SPRITES, s), sprites.into_iter().flatten())
-        .into_iter()
-        .enumerate()
-        .map(|(i, o)| o.map(|mut s| { s.name = name_of(crate::SPRITES, i); s }))
-        .collect();
+    let sprites: Vec<Option<Sprite>> = place(
+        slot_count(crate::SPRITES),
+        |s| present(crate::SPRITES, s),
+        sprites.into_iter().flatten(),
+    )
+    .into_iter()
+    .enumerate()
+    .map(|(i, o)| {
+        o.map(|mut s| {
+            s.name = name_of(crate::SPRITES, i);
+            s
+        })
+    })
+    .collect();
 
-    let backgrounds: Vec<Option<Background>> = place(slot_count(crate::BACKGROUNDS), |s| present(crate::BACKGROUNDS, s), backgrounds.into_iter().flatten())
-        .into_iter()
-        .enumerate()
-        .map(|(i, o)| o.map(|mut b| { b.name = name_of(crate::BACKGROUNDS, i); b }))
-        .collect();
+    let backgrounds: Vec<Option<Background>> = place(
+        slot_count(crate::BACKGROUNDS),
+        |s| present(crate::BACKGROUNDS, s),
+        backgrounds.into_iter().flatten(),
+    )
+    .into_iter()
+    .enumerate()
+    .map(|(i, o)| {
+        o.map(|mut b| {
+            b.name = name_of(crate::BACKGROUNDS, i);
+            b
+        })
+    })
+    .collect();
 
-    let scripts: Vec<Option<Script>> = place(slot_count(crate::SCRIPTS), |s| present(crate::SCRIPTS, s), scripts.into_iter().flatten())
-        .into_iter()
-        .enumerate()
-        .map(|(i, o)| o.map(|mut s| { s.name = name_of(crate::SCRIPTS, i); s }))
-        .collect();
+    let scripts: Vec<Option<Script>> = place(
+        slot_count(crate::SCRIPTS),
+        |s| present(crate::SCRIPTS, s),
+        scripts.into_iter().flatten(),
+    )
+    .into_iter()
+    .enumerate()
+    .map(|(i, o)| {
+        o.map(|mut s| {
+            s.name = name_of(crate::SCRIPTS, i);
+            s
+        })
+    })
+    .collect();
 
-    let fonts: Vec<Option<Font>> = place(slot_count(crate::FONTS), |s| present(crate::FONTS, s), fonts.into_iter().flatten())
-        .into_iter()
-        .enumerate()
-        .map(|(i, o)| o.map(|mut f| { f.name = name_of(crate::FONTS, i); f }))
-        .collect();
+    let fonts: Vec<Option<Font>> = place(
+        slot_count(crate::FONTS),
+        |s| present(crate::FONTS, s),
+        fonts.into_iter().flatten(),
+    )
+    .into_iter()
+    .enumerate()
+    .map(|(i, o)| {
+        o.map(|mut f| {
+            f.name = name_of(crate::FONTS, i);
+            f
+        })
+    })
+    .collect();
 
-    let objects: Vec<Option<Object>> = place(slot_count(crate::OBJECTS), |s| present(crate::OBJECTS, s), objects.into_iter().flatten())
-        .into_iter()
-        .enumerate()
-        .map(|(i, o)| o.map(|mut ob| { ob.name = name_of(crate::OBJECTS, i); ob }))
-        .collect();
+    let objects: Vec<Option<Object>> = place(
+        slot_count(crate::OBJECTS),
+        |s| present(crate::OBJECTS, s),
+        objects.into_iter().flatten(),
+    )
+    .into_iter()
+    .enumerate()
+    .map(|(i, o)| {
+        o.map(|mut ob| {
+            ob.name = name_of(crate::OBJECTS, i);
+            ob
+        })
+    })
+    .collect();
 
-    let rooms: Vec<Option<Arc<Room>>> = place(slot_count(crate::ROOMS), |s| present(crate::ROOMS, s), rooms_sparse.into_iter().flatten())
-        .into_iter()
-        .enumerate()
-        .map(|(i, o)| o.map(|r| { let mut r = r; r.name = name_of(crate::ROOMS, i); Arc::new(r) }))
-        .collect();
+    let rooms: Vec<Option<Arc<Room>>> = place(
+        slot_count(crate::ROOMS),
+        |s| present(crate::ROOMS, s),
+        rooms_sparse.into_iter().flatten(),
+    )
+    .into_iter()
+    .enumerate()
+    .map(|(i, o)| {
+        o.map(|r| {
+            let mut r = r;
+            r.name = name_of(crate::ROOMS, i);
+            Arc::new(r)
+        })
+    })
+    .collect();
 
-    Ok(assemble(sounds, sprites, backgrounds, scripts, fonts, objects, rooms, room_order, game_id, constants, false))
+    Ok(assemble(
+        sounds,
+        sprites,
+        backgrounds,
+        scripts,
+        fonts,
+        objects,
+        rooms,
+        room_order,
+        game_id,
+        constants,
+        false,
+    ))
 }
 
 fn read_object(c: &mut Cur<'_>) -> Result<Object, Box<dyn std::error::Error>> {
@@ -750,7 +927,9 @@ fn read_object(c: &mut Cur<'_>) -> Result<Object, Box<dyn std::error::Error>> {
                 int_params: {
                     let n = c.count()?;
                     let mut v = Vec::with_capacity(n);
-                    for _ in 0..n { v.push(c.u32()?); }
+                    for _ in 0..n {
+                        v.push(c.u32()?);
+                    }
                     v
                 },
                 field72: c.u32()?,
@@ -759,14 +938,30 @@ fn read_object(c: &mut Cur<'_>) -> Result<Object, Box<dyn std::error::Error>> {
                 str_params: {
                     let n = c.count()?;
                     let mut v = Vec::with_capacity(n);
-                    for _ in 0..n { v.push(c.string()?); }
+                    for _ in 0..n {
+                        v.push(c.string()?);
+                    }
                     v
                 },
             });
         }
-        events.push(Event { group, kind, actions });
+        events.push(Event {
+            group,
+            kind,
+            actions,
+        });
     }
-    Ok(Object { name: String::new(), f04, f08, f09, f0c, f10, f14, f18, events })
+    Ok(Object {
+        name: String::new(),
+        f04,
+        f08,
+        f09,
+        f0c,
+        f10,
+        f14,
+        f18,
+        events,
+    })
 }
 
 fn read_room(c: &mut Cur<'_>) -> Result<Room, Box<dyn std::error::Error>> {

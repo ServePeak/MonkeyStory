@@ -1,18 +1,19 @@
 //! The sound table, the seam, music extraction and the eleven unplayable tracks.
 
-use gmsnd::backend::{Backend, Call, NullBackend};
-use gmsnd::music::{MusicPlayer, Outcome};
-use gmsnd::table::{Kind, Table};
 use gmdata::container::{find_header, find_preamble, unshuffle};
 use gmdata::fixtures::executable;
 use gmdata::sound::{read as read_sound, Sound};
 use gmdata::stream::parse as parse_stream;
+use gmsnd::backend::{Backend, Call, NullBackend};
+use gmsnd::music::{MusicPlayer, Outcome};
+use gmsnd::table::{Kind, Table};
 
 fn sounds() -> Option<Vec<Sound>> {
     let bytes = std::fs::read(executable()?).ok()?;
     let header = find_header(&bytes).expect("header");
     let preamble = find_preamble(&bytes, header).expect("preamble");
-    let data = bytes[preamble.payload_offset..preamble.payload_offset + preamble.payload_len].to_vec();
+    let data =
+        bytes[preamble.payload_offset..preamble.payload_offset + preamble.payload_len].to_vec();
     let stream = parse_stream(&unshuffle(&preamble, data).expect("key")).expect("stream");
     Some(
         stream.sections[0]
@@ -42,7 +43,11 @@ fn stopping_named_music_clears_the_music_channel() {
     backend.play_music("HenesysBGM", "/tmp/henesis.mp3", true);
     backend.stop("HenesysBGM");
     backend.play_music("DungeonBGM", "/tmp/dungeon.mp3", true);
-    let stops = backend.calls().iter().filter(|c| matches!(c, Call::Stop { .. })).count();
+    let stops = backend
+        .calls()
+        .iter()
+        .filter(|c| matches!(c, Call::Stop { .. }))
+        .count();
     assert_eq!(stops, 1, "one Stop, not two: {:?}", backend.calls());
 }
 
@@ -92,8 +97,17 @@ fn a_music_name_of_127_bytes_is_refused_without_playing() {
 #[test]
 fn the_eleven_ambiguous_tracks_are_handed_through_and_refused() {
     const ELEVEN: [&str; 11] = [
-        "FlorinaBGM", "LuonBGM", "ShipBGM", "LeafreBGM", "ZomblordsBGM",
-        "FangbladeBGM", "DeepLeafBGM", "RellikBGM", "YuriBGM", "TreesBGM", "CityBGM",
+        "FlorinaBGM",
+        "LuonBGM",
+        "ShipBGM",
+        "LeafreBGM",
+        "ZomblordsBGM",
+        "FangbladeBGM",
+        "DeepLeafBGM",
+        "RellikBGM",
+        "YuriBGM",
+        "TreesBGM",
+        "CityBGM",
     ];
     let list = sounds().expect("fixture present (G1: no vacuous skips)");
     let t = Table::from_sounds(&list);
@@ -104,7 +118,8 @@ fn the_eleven_ambiguous_tracks_are_handed_through_and_refused() {
         // Their bytes do not start with a container marker, which is why the
         // original cannot play them either.
         assert!(
-            !entry.bytes.starts_with(b"ID3") && !(entry.bytes[0] == 0xFF && entry.bytes[1] & 0xE0 == 0xE0),
+            !entry.bytes.starts_with(b"ID3")
+                && !(entry.bytes[0] == 0xFF && entry.bytes[1] & 0xE0 == 0xE0),
             "{name} should not look like an MP3"
         );
         let mut backend = NullBackend::new();
@@ -121,11 +136,16 @@ fn an_unknown_sound_is_missing_not_an_error() {
     let mut backend = NullBackend::new();
     let mut player = MusicPlayer::default();
     assert_eq!(
-        player.play(&Table::default(), &mut backend, "Nope", false, &std::env::temp_dir()),
+        player.play(
+            &Table::default(),
+            &mut backend,
+            "Nope",
+            false,
+            &std::env::temp_dir()
+        ),
         Outcome::Missing
     );
 }
-
 
 /// A deleted cache file must be re-extracted on the next play, not reused as
 /// a path to nothing.
@@ -145,6 +165,9 @@ fn a_deleted_music_cache_is_re_extracted() {
     assert!(path.is_file());
     std::fs::remove_file(&path).expect("delete cached sample");
     let second = player.play(&table, &mut backend, "HenesysBGM", true, &dir);
-    assert!(matches!(second, Outcome::Playing { .. }), "second play: {second:?}");
+    assert!(
+        matches!(second, Outcome::Playing { .. }),
+        "second play: {second:?}"
+    );
     assert!(path.is_file(), "the sample was written again");
 }

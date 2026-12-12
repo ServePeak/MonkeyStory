@@ -40,14 +40,15 @@ fn fill_wide(pixels: &mut [u8], bgr: u32) {
     let g = (bgr >> 8) & 0xFF;
     let b = (bgr >> 16) & 0xFF;
     let px: u32 = b | (g << 8) | (r << 16) | (0xFFu32 << 24);
-    let splat: u128 = (px as u128) | ((px as u128) << 32) | ((px as u128) << 64) | ((px as u128) << 96);
+    let splat: u128 =
+        (px as u128) | ((px as u128) << 32) | ((px as u128) << 64) | ((px as u128) << 96);
     let mut rest = pixels.chunks_exact_mut(16);
     for chunk in &mut rest {
         let words: &mut [u128] = bytemuck_words(chunk);
         words[0] = splat;
     }
     let rem = rest.into_remainder();
-    let mut words = [0u32; 4];
+    let words = [0u32; 4];
     if rem.len() >= 4 {
         // Fill whole pixels in the tail with the same u32, byte order BGRA.
         let bytes = px.to_le_bytes();
@@ -72,7 +73,8 @@ fn fill_wide_unaligned(pixels: &mut [u8], bgr: u32) {
     let g = (bgr >> 8) & 0xFF;
     let b = (bgr >> 16) & 0xFF;
     let px: u32 = b | (g << 8) | (r << 16) | (0xFFu32 << 24);
-    let splat: u128 = (px as u128) | ((px as u128) << 32) | ((px as u128) << 64) | ((px as u128) << 96);
+    let splat: u128 =
+        (px as u128) | ((px as u128) << 32) | ((px as u128) << 64) | ((px as u128) << 96);
     let mut rest = pixels.chunks_exact_mut(16);
     for chunk in &mut rest {
         // SAFETY: chunk is 16 writable bytes inside the pixel buffer.
@@ -146,8 +148,11 @@ fn main() {
     let colour: u32 = 0x00_3A2B1C; // BGR-ish arbitrary GM colour
     for (w, h) in [(640usize, 480usize), (1300, 550)] {
         let npix = w * h;
-        println!("-- {w}x{h} ({npix} px, {:.2} MB canvas)", npix as f64 * 4.0 / 1e6);
-        let mut canvas: Vec<u8> = (0..npix * 4).map(|i| (i % 251) as u8).collect();
+        println!(
+            "-- {w}x{h} ({npix} px, {:.2} MB canvas)",
+            npix as f64 * 4.0 / 1e6
+        );
+        let canvas: Vec<u8> = (0..npix * 4).map(|i| (i % 251) as u8).collect();
         let mut out = vec![0u32; npix];
 
         // Equality first: never time a wrong kernel.
@@ -170,9 +175,24 @@ fn main() {
         assert_eq!(o1, o3, "convert_word_u64 differs");
 
         let fill_iters = 200;
-        bench("fill current 16B copy", |buf| fill_current(buf, colour), &mut a, fill_iters);
-        bench("fill wide u128 unaligned", |buf| fill_wide_unaligned(buf, colour), &mut b, fill_iters);
-        bench("fill wide u128 cast", |buf| fill_wide(buf, colour), &mut c, fill_iters);
+        bench(
+            "fill current 16B copy",
+            |buf| fill_current(buf, colour),
+            &mut a,
+            fill_iters,
+        );
+        bench(
+            "fill wide u128 unaligned",
+            |buf| fill_wide_unaligned(buf, colour),
+            &mut b,
+            fill_iters,
+        );
+        bench(
+            "fill wide u128 cast",
+            |buf| fill_wide(buf, colour),
+            &mut c,
+            fill_iters,
+        );
 
         let conv_iters = 200;
         let mut t = |label: &str, f: &dyn Fn(&[u8], &mut [u32])| {

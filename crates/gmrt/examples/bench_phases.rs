@@ -14,19 +14,36 @@ fn main() {
         Ok(p) => mkboot::load(std::path::Path::new(&p)).unwrap().0,
         Err(_) => mkboot::load_path(std::path::Path::new("gamedata")).unwrap(),
     };
-    let cage = game.rooms.iter().flatten().find(|r| r.name == "Monkey Cage").unwrap().clone();
+    let cage = game
+        .rooms
+        .iter()
+        .flatten()
+        .find(|r| r.name == "Monkey Cage")
+        .unwrap()
+        .clone();
     let mut w = mkboot::booted_world(&game, &cage).unwrap();
     mkboot::start(&mut w, &cage).unwrap();
     eprintln!(
         "{} tiles, {} live instances, {} objects",
-        w.tiles.len(), w.count(), w.objects.len()
+        w.tiles.len(),
+        w.count(),
+        w.objects.len()
     );
     let t0 = std::time::Instant::now();
     let mut frames = 0u64;
     while t0.elapsed().as_secs() < 12 {
-        frame(&mut w, &mut Recording::default(), &Input::empty(), (1300, 550)).unwrap();
+        frame(
+            &mut w,
+            &mut Recording::default(),
+            &Input::empty(),
+            (1300, 550),
+        )
+        .unwrap();
         frames += 1;
     }
-    eprintln!("{frames} frames in 12s = {:.2} ms/frame", 12000.0 / frames as f64);
+    eprintln!(
+        "{frames} frames in 12s = {:.2} ms/frame",
+        12000.0 / frames as f64
+    );
     timing::report(frames);
 }

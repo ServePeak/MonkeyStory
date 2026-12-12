@@ -135,7 +135,10 @@ fn a_bare_lives_write_to_zero_dispatches_no_more_lives() {
         let inst = world.get(monkey).expect("the Monkey survives the event");
         (inst.x, inst.y)
     };
-    assert_ne!(after, before, "Monkey's own 7/6 No More Lives event moved him");
+    assert_ne!(
+        after, before,
+        "Monkey's own 7/6 No More Lives event moved him"
+    );
 
     // The runner's setter fires only when the old count was positive; a write
     // from zero to negative must not run the event again.
@@ -148,5 +151,9 @@ fn a_bare_lives_write_to_zero_dispatches_no_more_lives() {
         .instance_set(Who::Self_, "lives", None, Value::Real(-1.0))
         .expect("the second assignment runs");
     let unchanged = world.get(monkey).expect("the Monkey");
-    assert_eq!((unchanged.x, unchanged.y), (100.0, 100.0), "no second No More Lives event");
+    assert_eq!(
+        (unchanged.x, unchanged.y),
+        (100.0, 100.0),
+        "no second No More Lives event"
+    );
 }

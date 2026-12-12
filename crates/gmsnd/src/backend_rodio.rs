@@ -42,10 +42,16 @@ impl RodioBackend {
 
 impl Backend for RodioBackend {
     fn play_music(&mut self, name: &str, path: &str, looping: bool) -> bool {
-        let Ok(file) = std::fs::File::open(path) else { return false };
-        let Ok(source) = rodio::Decoder::new(std::io::BufReader::new(file)) else { return false };
+        let Ok(file) = std::fs::File::open(path) else {
+            return false;
+        };
+        let Ok(source) = rodio::Decoder::new(std::io::BufReader::new(file)) else {
+            return false;
+        };
         self.stop_music();
-        let Ok(sink) = rodio::Sink::try_new(&self.handle) else { return false };
+        let Ok(sink) = rodio::Sink::try_new(&self.handle) else {
+            return false;
+        };
         // Looping music repeats the decoded source; the loop flag is the
         // MCI play parameter the runner passes.
         if looping {
@@ -79,8 +85,12 @@ impl Backend for RodioBackend {
     /// `Cursor<Arc<[u8]>>` is an owning, `Send + Sync` source over the table's
     /// own bytes, so the play copies nothing. D12.
     fn play_effect_shared(&mut self, name: &str, bytes: Arc<[u8]>, looping: bool) {
-        let Ok(source) = rodio::Decoder::new(Cursor::new(bytes)) else { return };
-        let Ok(sink) = rodio::Sink::try_new(&self.handle) else { return };
+        let Ok(source) = rodio::Decoder::new(Cursor::new(bytes)) else {
+            return;
+        };
+        let Ok(sink) = rodio::Sink::try_new(&self.handle) else {
+            return;
+        };
         if looping {
             sink.append(source.repeat_infinite());
         } else {

@@ -26,7 +26,10 @@ const EDIT_HEIGHT: u32 = 22;
 const EDIT_GAP: u32 = 12;
 
 fn text_origin(rect: (u32, u32, u32, u32)) -> (f64, f64) {
-    (rect.0 as f64 + TEXT_PAD_X as f64, rect.1 as f64 + TEXT_PAD_Y as f64)
+    (
+        rect.0 as f64 + TEXT_PAD_X as f64,
+        rect.1 as f64 + TEXT_PAD_Y as f64,
+    )
 }
 
 /// The input control of a `get_string`/`get_integer` form. The runner's layout
@@ -34,7 +37,12 @@ fn text_origin(rect: (u32, u32, u32, u32)) -> (f64, f64) {
 fn edit_rect(rect: (u32, u32, u32, u32)) -> (u32, u32, u32, u32) {
     let (x0, y0, w, h) = rect;
     let top = y0 + h.saturating_sub(BUTTON_STRIP + EDIT_HEIGHT + EDIT_GAP);
-    (x0 + TEXT_PAD_X, top, w.saturating_sub(TEXT_PAD_X * 2), EDIT_HEIGHT)
+    (
+        x0 + TEXT_PAD_X,
+        top,
+        w.saturating_sub(TEXT_PAD_X * 2),
+        EDIT_HEIGHT,
+    )
 }
 
 /// The surface a box is composed on, kept between draws (D15). It is resized
@@ -47,7 +55,9 @@ pub(crate) struct Scratch {
 
 impl Scratch {
     pub(crate) fn new() -> Self {
-        Scratch { canvas: gmgfx::canvas::Canvas::new(0, 0) }
+        Scratch {
+            canvas: gmgfx::canvas::Canvas::new(0, 0),
+        }
     }
 }
 
@@ -82,8 +92,7 @@ pub(crate) fn draw_box(
         if let Some(tex) = shared.backgrounds.get(&(slot as u32)) {
             let stride = tex.width as usize * 4;
             let px = tex.pixels();
-            if tex.width > 0 && tex.height > 0 && px.len() >= tex.height as usize * stride
-            {
+            if tex.width > 0 && tex.height > 0 && px.len() >= tex.height as usize * stride {
                 let row_bytes = box_w as usize * 4;
                 for y in 0..box_h as usize {
                     let ty = ((y as f64 / box_h as f64 * tex.height as f64) as u32)
@@ -92,7 +101,8 @@ pub(crate) fn draw_box(
                     let dst = &mut canvas.pixels[y * row_bytes..(y + 1) * row_bytes];
                     for x in 0..box_w as usize {
                         let tx = ((x as f64 / box_w as f64 * tex.width as f64) as u32)
-                            .min(tex.width.saturating_sub(1)) as usize;
+                            .min(tex.width.saturating_sub(1))
+                            as usize;
                         dst[x * 4..x * 4 + 4].copy_from_slice(&src[tx * 4..tx * 4 + 4]);
                     }
                 }
@@ -162,14 +172,7 @@ pub(crate) fn draw_box(
                 }
             }
             let ty = ry as f64 + (eh as f64 - line_h) / 2.0;
-            gmgfx::text::draw_text(
-                canvas,
-                font,
-                value,
-                rx as f64 + 6.0,
-                ty,
-                rgba,
-            );
+            gmgfx::text::draw_text(canvas, font, value, rx as f64 + 6.0, ty, rgba);
         }
     }
 
@@ -215,9 +218,11 @@ pub(crate) fn draw_box(
         let src_start = (y * box_w * 4) as usize;
         let src_end = src_start + (box_w.min(w - x0) * 4) as usize;
         let dst_start = ((y0 + y) * w + x0) as usize;
-        for (i, px) in canvas.pixels[src_start..src_end].chunks_exact(4).enumerate() {
-            buffer[dst_start + i] =
-                ((px[2] as u32) << 16) | ((px[1] as u32) << 8) | px[0] as u32;
+        for (i, px) in canvas.pixels[src_start..src_end]
+            .chunks_exact(4)
+            .enumerate()
+        {
+            buffer[dst_start + i] = ((px[2] as u32) << 16) | ((px[1] as u32) << 8) | px[0] as u32;
         }
     }
 }
@@ -305,7 +310,11 @@ pub(crate) fn wrap_text(font: &gmdata::font::Font, text: &str, max_width: f64) -
         let mut width = 0.0;
         for word in paragraph.split(' ') {
             let word_width = gmgfx::text::text_width(font, word);
-            let candidate = if line.is_empty() { word_width } else { width + space + word_width };
+            let candidate = if line.is_empty() {
+                word_width
+            } else {
+                width + space + word_width
+            };
             if line.is_empty() || candidate <= max_width {
                 if !line.is_empty() {
                     line.push(' ');
@@ -371,7 +380,9 @@ struct ClickGate {
 
 impl ClickGate {
     fn new(opening_down: bool) -> Self {
-        ClickGate { armed: !opening_down }
+        ClickGate {
+            armed: !opening_down,
+        }
     }
 
     /// Feed the current button state; true only for a fresh click after the
@@ -397,6 +408,7 @@ pub struct WindowHost {
 }
 
 impl WindowHost {
+    /// A window host over the given shared front-end state.
     pub fn new(shared: Shared) -> Self {
         WindowHost {
             shared,
@@ -492,7 +504,8 @@ impl WindowHost {
             if message.input.is_some() {
                 // A prompt: digits, letters, backspace, then Enter. Shift
                 // decides the letter's case, as WM_CHAR does in the runner.
-                let shift = window.is_key_down(Key::LeftShift) || window.is_key_down(Key::RightShift);
+                let shift =
+                    window.is_key_down(Key::LeftShift) || window.is_key_down(Key::RightShift);
                 let mut edited = false;
                 for key in &keys {
                     if *key == Key::Backspace {
@@ -539,8 +552,10 @@ impl WindowHost {
                     let (mx, my) = modal_mouse(window, &mut last_mouse, &mut cursor_visible);
                     // The OK control is a real target now; clicking the box
                     // outside it still accepts, as a GM message form does.
-                    if mx >= x0 as f32 && mx < (x0 + box_w) as f32
-                        && my >= y0 as f32 && my < (y0 + box_h) as f32
+                    if mx >= x0 as f32
+                        && mx < (x0 + box_w) as f32
+                        && my >= y0 as f32
+                        && my < (y0 + box_h) as f32
                     {
                         return Some(Answer {
                             button: button_at(box_rect, count, mx as f64, my as f64),
@@ -580,9 +595,11 @@ fn modal_mouse(
     // cached sample only refreshes inside update(), which this loop does
     // pump — but a direct GetCursorPos read cannot go stale over the
     // title bar (negative client y there).
-    let raw = crate::windows_cursor_client_pos(window).or_else(|| window.get_mouse_pos(minifb::MouseMode::Pass));
+    let raw = crate::windows_cursor_client_pos(window)
+        .or_else(|| window.get_mouse_pos(minifb::MouseMode::Pass));
     let (w, h) = window.get_size();
-    let inside = matches!(raw, Some((x, y)) if x >= 0.0 && y >= 0.0 && x < w as f32 && y < h as f32);
+    let inside =
+        matches!(raw, Some((x, y)) if x >= 0.0 && y >= 0.0 && x < w as f32 && y < h as f32);
     let want_visible = !inside;
     if *cursor_visible != Some(want_visible) {
         crate::set_os_cursor_visible(window, want_visible);
@@ -670,6 +687,23 @@ mod tests {
         assert!(!gate.update(true), "the opening press is ignored");
         assert!(!gate.update(false), "release only arms the gate");
         assert!(gate.update(true), "a later click answers");
+    }
+
+    /// Kills: a zero-button box producing a phantom rect (the strip math
+    /// divides by `count + 1`), and a single OK button sitting off-centre.
+    #[test]
+    fn button_layout_edges() {
+        assert!(
+            button_rects((100, 100, 300, 120), 0).is_empty(),
+            "no buttons, no rects"
+        );
+        let one = button_rects((100, 100, 300, 120), 1);
+        assert_eq!(one.len(), 1);
+        let (bx, _, bw, _) = one[0];
+        assert_eq!(bx + bw / 2, 100 + 150, "a lone button is centred");
+        // Bottom-anchored strip: height 22, top 32px above the box bottom.
+        assert_eq!(one[0].1, 100 + 120 - 32);
+        assert_eq!(one[0].3, 22);
     }
 
     #[test]

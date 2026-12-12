@@ -36,20 +36,44 @@ pub enum Input {
 }
 
 impl Message {
+    /// A `show_message` box: OK button only.
     pub fn message(text: impl Into<String>) -> Self {
-        Message { text: text.into(), buttons: Vec::new(), default: String::new(), input: None }
+        Message {
+            text: text.into(),
+            buttons: Vec::new(),
+            default: String::new(),
+            input: None,
+        }
     }
 
+    /// A `show_question` box: Yes/No buttons.
     pub fn question(text: impl Into<String>) -> Self {
-        Message { text: text.into(), buttons: vec!["Yes".into(), "No".into()], default: String::new(), input: None }
+        Message {
+            text: text.into(),
+            buttons: vec!["Yes".into(), "No".into()],
+            default: String::new(),
+            input: None,
+        }
     }
 
+    /// A `show_message_ext` box with the given button labels.
     pub fn extended(text: impl Into<String>, buttons: Vec<String>) -> Self {
-        Message { text: text.into(), buttons, default: String::new(), input: None }
+        Message {
+            text: text.into(),
+            buttons,
+            default: String::new(),
+            input: None,
+        }
     }
 
+    /// A `get_string` prompt pre-filled with its default.
     pub fn input(text: impl Into<String>, default: impl Into<String>, kind: Input) -> Self {
-        Message { text: text.into(), buttons: Vec::new(), default: default.into(), input: Some(kind) }
+        Message {
+            text: text.into(),
+            buttons: Vec::new(),
+            default: default.into(),
+            input: Some(kind),
+        }
     }
 }
 
@@ -63,8 +87,12 @@ pub struct Answer {
 }
 
 impl Answer {
+    /// An answer selecting button `button` (1-based, as the game reads it).
     pub fn button(button: i32) -> Self {
-        Answer { button, text: String::new() }
+        Answer {
+            button,
+            text: String::new(),
+        }
     }
 }
 
@@ -102,7 +130,10 @@ impl AutoHost {
 impl MessageHost for AutoHost {
     fn ask(&mut self, message: &Message) -> Answer {
         self.seen.lock().push(message.clone());
-        Answer { button: 1, text: message.default.clone() }
+        Answer {
+            button: 1,
+            text: message.default.clone(),
+        }
     }
 }
 
@@ -144,12 +175,20 @@ impl MessageHost for ScriptedHost {
     fn ask(&mut self, message: &Message) -> Answer {
         self.seen.lock().push(message.clone());
         let mut answers = self.answers.lock();
-        let button = if answers.is_empty() { 1 } else { answers.remove(0) };
+        let button = if answers.is_empty() {
+            1
+        } else {
+            answers.remove(0)
+        };
         let mut texts = self.texts.lock();
         let typed = texts.pop_front();
-        let text = if matches!(message.input, Some(_)) {
+        let text = if message.input.is_some() {
             typed.unwrap_or_else(|| {
-                if button == 0 { String::new() } else { message.default.clone() }
+                if button == 0 {
+                    String::new()
+                } else {
+                    message.default.clone()
+                }
             })
         } else {
             message.default.clone()

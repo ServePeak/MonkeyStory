@@ -9,8 +9,16 @@ fn title_screen_buttons() {
     let (game, _stream) = mkboot::load(&exe).expect("fixture present (G1: no vacuous skips)");
     // The boot room = the room order's first entry.
     let slot = *game.room_order.first().expect("room order") as usize;
-    let room = game.rooms.get(slot).and_then(|r| r.as_ref()).expect("fixture present (G1: no vacuous skips)");
-    println!("boot room: {:?} ({} instances)", room.name, room.instances.len());
+    let room = game
+        .rooms
+        .get(slot)
+        .and_then(|r| r.as_ref())
+        .expect("fixture present (G1: no vacuous skips)");
+    println!(
+        "boot room: {:?} ({} instances)",
+        room.name,
+        room.instances.len()
+    );
     for inst in &room.instances {
         let obj_slot = inst.fields[2] as usize;
         let name = game

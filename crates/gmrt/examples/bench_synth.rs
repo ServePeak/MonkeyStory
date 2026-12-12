@@ -29,7 +29,11 @@ fn track(size: usize) {
     }
     // Small allocations by 16-byte bucket; large ones by KiB so a 62 KB
     // vector growth is distinguishable from a 600-byte one.
-    let bucket = if size < 1024 { size / 16 } else { 64 + (size / 1024).min(192) };
+    let bucket = if size < 1024 {
+        size / 16
+    } else {
+        64 + (size / 1024).min(192)
+    };
     SIZES[bucket].fetch_add(1, Ordering::Relaxed);
 }
 

@@ -15,7 +15,9 @@ fn main() {
     let mut frames: Vec<(u32, u32, Vec<u8>)> = Vec::new();
     for s in game.sprites.iter().flatten() {
         for f in &s.frames {
-            if f.width == 0 || f.height == 0 { continue; }
+            if f.width == 0 || f.height == 0 {
+                continue;
+            }
             let px = f.pixels().to_vec();
             if px.len() == (f.width * f.height * 4) as usize && seen.insert(px.clone()) {
                 frames.push((f.width, f.height, px));
@@ -25,10 +27,14 @@ fn main() {
     let mut bg_seen: HashSet<Vec<u8>> = HashSet::new();
     for b in game.backgrounds.iter().flatten() {
         let bm = &b.bitmap;
-        if bm.width == 0 || bm.height == 0 { continue; }
+        if bm.width == 0 || bm.height == 0 {
+            continue;
+        }
         let px = bm.pixels().to_vec();
         if px.len() == (bm.width * bm.height * 4) as usize && bg_seen.insert(px.clone()) {
-            if seen.insert(px.clone()) { frames.push((bm.width, bm.height, px)); }
+            if seen.insert(px.clone()) {
+                frames.push((bm.width, bm.height, px));
+            }
         }
     }
     println!("distinct bitmaps: {}", frames.len());
@@ -42,11 +48,19 @@ fn main() {
         // decision applies to whatever pass 18 left Raw. We count all so
         // the ceiling is visible; subtract separately below.
         let mut set: HashSet<u32> = HashSet::new();
-        for c in px.chunks_exact(4) { set.insert(u32::from_le_bytes(rgba(c))); if set.len() > 16384 { break; } }
+        for c in px.chunks_exact(4) {
+            set.insert(u32::from_le_bytes(rgba(c)));
+            if set.len() > 16384 {
+                break;
+            }
+        }
         let k = set.len();
         if (257..=16384).contains(&k) {
             let cost = 2 * n + 4 * k + 64;
-            if cost < raw_bytes_i { pal_save += raw_bytes_i - cost; pal_bytes += raw_bytes_i; }
+            if cost < raw_bytes_i {
+                pal_save += raw_bytes_i - cost;
+                pal_bytes += raw_bytes_i;
+            }
         }
     }
     println!("raw total {raw_bytes} B; Palette16-eligible raw {pal_bytes} B; Palette16 saving {pal_save} B ({:.1} MB)", pal_save as f64 / 1e6);
@@ -59,12 +73,15 @@ fn main() {
             for bx in 0..(*w as usize / 8) {
                 let mut blk = [0u8; 256];
                 for r in 0..8usize {
-                    let at = (((by * 8 + r) * *w as usize + bx * 8) * 4);
+                    let at = ((by * 8 + r) * *w as usize + bx * 8) * 4;
                     blk[r * 32..r * 32 + 32].copy_from_slice(&px[at..at + 32]);
                 }
                 block_bytes += 256;
                 index_cost += 2;
-                let e = distinct.entry(blk).or_insert_with(|| { distinct_bytes += 256; 0 });
+                let e = distinct.entry(blk).or_insert_with(|| {
+                    distinct_bytes += 256;
+                    0
+                });
                 *e += 1;
             }
         }
@@ -79,15 +96,20 @@ fn main() {
             for bx in 0..(*w as usize / 4) {
                 let mut blk = [0u8; 64];
                 for r in 0..4usize {
-                    let at = (((by * 4 + r) * *w as usize + bx * 4) * 4);
+                    let at = ((by * 4 + r) * *w as usize + bx * 4) * 4;
                     blk[r * 16..r * 16 + 16].copy_from_slice(&px[at..at + 16]);
                 }
-                bb4 += 64; ic4 += 2;
-                if distinct4.insert(blk) { db4 += 64; }
+                bb4 += 64;
+                ic4 += 2;
+                if distinct4.insert(blk) {
+                    db4 += 64;
+                }
             }
         }
     }
     let save4 = bb4.saturating_sub(db4 + ic4);
     println!("4x4 blocks: covered {bb4} B in {} distinct ({} B) + index {ic4} B -> saving {save4} B ({:.1} MB)", distinct4.len(), db4, save4 as f64 / 1e6);
 }
-fn rgba(c: &[u8]) -> [u8; 4] { [c[0], c[1], c[2], c[3]] }
+fn rgba(c: &[u8]) -> [u8; 4] {
+    [c[0], c[1], c[2], c[3]]
+}

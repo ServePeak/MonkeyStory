@@ -40,7 +40,7 @@ fn main() {
     let mut sprites = Vec::new();
     for i in 0..SPRITES {
         let frames = (0..FRAMES)
-            .map(|_| Bitmap::raw(EDGE, EDGE, vec![0u8; frame_bytes].into(),))
+            .map(|_| Bitmap::raw(EDGE, EDGE, vec![0u8; frame_bytes].into()))
             .collect();
         sprites.push(Some(Sprite {
             name: format!("sprite{i}"),

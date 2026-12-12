@@ -22,7 +22,9 @@ use gmrt::world::World;
 use gmvm::value::Value;
 
 fn arg(name: &str) -> Option<String> {
-    std::env::args().find(|a| a.starts_with(&format!("--{name}="))).map(|a| a[name.len() + 3..].to_string())
+    std::env::args()
+        .find(|a| a.starts_with(&format!("--{name}=")))
+        .map(|a| a[name.len() + 3..].to_string())
 }
 
 fn snapshot(w: &World) -> String {
@@ -31,7 +33,12 @@ fn snapshot(w: &World) -> String {
     // report a difference the runner has too.
     let mut lines = vec![format!(
         "room={:?} clock={} lives={} score={} hp={} count={}",
-        w.current_room, w.clock, w.lives, w.score, w.health, w.count()
+        w.current_room,
+        w.clock,
+        w.lives,
+        w.score,
+        w.health,
+        w.count()
     )];
     let mut globals: Vec<_> = w.globals.iter().collect();
     globals.sort_by_key(|(k, _)| *k);
@@ -43,7 +50,15 @@ fn snapshot(w: &World) -> String {
         .map(|i| {
             format!(
                 "{}@{:.2},{:.2} hs={:.2} vs={:.2} img={:.2} spr={} alarms={:?} vars={:?}",
-                i.object, i.x, i.y, i.hspeed, i.vspeed, i.image_index, i.sprite_index, i.alarms, i.vars
+                i.object,
+                i.x,
+                i.y,
+                i.hspeed,
+                i.vspeed,
+                i.image_index,
+                i.sprite_index,
+                i.alarms,
+                i.vars
             )
         })
         .collect();
@@ -67,10 +82,16 @@ fn follow_warp(
     let pending = w.pending_load.take();
     let _ = mkboot::end_room(w, false);
     let carried = w.take_persistent();
-    let (lives, score, health, globals, rng, clock) =
-        (w.lives, w.score, w.health, w.globals.clone(), w.rng, w.clock);
-    let mut rebuilt = mkboot::world_with(game, &next, carried)
-        .map_err(|e| format!("world for {slot}: {e}"))?;
+    let (lives, score, health, globals, rng, clock) = (
+        w.lives,
+        w.score,
+        w.health,
+        w.globals.clone(),
+        w.rng,
+        w.clock,
+    );
+    let mut rebuilt =
+        mkboot::world_with(game, &next, carried).map_err(|e| format!("world for {slot}: {e}"))?;
     rebuilt.current_room = Some(slot as i32);
     rebuilt.lives = lives;
     rebuilt.score = score;
@@ -111,7 +132,12 @@ fn drive(
                 input.pressed.push(keys[0]);
             }
         }
-        if let Err(e) = frame(w, &mut Recording::default(), &input, (room.width, room.height)) {
+        if let Err(e) = frame(
+            w,
+            &mut Recording::default(),
+            &input,
+            (room.width, room.height),
+        ) {
             return Err(format!("frame {f}: {e}"));
         }
         if let Some(target) = w.room_change.take() {
@@ -121,7 +147,11 @@ fn drive(
             room = follow_warp(w, game, target).map_err(|e| format!("frame {f}: {e}"))?;
         }
         for i in w.live() {
-            if !i.x.is_finite() || !i.y.is_finite() || !i.hspeed.is_finite() || !i.vspeed.is_finite() {
+            if !i.x.is_finite()
+                || !i.y.is_finite()
+                || !i.hspeed.is_finite()
+                || !i.vspeed.is_finite()
+            {
                 return Err(format!(
                     "frame {f}: instance {} object {} has non-finite transform {:?} {:?} {} {}",
                     i.id, i.object, i.x, i.y, i.hspeed, i.vspeed
@@ -150,7 +180,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (game, _stream) = mkboot::load(std::path::Path::new(&exe))?;
     if let Some(list) = arg("sprites") {
         for s in list.split(',').filter_map(|v| v.parse::<usize>().ok()) {
-            let name = game.sprites.get(s).and_then(|o| o.as_ref()).map(|sp| sp.name.as_str()).unwrap_or("<none>");
+            let name = game
+                .sprites
+                .get(s)
+                .and_then(|o| o.as_ref())
+                .map(|sp| sp.name.as_str())
+                .unwrap_or("<none>");
             println!("sprite {s}: {name}");
         }
         return Ok(());
@@ -179,9 +214,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     direct.score = 314.0;
     direct.health = 100.0;
     for (k, v) in [
-        ("hprand", 40.0), ("mprand", 30.0), ("atkrand", 40.0),
-        ("magicrand", 40.0), ("defencerand", 40.0), ("avoid", 40.0),
-        ("accuracy", 40.0), ("nimble", 40.0), ("luck", 40.0),
+        ("hprand", 40.0),
+        ("mprand", 30.0),
+        ("atkrand", 40.0),
+        ("magicrand", 40.0),
+        ("defencerand", 40.0),
+        ("avoid", 40.0),
+        ("accuracy", 40.0),
+        ("nimble", 40.0),
+        ("luck", 40.0),
     ] {
         direct.globals.insert(k.into(), Value::Real(v));
     }
@@ -201,10 +242,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // The player's own variables drive the game's damage checks; a
             // bare object-0 with hp=0 dies on its first Step in any late room.
             for (k, v) in [
-                ("hp", 1000.0), ("maxhp", 1000.0), ("basemaxhp", 1000.0),
-                ("mp", 1000.0), ("MAXMP", 1000.0), ("baseMAXMP", 1000.0),
-                ("LEVEL", 40.0), ("EXP", 0.0), ("EXPLVL", 314.0),
-                ("baseatt", 100.0), ("basedef", 100.0), ("basemagic", 100.0),
+                ("hp", 1000.0),
+                ("maxhp", 1000.0),
+                ("basemaxhp", 1000.0),
+                ("mp", 1000.0),
+                ("MAXMP", 1000.0),
+                ("baseMAXMP", 1000.0),
+                ("LEVEL", 40.0),
+                ("EXP", 0.0),
+                ("EXPLVL", 314.0),
+                ("baseatt", 100.0),
+                ("basedef", 100.0),
+                ("basemagic", 100.0),
             ] {
                 direct.get(monkey)?.vars.insert(k.into(), Value::Real(v));
             }
@@ -213,31 +262,51 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     drive(&mut direct, &game, room.clone(), frames, &keys, true)?;
     let rng_at_save = direct.rng;
-    let written = gmrt::builtins::call(&mut direct, "game_save", &[Value::Str(name.as_str().into())])?;
-    println!("{room_name}: saved scenario as {} -> {written:?}", save_path.display());
+    let written = gmrt::builtins::call(
+        &mut direct,
+        "game_save",
+        &[Value::Str(name.as_str().into())],
+    )?;
+    println!(
+        "{room_name}: saved scenario as {} -> {written:?}",
+        save_path.display()
+    );
     let direct_snapshot = snapshot(&direct);
     if std::env::args().any(|a| a == "--draw") {
         println!("{room_name}: layers {:?}", room.backgrounds);
         println!("{room_name}: views {:?}", room.views);
-        let mut counts: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+        let mut counts: std::collections::BTreeMap<String, usize> =
+            std::collections::BTreeMap::new();
         for op in direct.draw.ops.iter() {
             let name = format!("{op:?}");
             let name = name.split(['(', '{']).next().unwrap_or("?").to_string();
             *counts.entry(name).or_insert(0usize) += 1;
         }
-        println!("{room_name}: draw ops {:?}, overlay {}", counts, direct.draw.overlay.len());
+        println!(
+            "{room_name}: draw ops {:?}, overlay {}",
+            counts,
+            direct.draw.overlay.len()
+        );
         for op in direct.draw.ops.iter().take(12) {
             println!("  op {op:?}");
         }
-        let mut by_object: std::collections::BTreeMap<usize, usize> = std::collections::BTreeMap::new();
+        let mut by_object: std::collections::BTreeMap<usize, usize> =
+            std::collections::BTreeMap::new();
         for i in direct.live() {
             *by_object.entry(i.object).or_insert(0) += 1;
         }
         println!("  objects: {by_object:?}");
         for i in direct.live().take(6) {
-            println!("  instance {} object {} at {:.1},{:.1} sprite={}", i.id, i.object, i.x, i.y, i.sprite_index);
+            println!(
+                "  instance {} object {} at {:.1},{:.1} sprite={}",
+                i.id, i.object, i.x, i.y, i.sprite_index
+            );
         }
-        println!("  views enabled={} first={:?}", direct.views.enabled, direct.views.list.first());
+        println!(
+            "  views enabled={} first={:?}",
+            direct.views.enabled,
+            direct.views.list.first()
+        );
     }
 
     // ---- Load scenario: boot the title, load the save, follow the warp. ----
@@ -250,9 +319,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     mkboot::start(&mut loaded, title)?;
     loaded.current_room = Some(game.room_order[0] as i32);
     loaded.audio_dir = dir.clone();
-    gmrt::builtins::call(&mut loaded, "game_load", &[Value::Str(name.as_str().into())])?;
-    let target = loaded.pending_load.as_ref().ok_or("game_load did not schedule a load")?.room;
-    let next_room = game.rooms.get(target.max(0) as usize).and_then(|r| r.as_ref()).ok_or("save names a missing room")?.clone();
+    gmrt::builtins::call(
+        &mut loaded,
+        "game_load",
+        &[Value::Str(name.as_str().into())],
+    )?;
+    let target = loaded
+        .pending_load
+        .as_ref()
+        .ok_or("game_load did not schedule a load")?
+        .room;
+    let next_room = game
+        .rooms
+        .get(target.max(0) as usize)
+        .and_then(|r| r.as_ref())
+        .ok_or("save names a missing room")?
+        .clone();
     follow_warp(&mut loaded, &game, target)?;
     // `follow_warp` starts the room with Game Start suppressed; a real load
     // also suppresses it, so apply the dump now.
@@ -276,7 +358,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut shown = 0;
         for i in 0..a.len().max(b.len()) {
             if a.get(i) != b.get(i) && shown < 12 {
-                println!("  line {i}:\n    direct: {:?}\n    loaded: {:?}", a.get(i), b.get(i));
+                println!(
+                    "  line {i}:\n    direct: {:?}\n    loaded: {:?}",
+                    a.get(i),
+                    b.get(i)
+                );
                 shown += 1;
             }
         }

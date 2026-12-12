@@ -19,9 +19,9 @@
 //!    `sound_isplaying` answers 0.
 
 use gmrt::world::World;
+use gmsnd::table::Table;
 use gmvm::host::Host;
 use gmvm::value::Value;
-use gmsnd::table::Table;
 
 fn r(v: f64) -> Value {
     Value::Real(v)
@@ -72,14 +72,20 @@ fn gmsnd_src_effect() -> Vec<u8> {
 fn m5_music_name_at_127_bytes_is_a_silent_no() {
     let mut w = world_with_sounds();
     let long_name = "M".repeat(127);
-    assert!(Table::name_too_long(&long_name), "127 bytes trips the limit");
-    let started = w.call("sound_loop", &[Value::Str(long_name.clone().into())]).unwrap();
+    assert!(
+        Table::name_too_long(&long_name),
+        "127 bytes trips the limit"
+    );
+    let started = w
+        .call("sound_loop", &[Value::Str(long_name.clone().into())])
+        .unwrap();
     // The runner returns success only when the device accepted the
     // play; a name that cannot be handed to MCI plays nothing.
     assert_eq!(started, r(0.0), "a 127-byte music name must not start");
     // ...and the game's own isplaying checks read 0 for it.
     assert_eq!(
-        w.call("sound_isplaying", &[Value::Str(long_name.into())]).unwrap(),
+        w.call("sound_isplaying", &[Value::Str(long_name.into())])
+            .unwrap(),
         r(0.0)
     );
 }
@@ -91,17 +97,32 @@ fn m5_music_name_at_127_bytes_is_a_silent_no() {
 #[test]
 fn m5_loop_keepalive_restarts_a_stopped_music() {
     let mut w = world_with_sounds();
-    w.call("sound_loop", &[Value::Str("HenesysBGM".into())]).unwrap();
-    assert_eq!(w.call("sound_isplaying", &[Value::Str("HenesysBGM".into())]).unwrap(), r(1.0));
+    w.call("sound_loop", &[Value::Str("HenesysBGM".into())])
+        .unwrap();
+    assert_eq!(
+        w.call("sound_isplaying", &[Value::Str("HenesysBGM".into())])
+            .unwrap(),
+        r(1.0)
+    );
 
     // The music stops (the MCI device reports stopped → the game's
     // keepalive reads 0).
-    w.call("sound_stop", &[Value::Str("HenesysBGM".into())]).unwrap();
-    assert_eq!(w.call("sound_isplaying", &[Value::Str("HenesysBGM".into())]).unwrap(), r(0.0));
+    w.call("sound_stop", &[Value::Str("HenesysBGM".into())])
+        .unwrap();
+    assert_eq!(
+        w.call("sound_isplaying", &[Value::Str("HenesysBGM".into())])
+            .unwrap(),
+        r(0.0)
+    );
 
     // The keepalive: the game's code calls sound_loop again.
-    w.call("sound_loop", &[Value::Str("HenesysBGM".into())]).unwrap();
-    assert_eq!(w.call("sound_isplaying", &[Value::Str("HenesysBGM".into())]).unwrap(), r(1.0));
+    w.call("sound_loop", &[Value::Str("HenesysBGM".into())])
+        .unwrap();
+    assert_eq!(
+        w.call("sound_isplaying", &[Value::Str("HenesysBGM".into())])
+            .unwrap(),
+        r(1.0)
+    );
 }
 
 /// Clause 1 + 3: an effect slot (type != 3) reports through its own
@@ -110,18 +131,43 @@ fn m5_loop_keepalive_restarts_a_stopped_music() {
 fn m5_effect_and_music_slots_report_independently() {
     let mut w = world_with_sounds();
     w.call("sound_play", &[Value::Str("Jump".into())]).unwrap();
-    w.call("sound_loop", &[Value::Str("HenesysBGM".into())]).unwrap();
-    assert_eq!(w.call("sound_isplaying", &[Value::Str("Jump".into())]).unwrap(), r(1.0));
-    assert_eq!(w.call("sound_isplaying", &[Value::Str("HenesysBGM".into())]).unwrap(), r(1.0));
+    w.call("sound_loop", &[Value::Str("HenesysBGM".into())])
+        .unwrap();
+    assert_eq!(
+        w.call("sound_isplaying", &[Value::Str("Jump".into())])
+            .unwrap(),
+        r(1.0)
+    );
+    assert_eq!(
+        w.call("sound_isplaying", &[Value::Str("HenesysBGM".into())])
+            .unwrap(),
+        r(1.0)
+    );
 
     w.call("sound_stop", &[Value::Str("Jump".into())]).unwrap();
-    assert_eq!(w.call("sound_isplaying", &[Value::Str("Jump".into())]).unwrap(), r(0.0));
-    assert_eq!(w.call("sound_isplaying", &[Value::Str("HenesysBGM".into())]).unwrap(), r(1.0));
+    assert_eq!(
+        w.call("sound_isplaying", &[Value::Str("Jump".into())])
+            .unwrap(),
+        r(0.0)
+    );
+    assert_eq!(
+        w.call("sound_isplaying", &[Value::Str("HenesysBGM".into())])
+            .unwrap(),
+        r(1.0)
+    );
 
     // sound_stop_all (1 site): every slot clears.
     w.call("sound_stop_all", &[]).unwrap();
-    assert_eq!(w.call("sound_isplaying", &[Value::Str("Jump".into())]).unwrap(), r(0.0));
-    assert_eq!(w.call("sound_isplaying", &[Value::Str("HenesysBGM".into())]).unwrap(), r(0.0));
+    assert_eq!(
+        w.call("sound_isplaying", &[Value::Str("Jump".into())])
+            .unwrap(),
+        r(0.0)
+    );
+    assert_eq!(
+        w.call("sound_isplaying", &[Value::Str("HenesysBGM".into())])
+            .unwrap(),
+        r(0.0)
+    );
 }
 
 /// Clause 1: a name that is not in the mixer's slot table reads 0 —
@@ -131,7 +177,8 @@ fn m5_effect_and_music_slots_report_independently() {
 fn m5_unknown_sound_reads_zero() {
     let mut w = world_with_sounds();
     assert_eq!(
-        w.call("sound_isplaying", &[Value::Str("NotASound".into())]).unwrap(),
+        w.call("sound_isplaying", &[Value::Str("NotASound".into())])
+            .unwrap(),
         r(0.0)
     );
     assert_eq!(

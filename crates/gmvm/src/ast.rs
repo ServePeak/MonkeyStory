@@ -9,15 +9,38 @@ pub enum Scope {
     Global,
 }
 
+/// Binary operators, in the parser's precedence-table groups.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BinOp {
-    Add, Sub, Mul, Div, IntDiv, Mod, And, Or, Xor, BAnd, BOr, BXor, Shl, Shr,
-    Lt, Le, Gt, Ge, Eq, Ne,
+    Add,
+    Sub,
+    Mul,
+    Div,
+    IntDiv,
+    Mod,
+    And,
+    Or,
+    Xor,
+    BAnd,
+    BOr,
+    BXor,
+    Shl,
+    Shr,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    Eq,
+    Ne,
 }
 
+/// Unary operators (`!`, `-`, `+`, `~`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UnOp {
-    Not, Neg, Plus, BNot,
+    Not,
+    Neg,
+    Plus,
+    BNot,
 }
 
 #[derive(Debug, Clone, PartialEq)]

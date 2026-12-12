@@ -850,7 +850,7 @@ one care point is a pass that destroys instances: hold no index across a
 mutation, and these passes only read positions.
 
 ### D17. Every applies-to action sweeps the whole instance list
-`crates/gmrt/src/world.rs` — `of_object`:
+`crates/gmrt/src/world/objects.rs` — `of_object`:
 
 ```rust
 let mut out = Vec::new();
@@ -885,7 +885,7 @@ care point is filtering destroyed instances at use, as `object_ids`' callers
 already do, rather than baking liveness into the cached list.
 
 ### D18. `purge_dead` rebuilds the id index on any frame with a death
-`crates/gmrt/src/world.rs`:
+`crates/gmrt/src/world/instances.rs`:
 
 ```rust
 if self.instances.iter().any(|i| !i.alive) {
@@ -952,7 +952,7 @@ stream it.
 Parity: the same samples at the same rate; only the repeated decode disappears.
 
 ### D20. Action parameters are re-parsed on every dispatch
-`crates/gmrt/src/world.rs` — `eval_expression`:
+`crates/gmrt/src/world/eval.rs` — `eval_expression`:
 
 ```rust
 pub fn eval_expression(&mut self, source: &str) -> Result<Value, Error> {
@@ -1029,7 +1029,7 @@ Every script call — including calls from Step and Draw events, which run per
 instance per frame — allocates a `BTreeMap`, formats **sixteen** `argumentN` keys
 (0–15) plus `argument_count`, and drops all of it on return (17 insertions — 17
 formatted strings and 17 string compares — per call, plus tree nodes). `World::run_instance_code_with_args`
-(`crates/gmrt/src/world.rs`) repeats the same construction for `execute_string`.
+(`crates/gmrt/src/world/eval.rs`) repeats the same construction for `execute_string`.
 
 Bind the registers as data rather than as named entries: with D10's interned
 names an `argumentN` reference is an id < `ARGUMENT_SLOTS + 1`, so the frame is a

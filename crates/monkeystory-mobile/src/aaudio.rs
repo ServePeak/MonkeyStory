@@ -6,7 +6,9 @@
 use crate::audio_decode::{decode, resample, DecodeCache, STREAM_RATE};
 use crate::audio_mixer::{mix, Voice};
 use gmrt::audio::Backend;
-use ndk::audio::{AudioCallbackResult, AudioDirection, AudioFormat, AudioStream, AudioStreamBuilder};
+use ndk::audio::{
+    AudioCallbackResult, AudioDirection, AudioFormat, AudioStream, AudioStreamBuilder,
+};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
@@ -27,14 +29,19 @@ impl AAudioBackend {
     /// `None` when the device cannot be opened; the caller falls back to the
     /// recording backend rather than pretending audio works.
     pub fn new() -> Option<Self> {
-        let voices: Arc<Mutex<BTreeMap<String, Vec<Voice>>>> = Arc::new(Mutex::new(BTreeMap::new()));
+        let voices: Arc<Mutex<BTreeMap<String, Vec<Voice>>>> =
+            Arc::new(Mutex::new(BTreeMap::new()));
         let callback_voices = voices.clone();
-        let builder = AudioStreamBuilder::new().ok()?
+        let builder = AudioStreamBuilder::new()
+            .ok()?
             .direction(AudioDirection::Output)
             .format(AudioFormat::PCM_Float)
             .channel_count(1)
             .sample_rate(STREAM_RATE as i32)
             .data_callback(Box::new(move |_stream, data, frames| {
+                // SAFETY: AAudio owns `data` for the callback's duration
+                // with `frames` float samples in it (negative counts are
+                // clamped); the slice never escapes this closure.
                 let out = unsafe {
                     std::slice::from_raw_parts_mut(data as *mut f32, frames.max(0) as usize)
                 };
@@ -72,8 +79,12 @@ impl Backend for AAudioBackend {
         let pcm = match &self.music_pcm {
             Some((cached, pcm)) if cached == name => Arc::clone(pcm),
             _ => {
-                let Ok(bytes) = std::fs::read(path) else { return false };
-                let Some(decoded) = decode(&bytes) else { return false };
+                let Ok(bytes) = std::fs::read(path) else {
+                    return false;
+                };
+                let Some(decoded) = decode(&bytes) else {
+                    return false;
+                };
                 let pcm: Arc<[f32]> =
                     resample(&decoded.pcm, decoded.sample_rate, STREAM_RATE).into();
                 self.music_pcm = Some((name.to_string(), Arc::clone(&pcm)));

@@ -10,16 +10,16 @@ that closes it.
 | --- | --- | --- | --- |
 | DnD actions | 30 distinct `action_*` kinds | all registered | `grep -oE "action_[a-z_0-9]+" /tmp/gml4.txt` vs `crates/gmrt/src/builtins.rs` |
 | Builtins called | 63 distinct names | all resolve; 2 were `switch`/`with` (statements, not builtins) and are in `gmvm::interp` | same grep vs the registry |
-| `execute_string` | 3 uses, all `return <expr>` | implemented in `builtins.rs:875` (reached via `host.call`, not the registry) | read of the dispatch path |
-| Script arguments | `argument0..15` | bound per call in `gmvm::interp::call_script` | `crates/gmvm/src/interp.rs:348` |
+| `execute_string` | 3 uses, all `return <expr>` | implemented in `builtins.rs:864` (reached via `host.call`, not the registry; line refs updated for the world.rs/builtins.rs splits) | read of the dispatch path |
+| Script arguments | `argument0..15` | bound per call in `gmvm::interp::call_script` | `crates/gmvm/src/interp.rs:440` |
 | `div` / `mod` | operators, not functions | `BinOp::IntDiv` / `BinOp::Mod` at parser precedence 10 | `crates/gmvm/src/parser.rs:373` |
 | Colour constants | `c_aqua` … `c_yellow` | all 24 in `constants.rs` | grep |
 | Key constants | `vk_alt` … `vk_up` | all 33 in `constants.rs` | grep |
-| View variables | `view_xview`, `view_yview` only | all 12 view vars read+write in `world.rs:473-530` | grep |
+| View variables | `view_xview`, `view_yview` only | all 12 view vars read+write in `world/views.rs` (`view_var`/`set_view_var`) | grep |
 | Builtin reads | 21 distinct (see table in the audit run) | all resolve except `room` — see below | `python` residue audit |
 | Room sweep | 78 rooms, 120 frames | 78 clean, 0 failed | `--sweep=120` exit 0 |
 | Save/load | `game_save("save")` ×5, `game_load("load")` ×1 | MSAV header/empty-state bytes match the twin fixture; non-empty globals and room dumps use the port's own encoding — see §Saves | `cargo test -p gmrt --test msav_bytes --test save --test save_roundtrip` |
-| instance_change | 3 uses, all `instance_change(...,0)`: SolidJump → NotSolidjump twice, NotSolidjump → SolidJump once | `FUN_004e532c` fires Destroy, creates a new instance with the old state, and fires Create only when perform is set; the port does the same and rounds the object slot | `builtins.rs:958`; `crates/gmrt/tests/builtins_verify_d.rs` |
+| instance_change | 3 uses, all `instance_change(...,0)`: SolidJump → NotSolidjump twice, NotSolidjump → SolidJump once | `FUN_004e532c` fires Destroy, creates a new instance with the old state, and fires Create only when perform is set; the port does the same and rounds the object slot | `builtins.rs:403`; `crates/gmrt/tests/builtins_verify_d.rs` |
 | Message boxes | 113 `show_message`, 44 `show_question`, 18 `show_message_ext`, 65 `get_integer`, 1 `get_string`, all retail/merchant/healer flows | modal seam through `MessageHost`; a closed dialog clears the key/mouse tables (`FUN_00513eb8`), as a room entry does — see §Messages | `crates/gmrt/tests/messages.rs`; handlers `table_0056392c`/`00563a10`/`00564040`/`0054c918` |
 
 ## The gaps this audit found
@@ -32,13 +32,13 @@ assigning a value to it."* The game uses it twice:
 - `Undeadbanana`'s step: `room=MonkeyWood` after the quest pickup
 - `YuriEW`'s step: `room=MonkeyForest`
 
-The port's `instance_set` (`crates/gmrt/src/world.rs:1006`) has no `"room"`
+The port's `instance_set` (`crates/gmrt/src/world/host.rs:123`; when written: `world.rs:1006`) has no `"room"`
 case, so the assignment lands in the instance's variable map and nothing
 warps. **The two quest-completion teleports silently do nothing.**
 
 Fix: in `instance_set` (and `set_world_variable`), a bare write to `"room"`
 with a value that resolves to a room index sets `world.room_change`, exactly
-as `room_goto` does at `builtins.rs:163`.
+as `room_goto` does at `builtins.rs:132`.
 
 Verified by: a test that assigns `room = MonkeyWood` and asserts the frame
 loop reports a pending room change to that slot.

@@ -34,8 +34,18 @@ unsafe impl GlobalAlloc for Counting {
 static A: Counting = Counting;
 
 const NAMES: [&str; 12] = [
-    "hp", "fakehp", "maxhp", "target_id", "state", "Invincible", "avoid", "damagetaken",
-    "xper", "yper", "AP", "spdb",
+    "hp",
+    "fakehp",
+    "maxhp",
+    "target_id",
+    "state",
+    "Invincible",
+    "avoid",
+    "damagetaken",
+    "xper",
+    "yper",
+    "AP",
+    "spdb",
 ];
 
 fn names() -> Vec<String> {
@@ -43,8 +53,14 @@ fn names() -> Vec<String> {
 }
 
 fn main() {
-    let instances: usize = std::env::var("INSTANCES").ok().and_then(|v| v.parse().ok()).unwrap_or(5_000);
-    let lookups: usize = std::env::var("LOOKUPS").ok().and_then(|v| v.parse().ok()).unwrap_or(100_000);
+    let instances: usize = std::env::var("INSTANCES")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(5_000);
+    let lookups: usize = std::env::var("LOOKUPS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(100_000);
 
     let keys = names();
     let mut map: Vec<BTreeMap<String, Value>> = Vec::with_capacity(instances);

@@ -65,7 +65,10 @@ fn an_alarm_does_not_dispatch_to_an_instance_an_earlier_alarm_killed() {
 
     let fired = gmrt::alarms::phase(&mut w).expect("the dead instance is skipped, not an error");
     assert_eq!(fired, vec![(first, 0)]);
-    assert!(w.get_ref(first).is_some(), "the alarm's own instance survives");
+    assert!(
+        w.get_ref(first).is_some(),
+        "the alarm's own instance survives"
+    );
     assert!(w.get_ref(second).is_none(), "the other instance was killed");
 }
 
@@ -81,8 +84,16 @@ fn an_alarm_that_warps_does_not_cancel_the_slots_after_it() {
     first_warp.int_params[0] = 5;
     let mut second_warp = action("room_goto", u32::MAX);
     second_warp.int_params[0] = 7;
-    w.objects.push(def(vec![Event { group: 2, kind: 0, actions: vec![first_warp] }]));
-    w.objects.push(def(vec![Event { group: 2, kind: 0, actions: vec![second_warp] }]));
+    w.objects.push(def(vec![Event {
+        group: 2,
+        kind: 0,
+        actions: vec![first_warp],
+    }]));
+    w.objects.push(def(vec![Event {
+        group: 2,
+        kind: 0,
+        actions: vec![second_warp],
+    }]));
     let first = w.create(0);
     let second = w.create(1);
     w.get(first).unwrap().alarms[0] = 1;
@@ -101,10 +112,13 @@ fn an_alarm_assignment_rounds_the_steps_like_the_runner() {
     let mut w = World::default();
     let id = w.create(0);
     w.self_id = id;
-    w.run_instance_code("alarm[3] = 14.6").expect("the write runs");
+    w.run_instance_code("alarm[3] = 14.6")
+        .expect("the write runs");
     assert_eq!(w.get_ref(id).unwrap().alarms[3], 15, "14.6 rounds up");
-    w.run_instance_code("alarm[4] = 5.5").expect("the write runs");
+    w.run_instance_code("alarm[4] = 5.5")
+        .expect("the write runs");
     assert_eq!(w.get_ref(id).unwrap().alarms[4], 6, "5.5 rounds to even 6");
-    w.run_instance_code("alarm[5] = 6.5").expect("the write runs");
+    w.run_instance_code("alarm[5] = 6.5")
+        .expect("the write runs");
     assert_eq!(w.get_ref(id).unwrap().alarms[5], 6, "6.5 ties down to even");
 }

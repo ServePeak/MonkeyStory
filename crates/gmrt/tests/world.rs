@@ -10,7 +10,17 @@ fn r(v: f64) -> Value {
 }
 
 fn object(name: &str, parent: i32) -> ObjectDef {
-    ObjectDef { name: name.into(), parent, sprite: -1, mask: -1, depth: 0.0, solid: false, visible: true, persistent: false, events: vec![].into() }
+    ObjectDef {
+        name: name.into(),
+        parent,
+        sprite: -1,
+        mask: -1,
+        depth: 0.0,
+        solid: false,
+        visible: true,
+        persistent: false,
+        events: vec![].into(),
+    }
 }
 
 fn world() -> World {
@@ -41,12 +51,20 @@ fn a_gml_assignment_to_x_invalidates_the_collision_cache() {
     let mut w = world();
     w.sprites.insert(
         0,
-        SpriteInfo { width: 10.0, height: 10.0, ..Default::default() },
+        SpriteInfo {
+            width: 10.0,
+            height: 10.0,
+            ..Default::default()
+        },
     );
     w.objects[0].sprite = 0;
     let id = w.create(0);
     w.self_id = id;
-    assert_eq!(w.boxes()[0].1.left, 0.0, "the cache starts at the spawn position");
+    assert_eq!(
+        w.boxes()[0].1.left,
+        0.0,
+        "the cache starts at the spawn position"
+    );
     w.instance_set(Who::Self_, "x", None, r(50.0)).unwrap();
     assert_eq!(
         w.boxes()[0].1.left,
@@ -73,9 +91,18 @@ fn the_host_reads_and_writes_instance_fields() {
     let id = w.create(0);
     w.self_id = id;
     w.instance_set(Who::Self_, "x", None, r(42.0)).unwrap();
-    assert_eq!(w.instance_get(Who::Self_, "x", None).unwrap(), Some(r(42.0)));
-    assert_eq!(w.instance_get(Who::Self_, "id", None).unwrap(), Some(r(100_001.0)));
-    assert_eq!(w.instance_get(Who::Self_, "object_index", None).unwrap(), Some(r(0.0)));
+    assert_eq!(
+        w.instance_get(Who::Self_, "x", None).unwrap(),
+        Some(r(42.0))
+    );
+    assert_eq!(
+        w.instance_get(Who::Self_, "id", None).unwrap(),
+        Some(r(100_001.0))
+    );
+    assert_eq!(
+        w.instance_get(Who::Self_, "object_index", None).unwrap(),
+        Some(r(0.0))
+    );
 }
 
 #[test]
@@ -83,16 +110,23 @@ fn a_user_variable_reads_zero_until_written() {
     let mut w = world();
     let id = w.create(0);
     w.self_id = id;
-    assert_eq!(w.instance_get(Who::Self_, "hp", None).unwrap(), Some(r(0.0)));
+    assert_eq!(
+        w.instance_get(Who::Self_, "hp", None).unwrap(),
+        Some(r(0.0))
+    );
     w.instance_set(Who::Self_, "hp", None, r(5.0)).unwrap();
-    assert_eq!(w.instance_get(Who::Self_, "hp", None).unwrap(), Some(r(5.0)));
+    assert_eq!(
+        w.instance_get(Who::Self_, "hp", None).unwrap(),
+        Some(r(5.0))
+    );
 }
 
 #[test]
 fn room_code_globals_persist_between_runs() {
     let mut w = world();
     w.run_code("foo = 5;").expect("the first room code runs");
-    w.run_code("seen = foo + 1;").expect("the next room code runs");
+    w.run_code("seen = foo + 1;")
+        .expect("the next room code runs");
     assert_eq!(w.globals.get("seen"), Some(&Value::Real(6.0)));
 }
 
@@ -111,13 +145,18 @@ fn explicit_global_variables_live_on_the_world_not_the_caller() {
     let mut w = world();
     let first = w.create(0);
     w.self_id = first;
-    w.run_instance_code("global.hprand = 7;").expect("the write runs");
-    assert_eq!(w.instance_get(Who::Global, "hprand", None).unwrap(), Some(r(7.0)));
+    w.run_instance_code("global.hprand = 7;")
+        .expect("the write runs");
+    assert_eq!(
+        w.instance_get(Who::Global, "hprand", None).unwrap(),
+        Some(r(7.0))
+    );
 
     // A later event on a different instance must see the same global.
     let second = w.create(0);
     w.self_id = second;
-    w.run_instance_code("seen = global.hprand + 1;").expect("the read runs");
+    w.run_instance_code("seen = global.hprand + 1;")
+        .expect("the read runs");
     assert_eq!(
         w.get(second).unwrap().vars.get("seen"),
         Some(&r(8.0)),
@@ -134,9 +173,17 @@ fn alarms_are_reachable_by_subscript() {
     let mut w = world();
     let id = w.create(0);
     w.self_id = id;
-    w.instance_set(Who::Self_, "alarm", Some(3), r(7.0)).unwrap();
-    assert_eq!(w.instance_get(Who::Self_, "alarm", Some(3)).unwrap(), Some(r(7.0)));
-    assert_eq!(w.instance_get(Who::Self_, "alarm", Some(12)).unwrap(), None, "out of range");
+    w.instance_set(Who::Self_, "alarm", Some(3), r(7.0))
+        .unwrap();
+    assert_eq!(
+        w.instance_get(Who::Self_, "alarm", Some(3)).unwrap(),
+        Some(r(7.0))
+    );
+    assert_eq!(
+        w.instance_get(Who::Self_, "alarm", Some(12)).unwrap(),
+        None,
+        "out of range"
+    );
 }
 
 #[test]
@@ -145,7 +192,11 @@ fn with_an_object_selects_descendants_too() {
     let m = w.create(0);
     let baby = w.create(1);
     let s = w.create(2);
-    assert_eq!(w.of_object(0), vec![m, baby], "a child instance answers for its parent");
+    assert_eq!(
+        w.of_object(0),
+        vec![m, baby],
+        "a child instance answers for its parent"
+    );
     assert_eq!(w.of_object(2), vec![s]);
 }
 
@@ -161,7 +212,11 @@ fn with_accepts_the_special_object_selectors() {
     assert_eq!(w.select(&r(-1.0)).unwrap(), vec![a], "self");
     assert_eq!(w.select(&r(-2.0)).unwrap(), vec![b], "other");
     assert_eq!(w.select(&r(-4.0)).unwrap(), Vec::<i32>::new(), "noone");
-    assert_eq!(w.select(&r(c as f64)).unwrap(), vec![c], "a concrete instance id");
+    assert_eq!(
+        w.select(&r(c as f64)).unwrap(),
+        vec![c],
+        "a concrete instance id"
+    );
 }
 
 #[test]
@@ -194,7 +249,13 @@ fn the_bounding_box_variables_are_computed_from_position_and_sprite() {
     let mut w = world();
     w.sprites.insert(
         5,
-        gmrt::world::SpriteInfo { width: 30.0, height: 40.0, xorigin: 10.0, yorigin: 12.0, ..Default::default() },
+        gmrt::world::SpriteInfo {
+            width: 30.0,
+            height: 40.0,
+            xorigin: 10.0,
+            yorigin: 12.0,
+            ..Default::default()
+        },
     );
     w.objects[0].sprite = 5;
     let id = w.create(0);
@@ -203,8 +264,16 @@ fn the_bounding_box_variables_are_computed_from_position_and_sprite() {
         inst.y = 200.0;
     }
     w.self_id = id;
-    assert_eq!(w.instance_get(Who::Self_, "bbox_left", None).unwrap(), Some(r(90.0)), "x - xorigin");
-    assert_eq!(w.instance_get(Who::Self_, "bbox_top", None).unwrap(), Some(r(188.0)), "y - yorigin");
+    assert_eq!(
+        w.instance_get(Who::Self_, "bbox_left", None).unwrap(),
+        Some(r(90.0)),
+        "x - xorigin"
+    );
+    assert_eq!(
+        w.instance_get(Who::Self_, "bbox_top", None).unwrap(),
+        Some(r(188.0)),
+        "y - yorigin"
+    );
     assert_eq!(
         w.instance_get(Who::Self_, "bbox_right", None).unwrap(),
         Some(r(119.0)),
@@ -217,7 +286,10 @@ fn the_bounding_box_variables_are_computed_from_position_and_sprite() {
     );
     // The same variables through an object's name, which is how the game reads
     // another instance's box.
-    assert_eq!(w.object_get("Monkey", "bbox_bottom", None).unwrap(), r(227.0));
+    assert_eq!(
+        w.object_get("Monkey", "bbox_bottom", None).unwrap(),
+        r(227.0)
+    );
     // A child object reads its own instance's box, not the parent's first.
     let baby = w.create(1);
     if let Ok(mut inst) = w.get(baby) {
@@ -236,12 +308,23 @@ fn the_bounding_box_variables_are_computed_from_position_and_sprite() {
         inst.x = 10.5;
         inst.y = 10.5;
     }
-    assert_eq!(w.instance_get(Who::Self_, "bbox_left", None).unwrap(), Some(r(0.0)), "10.5 - 10 = 0.5 rounds to even 0");
-    assert_eq!(w.instance_get(Who::Self_, "bbox_top", None).unwrap(), Some(r(-2.0)), "10.5 - 12 = -1.5 rounds to even -2");
+    assert_eq!(
+        w.instance_get(Who::Self_, "bbox_left", None).unwrap(),
+        Some(r(0.0)),
+        "10.5 - 10 = 0.5 rounds to even 0"
+    );
+    assert_eq!(
+        w.instance_get(Who::Self_, "bbox_top", None).unwrap(),
+        Some(r(-2.0)),
+        "10.5 - 12 = -1.5 rounds to even -2"
+    );
     // A sprite-less instance has no box, and the variables read 0.
     let bare = w.create(2);
     w.self_id = bare;
-    assert_eq!(w.instance_get(Who::Self_, "bbox_bottom", None).unwrap(), Some(r(0.0)));
+    assert_eq!(
+        w.instance_get(Who::Self_, "bbox_bottom", None).unwrap(),
+        Some(r(0.0))
+    );
 }
 
 /// `sprite_width` and `sprite_height` are the sprite's own size, not the scaled
@@ -252,7 +335,13 @@ fn sprite_size_variables_report_the_sprites_own_size() {
     let mut w = world();
     w.sprites.insert(
         5,
-        gmrt::world::SpriteInfo { width: 30.0, height: 40.0, xorigin: 10.0, yorigin: 12.0, ..Default::default() },
+        gmrt::world::SpriteInfo {
+            width: 30.0,
+            height: 40.0,
+            xorigin: 10.0,
+            yorigin: 12.0,
+            ..Default::default()
+        },
     );
     w.objects[0].sprite = 5;
     let id = w.create(0);
@@ -261,12 +350,22 @@ fn sprite_size_variables_report_the_sprites_own_size() {
         inst.image_xscale = 2.0;
         inst.image_yscale = 3.0;
     }
-    assert_eq!(w.instance_get(Who::Self_, "sprite_width", None).unwrap(), Some(r(30.0)));
-    assert_eq!(w.instance_get(Who::Self_, "sprite_height", None).unwrap(), Some(r(40.0)));
+    assert_eq!(
+        w.instance_get(Who::Self_, "sprite_width", None).unwrap(),
+        Some(r(30.0))
+    );
+    assert_eq!(
+        w.instance_get(Who::Self_, "sprite_height", None).unwrap(),
+        Some(r(40.0))
+    );
     // The box does scale, which is what keeps the two apart: at x = 0 the left
     // edge is -10*2 and the right is that plus 30*2, less one for the inclusive
     // edge.
-    assert_eq!(w.instance_get(Who::Self_, "bbox_right", None).unwrap(), Some(r(39.0)), "-20 + 60 - 1");
+    assert_eq!(
+        w.instance_get(Who::Self_, "bbox_right", None).unwrap(),
+        Some(r(39.0)),
+        "-20 + 60 - 1"
+    );
 }
 
 /// A parameter the editor wrote as a resource reference: `mp recov.x`, where the
@@ -303,20 +402,34 @@ fn arrays_round_trip_through_the_interpreter() {
     let mut w = world();
     let id = w.create(0);
     w.self_id = id;
-    w.run_instance_code("slot[1] = 5").expect("writing an array element");
-    w.run_instance_code("slot[2] = slot[1] + 1").expect("reading one back");
-    w.run_instance_code("Monkey.slot[3] = slot[2] * 2").expect("and through an object");
-    w.run_instance_code("grid[2][3] = 11").expect("a second index");
-    w.run_instance_code("x = slot[1]").expect("a read into a built-in field");
-    w.run_instance_code("y = grid[2][3]").expect("and a two-index read");
+    w.run_instance_code("slot[1] = 5")
+        .expect("writing an array element");
+    w.run_instance_code("slot[2] = slot[1] + 1")
+        .expect("reading one back");
+    w.run_instance_code("Monkey.slot[3] = slot[2] * 2")
+        .expect("and through an object");
+    w.run_instance_code("grid[2][3] = 11")
+        .expect("a second index");
+    w.run_instance_code("x = slot[1]")
+        .expect("a read into a built-in field");
+    w.run_instance_code("y = grid[2][3]")
+        .expect("and a two-index read");
 
     let inst = w.get_ref(id).expect("the instance");
     assert_eq!(inst.vars.get("slot[1]"), Some(&r(5.0)), "the first element");
     assert_eq!(inst.vars.get("slot[2]"), Some(&r(6.0)), "the second");
-    assert_eq!(inst.vars.get("slot[3]"), Some(&r(12.0)), "and the one written by object");
+    assert_eq!(
+        inst.vars.get("slot[3]"),
+        Some(&r(12.0)),
+        "and the one written by object"
+    );
     // A two-index element is row * 32000 + col, which is how the runner encodes
     // it, so it lands under that name.
-    assert_eq!(inst.vars.get(&format!("grid[{}]", 2 * 32000 + 3)), Some(&r(11.0)), "the grid cell");
+    assert_eq!(
+        inst.vars.get(&format!("grid[{}]", 2 * 32000 + 3)),
+        Some(&r(11.0)),
+        "the grid cell"
+    );
     assert_eq!(inst.x, 5.0, "the read reached a built-in field");
     assert_eq!(inst.y, 11.0, "and so did the two-index read");
 }
@@ -331,30 +444,75 @@ fn arrays_round_trip_through_the_interpreter() {
 #[test]
 fn sprite_index_starts_from_the_object_and_drives_the_draw() {
     let mut w = world();
-    w.sprites.insert(5, gmrt::world::SpriteInfo { width: 30.0, height: 40.0, ..Default::default() });
-    w.sprites.insert(9, gmrt::world::SpriteInfo { width: 10.0, height: 10.0, ..Default::default() });
+    w.sprites.insert(
+        5,
+        gmrt::world::SpriteInfo {
+            width: 30.0,
+            height: 40.0,
+            ..Default::default()
+        },
+    );
+    w.sprites.insert(
+        9,
+        gmrt::world::SpriteInfo {
+            width: 10.0,
+            height: 10.0,
+            ..Default::default()
+        },
+    );
     w.objects[0].sprite = 5;
     w.objects[1].sprite = -1; // a child that inherits the parent's sprite
     let id = w.create(0);
     w.self_id = id;
-    assert_eq!(w.instance_get(Who::Self_, "sprite_index", None).unwrap(), Some(r(5.0)), "the object's sprite");
-    assert_eq!(w.sprite_of(w.get_ref(id).unwrap()), 5, "and that is what is drawn");
+    assert_eq!(
+        w.instance_get(Who::Self_, "sprite_index", None).unwrap(),
+        Some(r(5.0)),
+        "the object's sprite"
+    );
+    assert_eq!(
+        w.sprite_of(w.get_ref(id).unwrap()),
+        5,
+        "and that is what is drawn"
+    );
 
     // Setting it changes the variable and the drawing.
     if let Ok(mut inst) = w.get(id) {
         inst.sprite_index = 9;
     }
-    assert_eq!(w.instance_get(Who::Self_, "sprite_index", None).unwrap(), Some(r(9.0)));
-    assert_eq!(w.sprite_of(w.get_ref(id).unwrap()), 9, "the draw follows the variable");
-    assert_eq!(w.instance_get(Who::Self_, "sprite_width", None).unwrap(), Some(r(10.0)), "and so does the size");
+    assert_eq!(
+        w.instance_get(Who::Self_, "sprite_index", None).unwrap(),
+        Some(r(9.0))
+    );
+    assert_eq!(
+        w.sprite_of(w.get_ref(id).unwrap()),
+        9,
+        "the draw follows the variable"
+    );
+    assert_eq!(
+        w.instance_get(Who::Self_, "sprite_width", None).unwrap(),
+        Some(r(10.0)),
+        "and so does the size"
+    );
 
     // A child object with no sprite of its own reads -1 but draws the parent's.
     let child = w.create(1);
     w.self_id = child;
-    assert_eq!(w.instance_get(Who::Self_, "sprite_index", None).unwrap(), Some(r(-1.0)), "its own value is -1");
-    assert_eq!(w.sprite_of(w.get_ref(child).unwrap()), 5, "but the chain still draws the parent's sprite");
+    assert_eq!(
+        w.instance_get(Who::Self_, "sprite_index", None).unwrap(),
+        Some(r(-1.0)),
+        "its own value is -1"
+    );
+    assert_eq!(
+        w.sprite_of(w.get_ref(child).unwrap()),
+        5,
+        "but the chain still draws the parent's sprite"
+    );
     w.sprites.get_mut(&5).unwrap().frames = 3;
-    assert_eq!(w.sprite_frame_count(child), 3.0, "and its animation counts the parent sprite's frames");
+    assert_eq!(
+        w.sprite_frame_count(child),
+        3.0,
+        "and its animation counts the parent sprite's frames"
+    );
 }
 
 /// `xstart`/`ystart` are readable, and `action_move_start` is what returns to
@@ -370,9 +528,19 @@ fn start_position_variables_are_readable() {
         inst.xstart = 12.0;
         inst.ystart = 34.0;
     }
-    assert_eq!(w.instance_get(Who::Self_, "xstart", None).unwrap(), Some(r(12.0)));
-    assert_eq!(w.instance_get(Who::Self_, "ystart", None).unwrap(), Some(r(34.0)));
-    assert_eq!(w.object_get("Monkey", "xstart", None).unwrap(), r(12.0), "and through an object");
+    assert_eq!(
+        w.instance_get(Who::Self_, "xstart", None).unwrap(),
+        Some(r(12.0))
+    );
+    assert_eq!(
+        w.instance_get(Who::Self_, "ystart", None).unwrap(),
+        Some(r(34.0))
+    );
+    assert_eq!(
+        w.object_get("Monkey", "xstart", None).unwrap(),
+        r(12.0),
+        "and through an object"
+    );
 }
 
 #[test]
@@ -394,7 +562,15 @@ fn mouse_hit_testing_uses_the_mask_not_just_the_bbox() {
             height: 4.0,
             xorigin: 0.0,
             yorigin: 0.0,
-            masks: vec![MaskData { width: 4, height: 4, left: 0.0, top: 0.0, right: 3.0, bottom: 3.0, pixels: pixels.into() }],
+            masks: vec![MaskData {
+                width: 4,
+                height: 4,
+                left: 0.0,
+                top: 0.0,
+                right: 3.0,
+                bottom: 3.0,
+                pixels: pixels.into(),
+            }],
             frames: 1,
         },
     );
@@ -403,7 +579,10 @@ fn mouse_hit_testing_uses_the_mask_not_just_the_bbox() {
     w.get(id).unwrap().y = 10.0;
     w.invalidate_boxes();
     // Inside the bbox but in the transparent right side: not a hit.
-    assert!(!w.instances_at(13.0, 12.0).contains(&id), "bbox-only hit test");
+    assert!(
+        !w.instances_at(13.0, 12.0).contains(&id),
+        "bbox-only hit test"
+    );
     // Inside the opaque left column: a hit.
     assert!(w.instances_at(10.0, 12.0).contains(&id), "mask hit");
 }
@@ -418,7 +597,10 @@ fn carried_persistent_instances_keep_the_id_counter_ahead() {
     assert_eq!(next.next_id, 100_001, "a fresh world starts at the base id");
     next.restore_persistent(carried);
     let newborn = next.create(0);
-    assert!(newborn > old, "newborn id {newborn} must not collide with carried {old}");
+    assert!(
+        newborn > old,
+        "newborn id {newborn} must not collide with carried {old}"
+    );
     assert_eq!(next.get_ref(old).map(|i| i.id), Some(old));
     assert_eq!(next.get_ref(newborn).map(|i| i.id), Some(newborn));
 }
@@ -433,21 +615,38 @@ fn view_accessors_clamp_to_view_zero_and_expose_angle() {
     w.views.enabled = true;
     w.views.list = vec![View {
         visible: true,
-        xview: 0, yview: 0,
-        wview: 640, hview: 550,
-        xport: 0, yport: 0, wport: 640, hport: 550,
-        angle: 0.0, hborder: 200, vborder: 200,
-        hspeed: -1, vspeed: -1, object: 0,
+        xview: 0,
+        yview: 0,
+        wview: 640,
+        hview: 550,
+        xport: 0,
+        yport: 0,
+        wport: 640,
+        hport: 550,
+        angle: 0.0,
+        hborder: 200,
+        vborder: 200,
+        hspeed: -1,
+        vspeed: -1,
+        object: 0,
     }];
-    w.instance_set(Who::Self_, "view_xview", Some(9), r(42.0)).unwrap();
-    assert_eq!(w.views.list[0].xview, 42, "an out-of-range setter writes view 0");
+    w.instance_set(Who::Self_, "view_xview", Some(9), r(42.0))
+        .unwrap();
+    assert_eq!(
+        w.views.list[0].xview, 42,
+        "an out-of-range setter writes view 0"
+    );
     assert_eq!(
         w.instance_get(Who::Self_, "view_xview", Some(9)).unwrap(),
         Some(r(42.0)),
         "an out-of-range getter reads view 0"
     );
-    w.instance_set(Who::Self_, "view_angle", Some(9), r(12.5)).unwrap();
-    assert_eq!(w.views.list[0].angle, 12.5, "view_angle is a writable double");
+    w.instance_set(Who::Self_, "view_angle", Some(9), r(12.5))
+        .unwrap();
+    assert_eq!(
+        w.views.list[0].angle, 12.5,
+        "view_angle is a writable double"
+    );
     assert_eq!(
         w.instance_get(Who::Self_, "view_angle", Some(0)).unwrap(),
         Some(r(12.5)),
@@ -463,7 +662,8 @@ fn saves_live_in_a_persistent_app_data_directory() {
     let w = World::default();
     let dir = w.audio_dir.to_string_lossy().to_lowercase();
     assert!(
-        dir.contains("monkeystory") && !dir.starts_with(&std::env::temp_dir().to_string_lossy().to_lowercase()),
+        dir.contains("monkeystory")
+            && !dir.starts_with(&std::env::temp_dir().to_string_lossy().to_lowercase()),
         "default data directory is app-owned, not temp: {}",
         w.audio_dir.display()
     );
@@ -498,7 +698,11 @@ fn a_typed_name_does_not_gain_an_extension() {
     std::fs::write(&path, b"probe").expect("write");
     let mut world = World::default();
     world.audio_dir = dir.clone();
-    assert_eq!(world.find_data_file("level40"), None, "the literal name is not there");
+    assert_eq!(
+        world.find_data_file("level40"),
+        None,
+        "the literal name is not there"
+    );
     assert_eq!(
         world.find_data_file("level40.sav").as_deref(),
         Some(path.as_path()),

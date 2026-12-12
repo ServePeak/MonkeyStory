@@ -6,9 +6,20 @@ use std::sync::{Arc, Mutex};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Call {
-    Music { name: String, path: String, looping: bool, bytes: usize },
-    Effect { name: String, bytes: usize, looping: bool },
-    Stop { name: String },
+    Music {
+        name: String,
+        path: String,
+        looping: bool,
+        bytes: usize,
+    },
+    Effect {
+        name: String,
+        bytes: usize,
+        looping: bool,
+    },
+    Stop {
+        name: String,
+    },
     StopAll,
 }
 
@@ -55,7 +66,9 @@ pub struct VoicePool<S> {
 
 impl<S: Voice> Default for VoicePool<S> {
     fn default() -> Self {
-        Self { by_name: BTreeMap::new() }
+        Self {
+            by_name: BTreeMap::new(),
+        }
     }
 }
 
@@ -129,7 +142,9 @@ impl Backend for NullBackend {
             name: name.to_string(),
             path: path.to_string(),
             looping,
-            bytes: std::fs::metadata(path).map(|m| m.len() as usize).unwrap_or(0),
+            bytes: std::fs::metadata(path)
+                .map(|m| m.len() as usize)
+                .unwrap_or(0),
         });
         if self.refuse.lock().unwrap().iter().any(|n| n == name) {
             return false;
@@ -141,7 +156,10 @@ impl Backend for NullBackend {
 
     fn stop_music(&mut self) {
         if let Some(name) = self.music.lock().unwrap().take() {
-            self.calls.lock().unwrap().push(Call::Stop { name: name.clone() });
+            self.calls
+                .lock()
+                .unwrap()
+                .push(Call::Stop { name: name.clone() });
             self.playing.lock().unwrap().remove(&name);
         }
     }
@@ -156,7 +174,9 @@ impl Backend for NullBackend {
     }
 
     fn stop(&mut self, name: &str) {
-        self.calls.lock().unwrap().push(Call::Stop { name: name.to_string() });
+        self.calls.lock().unwrap().push(Call::Stop {
+            name: name.to_string(),
+        });
         self.playing.lock().unwrap().remove(name);
         // The real backend drops the MCI channel here. Leaving `music` set
         // made the next `play_music` emit a second Stop for the same name.
@@ -176,7 +196,6 @@ impl Backend for NullBackend {
         *self.playing.lock().unwrap().get(name).unwrap_or(&false)
     }
 }
-
 
 #[cfg(test)]
 mod tests {

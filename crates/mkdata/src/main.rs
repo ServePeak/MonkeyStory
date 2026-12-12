@@ -11,7 +11,7 @@
 //!                                use, with a count and one example site, as TSV
 //!   mkdata <game.exe> --keys     the key codes the keyboard events bind, with
 //!                                how many instances bind each, as TSV
-//!   mkdata <game.exe> --key-events [code]
+//!   mkdata <game.exe> --key-events \[code\]
 //!                                what each key event does: object, family, key
 //!                                and the actions it runs, in order
 //!   mkdata <game.exe> --action-kinds
@@ -22,7 +22,7 @@
 //!   mkdata <game.exe> --room-order
 //!                                the room order (magic 700) the runner's
 //!                                room_goto_next / room_first walk, with names
-//!   mkdata <game.exe> --action-params [name]
+//!   mkdata <game.exe> --action-params \[name\]
 //!                                every use of an action (all of them when no
 //!                                name is given) with its parameters, one per
 //!                                line, for reading a behaviour off the data
@@ -76,7 +76,8 @@ fn inventory_of(path: &str) -> Result<String, Box<dyn std::error::Error>> {
     let bytes = std::fs::read(path)?;
     let header = find_header(&bytes)?;
     let preamble = find_preamble(&bytes, header)?;
-    let payload = bytes[preamble.payload_offset..preamble.payload_offset + preamble.payload_len].to_vec();
+    let payload =
+        bytes[preamble.payload_offset..preamble.payload_offset + preamble.payload_len].to_vec();
     let stream = parse(&unshuffle(&preamble, payload)?)?;
     let inv = inventory::build(&stream)?;
     Ok(inventory::render(&inv))
@@ -127,7 +128,6 @@ fn scripts(path: &str) -> Result<String, Box<dyn std::error::Error>> {
     }
     Ok(out)
 }
-
 
 /// The object table's parent links and event families. This is the inheritance
 /// graph: a child with no event of its own runs the nearest ancestor's, while a
@@ -247,11 +247,20 @@ fn event_actions(
     kind: Option<&String>,
 ) -> Result<String, Box<dyn std::error::Error>> {
     let (game, _stream) = mkboot::load(std::path::Path::new(path))?;
-    let object: usize = object.ok_or("event-actions needs an object index")?.parse()?;
+    let object: usize = object
+        .ok_or("event-actions needs an object index")?
+        .parse()?;
     let group: u32 = group.ok_or("event-actions needs an event group")?.parse()?;
     let kind: u32 = kind.ok_or("event-actions needs an event kind")?.parse()?;
-    let def = game.objects.get(object).and_then(|o| o.as_ref()).ok_or("no such object")?;
-    let event = def.events.iter().find(|e| e.group == group && e.kind as u32 == kind)
+    let def = game
+        .objects
+        .get(object)
+        .and_then(|o| o.as_ref())
+        .ok_or("no such object")?;
+    let event = def
+        .events
+        .iter()
+        .find(|e| e.group == group && e.kind as u32 == kind)
         .ok_or("no such event")?;
     let mut out = String::new();
     for (i, a) in event.actions.iter().enumerate() {
@@ -321,7 +330,10 @@ fn code_bodies(path: &str) -> Result<Vec<Body>, Box<dyn std::error::Error>> {
     let mut bodies = Vec::new();
     for (i, s) in game.scripts.iter().enumerate() {
         if let Some(s) = s {
-            bodies.push(Body { site: format!("script {i} ({})", s.name), text: s.source.clone() });
+            bodies.push(Body {
+                site: format!("script {i} ({})", s.name),
+                text: s.source.clone(),
+            });
         }
     }
     for (i, o) in game.objects.iter().enumerate() {
@@ -335,7 +347,10 @@ fn code_bodies(path: &str) -> Result<Vec<Body>, Box<dyn std::error::Error>> {
                 if a.f0c == 7 {
                     if let Some(code) = a.str_params.first() {
                         if !code.trim().is_empty() {
-                            bodies.push(Body { site: format!("{site} [code]"), text: code.clone() });
+                            bodies.push(Body {
+                                site: format!("{site} [code]"),
+                                text: code.clone(),
+                            });
                         }
                     }
                 }
@@ -346,13 +361,17 @@ fn code_bodies(path: &str) -> Result<Vec<Body>, Box<dyn std::error::Error>> {
                 // reader of this dump — and to the undefined-name scan, which
                 // would otherwise call `Monkey.level` an unknown variable.
                 if a.f0c == 6 {
-                    if let (Some(target), Some(value)) = (a.str_params.first(), a.str_params.get(1)) {
+                    if let (Some(target), Some(value)) = (a.str_params.first(), a.str_params.get(1))
+                    {
                         let text = if a.relative {
                             format!("{target} = {target} + ({value})")
                         } else {
                             format!("{target} = {value}")
                         };
-                        bodies.push(Body { site: format!("{site} [assign]"), text });
+                        bodies.push(Body {
+                            site: format!("{site} [assign]"),
+                            text,
+                        });
                     }
                 }
                 // A parameter is GML only when its type code is 0, which is
@@ -372,7 +391,10 @@ fn code_bodies(path: &str) -> Result<Vec<Body>, Box<dyn std::error::Error>> {
                     .map(|(_, p)| p.clone())
                     .collect();
                 if !params.is_empty() {
-                    bodies.push(Body { site: format!("{site} [params]"), text: params.join("\n") });
+                    bodies.push(Body {
+                        site: format!("{site} [params]"),
+                        text: params.join("\n"),
+                    });
                 }
             }
         }
@@ -380,7 +402,10 @@ fn code_bodies(path: &str) -> Result<Vec<Body>, Box<dyn std::error::Error>> {
     for (i, r) in game.rooms.iter().enumerate() {
         if let Some(r) = r {
             if !r.creation_code.is_empty() {
-                bodies.push(Body { site: format!("room {i} ({}) creation", r.name), text: r.creation_code.clone() });
+                bodies.push(Body {
+                    site: format!("room {i} ({}) creation", r.name),
+                    text: r.creation_code.clone(),
+                });
             }
         }
     }

@@ -22,7 +22,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let load_ms = t0.elapsed().as_millis();
 
     let mb = |b: u64| b as f64 / 1e6;
-    let mut check = |label: &str, items: Vec<&gmdata::sprite::Bitmap>| {
+    let check = |label: &str, items: Vec<&gmdata::sprite::Bitmap>| {
         let mut seen: HashSet<usize> = HashSet::new();
         let (mut total, mut by_kind): (u64, HashMap<&'static str, u64>) = (0, HashMap::new());
         let (mut n, mut tn) = (0usize, 0usize);
@@ -77,14 +77,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     }
-    println!(
-        "sounds: distinct={snd_n} resident={:.1}MB",
-        mb(snd_total)
-    );
+    println!("sounds: distinct={snd_n} resident={:.1}MB", mb(snd_total));
 
     // Masks live on the sprite (one per sprite or one per frame), packed
     // 1-bit/pixel: resident bytes are the packed size, not len() bits.
-    let mut seen_mask: HashSet<usize> = HashSet::new();
+    let seen_mask: HashSet<usize> = HashSet::new();
     let mut mask_total = 0u64;
     let mut mask_n = 0usize;
     for s in game.sprites.iter().flatten() {

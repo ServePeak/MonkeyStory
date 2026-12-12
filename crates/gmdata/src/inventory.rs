@@ -7,7 +7,7 @@
 //! timelines, objects, rooms.
 
 use crate::container::Error;
-use crate::stream::{Stream, VERSION_CODES};
+use crate::stream::Stream;
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Counts {
@@ -124,9 +124,4 @@ pub fn render(inv: &Inventory) -> String {
         }
     }
     out
-}
-
-/// The version dwords accepted for a section header, re-exported for the CLI.
-pub fn version_codes() -> [u32; 3] {
-    VERSION_CODES
 }

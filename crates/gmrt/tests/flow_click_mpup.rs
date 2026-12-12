@@ -39,7 +39,10 @@ fn click_button_load_save_and_reach_stat_screen() {
     gmrt::save::write(&dir.join("0"), &save).expect("write save");
     // The round-trip check: what does the reader see?
     if let Ok(Some(back)) = gmrt::save::read(&dir.join("0")) {
-        eprintln!("save round-trip: game_id={} room={}", back.game_id, back.room);
+        eprintln!(
+            "save round-trip: game_id={} room={}",
+            back.game_id, back.room
+        );
     } else {
         eprintln!("save round-trip: read FAILED");
     }
@@ -47,7 +50,11 @@ fn click_button_load_save_and_reach_stat_screen() {
     let exe = gmdata::fixtures::executable().expect("fixture present (G1: no vacuous skips)");
     let (game, _stream) = mkboot::load(&exe).expect("fixture present (G1: no vacuous skips)");
     let slot = *game.room_order.first().expect("room order") as usize;
-    let boot_room = game.rooms.get(slot).and_then(|r| r.as_ref()).expect("fixture present (G1: no vacuous skips)");
+    let boot_room = game
+        .rooms
+        .get(slot)
+        .and_then(|r| r.as_ref())
+        .expect("fixture present (G1: no vacuous skips)");
     let mut world = mkboot::world(&game, boot_room).expect("world");
     let host = gmrt::message::ScriptedHost::new(vec![1, 1, 1, 1]).with_text("0");
     world.messages = Box::new(host.clone());
@@ -61,8 +68,17 @@ fn click_button_load_save_and_reach_stat_screen() {
         // for 15 steps, and the alarm runs the username prompt
         // (get_string) that game_loads the save.
         if f == 10 {
-            if let Some(load) = world.instances.iter().find(|i| world.objects.get(i.object).map(|o| o.name.as_str()) == Some("Load")) {
-                eprintln!("Load at ({},{}) bbox {:?}", load.x, load.y, world.bbox_of(load.id));
+            if let Some(load) = world
+                .instances
+                .iter()
+                .find(|i| world.objects.get(i.object).map(|o| o.name.as_str()) == Some("Load"))
+            {
+                eprintln!(
+                    "Load at ({},{}) bbox {:?}",
+                    load.x,
+                    load.y,
+                    world.bbox_of(load.id)
+                );
                 input.mouse_x = load.x + 2.0;
                 input.mouse_y = load.y + 2.0;
             } else {
@@ -92,12 +108,17 @@ fn click_button_load_save_and_reach_stat_screen() {
                     world = next;
                     eprintln!(
                         "now in room {target}: {}",
-                        game.rooms[target].as_ref().map(|r| r.name.clone()).unwrap_or_default()
+                        game.rooms[target]
+                            .as_ref()
+                            .map(|r| r.name.clone())
+                            .unwrap_or_default()
                     );
                 }
             }
         }
-        mpup_id = world.instances.iter()
+        mpup_id = world
+            .instances
+            .iter()
             .find(|i| world.objects.get(i.object).map(|o| o.name.as_str()) == Some("MPUp"))
             .map(|i| i.id);
         if mpup_id.is_some() {
@@ -106,17 +127,23 @@ fn click_button_load_save_and_reach_stat_screen() {
             // stat vars before and after - the button's own formula runs.
             let mpup_id_click = mpup_id.unwrap();
             let monkey_vars_before: Vec<(String, Value)> = world
-                .instances.iter().find(|i| i.object == 0)
+                .instances
+                .iter()
+                .find(|i| i.object == 0)
                 .map(|m| m.vars.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
                 .unwrap_or_default();
             let mpup_vars_before: Vec<(String, Value)> = world
-                .instances.iter().find(|i| i.id == mpup_id_click)
+                .instances
+                .iter()
+                .find(|i| i.id == mpup_id_click)
                 .map(|m| m.vars.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
                 .unwrap_or_default();
             // Click the middle of the button's box, not its origin: the
             // precise mask's top-left pixel is transparent, so (x, y) itself
             // is not inside the button.
-            let (mx, my) = world.instances.iter()
+            let (mx, my) = world
+                .instances
+                .iter()
                 .find(|i| world.objects.get(i.object).map(|o| o.name.as_str()) == Some("MPUp"))
                 .and_then(|i| world.bbox_of(i.id))
                 .map(|b| ((b.left + b.right) / 2.0, (b.top + b.bottom) / 2.0))
@@ -129,7 +156,9 @@ fn click_button_load_save_and_reach_stat_screen() {
                 // allocate handler runs on Left Released (6/7).
                 if cf <= 1 {
                     cinput.mouse.push(0);
-                    if cf == 1 { cinput.mouse_pressed.push(0); }
+                    if cf == 1 {
+                        cinput.mouse_pressed.push(0);
+                    }
                 }
                 let mut r = Recording::default();
                 let _ = frame(&mut world, &mut r, &cinput, (640, 480));
@@ -138,15 +167,21 @@ fn click_button_load_save_and_reach_stat_screen() {
                 }
             }
             let monkey_vars_after: Vec<(String, Value)> = world
-                .instances.iter().find(|i| i.object == 0)
+                .instances
+                .iter()
+                .find(|i| i.object == 0)
                 .map(|m| m.vars.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
                 .unwrap_or_default();
             let mpup_vars_after: Vec<(String, Value)> = world
-                .instances.iter().find(|i| i.id == mpup_id_click)
+                .instances
+                .iter()
+                .find(|i| i.id == mpup_id_click)
                 .map(|m| m.vars.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
                 .unwrap_or_default();
             for (k, v) in &monkey_vars_after {
-                let before = monkey_vars_before.iter().find(|(bk, _)| bk == k)
+                let before = monkey_vars_before
+                    .iter()
+                    .find(|(bk, _)| bk == k)
                     .map(|(_, bv)| bv);
                 if before != Some(v) {
                     eprintln!("MPUp click changed Monkey.{}: {:?} -> {:?}", k, before, v);
@@ -155,33 +190,60 @@ fn click_button_load_save_and_reach_stat_screen() {
             // The allocation's own deltas, asserted: the Monkey's MP
             // percentage halves (the button's cost), the button spends
             // its point (AP = -1) and reports the new MP formula.
-            let apct_after = monkey_vars_after.iter().find(|(k, _)| k == "apct")
+            let apct_after = monkey_vars_after
+                .iter()
+                .find(|(k, _)| k == "apct")
                 .map(|(_, v)| v.clone());
-            assert_eq!(apct_after, Some(Value::Real(6.0)), "the Monkey's apct = 12/2 after the MPUp allocate");
+            assert_eq!(
+                apct_after,
+                Some(Value::Real(6.0)),
+                "the Monkey's apct = 12/2 after the MPUp allocate"
+            );
             // The allocation lands on the MONKEY, not on the button: the
             // button's records carry the applies-to qualifier (field72=0 =
             // Monkey), which the runner honors (FUN_004b1910 reads
             // CAction+0x48). Before the qualifier was honored, these writes
             // landed on the button itself and this test pinned that bug.
-            let monkey_maxmp = monkey_vars_after.iter().find(|(k, _)| k == "MAXMP")
+            let monkey_maxmp = monkey_vars_after
+                .iter()
+                .find(|(k, _)| k == "MAXMP")
                 .map(|(_, v)| v.clone());
-            assert_eq!(monkey_maxmp, Some(Value::Real(10.0)), "the Monkey's MAXMP = 10 after the MPUp allocate");
-            let monkey_ap = monkey_vars_after.iter().find(|(k, _)| k == "AP")
+            assert_eq!(
+                monkey_maxmp,
+                Some(Value::Real(10.0)),
+                "the Monkey's MAXMP = 10 after the MPUp allocate"
+            );
+            let monkey_ap = monkey_vars_after
+                .iter()
+                .find(|(k, _)| k == "AP")
                 .map(|(_, v)| v.clone());
-            assert_eq!(monkey_ap, Some(Value::Real(1.0)), "the Monkey spent the point: AP 2 -> 1");
+            assert_eq!(
+                monkey_ap,
+                Some(Value::Real(1.0)),
+                "the Monkey spent the point: AP 2 -> 1"
+            );
 
             // The remaining seven buttons: the same hold-release click at
             // each one's own position, and the deltas recorded - the full
             // stat-screen parity table from the game's own formulas.
-            for name in ["HP Up", "attkup", "defup", "magicup", "mdefup", "accup", "avoidup"] {
-                let Some(btn) = world.instances.iter().find(|i| {
-                    world.objects.get(i.object).map(|o| o.name.as_str()) == Some(name)
-                }) else { continue };
-                let (bx, by) = world.bbox_of(btn.id)
+            for name in [
+                "HP Up", "attkup", "defup", "magicup", "mdefup", "accup", "avoidup",
+            ] {
+                let Some(btn) = world
+                    .instances
+                    .iter()
+                    .find(|i| world.objects.get(i.object).map(|o| o.name.as_str()) == Some(name))
+                else {
+                    continue;
+                };
+                let (bx, by) = world
+                    .bbox_of(btn.id)
                     .map(|b| ((b.left + b.right) / 2.0, (b.top + b.bottom) / 2.0))
                     .unwrap_or((btn.x, btn.y));
                 let monkey_before: Vec<(String, Value)> = world
-                    .instances.iter().find(|i| i.object == 0)
+                    .instances
+                    .iter()
+                    .find(|i| i.object == 0)
                     .map(|m| m.vars.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
                     .unwrap_or_default();
                 for cf in 0..6u32 {
@@ -190,17 +252,23 @@ fn click_button_load_save_and_reach_stat_screen() {
                     cinput.mouse_y = by;
                     if cf <= 1 {
                         cinput.mouse.push(0);
-                        if cf == 1 { cinput.mouse_pressed.push(0); }
+                        if cf == 1 {
+                            cinput.mouse_pressed.push(0);
+                        }
                     }
                     let mut r = Recording::default();
                     let _ = frame(&mut world, &mut r, &cinput, (640, 480));
                 }
                 let monkey_after: Vec<(String, Value)> = world
-                    .instances.iter().find(|i| i.object == 0)
+                    .instances
+                    .iter()
+                    .find(|i| i.object == 0)
                     .map(|m| m.vars.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
                     .unwrap_or_default();
                 for (k, v) in &monkey_after {
-                    let before = monkey_before.iter().find(|(bk, _)| bk == k)
+                    let before = monkey_before
+                        .iter()
+                        .find(|(bk, _)| bk == k)
                         .map(|(_, bv)| bv);
                     if before != Some(v) {
                         eprintln!("{name} click changed Monkey.{}: {:?} -> {:?}", k, before, v);
@@ -208,7 +276,9 @@ fn click_button_load_save_and_reach_stat_screen() {
                 }
             }
             for (k, v) in &mpup_vars_after {
-                let before = mpup_vars_before.iter().find(|(bk, _)| bk == k)
+                let before = mpup_vars_before
+                    .iter()
+                    .find(|(bk, _)| bk == k)
                     .map(|(_, bv)| bv);
                 if before != Some(v) {
                     eprintln!("MPUp click changed MPUp.{}: {:?} -> {:?}", k, before, v);
@@ -220,7 +290,7 @@ fn click_button_load_save_and_reach_stat_screen() {
             // count below is the room's settled state rather than the instant
             // after a create. Nothing is clicked, so no point is spent.
             for _ in 0..10u32 {
-                let mut idle = Input::empty();
+                let idle = Input::empty();
                 let mut r = Recording::default();
                 let _ = frame(&mut world, &mut r, &idle, (640, 480));
             }
@@ -235,9 +305,9 @@ fn click_button_load_save_and_reach_stat_screen() {
         // In the menu room (19): click the Playbutton, whose alarm
         // runs the randomizer reset and lands in the game world.
         if f > 32 && (f % 8) == 0 {
-            if let Some(pb) = world.instances.iter()
-                .find(|i| world.objects.get(i.object).map(|o| o.name.as_str()) == Some("Playbutton"))
-            {
+            if let Some(pb) = world.instances.iter().find(|i| {
+                world.objects.get(i.object).map(|o| o.name.as_str()) == Some("Playbutton")
+            }) {
                 input.mouse_x = pb.x + 10.0;
                 input.mouse_y = pb.y + 10.0;
                 input.mouse.push(0);
@@ -253,25 +323,62 @@ fn click_button_load_save_and_reach_stat_screen() {
     for i in &world.instances {
         if let Some(nm) = world.objects.get(i.object).map(|o| o.name.as_str()) {
             if nm == "Stats" || nm == "MPUp" {
-                eprintln!("inst {} '{}' at ({},{}) visible {} alarms {:?}",
-                    i.id, nm, i.x, i.y, i.visible, i.alarms);
+                eprintln!(
+                    "inst {} '{}' at ({},{}) visible {} alarms {:?}",
+                    i.id, nm, i.x, i.y, i.visible, i.alarms
+                );
             }
         }
     }
     // The MPUp's object's own record: which events does it have?
-    if let Some((slot, def)) = world.objects.iter().enumerate().find(|(_, o)| o.name == "MPUp") {
-        eprintln!("MPUp object slot {} events: {:?}", slot,
-            def.events.iter().map(|e| format!("{}/{}", e.group, e.kind)).collect::<Vec<_>>());
+    if let Some((slot, def)) = world
+        .objects
+        .iter()
+        .enumerate()
+        .find(|(_, o)| o.name == "MPUp")
+    {
+        eprintln!(
+            "MPUp object slot {} events: {:?}",
+            slot,
+            def.events
+                .iter()
+                .map(|e| format!("{}/{}", e.group, e.kind))
+                .collect::<Vec<_>>()
+        );
     }
     let mpup_slot = world.objects.iter().position(|o| o.name == "MPUp");
     let live = mpup_slot
-        .map(|slot| world.instances.iter().filter(|i| i.object == slot && i.alive).count())
+        .map(|slot| {
+            world
+                .instances
+                .iter()
+                .filter(|i| i.object == slot && i.alive)
+                .count()
+        })
         .unwrap_or(0);
-    eprintln!("MPUp in room {}: {} live; instances in room:", world.current_room.unwrap_or(0), live);
+    eprintln!(
+        "MPUp in room {}: {} live; instances in room:",
+        world.current_room.unwrap_or(0),
+        live
+    );
     for i in &world.instances {
-        let nm = world.objects.get(i.object).map(|o| o.name.as_str()).unwrap_or("?");
-        eprintln!("  inst {} '{}' at ({},{}) vars {:?}", i.id, nm, i.x, i.y,
-            i.vars.iter().map(|(k,v)| format!("{}={:?}", k, v)).take(4).collect::<Vec<_>>());
+        let nm = world
+            .objects
+            .get(i.object)
+            .map(|o| o.name.as_str())
+            .unwrap_or("?");
+        eprintln!(
+            "  inst {} '{}' at ({},{}) vars {:?}",
+            i.id,
+            nm,
+            i.x,
+            i.y,
+            i.vars
+                .iter()
+                .map(|(k, v)| format!("{}={:?}", k, v))
+                .take(4)
+                .collect::<Vec<_>>()
+        );
     }
     // The buttons are AP-gated: each allocation spends a point, and once the
     // last point is gone their own Step kills them. The old test expected one
@@ -282,8 +389,15 @@ fn click_button_load_save_and_reach_stat_screen() {
         .find(|i| i.object == 0)
         .and_then(|m| m.vars.get("AP"))
         .cloned();
-    assert_eq!(monkey_ap_at_end, Some(Value::Real(0.0)), "the flow spent the last ability point");
-    assert_eq!(live, 0, "the AP-gated stat buttons are gone once AP reaches zero");
+    assert_eq!(
+        monkey_ap_at_end,
+        Some(Value::Real(0.0)),
+        "the flow spent the last ability point"
+    );
+    assert_eq!(
+        live, 0,
+        "the AP-gated stat buttons are gone once AP reaches zero"
+    );
     // The save's values were restored; the game's own flow then ran:
     // the SCOREKEEP's set-life, the cage's monsters hurting the Monkey,
     // so the lives at the end = the game's own post-flow state, not the
@@ -296,7 +410,11 @@ fn click_button_and_follow_room_change() {
     let exe = gmdata::fixtures::executable().expect("fixture present (G1: no vacuous skips)");
     let (game, _stream) = mkboot::load(&exe).expect("fixture present (G1: no vacuous skips)");
     let slot = *game.room_order.first().expect("room order") as usize;
-    let room = game.rooms.get(slot).and_then(|r| r.as_ref()).expect("fixture present (G1: no vacuous skips)");
+    let room = game
+        .rooms
+        .get(slot)
+        .and_then(|r| r.as_ref())
+        .expect("fixture present (G1: no vacuous skips)");
     let mut world = mkboot::world(&game, room).expect("fixture present (G1: no vacuous skips)");
     mkboot::game_start(&mut world).expect("game start");
 
@@ -329,7 +447,13 @@ fn click_button_and_follow_room_change() {
                     next.score = score;
                     next.health = health;
                     world = next;
-                    eprintln!("now in room {target}: {}", game.rooms[target].as_ref().map(|r| r.name.clone()).unwrap_or_default());
+                    eprintln!(
+                        "now in room {target}: {}",
+                        game.rooms[target]
+                            .as_ref()
+                            .map(|r| r.name.clone())
+                            .unwrap_or_default()
+                    );
                 }
             }
         }
@@ -406,8 +530,14 @@ fn click_button_and_follow_room_change() {
                     next.score = score;
                     next.health = health;
                     world = next;
-                    eprintln!("now in room {}: {:?}", t,
-                        game.rooms[t].as_ref().map(|r| r.name.clone()).unwrap_or_default());
+                    eprintln!(
+                        "now in room {}: {:?}",
+                        t,
+                        game.rooms[t]
+                            .as_ref()
+                            .map(|r| r.name.clone())
+                            .unwrap_or_default()
+                    );
                 }
             }
             clicked = true;
@@ -444,7 +574,12 @@ fn click_button_and_follow_room_change() {
                     for a in &e.actions {
                         eprintln!(
                             "  namewrite {}/{} action {} f08={} rel={} code {}b",
-                            e.group, e.kind, a.f04, a.f08, a.bool16, a.code.len()
+                            e.group,
+                            e.kind,
+                            a.f04,
+                            a.f08,
+                            a.bool16,
+                            a.code.len()
                         );
                         for line in a.code.lines().take(12) {
                             eprintln!("    {}", line);
@@ -455,8 +590,14 @@ fn click_button_and_follow_room_change() {
             eprintln!(
                 "inst {} '{}' at ({},{}): events {:?}",
                 i.id,
-                world.objects.get(i.object).map(|o| o.name.clone()).unwrap_or_default(),
-                i.x, i.y, evs
+                world
+                    .objects
+                    .get(i.object)
+                    .map(|o| o.name.clone())
+                    .unwrap_or_default(),
+                i.x,
+                i.y,
+                evs
             );
         }
     }
@@ -466,7 +607,10 @@ fn click_button_and_follow_room_change() {
         .unwrap_or(0);
     eprintln!(
         "final room {:?}: MPUp instances live = {}",
-        world.current_room.map(|r| game.rooms[r as usize].as_ref().map(|r| r.name.clone()).unwrap_or_default()),
+        world.current_room.map(|r| game.rooms[r as usize]
+            .as_ref()
+            .map(|r| r.name.clone())
+            .unwrap_or_default()),
         live
     );
 }

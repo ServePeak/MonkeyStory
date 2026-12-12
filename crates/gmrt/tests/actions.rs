@@ -45,8 +45,15 @@ fn the_room_order_is_a_permutation_and_next_room_follows_it() {
     let title = game.room_order[0] as usize;
     let mut world = enter(&game, title);
     assert_eq!(world.room_first(), Some(1));
-    assert_eq!(world.room_last(), Some(game.room_order[game.room_order.len() - 1] as i32));
-    assert_eq!(world.room_next(1), Some(0), "the title's next room is the cage");
+    assert_eq!(
+        world.room_last(),
+        Some(game.room_order[game.room_order.len() - 1] as i32)
+    );
+    assert_eq!(
+        world.room_next(1),
+        Some(0),
+        "the title's next room is the cage"
+    );
 
     // `action_next_room` (0x0054bbf8 -> 0x004e5794) asks for the next room.
     call(&mut world, "action_next_room", &[real(0.0)]).expect("the action runs");
@@ -75,7 +82,10 @@ fn a_room_warp_past_the_last_room_ends_the_game() {
 #[test]
 fn move_start_returns_to_the_rooms_position() {
     let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
-    let cage = game.rooms.iter().position(|r| r.as_ref().map(|r| r.name == "Monkey Cage").unwrap_or(false));
+    let cage = game
+        .rooms
+        .iter()
+        .position(|r| r.as_ref().map(|r| r.name == "Monkey Cage").unwrap_or(false));
     let cage = cage.expect("fixture present (G1: no vacuous skips)");
     let mut world = enter(&game, cage);
     let id = world.live().next().expect("an instance").id;
@@ -83,10 +93,14 @@ fn move_start_returns_to_the_rooms_position() {
         let inst = world.get_ref(id).unwrap();
         (inst.xstart, inst.ystart)
     };
-    assert_eq!((x0, y0), {
-        let inst = world.get_ref(id).unwrap();
-        (inst.x, inst.y)
-    }, "the start position is where the room put it");
+    assert_eq!(
+        (x0, y0),
+        {
+            let inst = world.get_ref(id).unwrap();
+            (inst.x, inst.y)
+        },
+        "the start position is where the room put it"
+    );
 
     world.self_id = id;
     if let Ok(mut inst) = world.get(id) {
@@ -118,8 +132,16 @@ fn change_object_carries_the_state() {
         inst.alarms[2] = 11;
         inst.vars.insert("kept".into(), Value::Real(9.0));
     }
-    call(&mut world, "action_change_object", &[real(508.0), real(0.0)]).expect("the action runs");
-    assert!(!world.get_ref(id).map(|i| i.alive).unwrap_or(false), "the old instance is gone");
+    call(
+        &mut world,
+        "action_change_object",
+        &[real(508.0), real(0.0)],
+    )
+    .expect("the action runs");
+    assert!(
+        !world.get_ref(id).map(|i| i.alive).unwrap_or(false),
+        "the old instance is gone"
+    );
     let new = world
         .live()
         .find(|i| i.object == 508)
@@ -127,7 +149,11 @@ fn change_object_carries_the_state() {
     assert_eq!((new.x, new.y), (41.0, 42.0), "it carries the position");
     assert_eq!(new.last_direction, 90.0, "and the facing direction");
     assert_eq!(new.alarms[2], 11, "and its alarms");
-    assert_eq!(new.vars.get("kept"), Some(&Value::Real(9.0)), "and the variables");
+    assert_eq!(
+        new.vars.get("kept"),
+        Some(&Value::Real(9.0)),
+        "and the variables"
+    );
     let new_id = new.id;
     // The event's next actions are still "self", and self is the replacement:
     // Monkeypartnerstat changes into Monkeypartner and then sets alarm[0].
@@ -140,7 +166,12 @@ fn change_object_into_a_missing_object_is_an_error() {
     let mut world = enter(&game, game.room_order[0] as usize);
     let id = world.live().next().unwrap().id;
     world.self_id = id;
-    let err = call(&mut world, "action_change_object", &[real(9999.0), real(0.0)]).unwrap_err();
+    let err = call(
+        &mut world,
+        "action_change_object",
+        &[real(9999.0), real(0.0)],
+    )
+    .unwrap_err();
     assert!(format!("{err}").contains("non-existing object"), "{err}");
 }
 
@@ -151,7 +182,12 @@ fn create_object_into_a_missing_object_is_an_error() {
     let id = world.live().next().unwrap().id;
     world.self_id = id;
     let before = world.count();
-    let err = call(&mut world, "action_create_object", &[real(9999.0), real(0.0), real(0.0)]).unwrap_err();
+    let err = call(
+        &mut world,
+        "action_create_object",
+        &[real(9999.0), real(0.0), real(0.0)],
+    )
+    .unwrap_err();
     assert!(format!("{err}").contains("non-existing object"), "{err}");
     assert_eq!(world.count(), before, "nothing was created");
 }
@@ -166,15 +202,44 @@ fn create_object_motion_sets_position_speed_and_direction() {
     call(
         &mut world,
         "action_create_object_motion",
-        &[real(540.0), real(120.0), real(64.0), real(15.0), real(180.0)],
+        &[
+            real(540.0),
+            real(120.0),
+            real(64.0),
+            real(15.0),
+            real(180.0),
+        ],
     )
     .expect("the action runs");
-    let spawned = world.live().find(|i| i.object == 540).expect("it was created");
-    assert_eq!((spawned.x, spawned.y), (120.0, 64.0), "at the asked position");
-    assert!((spawned.speed() - 15.0).abs() < 1e-9, "speed 15: {}", spawned.speed());
-    assert!((spawned.direction() - 180.0).abs() < 1e-9, "direction 180: {}", spawned.direction());
-    assert!((spawned.hspeed + 15.0).abs() < 1e-9, "leftwards: {}", spawned.hspeed);
-    assert_eq!((spawned.xstart, spawned.ystart), (120.0, 64.0), "start is the spawn point");
+    let spawned = world
+        .live()
+        .find(|i| i.object == 540)
+        .expect("it was created");
+    assert_eq!(
+        (spawned.x, spawned.y),
+        (120.0, 64.0),
+        "at the asked position"
+    );
+    assert!(
+        (spawned.speed() - 15.0).abs() < 1e-9,
+        "speed 15: {}",
+        spawned.speed()
+    );
+    assert!(
+        (spawned.direction() - 180.0).abs() < 1e-9,
+        "direction 180: {}",
+        spawned.direction()
+    );
+    assert!(
+        (spawned.hspeed + 15.0).abs() < 1e-9,
+        "leftwards: {}",
+        spawned.hspeed
+    );
+    assert_eq!(
+        (spawned.xstart, spawned.ystart),
+        (120.0, 64.0),
+        "start is the spawn point"
+    );
     assert_eq!((spawned.xprevious, spawned.yprevious), (120.0, 64.0));
 }
 
@@ -196,7 +261,8 @@ fn move_contact_stops_at_a_solid() {
     let mut runway = None;
     'search: for y in (0..h).step_by(4) {
         for x in (0..w - 80).step_by(4) {
-            let clear = (0..80).all(|d| !world.collides_at(me, x as f64 + d as f64, y as f64, false));
+            let clear =
+                (0..80).all(|d| !world.collides_at(me, x as f64 + d as f64, y as f64, false));
             if clear {
                 runway = Some((x as f64, y as f64));
                 break 'search;
@@ -218,8 +284,12 @@ fn move_contact_stops_at_a_solid() {
         inst.solid = true;
     }
 
-    call(&mut world, "action_move_contact", &[real(0.0), real(200.0), real(0.0)])
-        .expect("the action runs");
+    call(
+        &mut world,
+        "action_move_contact",
+        &[real(0.0), real(200.0), real(0.0)],
+    )
+    .expect("the action runs");
     let moved = world.get_ref(me).unwrap().x;
     assert!(moved > x, "it moved right: {x} -> {moved}");
     let box_me = world.bbox_of(me).expect("a box");
@@ -230,7 +300,10 @@ fn move_contact_stops_at_a_solid() {
         box_me.right,
         box_wall.left
     );
-    assert!(box_me.right > box_wall.left - 4.0, "and reached it rather than stopping early");
+    assert!(
+        box_me.right > box_wall.left - 4.0,
+        "and reached it rather than stopping early"
+    );
 }
 
 /// G2 (docs/parity-plan.md): the y sign of `action_move_contact` is only
@@ -253,7 +326,8 @@ fn move_contact_direction_ninety_moves_up_toward_a_solid() {
     let mut runway = None;
     'search: for y in (80..h).step_by(4) {
         for x in (0..w).step_by(4) {
-            let clear = (0..80).all(|d| !world.collides_at(me, x as f64, y as f64 - d as f64, false));
+            let clear =
+                (0..80).all(|d| !world.collides_at(me, x as f64, y as f64 - d as f64, false));
             if clear {
                 runway = Some((x as f64, y as f64));
                 break 'search;
@@ -285,8 +359,12 @@ fn move_contact_direction_ninety_moves_up_toward_a_solid() {
     }
 
     let before = world.get_ref(me).unwrap().y;
-    call(&mut world, "action_move_contact", &[real(90.0), real(200.0), real(0.0)])
-        .expect("the action runs");
+    call(
+        &mut world,
+        "action_move_contact",
+        &[real(90.0), real(200.0), real(0.0)],
+    )
+    .expect("the action runs");
     let after = world.get_ref(me).unwrap().y;
     assert!(
         after < before - 20.0,
@@ -321,7 +399,8 @@ fn move_contact_does_not_move_when_already_in_contact() {
     let mut runway = None;
     'search: for y in (0..h).step_by(4) {
         for x in (0..w - 80).step_by(4) {
-            let clear = (0..80).all(|d| !world.collides_at(me, x as f64 + d as f64, y as f64, false));
+            let clear =
+                (0..80).all(|d| !world.collides_at(me, x as f64 + d as f64, y as f64, false));
             if clear {
                 runway = Some((x as f64, y as f64));
                 break 'search;
@@ -356,14 +435,21 @@ fn move_contact_does_not_move_when_already_in_contact() {
     let Some(wx) = found else {
         panic!("no wall placement leaves a one-pixel trailing overlap");
     };
-    assert!(world.collides_at(me, x, y, false), "the mover starts in contact");
+    assert!(
+        world.collides_at(me, x, y, false),
+        "the mover starts in contact"
+    );
     assert!(
         !world.collides_at(me, x + 1.0, y, false),
         "one step right would be free"
     );
 
-    call(&mut world, "action_move_contact", &[real(0.0), real(4.0), real(0.0)])
-        .expect("the action runs");
+    call(
+        &mut world,
+        "action_move_contact",
+        &[real(0.0), real(4.0), real(0.0)],
+    )
+    .expect("the action runs");
     let after = world.get_ref(me).unwrap().x;
     assert_eq!(
         after, x,
@@ -390,7 +476,12 @@ fn if_sound_follows_the_backend() {
 fn question_and_caption_write_what_the_runner_writes() {
     let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
     let mut world = enter(&game, game.room_order[0] as usize);
-    let answer = call(&mut world, "action_if_question", &[Value::Str("Are you sure?".into())]).unwrap();
+    let answer = call(
+        &mut world,
+        "action_if_question",
+        &[Value::Str("Are you sure?".into())],
+    )
+    .unwrap();
     assert_eq!(answer, Value::Real(1.0), "a headless yes");
 
     // The record from object 23 (Prep): show score 1, "score: ", the rest 1/0.
@@ -410,9 +501,19 @@ fn question_and_caption_write_what_the_runner_writes() {
     assert_eq!(world.globals.get("show_score"), Some(&Value::Real(1.0)));
     assert_eq!(world.globals.get("show_lives"), Some(&Value::Real(0.0)));
     assert_eq!(world.globals.get("show_health"), Some(&Value::Real(1.0)));
-    assert_eq!(world.globals.get("caption_score"), Some(&Value::Str("score: ".into())));
-    assert_eq!(world.globals.get("caption_lives"), Some(&Value::Str("lives: ".into())));
-    assert_eq!(world.globals.get("caption_set"), Some(&Value::Real(1.0)), "the HUD flag is armed");
+    assert_eq!(
+        world.globals.get("caption_score"),
+        Some(&Value::Str("score: ".into()))
+    );
+    assert_eq!(
+        world.globals.get("caption_lives"),
+        Some(&Value::Str("lives: ".into()))
+    );
+    assert_eq!(
+        world.globals.get("caption_set"),
+        Some(&Value::Real(1.0)),
+        "the HUD flag is armed"
+    );
 }
 
 /// Every action the game's objects use, and every identifier its own GML calls,
@@ -426,15 +527,20 @@ fn question_and_caption_write_what_the_runner_writes() {
 #[test]
 fn the_whole_behaviour_surface_is_implemented() {
     let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
-    let scripts: std::collections::BTreeSet<String> =
-        game.scripts.iter().flatten().map(|s| s.name.clone()).collect();
+    let scripts: std::collections::BTreeSet<String> = game
+        .scripts
+        .iter()
+        .flatten()
+        .map(|s| s.name.clone())
+        .collect();
     let mut called: std::collections::BTreeMap<String, String> = Default::default();
     let mut actions: std::collections::BTreeSet<String> = Default::default();
-    let mut note = |called: &mut std::collections::BTreeMap<String, String>, where_: String, text: &str| {
-        for word in calls_in(text) {
-            called.entry(word).or_insert(where_.clone());
-        }
-    };
+    let note =
+        |called: &mut std::collections::BTreeMap<String, String>, where_: String, text: &str| {
+            for word in calls_in(text) {
+                called.entry(word).or_insert(where_.clone());
+            }
+        };
     for (i, o) in game.objects.iter().enumerate() {
         let Some(o) = o else { continue };
         for e in &o.events {
@@ -462,15 +568,32 @@ fn the_whole_behaviour_surface_is_implemented() {
         note(&mut called, format!("script ({})", s.name), &s.source);
     }
     for r in game.rooms.iter().flatten() {
-        note(&mut called, format!("room ({}) creation", r.name), &r.creation_code);
+        note(
+            &mut called,
+            format!("room ({}) creation", r.name),
+            &r.creation_code,
+        );
     }
 
-    assert!(actions.len() > 40, "the action surface is not empty: {}", actions.len());
-    let missing_actions: Vec<&String> =
-        actions.iter().filter(|n| !gmrt::builtins::implements(n)).collect();
-    assert!(missing_actions.is_empty(), "the runtime cannot do: {missing_actions:?}");
+    assert!(
+        actions.len() > 40,
+        "the action surface is not empty: {}",
+        actions.len()
+    );
+    let missing_actions: Vec<&String> = actions
+        .iter()
+        .filter(|n| !gmrt::builtins::implements(n))
+        .collect();
+    assert!(
+        missing_actions.is_empty(),
+        "the runtime cannot do: {missing_actions:?}"
+    );
 
-    assert!(called.len() > 40, "the call surface is not empty: {}", called.len());
+    assert!(
+        called.len() > 40,
+        "the call surface is not empty: {}",
+        called.len()
+    );
     let missing: Vec<(&String, &String)> = called
         .iter()
         .filter(|(name, _)| {
@@ -485,8 +608,22 @@ fn the_whole_behaviour_surface_is_implemented() {
 /// The identifiers a piece of GML calls, ignoring statement keywords.
 fn calls_in(source: &str) -> Vec<String> {
     const KEYWORDS: [&str; 16] = [
-        "switch", "if", "while", "for", "repeat", "with", "do", "else", "until", "case", "return",
-        "var", "globalvar", "exit", "break", "continue",
+        "switch",
+        "if",
+        "while",
+        "for",
+        "repeat",
+        "with",
+        "do",
+        "else",
+        "until",
+        "case",
+        "return",
+        "var",
+        "globalvar",
+        "exit",
+        "break",
+        "continue",
     ];
     let mut text = String::with_capacity(source.len());
     let mut chars = source.chars().peekable();
@@ -583,10 +720,16 @@ fn a_teleporter_goes_to_the_next_room_in_the_order() {
     // The teleporter's own event: key press, key code 38 (up).
     gmrt::events::dispatch(&mut world, teleporter, 9, 38).expect("the event runs");
 
-    let at = world.room_position(room as i32).expect("the room is in the order");
+    let at = world
+        .room_position(room as i32)
+        .expect("the room is in the order");
     let expected = game.room_order[at + 1] as i32;
     assert_eq!(world.room_change, Some(expected), "the order's next room");
-    assert_ne!(expected, room as i32 + 1, "which is not simply the next index");
+    assert_ne!(
+        expected,
+        room as i32 + 1,
+        "which is not simply the next index"
+    );
 }
 
 /// A real piece of the game's logic, end to end: the potion key.
@@ -630,7 +773,10 @@ fn the_potion_key_heals_and_spends_the_potion() {
     assert_eq!(health, Some(60.0), "health += 50");
     assert_eq!(potions, Some(1.0), "one potion spent");
     assert!(
-        recorder.calls().iter().any(|c| matches!(c, gmsnd::backend::Call::Effect { name, .. } if name == "Itemuse")),
+        recorder
+            .calls()
+            .iter()
+            .any(|c| matches!(c, gmsnd::backend::Call::Effect { name, .. } if name == "Itemuse")),
         "the use sound played: {:?}",
         recorder.calls()
     );

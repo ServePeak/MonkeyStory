@@ -9,7 +9,8 @@ fn sounds() -> Option<Vec<Sound>> {
     let bytes = std::fs::read(executable()?).ok()?;
     let header = find_header(&bytes).expect("a header");
     let preamble = find_preamble(&bytes, header).expect("a preamble");
-    let data = bytes[preamble.payload_offset..preamble.payload_offset + preamble.payload_len].to_vec();
+    let data =
+        bytes[preamble.payload_offset..preamble.payload_offset + preamble.payload_len].to_vec();
     let decoded = unshuffle(&preamble, data).expect("a permutation key");
     let stream = parse(&decoded).expect("a stream");
     Some(
@@ -30,7 +31,10 @@ fn there_are_forty_six_sounds_and_every_one_is_consumed_exactly() {
 #[test]
 fn henesysbgm_is_the_recorded_mp3() {
     let list = sounds().expect("fixture present (G1: no vacuous skips)");
-    let bgm = list.iter().find(|s| s.name == "HenesysBGM").expect("HenesysBGM");
+    let bgm = list
+        .iter()
+        .find(|s| s.name == "HenesysBGM")
+        .expect("HenesysBGM");
     assert_eq!(bgm.extension, ".mp3");
     assert_eq!(bgm.original_file, "Bgm01-CavaBien.mp3");
     assert!(bgm.embedded);
@@ -77,11 +81,21 @@ fn embedded_samples_are_their_declared_container_except_the_eleven_ambiguous_bgm
             exceptions.push(s);
         }
     }
-    assert_eq!(exceptions.len(), 11, "{:?}", exceptions.iter().map(|s| &s.name).collect::<Vec<_>>());
+    assert_eq!(
+        exceptions.len(),
+        11,
+        "{:?}",
+        exceptions.iter().map(|s| &s.name).collect::<Vec<_>>()
+    );
     let prefix = b"\x02\x83\xeb\x36\xe4\x4f\x52\xce\x11\x9f\x53\x00\x20\xaf\x0b\xa7";
     for s in &exceptions {
         assert_eq!(s.extension, ".mp3");
-        assert_eq!(&s.audio.as_ref().unwrap()[..16], prefix, "{} has its own prefix", s.name);
+        assert_eq!(
+            &s.audio.as_ref().unwrap()[..16],
+            prefix,
+            "{} has its own prefix",
+            s.name
+        );
     }
     // HenesysBGM is among the well-formed ones.
     let bgm = list.iter().find(|s| s.name == "HenesysBGM").unwrap();

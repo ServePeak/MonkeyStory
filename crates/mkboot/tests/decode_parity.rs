@@ -36,9 +36,17 @@ fn negative_object_depths_decode_signed() {
         .filter(|o| o.f0c < 0)
         .map(|o| (o.name.clone(), o.f0c))
         .collect();
-    assert!(neg.len() >= 500, "the audit's 522 negative-depth records, got {}", neg.len());
+    assert!(
+        neg.len() >= 500,
+        "the audit's 522 negative-depth records, got {}",
+        neg.len()
+    );
     let scorekeep = neg.iter().find(|(n, _)| n == "SCOREKEEP");
-    assert_eq!(scorekeep, Some(&("SCOREKEEP".to_string(), -10)), "the audit's own check record");
+    assert_eq!(
+        scorekeep,
+        Some(&("SCOREKEEP".to_string(), -10)),
+        "the audit's own check record"
+    );
 }
 
 /// The runner widens an instance's x and y with the x86 `fild` conversion
@@ -79,7 +87,10 @@ fn tiles_keep_their_depth() {
             depths.push(t.0[7] as i32);
         }
     }
-    assert!(with_tiles > 10, "the audit's tile-bearing rooms, got {with_tiles}");
+    assert!(
+        with_tiles > 10,
+        "the audit's tile-bearing rooms, got {with_tiles}"
+    );
     assert!(
         depths.iter().any(|d| *d < 0),
         "the game authors negative tile depths (foreground tiles); the field must stay signed and reach the render path"

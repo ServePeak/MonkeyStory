@@ -49,5 +49,8 @@ fn a_file_without_a_header_is_an_error() {
 fn a_truncated_file_is_an_error_not_a_panic() {
     let bytes = vec![0u8; 16];
     let err = find_header(&bytes).unwrap_err();
-    assert!(matches!(err, gmdata::container::Error::Truncated(_)), "{err}");
+    assert!(
+        matches!(err, gmdata::container::Error::Truncated(_)),
+        "{err}"
+    );
 }

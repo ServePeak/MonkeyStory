@@ -21,14 +21,20 @@ use gmgfx::canvas::Canvas;
 use gmgfx::renderer::tint_blend_pixel;
 use gmrt::world::World;
 
-const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/fixtures/math-vectors.tsv");
+const FIXTURE: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../docs/fixtures/math-vectors.tsv"
+);
 
 #[test]
 fn m3_math_bit_exact_vs_the_twin() {
     let data = std::fs::read_to_string(FIXTURE)
         .expect("docs/fixtures/math-vectors.tsv (run twin/test_math to regenerate)");
     let (mut rng_rows, mut blend_rows, mut diverged) = (0u32, 0u32, Vec::new());
-    for line in data.lines().filter(|l| !l.is_empty() && !l.starts_with('#')) {
+    for line in data
+        .lines()
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+    {
         let p: Vec<&str> = line.split('\t').collect();
         match p[0] {
             "rng" => {
@@ -42,7 +48,8 @@ fn m3_math_bit_exact_vs_the_twin() {
             }
             "blend" => {
                 blend_rows += 1;
-                let v: Vec<u8> = line.split(['\t', ' '])
+                let v: Vec<u8> = line
+                    .split(['\t', ' '])
                     .filter(|f| !f.is_empty())
                     .skip(1) // the row kind
                     .map(|f| f.parse().unwrap())
@@ -57,9 +64,13 @@ fn m3_math_bit_exact_vs_the_twin() {
                 let mut c = Canvas::new(1, 1);
                 // The canvas stores BGRA; the fixture's RGB maps [2,1,0].
                 c.set(0, 0, [dst[2], dst[1], dst[0], dst[3]]);
-                tint_blend_pixel(&mut c, 0, 0,
-                                 [src[2], src[1], src[0], src[3]],
-                                 [tint[2], tint[1], tint[0], tint[3]]);
+                tint_blend_pixel(
+                    &mut c,
+                    0,
+                    0,
+                    [src[2], src[1], src[0], src[3]],
+                    [tint[2], tint[1], tint[0], tint[3]],
+                );
                 let got = c.get(0, 0);
                 let got = [got[2], got[1], got[0], got[3]];
                 if got != want {
@@ -75,7 +86,9 @@ fn m3_math_bit_exact_vs_the_twin() {
         diverged.is_empty(),
         "{} of {blend_rows} blend rows diverge from the twin:\n{}",
         diverged.len(),
-        diverged.iter().take(12)
+        diverged
+            .iter()
+            .take(12)
             .map(|(l, want, got)| format!("  {l}: twin {:?} port {:?}", want, got))
             .collect::<Vec<_>>()
             .join("\n"),

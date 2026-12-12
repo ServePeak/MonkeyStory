@@ -14,7 +14,7 @@ use gmvm::value::Value;
 /// the assigned position (the runner initializes them at creation), so a
 /// same-frame solid collision reverts to where the instance actually is and
 /// never to an uninitialized (0,0).
-fn place(inst: &mut Instance, x: f64, y: f64) {
+pub(crate) fn place(inst: &mut Instance, x: f64, y: f64) {
     inst.x = x;
     inst.y = y;
     inst.xprevious = x;
@@ -26,7 +26,7 @@ fn place(inst: &mut Instance, x: f64, y: f64) {
 /// `FUN_00549710` (halign) and `FUN_00549744` (valign): 1 is centre/middle,
 /// 2 is right/bottom, and every other value is left/top. Their callers round
 /// the GML real through `FUN_00403498` before the setter sees it.
-fn alignment(value: f64) -> i32 {
+pub(crate) fn alignment(value: f64) -> i32 {
     match gm_round(value) as i32 {
         1 => 1,
         2 => 2,
@@ -42,7 +42,7 @@ fn alignment(value: f64) -> i32 {
 /// animation phase, alarms and user variables move across, while
 /// `sprite_index`, `depth`, `visible`, `solid` and `persistent` come from the
 /// new object's definition.
-fn carry_instance_state(old: &Instance, fresh: &mut Instance) {
+pub(crate) fn carry_instance_state(old: &Instance, fresh: &mut Instance) {
     fresh.x = old.x;
     fresh.y = old.y;
     fresh.xstart = old.xstart;
@@ -81,6 +81,9 @@ pub fn implements(name: &str) -> bool {
     }
 }
 
+/// Dispatch one builtin by name. `action_*` names go to
+/// `crate::builtins_actions::call`; everything else is handled here.
+/// Unknown names return the not-implemented error `implements` probes for.
 pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Error> {
     match name {
         // Destroy the calling instance. The runner's handler
@@ -98,214 +101,6 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
         }
         // Create an instance of the object named by the first argument, at the
         // second and third (defaulting to the caller's position).
-        "action_create_object" => {
-            if crate::debug::flags().trace_create {
-                let oname = world.objects.get(world.get_ref(world.self_id).map(|r| r.object).unwrap_or(usize::MAX)).map(|o| o.name.clone()).unwrap_or_default();
-                eprintln!("dnd-create: object {} (self {} = {} at {:?}) event {}/{} rel={} args={:?}", args.first().and_then(num).unwrap_or(-1.0), world.self_id, oname, world.get_ref(world.self_id).map(|p| (p.x, p.y)).unwrap_or((f64::NAN, f64::NAN)), world.current_event.0, world.current_event.1, world.action_relative, args);
-            }
-            // table_0054b560 rounds the object through FUN_00403498 before
-            // FUN_004afcc4 validates it; the old raw cast created object 1 for
-            // 1.6 and accepted 2.6 as object 2.
-            let object = gm_round(args.first().and_then(num).unwrap_or(0.0)) as i64;
-            if object < 0 || object as usize >= world.objects.len() {
-                return Err(Error::Message(leak(format!(
-                    "Creating instance for non-existing object: {object}"
-                ))));
-            }
-            let object = object as usize;
-            let (x, y) = (args.get(1).and_then(num), args.get(2).and_then(num));
-            let parent = world.self_id;
-            let (px, py) = world
-                .get_ref(parent)
-                .map(|p| (p.x, p.y))
-                .unwrap_or((0.0, 0.0));
-            let relative = world.action_relative && !world.action_param_resource;
-            let id = world.create_from(object, parent);
-            let mut inst = world.get(id)?;
-            inst.x = match x {
-                Some(v) if relative => px + v,
-                Some(v) => v,
-                None => px,
-            };
-            let nx = match x {
-                Some(v) if relative => px + v,
-                Some(v) => v,
-                None => px,
-            };
-            let ny = match y {
-                Some(v) if relative => py + v,
-                Some(v) => v,
-                None => py,
-            };
-            place(&mut inst, nx, ny);
-            let placed = (inst.x, inst.y);
-            // End the borrow before the Create event runs (the MutInstance
-            // guard holds the world borrow until it drops).
-            drop(inst);
-            // GM runs the Create event before the action returns.
-            if crate::debug::flags().trace_create {
-                eprintln!("  create pos: rel={relative} px=({px},{py}) x={x:?} y={y:?} -> inst=({},{})", placed.0, placed.1);
-            }
-            world.dispatch_event(id, 0, 0)?;
-            // The alarm that opens Stats creates it at `mouse_x, mouse_y`
-            // (object 0's Alarm 6). Its drag handle, however, starts at the
-            // room's fixed `Monkey.xper/yper` default and overwrites that
-            // position on its first Step, so the window always jumped back to
-            // 200,200. Seed the handle's remembered view position from the
-            // place the data actually created the window, so it opens under
-            // the cursor like Inventory and the skill tables do.
-            let is_stats = world
-                .objects
-                .get(object)
-                .map(|o| o.name == "Stats")
-                .unwrap_or(false);
-            if is_stats {
-                let (sx, sy) = world
-                    .get_ref(id)
-                    .map(|i| (i.x, i.y))
-                    .unwrap_or((nx, ny));
-                let (vx, vy) = world
-                    .views
-                    .list
-                    .first()
-                    .map(|v| (v.xview as f64, v.yview as f64))
-                    .unwrap_or((0.0, 0.0));
-                let monkey = world.live().find(|i| i.object == 0).map(|i| i.id);
-                if let Some(monkey) = monkey {
-                    if let Ok(mut m) = world.get(monkey) {
-                        m.vars.insert("xper".into(), Value::Real(sx - vx));
-                        m.vars.insert("yper".into(), Value::Real(sy - vy));
-                    }
-                }
-            }
-            // The runner leaves the created instance exactly where the event
-            // put it, even if its mask overlaps a solid. No spawn settling.
-            if crate::debug::flags().trace_create {
-                let after = world.get_ref(id).map(|p| (p.x, p.y)).unwrap_or((f64::NAN, f64::NAN));
-                eprintln!("  create AFTER event: ({}, {})", after.0, after.1);
-            }
-            Ok(Value::Real(id as f64))
-        }
-        "action_set_alarm" => {
-            // The DnD action's parameters are (steps, alarm number): the record
-            // for the Play button is ["15", "0"].
-            let value = crate::alarms::steps(args.first().and_then(num).unwrap_or(0.0));
-            // table_0054bcb4 rounds the slot through FUN_00403498 too, then
-            // FUN_004ab35c rejects anything outside 0..12. The old cast put
-            // 2.6 in slot 2 and -0.6 in slot 0.
-            let slot = gm_round(args.get(1).and_then(num).unwrap_or(-1.0)) as i64;
-            if crate::debug::flags().trace_create {
-                let oname = world.objects.get(world.get_ref(world.self_id).map(|r| r.object).unwrap_or(usize::MAX)).map(|o| o.name.clone()).unwrap_or_default();
-                eprintln!("set-alarm: self {} ({}) slot {} steps {} from event {}/{}", world.self_id, oname, slot, value, world.current_event.0, world.current_event.1);
-            }
-            let id = world.self_id;
-            if let Ok(mut inst) = world.get(id) {
-                if (0..12).contains(&slot) {
-                    inst.set_alarm(slot as usize, value);
-                }
-            }
-            Ok(Value::Real(0.0))
-        }
-        // Conditions: read the variable, compare, answer 1 or 0.
-        // Comparison codes for these are the runner's own (0x0054cd2c,
-        // 0x0054c7e0): 0 equal, 1 left < right, 2 right < left. The game's
-        // records only ever carry those three (`dump_conditions`: the third
-        // parameter is "0", "1" or "2" in every record), so this is the whole
-        // table `compare` also spells out.
-        "action_if_variable" => {
-            let lhs = num_arg(args, 0);
-            let rhs = num_arg(args, 1);
-            let op = num_arg(args, 2) as i64;
-            Ok(Value::Real(if action_compare(lhs, op, rhs) { 1.0 } else { 0.0 }))
-        }
-        // `action_if_number`: the first parameter is an object, and the action
-        // compares how many instances of it are alive (0x0054c7e0 ->
-        // 0x004e40f0, which counts instances; -3 counts every instance).
-        "action_if_number" => {
-            // FUN_0054c7e0: op 1 is `count < value`, op 2 is
-            // `value < count`, and anything else is equality. Op 2 is not a
-            // menu toggle: Banana's Create checks object 587 (Ilbanstatus)
-            // this way before consuming an Ilban upgrade. Reading op 2 as
-            // equality made every banana take the upgrade path even when
-            // the player owned no Ilban bananas, setting the Ilban sprite
-            // and driving Monkey.ilbans negative.
-            let object = num_arg(args, 0) as i32;
-            let value = num_arg(args, 1);
-            let op = num_arg(args, 2) as i64;
-            // FUN_004e40f0 handles -3 ("all") as every live instance; any
-            // other negative value is not an object and its object list is
-            // empty. Only `instance_number` gives -1/-2 their self/other
-            // meaning. The old branch counted every instance for every
-            // negative, so a query for -1 or -2 answered the room total.
-            let count = if object == -3 {
-                world.count() as f64
-            } else if object < 0 {
-                0.0
-            } else {
-                world.count_of_object(object as usize) as f64
-            };
-            let truth = match op {
-                1 => count < value,
-                2 => value < count,
-                _ => count == value,
-            };
-            Ok(Value::Real(if truth { 1.0 } else { 0.0 }))
-        }
-        "action_if" => {
-            // `0x54c7c8`: the DnD "if variable" record carries the variable
-            // and the value it is compared with. Its every use in the game is
-            // `if hspeed = 0` (the collision handlers choose a standing sprite
-            // when a reverse left the monster stopped). Reading the first
-            // parameter alone as a truthiness test made every moving monster
-            // take the standing branch, so a monster that reversed to walk
-            // left kept its right-facing sprite. A one-argument record still
-            // means "non-zero", which keeps the action's expression form.
-            let v = num_arg(args, 0);
-            let truth = if args.len() > 1 { v == num_arg(args, 1) } else { v != 0.0 };
-            Ok(Value::Real(if truth { 1.0 } else { 0.0 }))
-        }
-        "action_if_dice" => {
-            // `table_0054c9bc`: the parameter is a "one in N" divisor, not a
-            // number of dice. A chance of 1 (or less) is certain; otherwise the
-            // runner rolls `random(chance * 1000)` — `flds 1000.0; fmull arg0` —
-            // and succeeds when the roll is 1000 or less, which is a probability
-            // of about 1/chance. The scale goes through the runner's x87
-            // round (FUN_00403498), not a truncation: `100/Monkey.avoid` is
-            // often fractional.
-            let chance = num_arg(args, 0);
-            let answer = if chance <= 1.0 {
-                true
-            } else {
-                let scale = gm_round(chance * 1000.0) as u32;
-                scale > 0 && world.random(scale) <= 1000
-            };
-            Ok(Value::Real(if answer { 1.0 } else { 0.0 }))
-        }
-        // The rest of the condition family reads a named instance variable.
-        "action_if_life" | "action_if_lives" | "action_if_score" => {
-            let op = num_arg(args, 1) as i64;
-            let value = num_arg(args, 0);
-            let current = if name.contains("life") { world.lives } else { world.score };
-            return Ok(Value::Real(if compare(current, op, value) { 1.0 } else { 0.0 }));
-        }
-        "action_set_life" | "action_set_lives" => {
-            // FUN_0054d198: round the argument, add it when the action is
-            // relative, then — only on the crossing from a positive life count
-            // down to zero or less — dispatch No More Lives (7,6) to every live
-            // instance. Without that dispatch a dead player stayed in the room
-            // with `lives = 0`, which is exactly the condition `draw.bars` uses
-            // to spawn the anticheat splash.
-            let value = gm_round(num_arg(args, 0));
-            let old = world.lives;
-            world.lives = if world.action_relative { old + value } else { value };
-            if old > 0.0 && world.lives < 1.0 {
-                let ids: Vec<i32> = world.live().map(|i| i.id).collect();
-                for id in ids {
-                    crate::events::dispatch(world, id, 7, 6)?;
-                }
-            }
-            Ok(Value::Real(0.0))
-        }
         "action_restart_game" | "game_restart" => {
             // The runner keeps one room-state word (`*0x58f604`), and
             // `game_restart` writes its restart value (-200) over any load
@@ -334,62 +129,6 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             Ok(Value::Real(0.0))
         }
         // A 3D surface action: nothing to do in a 2D port.
-        "action_surface" => Ok(Value::Real(0.0)),
-        "action_if_health" => {
-            // `FUN_0054d4e8` reads the health global (0x0058d49c) and compares it
-            // with the value under the operator in the second parameter.
-            let value = num_arg(args, 0);
-            let op = num_arg(args, 1) as i64;
-            Ok(Value::Real(if compare(world.health, op, value) { 1.0 } else { 0.0 }))
-        }
-        "action_if_object" => {
-            // `action_if_object(object, x, y)`: the runner's
-            // LAB_0054c88c rounds arg0 as the object, adds the caller's
-            // position to arg1/arg2 when the action is relative, and calls
-            // the place_meeting core (the precise mask test).
-            let object = gm_round(num_arg(args, 0)) as i32;
-            let mut x = num_arg(args, 1);
-            let mut y = num_arg(args, 2);
-            let me = world.self_id;
-            if world.action_relative {
-                if let Some(inst) = world.get_ref(me) {
-                    x += inst.x;
-                    y += inst.y;
-                }
-            }
-            Ok(Value::Real(if world.meeting_at(me, x, y, object) { 1.0 } else { 0.0 }))
-        }
-        "action_if_empty" => {
-            // `action_if_empty(x, y, object)`: the runner's
-            // LAB_0054c674 calls place_free when the object argument is 0
-            // (no solid instance at the position) and place_empty otherwise
-            // (no instance of that object at the position). The old
-            // "does the object have zero live instances" reading made every
-            // ledge/ground check meaningless.
-            let mut x = num_arg(args, 0);
-            let mut y = num_arg(args, 1);
-            let object = gm_round(num_arg(args, 2)) as i32;
-            let me = world.self_id;
-            if world.action_relative {
-                if let Some(inst) = world.get_ref(me) {
-                    x += inst.x;
-                    y += inst.y;
-                }
-            }
-            // The runner branches only on zero/non-zero: object 0 is
-            // `place_free` (solid instances only), any other value is
-            // `place_empty` (ALL instances). It does not filter place_empty by
-            // the object index; the graph's old build did, so a probe against
-            // WallV missed every other object.
-            let empty = if object == 0 {
-                world.place_free_at(me, x, y)
-            } else {
-                world.place_empty_at(me, x, y)
-            };
-            Ok(Value::Real(if empty { 1.0 } else { 0.0 }))
-        }
-        // A room change: the frame loop notices after the current phase and
-        // skips the rest of the frame.
         "room_goto" | "room_restart" => {
             // room_restart (table_0055d098) passes the *current* room index to
             // FUN_004e5668. Treating it as room 0 restarts the title instead
@@ -452,8 +191,12 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
         // The four readers, all defined on the room order (`FUN_004b0e78`
         // room_first, `FUN_004b0e80` room_last, `FUN_004b0e90`/`e0c4` the
         // neighbours). `room_next`/`room_previous` return -1 at the ends.
-        "room_first" => Ok(Value::Real(world.room_first().map(|r| r as f64).unwrap_or(-1.0))),
-        "room_last" => Ok(Value::Real(world.room_last().map(|r| r as f64).unwrap_or(-1.0))),
+        "room_first" => Ok(Value::Real(
+            world.room_first().map(|r| r as f64).unwrap_or(-1.0),
+        )),
+        "room_last" => Ok(Value::Real(
+            world.room_last().map(|r| r as f64).unwrap_or(-1.0),
+        )),
         "room_next" => {
             let room = num_arg(args, 0) as i32;
             Ok(Value::Real(match world.room_next(room) {
@@ -469,495 +212,6 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             }))
         }
         // Setters: the common shape action_set_X writes X on the caller.
-        "action_set_gravity" => {
-            // `action_set_gravity(direction, gravity)`: the first parameter is
-            // the direction, the second the magnitude. Setting only `gravity`
-            // made the Monkey's own `action_set_gravity(270, 0.5)` store 270,
-            // so gravity pulled at 270 px/step and the terminal-speed clamp
-            // snapped every fall to 12 px/frame — the landing overshot the
-            // platform and the collision handler slid the player sideways.
-            let direction = num_arg(args, 0);
-            let gravity = num_arg(args, 1);
-            let relative = world.action_relative;
-            let id = world.self_id;
-            if let Ok(mut inst) = world.get(id) {
-                // FUN_0054af68's relative branch adds direction to +0x98 and
-                // magnitude to +0xa0; only the absolute branch replaces both.
-                if relative {
-                    inst.gravity_direction += direction;
-                    inst.gravity += gravity;
-                } else {
-                    inst.gravity_direction = direction;
-                    inst.gravity = gravity;
-                }
-            }
-            Ok(Value::Real(0.0))
-        }
-        "action_set_hspeed" => set_field(world, "hspeed", num_arg(args, 0)),
-        "action_set_vspeed" => set_field(world, "vspeed", num_arg(args, 0)),
-        "action_set_friction" => set_field(world, "friction", num_arg(args, 0)),
-        "action_set_depth" => set_field(world, "depth", num_arg(args, 0)),
-        "action_set_visible" => set_field(world, "visible", num_arg(args, 0)),
-        "action_set_sprite" | "action_sprite_set" => {
-            // sprite index, sub-image and speed. table_0054b98c rounds the
-            // sprite through FUN_00403498 before FUN_004e55b4 validates and
-            // sets it; the old cast made 1.6 select sprite 1.
-            let sprite = gm_round(num_arg(args, 0)) as i32;
-            // FUN_004e55b4 prints "Setting instance to non-existing sprite"
-            // and skips FUN_004ab0f0 for a slot outside the sprite table. The
-            // table then copies image_speed unconditionally, but image_index
-            // only when the sub-image is at least the zero at 0x54b9d4.
-            let exists = world.sprites.contains_key(&sprite);
-            let subimage = num_arg(args, 1);
-            let id = world.self_id;
-            if let Ok(mut inst) = world.get(id) {
-                if exists {
-                    inst.sprite_index = sprite;
-                }
-                if subimage >= 0.0 {
-                    inst.image_index = subimage;
-                }
-                inst.image_speed = num_arg(args, 2);
-            }
-            Ok(Value::Real(0.0))
-        }
-        // `action_set_health` / `_score` / `_life` write the runner's globals,
-        // and the record's relative flag makes them adds: a monster's damage is
-        // `action_set_health("-Monkey.damagetaken", relative)` and a potion is
-        // `action_set_health("50", relative)`, while a respawn is
-        // `action_set_health("1000", relative)` — which reads as "add 1000", and
-        // is how the runner's own handler does it (`0054cf28`).
-        "action_set_health" => {
-            // table_0054d460: apply absolute/relative health, then, only when
-            // a positive health crosses to zero or below, dispatch No More
-            // Health (7,9) to every live instance. Monkey's own 7/9 is what
-            // moves him to the death room and runs the death chain; without
-            // it the player stayed in the room at 0 HP forever.
-            let value = num_arg(args, 0);
-            let old = world.health;
-            world.health = if world.action_relative { old + value } else { value };
-            if old > 0.0 && world.health <= 0.0 {
-                let ids: Vec<i32> = world.live().map(|i| i.id).collect();
-                for id in ids {
-                    crate::events::dispatch(world, id, 7, 9)?;
-                }
-            }
-            Ok(Value::Real(0.0))
-        }
-        "action_set_score" => {
-            // table_0054cf28 rounds the argument through FUN_00403498 before
-            // writing the runner's integer score. An unrounded score then made
-            // `action_if_score`'s int cast disagree with the port's double
-            // compare, so a fractional add could satisfy the wrong branch.
-            let value = gm_round(num_arg(args, 0));
-            world.score = if world.action_relative { world.score + value } else { value };
-            Ok(Value::Real(0.0))
-        }
-        // Motion: absolute or relative to the caller's position.
-        "action_move_to" => {
-            // CAction+0x4c: relative moves are offsets from the caller's
-            // position. The walking events use ("4+(spdb/5)", "0") with the
-            // flag set.
-            let relative = world.action_relative && !world.action_param_resource;
-            let id = world.self_id;
-            if let Ok(mut inst) = world.get(id) {
-                let (x, y) = (num_arg(args, 0), num_arg(args, 1));
-                if relative {
-                    inst.x += x;
-                    inst.y += y;
-                } else {
-                    inst.x = x;
-                    inst.y = y;
-                }
-            }
-            Ok(Value::Real(0.0))
-        }
-        "action_move" => {
-            // `FUN_0054ad08` ("Move fixed"): the first parameter is the editor's
-            // nine-character direction pad, the second the speed. The runner
-            // sets the speed, then picks one of the marked directions *at
-            // random* — it re-rolls `random(9)` until it lands on a `1` — which
-            // is how the game's wandering monsters move: `000101000` marks left
-            // and right, and each call goes one way or the other.
-            let pad = match args.first() {
-                Some(Value::Str(s)) => s.to_string(),
-                _ => return Err(Error::Message(leak(WRONG_MOVE_ARGUMENT.to_string()))),
-            };
-            let marked = direction_pad(&pad)
-                .ok_or_else(|| Error::Message(leak(WRONG_MOVE_ARGUMENT.to_string())))?;
-            // After the length check, the runner only looks for a `1`. A pad
-            // with none jumps to the epilogue before the speed write
-            // (0x54ad5e -> 0x54ae77), so it is a no-op, not an error.
-            if pad_marks(&pad).is_empty() {
-                return Ok(Value::Real(0.0));
-            }
-            let speed = num_arg(args, 1);
-            // The runner re-rolls until it lands on a marked position; the marks
-            // are known, so the loop is bounded by them.
-            let marks = pad_marks(&pad);
-            let mut pick = marks.first().copied().unwrap_or(1) - 1;
-            for _ in 0..64 {
-                let roll = world.random(9) as usize;
-                if marks.contains(&(roll + 1)) {
-                    pick = roll;
-                    break;
-                }
-            }
-            let id = world.self_id;
-            let relative = world.action_relative;
-            if let Ok(mut inst) = world.get(id) {
-                let speed = if relative { inst.speed() + speed } else { speed };
-                match marked.get(pick).copied().flatten() {
-                    // The centre of the pad is the runner's stop case: it clears
-                    // both the direction and the speed.
-                    None => inst.set_speed_direction(0.0, 0.0),
-                    Some(angle) => inst.set_speed_direction(speed, angle),
-                }
-            }
-            Ok(Value::Real(0.0))
-        }
-        "action_move_point" => {
-            // Move towards a point at a speed. The handler (0x0054b000 ->
-            // 0x004e4c48) writes the delta through the normal component
-            // setters, then sets speed: the instance faces the point and
-            // moves at the given speed. The setters only refresh
-            // direction/speed when the component actually changes
-            // (FUN_004ab2dc/004ab310), so a zero delta over a moving instance
-            // resets direction through FUN_004aade8's both-zero branch, while
-            // a target equal to the current delta leaves the stored heading
-            // alone. The speed setter (FUN_004ab2a8) likewise only re-derives
-            // the components when the stored speed differs.
-            let relative = world.action_relative;
-            let (mut x, mut y) = (num_arg(args, 0), num_arg(args, 1));
-            let speed = num_arg(args, 2);
-            let id = world.self_id;
-            if let Ok(mut inst) = world.get(id) {
-                if relative {
-                    x += inst.x;
-                    y += inst.y;
-                }
-                let (dx, dy) = (x - inst.x, y - inst.y);
-                let mut changed = false;
-                if inst.hspeed != dx {
-                    inst.hspeed = dx;
-                    changed = true;
-                }
-                if inst.vspeed != dy {
-                    inst.vspeed = dy;
-                    changed = true;
-                }
-                if changed {
-                    inst.refresh_direction();
-                }
-                let direction = inst.direction();
-                if inst.speed() != speed {
-                    inst.set_speed_direction(speed, direction);
-                }
-            }
-            Ok(Value::Real(0.0))
-        }
-        "action_set_motion" => {
-            // The absolute branch is direction setter then speed setter. The
-            // relative branch (FUN_004abfbc) adds cos(dir)*speed to hspeed and
-            // -sin(dir)*speed to vspeed, then refreshes direction/speed.
-            let direction = num_arg(args, 0);
-            let speed = num_arg(args, 1);
-            let relative = world.action_relative;
-            let id = world.self_id;
-            if let Ok(mut inst) = world.get(id) {
-                if relative {
-                    let rad = direction.to_radians();
-                    inst.hspeed += rad.cos() * speed;
-                    inst.vspeed += -rad.sin() * speed;
-                    inst.refresh_direction();
-                } else {
-                    inst.set_speed_direction(speed, direction);
-                }
-            }
-            Ok(Value::Real(0.0))
-        }
-        "action_reverse_xdir" => {
-            let id = world.self_id;
-            if let Ok(mut inst) = world.get(id) {
-                inst.hspeed = -inst.hspeed;
-            }
-            Ok(Value::Real(0.0))
-        }
-        "action_reverse_ydir" => {
-            let id = world.self_id;
-            if let Ok(mut inst) = world.get(id) {
-                inst.vspeed = -inst.vspeed;
-            }
-            Ok(Value::Real(0.0))
-        }
-        "action_bounce" => {
-            // `table_0054b320` passes "precise" = (first >= 0.5) and "against
-            // all" = (second == 1.0) to `FUN_004e4ec0`. The core first tests
-            // the caller's CURRENT position; when it still collides it restores
-            // xprevious/yprevious (FUN_004abf7c) so every probe starts from the
-            // last free position.
-            //
-            // precise=0 probes three positions - (x+hspeed, y), (x, y+vspeed)
-            // and the diagonal - and reverses through the guarded component
-            // setters (FUN_004ab2dc/004ab310), which refresh direction. It
-            // reverses both when the two axis probes are free but the diagonal
-            // is blocked as well.
-            //
-            // precise=1 sweeps candidate headings in 10-degree steps around a
-            // circle of radius `speed`: 35 steps backwards, then 35 forwards
-            // (0x4e4f8c/0x4e502f). Each probe is
-            // (x + cos(a)*speed, y - sin(a)*speed). A collision keeps the sweep
-            // going and remembers that a heading must be written; the first
-            // free heading in each direction stops that sweep. The new heading
-            // is `back + forward + 180 - round(direction/10)*10`, i.e. the
-            // reverse of the blocked arc's midpoint; FUN_004ab23c writes it
-            // modulo 360 and FUN_004aafe0 re-derives the components.
-            //
-            // The old arm probed one pixel along the sign of each component,
-            // never restored the previous position and modelled precise as a
-            // 35-step pixel back-out, so a wall a few pixels away was missed
-            // and a precise bounce never turned the stored heading.
-            let precise = num_arg(args, 0) >= 0.5;
-            let against_all = num_arg(args, 1) == 1.0;
-            let id = world.self_id;
-            let Some((mut x, mut y, hs, vs, xp, yp)) = world.get_ref(id).map(|i| {
-                (i.x, i.y, i.hspeed, i.vspeed, i.xprevious, i.yprevious)
-            }) else {
-                return Ok(Value::Real(0.0));
-            };
-            let mut remembered = false;
-            if world.collides_at(id, x, y, against_all) {
-                x = xp;
-                y = yp;
-                if let Ok(mut inst) = world.get(id) {
-                    inst.x = x;
-                    inst.y = y;
-                }
-                remembered = true;
-            }
-            if !precise {
-                let blocked_x = world.collides_at(id, x + hs, y, against_all);
-                let blocked_y = world.collides_at(id, x, y + vs, against_all);
-                let blocked_xy = world.collides_at(id, x + hs, y + vs, against_all);
-                let (reverse_x, reverse_y) = if blocked_x && blocked_y {
-                    (true, true)
-                } else if !blocked_x && !blocked_y {
-                    (blocked_xy, blocked_xy)
-                } else {
-                    (blocked_x, blocked_y)
-                };
-                if let Ok(mut inst) = world.get(id) {
-                    let mut changed = false;
-                    if reverse_x && inst.hspeed != -inst.hspeed {
-                        inst.hspeed = -inst.hspeed;
-                        changed = true;
-                    }
-                    if reverse_y && inst.vspeed != -inst.vspeed {
-                        inst.vspeed = -inst.vspeed;
-                        changed = true;
-                    }
-                    if changed {
-                        inst.refresh_direction();
-                    }
-                }
-                return Ok(Value::Real(0.0));
-            }
-            let init = gm_round(world.get_ref(id).map(|i| i.direction()).unwrap_or(0.0) / 10.0)
-                * 10.0;
-            let speed = world.get_ref(id).map(|i| i.speed()).unwrap_or(0.0);
-            let mut back = init;
-            let mut forward = init;
-            for _ in 0..35 {
-                back -= 10.0;
-                let rad = std::f64::consts::PI * back / 180.0;
-                if !world.collides_at(id, x + rad.cos() * speed, y - rad.sin() * speed, against_all)
-                {
-                    break;
-                }
-                remembered = true;
-            }
-            for _ in 0..35 {
-                forward += 10.0;
-                let rad = std::f64::consts::PI * forward / 180.0;
-                if !world.collides_at(id, x + rad.cos() * speed, y - rad.sin() * speed, against_all)
-                {
-                    break;
-                }
-                remembered = true;
-            }
-            if remembered {
-                let heading = (back + forward + 180.0 - init).rem_euclid(360.0);
-                if let Ok(mut inst) = world.get(id) {
-                    if inst.direction() != heading {
-                        inst.set_speed_direction(speed, heading);
-                    }
-                }
-            }
-            Ok(Value::Real(0.0))
-        }
-        "action_another_room" => {
-            let r = num_arg(args, 0);
-            world.room_change = Some(r as i32);
-            Ok(Value::Real(0.0))
-        }
-        // `action_if_next_room` (0x0054bc80): the result is
-        // `room_last != current_room_index`, so it is false in the last room.
-        "action_if_next_room" => {
-            let here = world.current_room.unwrap_or(0);
-            let answer = world.room_last().map(|last| last != here).unwrap_or(false);
-            Ok(Value::Real(if answer { 1.0 } else { 0.0 }))
-        }
-        // `action_if_sound` (0x0054bb90 -> 0x00487354 handle, 0x00485c90 the
-        // playing test): is the sound with this index playing right now.
-        "action_if_sound" => {
-            let playing = sound_key(world, args, 0)
-                .map(|name| world.audio.is_playing(&name))
-                .unwrap_or(false);
-            Ok(Value::Real(if playing { 1.0 } else { 0.0 }))
-        }
-        // `action_if_question` (0x0054c918): a yes/no dialog, and the result is
-        // whether the player chose the first button. It goes through the same
-        // host as `show_question`, so a player decides it and a headless run
-        // answers yes.
-        "action_if_question" => {
-            let text = str_arg(args, 0);
-            let answer = world.messages.ask(&crate::message::Message::question(text));
-            world.dialog_closed();
-            Ok(Value::Real(if answer.button == 1 { 1.0 } else { 0.0 }))
-        }
-        // `action_set_caption` (0x0054d860): three (show, caption) pairs, in the
-        // order the data stores them. Setting any caption arms the flag the HUD
-        // gate reads (`*0x0058f964`), which is why it is set unconditionally.
-        "action_set_caption" => {
-            // FUN_00403498 rounds each shown flag; the handler compares the
-            // rounded value with 1, so 1.0000001 still means show.
-            let shown = |v: f64| gm_round(v) as i64 == 1;
-            set_global_bool(world, "show_score", shown(num_arg(args, 0)));
-            world.globals.insert("caption_score".into(), Value::Str(str_arg(args, 1).into()));
-            set_global_bool(world, "show_lives", shown(num_arg(args, 2)));
-            world.globals.insert("caption_lives".into(), Value::Str(str_arg(args, 3).into()));
-            set_global_bool(world, "show_health", shown(num_arg(args, 4)));
-            world.globals.insert("caption_health".into(), Value::Str(str_arg(args, 5).into()));
-            set_global_bool(world, "caption_set", true);
-            Ok(Value::Real(0.0))
-        }
-        // `action_move_start` (0x0054b0a4 -> 0x004abf7c): back to the position
-        // the instance had when the room started (fields +0x60/+0x68).
-        "action_move_start" => {
-            let id = world.self_id;
-            if let Ok(mut inst) = world.get(id) {
-                let (x, y) = (inst.xstart, inst.ystart);
-                inst.x = x;
-                inst.y = y;
-            }
-            Ok(Value::Real(0.0))
-        }
-        // `action_change_object` (0x0054b8d0 -> 0x004e532c): the parameters are
-        // (object, performs events). The old instance is destroyed, the new one
-        // takes its state, and when the flag is set both events run. Both
-        // numbers are rounded through FUN_00403498 first, and the flag is the
-        // loaded integer compared with 0.5 (`seta`), so it means
-        // `round(flag) > 0.5` — a truncating cast chose the wrong object slot
-        // for 1.6 and treated 0.4 as "perform".
-        "action_change_object" => {
-            let object = gm_round(num_arg(args, 0)) as i64;
-            let performs_events = gm_round(num_arg(args, 1)) > 0.5;
-            let id = world.self_id;
-            if !(0..world.objects.len() as i64).contains(&object) {
-                return Err(Error::Message(leak(format!(
-                    "Asking to change into non-existing object: {object}"
-                ))));
-            }
-            let object = object as usize;
-            if performs_events {
-                world.dispatch_event(id, 1, 0)?;
-            }
-            let new = world.create_from(object, id);
-            if let (Some(old), Ok(mut fresh)) = (world.get_ref(id).cloned(), world.get(new)) {
-                carry_instance_state(&old, &mut fresh);
-            }
-            world.destroy(id);
-            if performs_events {
-                world.dispatch_event(new, 0, 0)?;
-            }
-            // The old instance is gone, so the rest of this action list belongs
-            // to the replacement. Monkeypartnerstat's Create changes into
-            // Monkeypartner and then sets alarm[0]/time/slot on "self"; leaving
-            // self on the destroyed id made every one of those actions fail.
-            world.self_id = new;
-            Ok(Value::Real(0.0))
-        }
-        // `action_create_object_motion` (0x0054b684): object, x, y, speed,
-        // direction. Position is relative to the caller when the action's
-        // relative flag is set; the created instance is turned by setting its
-        // direction first, then its speed, then its Create event runs.
-        "action_create_object_motion" => {
-            // table_0054b684 rounds the object before FUN_004afcc4, like the
-            // plain create action.
-            let object = gm_round(num_arg(args, 0)) as i64;
-            if !(0..world.objects.len() as i64).contains(&object) {
-                return Err(Error::Message(leak(format!(
-                    "Creating instance for non-existing object: {object}"
-                ))));
-            }
-            let relative = world.action_relative;
-            let id = world.self_id;
-            let (ox, oy) = world.get_ref(id).map(|i| (i.x, i.y)).unwrap_or((0.0, 0.0));
-            let (x, y) = (num_arg(args, 1), num_arg(args, 2));
-            let (x, y) = if relative { (ox + x, oy + y) } else { (x, y) };
-            let new = world.create_from(object as usize, id);
-            if let Ok(mut inst) = world.get(new) {
-                place(&mut inst, x, y);
-                inst.set_speed_direction(num_arg(args, 3), num_arg(args, 4));
-            }
-            world.dispatch_event(new, 0, 0)?;
-            Ok(Value::Real(0.0))
-        }
-        // `action_move_contact` (0x0054b2e8 -> 0x004e4cb8): if the caller is
-        // currently in contact, do nothing; otherwise step one pixel at a time
-        // in `direction`, up to `maximum distance` (1000 when that is not
-        // positive), stopping the moment the next pixel would collide. The
-        // third parameter selects "against: all objects" (≥0.5) or solid only.
-        "action_move_contact" => {
-            let direction = num_arg(args, 0);
-            let maximum = num_arg(args, 1);
-            let against_all = num_arg(args, 2) >= 0.5;
-            let steps = if maximum > 0.0 { gm_round(maximum) as i64 } else { 1000 };
-            let id = world.self_id;
-            let radius = direction.to_radians();
-            // GM's direction convention is y-down: 90 points UP, so the y
-            // component is -sin, matching the runner's decompiled step
-            // (FUN_004e4cb8: y += -in_ST0) and the port's own `lengthdir_y`.
-            let (dx, dy) = (radius.cos(), -radius.sin());
-            // The runner probes the CURRENT position before it steps
-            // (0x4e4d25 -> 0x4e4d3c): an instance already touching a counted
-            // obstacle returns without moving, even when the first step would
-            // leave the overlap. The old loop started at the first candidate,
-            // so an in-contact caller slid out of a solid by up to `maximum`.
-            if let Some((x, y)) = world.get_ref(id).map(|i| (i.x, i.y)) {
-                if world.collides_at(id, x, y, against_all) {
-                    return Ok(Value::Real(0.0));
-                }
-            }
-            let trace = crate::debug::flags().coll_trace;
-            for _ in 0..steps.max(0) {
-                let Some(inst) = world.get_ref(id) else { break };
-                let (nx, ny) = (inst.x + dx, inst.y + dy);
-                let hit = world.collides_at(id, nx, ny, against_all);
-                if trace {
-                    eprintln!("[MC] dir={direction} step to {},{} hit={}", nx, ny, hit);
-                }
-                if hit {
-                    break;
-                }
-                if let Ok(mut inst) = world.get(id) {
-                    inst.x = nx;
-                    inst.y = ny;
-                }
-            }
-            Ok(Value::Real(0.0))
-        }
-        // ---- maths and strings the game's own code leans on ----
         "abs" => Ok(Value::Real(num_arg(args, 0).abs())),
         "floor" => Ok(Value::Real(num_arg(args, 0).floor())),
         "ceil" => Ok(Value::Real(num_arg(args, 0).ceil())),
@@ -971,14 +225,22 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
         "arcsin" => Ok(Value::Real(num_arg(args, 0).asin().to_degrees())),
         "arccos" => Ok(Value::Real(num_arg(args, 0).acos().to_degrees())),
         "arctan" => Ok(Value::Real(num_arg(args, 0).atan().to_degrees())),
-        "arctan2" => Ok(Value::Real(num_arg(args, 0).atan2(num_arg(args, 1)).to_degrees())),
+        "arctan2" => Ok(Value::Real(
+            num_arg(args, 0).atan2(num_arg(args, 1)).to_degrees(),
+        )),
         "degtorad" => Ok(Value::Real(num_arg(args, 0).to_radians())),
         "radtodeg" => Ok(Value::Real(num_arg(args, 0).to_degrees())),
         "min" => Ok(Value::Real(num_arg(args, 0).min(num_arg(args, 1)))),
         "max" => Ok(Value::Real(num_arg(args, 0).max(num_arg(args, 1)))),
         "sign" => {
             let v = num_arg(args, 0);
-            Ok(Value::Real(if v > 0.0 { 1.0 } else if v < 0.0 { -1.0 } else { 0.0 }))
+            Ok(Value::Real(if v > 0.0 {
+                1.0
+            } else if v < 0.0 {
+                -1.0
+            } else {
+                0.0
+            }))
         }
         "lengthdir_x" => {
             let len = num_arg(args, 0);
@@ -1015,7 +277,9 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             // is zero. A zero-range early return skipped that draw and
             // shifted every later random call.
             let n = num_arg(args, 0).floor() as i32;
-            Ok(Value::Real(world.random(n.wrapping_add(1) as u32) as i32 as f64))
+            Ok(Value::Real(
+                world.random(n.wrapping_add(1) as u32) as i32 as f64
+            ))
         }
         // `string` (`FUN_0052939c` registering `table_00551338`): an argument
         // already tagged as a string is copied through unchanged. The old
@@ -1023,24 +287,42 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
         // turned a typed name into "0" — the name was stored but never drawn.
         "string" => match args.first() {
             Some(Value::Str(s)) => Ok(Value::Str(s.clone())),
-            _ => Ok(Value::Str(format_gm_number(num_arg(args, 0)).as_str().into())),
+            _ => Ok(Value::Str(
+                format_gm_number(num_arg(args, 0)).as_str().into(),
+            )),
         },
         "string_length" => Ok(Value::Real(str_arg(args, 0).chars().count() as f64)),
         "string_copy" => {
             let text = str_arg(args, 0);
             let start = num_arg(args, 1).max(1.0) as usize;
             let count = num_arg(args, 2).max(0.0) as usize;
-            Ok(Value::Str(text.chars().skip(start - 1).take(count).collect::<String>().as_str().into()))
+            Ok(Value::Str(
+                text.chars()
+                    .skip(start - 1)
+                    .take(count)
+                    .collect::<String>()
+                    .as_str()
+                    .into(),
+            ))
         }
         "string_pos" => {
             let needle = str_arg(args, 0);
             let hay = str_arg(args, 1);
-            Ok(Value::Real(hay.find(&needle).map(|i| i as f64 + 1.0).unwrap_or(0.0)))
+            Ok(Value::Real(
+                hay.find(&needle).map(|i| i as f64 + 1.0).unwrap_or(0.0),
+            ))
         }
         "string_char_at" => {
             let text = str_arg(args, 0);
             let at = num_arg(args, 1).max(1.0) as usize;
-            Ok(Value::Str(text.chars().nth(at - 1).map(|c| c.to_string()).unwrap_or_default().as_str().into()))
+            Ok(Value::Str(
+                text.chars()
+                    .nth(at - 1)
+                    .map(|c| c.to_string())
+                    .unwrap_or_default()
+                    .as_str()
+                    .into(),
+            ))
         }
         "real" => Ok(Value::Real(match &args.first() {
             Some(Value::Real(n)) => *n,
@@ -1050,8 +332,24 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
         // ---- instances ----
         "instance_create" => {
             if crate::debug::flags().trace_create {
-                let oname = world.objects.get(world.get_ref(world.self_id).map(|r| r.object).unwrap_or(usize::MAX)).map(|o| o.name.clone()).unwrap_or_default();
-                eprintln!("create: object {} at {},{} (self {} = {})", num_arg(args, 2), num_arg(args, 0), num_arg(args, 1), world.self_id, oname);
+                let oname = world
+                    .objects
+                    .get(
+                        world
+                            .get_ref(world.self_id)
+                            .map(|r| r.object)
+                            .unwrap_or(usize::MAX),
+                    )
+                    .map(|o| o.name.clone())
+                    .unwrap_or_default();
+                eprintln!(
+                    "create: object {} at {},{} (self {} = {})",
+                    num_arg(args, 2),
+                    num_arg(args, 0),
+                    num_arg(args, 1),
+                    world.self_id,
+                    oname
+                );
             }
             // FUN_0055c7cc rounds the object through FUN_00403498 before
             // FUN_004e523c validates and constructs it; truncating chose
@@ -1156,7 +454,11 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
                 }
             }
             let id = world.self_id;
-            Ok(Value::Real(if world.meeting_at(id, x, y, object) { 1.0 } else { 0.0 }))
+            Ok(Value::Real(if world.meeting_at(id, x, y, object) {
+                1.0
+            } else {
+                0.0
+            }))
         }
         "move_towards_point" => {
             let (x, y, sp) = (num_arg(args, 0), num_arg(args, 1), num_arg(args, 2));
@@ -1173,8 +475,20 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
         }
         "game_save" => {
             if crate::debug::flags().trace_save {
-                let oname = world.objects.get(world.get_ref(world.self_id).map(|r| r.object).unwrap_or(usize::MAX)).map(|o| o.name.clone()).unwrap_or_default();
-                eprintln!("game_save: self {} ({}) event {:?}", world.self_id, oname, world.current_event);
+                let oname = world
+                    .objects
+                    .get(
+                        world
+                            .get_ref(world.self_id)
+                            .map(|r| r.object)
+                            .unwrap_or(usize::MAX),
+                    )
+                    .map(|o| o.name.clone())
+                    .unwrap_or_default();
+                eprintln!(
+                    "game_save: self {} ({}) event {:?}",
+                    world.self_id, oname, world.current_event
+                );
             }
             // FUN_004e5b10: the runner's MSAV writer. Ours keeps the fields the
             // port owns; see gmrt::save for what is written and what is not.
@@ -1255,29 +569,49 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
                 frame: world.clock,
                 // The globals block: the world's global variable table
                 // (the runner's DAT_0058f124 list).
-                globals: world.globals.iter()
+                globals: world
+                    .globals
+                    .iter()
                     .map(|(k, v)| {
                         let id = world.resources.get(k).copied().unwrap_or(0.0) as u32;
-                        (id, match v { Value::Real(r) => *r, Value::Str(_) => 0.0 })
+                        (
+                            id,
+                            match v {
+                                Value::Real(r) => *r,
+                                Value::Str(_) => 0.0,
+                            },
+                        )
                     })
                     .collect(),
                 trailing: [777, 888],
                 room_count: 1,
                 instances,
-                named_globals: world.globals.iter().map(|(k, v)| {
-                    let (value, text) = match v {
-                        Value::Real(n) => (*n, String::new()),
-                        Value::Str(s) => (0.0, s.to_string()),
-                    };
-                    (k.clone(), value, text)
-                }).collect(),
-                string_globals: world.globals.iter().enumerate()
+                named_globals: world
+                    .globals
+                    .iter()
+                    .map(|(k, v)| {
+                        let (value, text) = match v {
+                            Value::Real(n) => (*n, String::new()),
+                            Value::Str(s) => (0.0, s.to_string()),
+                        };
+                        (k.clone(), value, text)
+                    })
+                    .collect(),
+                string_globals: world
+                    .globals
+                    .iter()
+                    .enumerate()
                     .filter(|(_, (_, v))| matches!(v, Value::Str(s) if s.is_empty()))
-                    .map(|(i, _)| i).collect(),
+                    .map(|(i, _)| i)
+                    .collect(),
                 string_vars,
                 instance_state,
             };
-            Ok(Value::Real(if crate::save::write(&path, &save).is_ok() { 1.0 } else { 0.0 }))
+            Ok(Value::Real(if crate::save::write(&path, &save).is_ok() {
+                1.0
+            } else {
+                0.0
+            }))
         }
         "game_load" => {
             let name = str_arg(args, 0);
@@ -1337,11 +671,18 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
                 // saved. Carry the filename that was just loaded.
                 let cursor = world
                     .live()
-                    .find(|i| world.objects.get(i.object).map(|o| o.name == "cursorobject").unwrap_or(false))
+                    .find(|i| {
+                        world
+                            .objects
+                            .get(i.object)
+                            .map(|o| o.name == "cursorobject")
+                            .unwrap_or(false)
+                    })
                     .map(|i| i.id);
                 if let Some(cursor) = cursor {
                     if let Ok(mut inst) = world.get(cursor) {
-                        inst.vars.insert("name".into(), Value::Str(name.as_str().into()));
+                        inst.vars
+                            .insert("name".into(), Value::Str(name.as_str().into()));
                     }
                 }
                 // The real load travels to the saved room and rebuilds its
@@ -1353,7 +694,11 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
                 if let Some(slot) = cursor_slot {
                     // Only annotate a cursor the save actually carries: a
                     // synthetic dump with no cursor must not gain an instance.
-                    if let Some(entry) = save.instances.iter_mut().find(|(object, _, _, _)| *object == slot) {
+                    if let Some(entry) = save
+                        .instances
+                        .iter_mut()
+                        .find(|(object, _, _, _)| *object == slot)
+                    {
                         entry.3.retain(|(key, _, _)| key != "name");
                         entry.3.push(("name".into(), 0.0, name.to_string()));
                     }
@@ -1370,7 +715,11 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             if name.trim().is_empty() {
                 return Ok(Value::Real(0.0));
             }
-            Ok(Value::Real(if world.find_data_file(&name).is_some() { 1.0 } else { 0.0 }))
+            Ok(Value::Real(if world.find_data_file(&name).is_some() {
+                1.0
+            } else {
+                0.0
+            }))
         }
         // ---- message boxes ----
         // The runner shows these in a form and runs a modal loop, so the event
@@ -1387,10 +736,15 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
         }
         "show_message_ext" => {
             let text = runner_text_owned(str_arg(args, 0));
-            let buttons: Vec<String> = (1..=3).map(|i| str_arg(args, i)).filter(|b| !b.is_empty()).collect();
+            let buttons: Vec<String> = (1..=3)
+                .map(|i| str_arg(args, i))
+                .filter(|b| !b.is_empty())
+                .collect();
             // Two disjoint world fields: no clone of the font names and colours.
             world.messages.set_style(&world.message_style);
-            let answer = world.messages.ask(&crate::message::Message::extended(text, buttons));
+            let answer = world
+                .messages
+                .ask(&crate::message::Message::extended(text, buttons));
             world.dialog_closed();
             Ok(Value::Real(answer.button as f64))
         }
@@ -1408,9 +762,11 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             let default = string_default(args, 1);
             // Two disjoint world fields: no clone of the font names and colours.
             world.messages.set_style(&world.message_style);
-            let answer = world
-                .messages
-                .ask(&crate::message::Message::input(prompt, default, crate::message::Input::Text));
+            let answer = world.messages.ask(&crate::message::Message::input(
+                prompt,
+                default,
+                crate::message::Input::Text,
+            ));
             // The runner's `get_string` handler (`FUN_005647f0`) is the one
             // input dialog that calls `FUN_00513eb8` after the form closes;
             // `get_integer`'s (table_00564714) does not.
@@ -1422,10 +778,16 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             let default = str_arg(args, 1);
             // Two disjoint world fields: no clone of the font names and colours.
             world.messages.set_style(&world.message_style);
-            let answer = world
-                .messages
-                .ask(&crate::message::Message::input(prompt, default.clone(), crate::message::Input::Number));
-            let typed = if answer.text.trim().is_empty() { default } else { answer.text };
+            let answer = world.messages.ask(&crate::message::Message::input(
+                prompt,
+                default.clone(),
+                crate::message::Input::Number,
+            ));
+            let typed = if answer.text.trim().is_empty() {
+                default
+            } else {
+                answer.text
+            };
             Ok(Value::Real(typed.trim().parse::<f64>().unwrap_or(0.0)))
         }
         // The look of the box, which the game sets before showing one.
@@ -1469,7 +831,10 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             world.message_style.alpha = num_arg(args, 0).clamp(0.0, 1.0);
             Ok(Value::Real(0.0))
         }
-        "message_button" | "message_mouse_color" | "message_input_color" | "message_position"
+        "message_button"
+        | "message_mouse_color"
+        | "message_input_color"
+        | "message_position"
         | "message_input_font" => Ok(Value::Real(0.0)),
         // Runtime-compiled code: the game builds sprite names and evaluates
         // them, so this is load-bearing, not a nicety.
@@ -1490,7 +855,14 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             // NotSolidjump Step in the cage (14 instances, 1 Monkey).
             match world.min_distance_to(id, object) {
                 None => Ok(Value::Real(-1.0)),
-                Some(best) => Ok(Value::Real(if best.is_finite() { best } else { 1000000.0 })),
+                // The runner's no-match sentinel (`FUN_0055b438`): a
+                // finite stand-in for infinity, which the game compares
+                // against plain distances.
+                Some(best) => Ok(Value::Real(if best.is_finite() {
+                    best
+                } else {
+                    1_000_000.0
+                })),
             }
         }
         "execute_string" => {
@@ -1550,10 +922,17 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
         "draw_self" => {
             let id = world.self_id;
             if let Some(inst) = world.get_ref(id) {
-                let (subimg, x, y, xs, ys) =
-                    (inst.image_index, inst.x, inst.y, inst.image_xscale, inst.image_yscale);
+                let (subimg, x, y, xs, ys) = (
+                    inst.image_index,
+                    inst.x,
+                    inst.y,
+                    inst.image_xscale,
+                    inst.image_yscale,
+                );
                 let sprite = world.sprite_of(inst);
-                world.draw.implicit_sprite(sprite, subimg, x, y, xs, ys, 0.0);
+                world
+                    .draw
+                    .implicit_sprite(sprite, subimg, x, y, xs, ys, 0.0);
             }
             Ok(Value::Real(0.0))
         }
@@ -1583,16 +962,28 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             // fraction through made the renderer's floor pick the wrong
             // frame after the wrap (image_index 2.7 drew frame 2, not 3).
             let subimg = if name == "action_draw_sprite" {
-                if subimg < 0.0 { world.self_image_index().floor() } else { subimg.floor() }
+                if subimg < 0.0 {
+                    world.self_image_index().floor()
+                } else {
+                    subimg.floor()
+                }
             } else {
                 let rounded = gm_round(subimg);
-                if rounded < 0.0 { world.self_image_index().floor() } else { rounded }
+                if rounded < 0.0 {
+                    world.self_image_index().floor()
+                } else {
+                    rounded
+                }
             };
             // The runner wraps the sub-image index modulo the frame count
             // (FUN_004a5aa4/FUN_004a5a58); the value reaching the wrap is
             // already an integer.
             let frames = world.frames_of_sprite(sprite);
-            let subimg = if frames > 0.0 { subimg.rem_euclid(frames) } else { subimg };
+            let subimg = if frames > 0.0 {
+                subimg.rem_euclid(frames)
+            } else {
+                subimg
+            };
             // GM8's `draw_sprite` blends with the instance's `image_blend`
             // (white; this game never writes it), not with `draw_set_colour`
             // — the game leaves that black around text, and multiplying by it
@@ -1608,10 +999,15 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             // `draw_set_alpha(0.7)` and every GML sprite left after the map's
             // 0.75 overlay in the same frame.
             let (colour, alpha) = (0x00FF_FFFF, 1.0);
-            world.draw.push(gmrt_op_sprite(sprite, subimg, x, y, 1.0, 1.0, colour, alpha));
+            world.draw.push(gmrt_op_sprite(
+                sprite, subimg, x, y, 1.0, 1.0, colour, alpha,
+            ));
             Ok(Value::Real(0.0))
         }
-        "draw_sprite_ext" | "draw_sprite_stretched" | "draw_sprite_part" | "draw_sprite_part_ext" => {
+        "draw_sprite_ext"
+        | "draw_sprite_stretched"
+        | "draw_sprite_part"
+        | "draw_sprite_part_ext" => {
             // Every one of the ext/stretched/part wrappers rounds the sprite
             // slot with the same 0x403498 helper (0x554bd9, 0x554cb1,
             // 0x554d91, 0x554fb9).
@@ -1624,10 +1020,18 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             // ROUNDED value, then floor the fallen-back image_index, so a
             // fractional image_index draws its nearest frame.
             let rounded = gm_round(subimg);
-            let subimg = if rounded < 0.0 { world.self_image_index().floor() } else { rounded };
+            let subimg = if rounded < 0.0 {
+                world.self_image_index().floor()
+            } else {
+                rounded
+            };
             // Same modulo wrap as draw_sprite; the argument is a sprite slot.
             let frames = world.frames_of_sprite(sprite);
-            let subimg = if frames > 0.0 { subimg.rem_euclid(frames) } else { subimg };
+            let subimg = if frames > 0.0 {
+                subimg.rem_euclid(frames)
+            } else {
+                subimg
+            };
             // The runner's `draw_sprite_part` (table_00554c84 ->
             // FUN_004a5bf8 -> FUN_004a3d84) and `draw_sprite_stretched`
             // (table_00554f8c -> FUN_004a5b34 -> FUN_004a3ad8) pass the
@@ -1645,10 +1049,21 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             } else {
                 world.draw.state.colour
             };
-            let alpha = if hard_white { 1.0 } else { world.draw.state.alpha };
+            let alpha = if hard_white {
+                1.0
+            } else {
+                world.draw.state.alpha
+            };
             let op = if name == "draw_sprite_stretched" {
                 if crate::debug::flags().trace_rect {
-                    eprintln!("stretched sprite {} at {},{} {}x{}", sprite, num_arg(args, 2), num_arg(args, 3), num_arg(args, 4), num_arg(args, 5));
+                    eprintln!(
+                        "stretched sprite {} at {},{} {}x{}",
+                        sprite,
+                        num_arg(args, 2),
+                        num_arg(args, 3),
+                        num_arg(args, 4),
+                        num_arg(args, 5)
+                    );
                 }
                 crate::draw::Op::SpriteStretched {
                     sprite,
@@ -1671,7 +1086,11 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
                     // draw_sprite_ext(sprite, subimg, x, y, xs, ys, rot, colour, alpha)
                     rot: num_arg(args, 6),
                     colour: num_arg(args, 7) as u32 & 0x00FF_FFFF,
-                    alpha: if args.len() > 8 { num_arg(args, 8) } else { alpha },
+                    alpha: if args.len() > 8 {
+                        num_arg(args, 8)
+                    } else {
+                        alpha
+                    },
                 }
             } else {
                 // draw_sprite_part_ext(sprite, subimg, left, top, w, h, x, y,
@@ -1685,10 +1104,26 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
                     h: num_arg(args, 5),
                     x: num_arg(args, 6),
                     y: num_arg(args, 7),
-                    xscale: if args.len() > 8 { num_arg(args, 8) } else { 1.0 },
-                    yscale: if args.len() > 9 { num_arg(args, 9) } else { 1.0 },
-                    colour: if args.len() > 10 { num_arg(args, 10) as u32 & 0x00FF_FFFF } else { colour },
-                    alpha: if args.len() > 11 { num_arg(args, 11) } else { alpha },
+                    xscale: if args.len() > 8 {
+                        num_arg(args, 8)
+                    } else {
+                        1.0
+                    },
+                    yscale: if args.len() > 9 {
+                        num_arg(args, 9)
+                    } else {
+                        1.0
+                    },
+                    colour: if args.len() > 10 {
+                        num_arg(args, 10) as u32 & 0x00FF_FFFF
+                    } else {
+                        colour
+                    },
+                    alpha: if args.len() > 11 {
+                        num_arg(args, 11)
+                    } else {
+                        alpha
+                    },
                 }
             };
             world.draw.push(op);
@@ -1711,29 +1146,11 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
                 world.draw.state.halign,
                 world.draw.state.valign,
             );
-            world.draw.push(crate::draw::Op::Text { font, text, x, y, colour, alpha, halign, valign });
-            Ok(Value::Real(0.0))
-        }
-        "action_draw_variable" => {
-            // The first parameter is an expression; the action draws its value.
-            let text = match args.first() {
-                Some(Value::Str(s)) => s.to_string(),
-                Some(Value::Real(n)) => format_gm_number(*n),
-                None => String::new(),
-            };
-            let (font, colour, alpha, halign, valign) = (
-                world.draw.state.font,
-                world.draw.state.colour,
-                world.draw.state.alpha,
-                world.draw.state.halign,
-                world.draw.state.valign,
-            );
-            let (ox, oy) = relative_offset(world);
             world.draw.push(crate::draw::Op::Text {
                 font,
                 text,
-                x: num_arg(args, 1) + ox,
-                y: num_arg(args, 2) + oy,
+                x,
+                y,
                 colour,
                 alpha,
                 halign,
@@ -1742,13 +1159,34 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             Ok(Value::Real(0.0))
         }
         "draw_rectangle" | "action_draw_rectangle" => {
-            let (x1, y1, x2, y2) = (num_arg(args, 0), num_arg(args, 1), num_arg(args, 2), num_arg(args, 3));
+            let (x1, y1, x2, y2) = (
+                num_arg(args, 0),
+                num_arg(args, 1),
+                num_arg(args, 2),
+                num_arg(args, 3),
+            );
             if crate::debug::flags().trace_rect {
-                let oname = world.objects.get(world.get_ref(world.self_id).map(|r| r.object).unwrap_or(usize::MAX)).map(|o| o.name.clone()).unwrap_or_default();
-                eprintln!("rect {} {} {} {} self {} ({})", x1, y1, x2, y2, world.self_id, oname);
+                let oname = world
+                    .objects
+                    .get(
+                        world
+                            .get_ref(world.self_id)
+                            .map(|r| r.object)
+                            .unwrap_or(usize::MAX),
+                    )
+                    .map(|o| o.name.clone())
+                    .unwrap_or_default();
+                eprintln!(
+                    "rect {} {} {} {} self {} ({})",
+                    x1, y1, x2, y2, world.self_id, oname
+                );
             }
-            let (mut x1, mut y1, mut x2, mut y2) =
-                (num_arg(args, 0), num_arg(args, 1), num_arg(args, 2), num_arg(args, 3));
+            let (mut x1, mut y1, mut x2, mut y2) = (
+                num_arg(args, 0),
+                num_arg(args, 1),
+                num_arg(args, 2),
+                num_arg(args, 3),
+            );
             let (ox, oy) = relative_offset(world);
             x1 += ox;
             y1 += oy;
@@ -1765,12 +1203,24 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             // outlines and removed their translucent fill).
             let filled = !(args.len() > 4 && num_arg(args, 4) >= 0.5);
             let (colour, alpha) = (world.draw.state.colour, world.draw.state.alpha);
-            world.draw.push(crate::draw::Op::Rectangle { x1, y1, x2, y2, filled, colour, alpha });
+            world.draw.push(crate::draw::Op::Rectangle {
+                x1,
+                y1,
+                x2,
+                y2,
+                filled,
+                colour,
+                alpha,
+            });
             Ok(Value::Real(0.0))
         }
         "draw_ellipse" | "action_draw_ellipse" => {
-            let (mut x1, mut y1, mut x2, mut y2) =
-                (num_arg(args, 0), num_arg(args, 1), num_arg(args, 2), num_arg(args, 3));
+            let (mut x1, mut y1, mut x2, mut y2) = (
+                num_arg(args, 0),
+                num_arg(args, 1),
+                num_arg(args, 2),
+                num_arg(args, 3),
+            );
             let (ox, oy) = relative_offset(world);
             x1 += ox;
             y1 += oy;
@@ -1781,27 +1231,59 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             // action's text parameter carries the value.
             let filled = !(args.len() > 4 && num_arg(args, 4) >= 0.5);
             let (colour, alpha) = (world.draw.state.colour, world.draw.state.alpha);
-            world.draw.push(crate::draw::Op::Ellipse { x1, y1, x2, y2, filled, colour, alpha });
+            world.draw.push(crate::draw::Op::Ellipse {
+                x1,
+                y1,
+                x2,
+                y2,
+                filled,
+                colour,
+                alpha,
+            });
             Ok(Value::Real(0.0))
         }
         "draw_line" | "action_draw_line" => {
-            let (mut x1, mut y1, mut x2, mut y2) =
-                (num_arg(args, 0), num_arg(args, 1), num_arg(args, 2), num_arg(args, 3));
+            let (mut x1, mut y1, mut x2, mut y2) = (
+                num_arg(args, 0),
+                num_arg(args, 1),
+                num_arg(args, 2),
+                num_arg(args, 3),
+            );
             let (ox, oy) = relative_offset(world);
             x1 += ox;
             y1 += oy;
             x2 += ox;
             y2 += oy;
             let (colour, alpha) = (world.draw.state.colour, world.draw.state.alpha);
-            world.draw.push(crate::draw::Op::Line { x1, y1, x2, y2, colour, alpha });
+            world.draw.push(crate::draw::Op::Line {
+                x1,
+                y1,
+                x2,
+                y2,
+                colour,
+                alpha,
+            });
             Ok(Value::Real(0.0))
         }
         "draw_healthbar" => {
             // The GML `draw_healthbar` helper, kept for scripts that use it.
-            let (x1, y1, x2, y2) = (num_arg(args, 0), num_arg(args, 1), num_arg(args, 2), num_arg(args, 3));
+            let (x1, y1, x2, y2) = (
+                num_arg(args, 0),
+                num_arg(args, 1),
+                num_arg(args, 2),
+                num_arg(args, 3),
+            );
             let amount = num_arg(args, 4).clamp(0.0, 100.0) / 100.0;
             let (colour, alpha) = (world.draw.state.colour, world.draw.state.alpha);
-            world.draw.push(crate::draw::Op::Rectangle { x1, y1, x2, y2, filled: true, colour: 0x0000FF, alpha });
+            world.draw.push(crate::draw::Op::Rectangle {
+                x1,
+                y1,
+                x2,
+                y2,
+                filled: true,
+                colour: 0x0000FF,
+                alpha,
+            });
             let width = (x2 - x1) * amount;
             world.draw.push(crate::draw::Op::Rectangle {
                 x1,
@@ -1812,69 +1294,14 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
                 colour: if amount < 0.5 { 0x0000FF } else { 0x00FF00 },
                 alpha,
             });
+            // The HP bar ignores the caller's colour argument (fixed red/green).
             let _ = colour;
             Ok(Value::Real(0.0))
         }
-        "action_draw_life" => {
-            // `table_0054d294` is NOT a health bar: it converts the runner's
-            // `lives` global to a string, concatenates the action's caption,
-            // and calls draw_text at (x, y) (plus the caller when relative).
-            // The old implementation drew two rectangles from four arguments
-            // this action does not have, so the stat drawer's life count was
-            // two zero-sized bars at the origin.
-            let caption = str_arg(args, 2);
-            let mut text = format_gm_number(world.lives);
-            if !caption.is_empty() {
-                text = format!("{caption}{text}");
-            }
-            let (ox, oy) = relative_offset(world);
-            let (font, colour, alpha, halign, valign) = (
-                world.draw.state.font,
-                world.draw.state.colour,
-                world.draw.state.alpha,
-                world.draw.state.halign,
-                world.draw.state.valign,
-            );
-            world.draw.push(crate::draw::Op::Text {
-                font,
-                text,
-                x: num_arg(args, 0) + ox,
-                y: num_arg(args, 1) + oy,
-                colour,
-                alpha,
-                halign,
-                valign,
-            });
-            Ok(Value::Real(0.0))
-        }
-        // Drawing, sound, messages and fonts reach layers the runtime does not
-        // own; accepted and ignored until those plans land.
-        // The DnD "play sound" action: (sound, loop). Its sound parameter is the
-        // resource index, as every GameMaker sound function's is.
-        "action_sound" => {
-            let looping = num_arg(args, 1) > 0.0;
-            if let Some(name) = sound_key(world, args, 0) {
-                start_sound(world, &name, looping);
-            }
-            Ok(Value::Real(0.0))
-        }
-        // "Stop sound": the same index.
-        "action_end_sound" => {
-            if let Some(name) = sound_key(world, args, 0) {
-                world.audio.stop(&name);
-            }
-            Ok(Value::Real(0.0))
-        }
-        // The DnD "show a message" action: the first parameter is the text.
-        "action_message" => {
-            let text = runner_text_owned(str_arg(args, 0));
-            // Two disjoint world fields: no clone of the font names and colours.
-            world.messages.set_style(&world.message_style);
-            let answer = world.messages.ask(&crate::message::Message::message(text));
-            Ok(Value::Real(answer.button as f64))
-        }
         "sound_loop" => {
-            let Some(name) = sound_key(world, args, 0) else { return Ok(Value::Real(0.0)) };
+            let Some(name) = sound_key(world, args, 0) else {
+                return Ok(Value::Real(0.0));
+            };
             let playing = start_sound(world, &name, true);
             Ok(Value::Real(if playing { 1.0 } else { 0.0 }))
         }
@@ -1962,6 +1389,7 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             };
             Ok(Value::Real(if answer { 1.0 } else { 0.0 }))
         }
+        n if n.starts_with("action_") => crate::builtins_actions::call(world, name, args),
         // No catch-alls here: every input function this game calls is above,
         // and a silent zero (or a phantom `action_set_<suffix>` variable) hides
         // an unimplemented action instead of failing the frame that ran it.
@@ -1977,7 +1405,7 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
 /// that one branch; the draw port used to ignore it, so the 116 relative
 /// `action_draw_variable`, 101 relative `action_draw_text` and 9 relative
 /// `action_draw_sprite` calls in this game all drew at absolute coordinates.
-fn relative_offset(world: &World) -> (f64, f64) {
+pub(crate) fn relative_offset(world: &World) -> (f64, f64) {
     if !world.action_relative {
         return (0.0, 0.0);
     }
@@ -1987,7 +1415,7 @@ fn relative_offset(world: &World) -> (f64, f64) {
         .unwrap_or((0.0, 0.0))
 }
 
-fn set_field(world: &mut World, field: &str, value: f64) -> Result<Value, Error> {
+pub(crate) fn set_field(world: &mut World, field: &str, value: f64) -> Result<Value, Error> {
     let id = world.self_id;
     if let Ok(mut inst) = world.get(id) {
         inst.set(field, &Value::Real(value));
@@ -1999,7 +1427,7 @@ fn set_field(world: &mut World, field: &str, value: f64) -> Result<Value, Error>
 /// (the game writes `sound_loop(HenesysBGM)`, which its compiler turns into the
 /// slot), while the audio seam and the sound table are keyed by name — so the
 /// index is resolved here, and a string that is already a name still works.
-fn sound_key(world: &World, args: &[Value], i: usize) -> Option<String> {
+pub(crate) fn sound_key(world: &World, args: &[Value], i: usize) -> Option<String> {
     match args.get(i) {
         // FUN_0054baa8, table_0054bb28 and table_0054bb90 all round the slot
         // through FUN_00403498 before FUN_00487354's range check and lookup.
@@ -2018,11 +1446,13 @@ fn sound_key(world: &World, args: &[Value], i: usize) -> Option<String> {
 /// Start a sound: music becomes a file for the file-oriented backend (the
 /// runner's MCI model), an effect goes out as bytes. Returns whether anything is
 /// now playing, which is what `sound_loop` answers.
-fn start_sound(world: &mut World, name: &str, looping: bool) -> bool {
+pub(crate) fn start_sound(world: &mut World, name: &str, looping: bool) -> bool {
     // Borrow the entry. `.cloned()` copied the whole sample on every play (a
     // machine-gun hit copied its WAV per shot), and the music branch cloned
     // the entire sound table to work around the double borrow.
-    let Some(entry) = world.sounds.get(name) else { return false };
+    let Some(entry) = world.sounds.get(name) else {
+        return false;
+    };
     if entry.kind == gmsnd::table::Kind::Effect {
         // The sample is shared with the table, so this is a refcount bump; the
         // rodio backend decodes straight out of the shared bytes. D12.
@@ -2048,7 +1478,7 @@ fn start_sound(world: &mut World, name: &str, looping: bool) -> bool {
 }
 
 /// A global boolean, which GameMaker models as a real holding 0 or 1.
-fn set_global_bool(world: &mut World, name: &str, value: bool) {
+pub(crate) fn set_global_bool(world: &mut World, name: &str, value: bool) {
     world
         .globals
         .insert(name.to_string(), Value::Real(if value { 1.0 } else { 0.0 }));
@@ -2057,7 +1487,7 @@ fn set_global_bool(world: &mut World, name: &str, value: bool) {
 /// The key code the runner indexes its table with. `FUN_00403498` is the x87
 /// `fistp` (ties to even), and the handler's range test is `-1 < code < 256`;
 /// out of range is a miss, not vk_nokey.
-fn round_key(v: f64) -> Option<u32> {
+pub(crate) fn round_key(v: f64) -> Option<u32> {
     let r = gm_round(v);
     if (0.0..256.0).contains(&r) {
         Some(r as u32)
@@ -2069,7 +1499,7 @@ fn round_key(v: f64) -> Option<u32> {
 /// The GML mouse button code rounded by `FUN_00403498`. The three tables
 /// branch on -1 (any) and 0 (none), and only 1..3 name a button; every other
 /// rounded value answers 0 (`table_00564f04` and its pressed/released twins).
-fn round_mouse_button(v: f64) -> Option<i32> {
+pub(crate) fn round_mouse_button(v: f64) -> Option<i32> {
     let r = gm_round(v);
     if (-1.0..=3.0).contains(&r) {
         Some(r as i32)
@@ -2110,7 +1540,7 @@ pub fn runner_text_owned(text: String) -> String {
     out
 }
 
-fn str_arg(args: &[Value], i: usize) -> String {
+pub(crate) fn str_arg(args: &[Value], i: usize) -> String {
     match args.get(i) {
         Some(Value::Str(s)) => s.to_string(),
         // GM converts a real through the same real-to-string formatter as
@@ -2129,19 +1559,19 @@ fn str_arg(args: &[Value], i: usize) -> String {
 /// the runner's string form receives no default here, so the edit field starts
 /// empty. A real string literal is still used verbatim; get_integer keeps its
 /// numeric default through its own path.
-fn string_default(args: &[Value], i: usize) -> String {
+pub(crate) fn string_default(args: &[Value], i: usize) -> String {
     match args.get(i) {
         Some(Value::Str(text)) => text.to_string(),
         Some(Value::Real(_)) | None => String::new(),
     }
 }
 
-fn num_arg(args: &[Value], i: usize) -> f64 {
+pub(crate) fn num_arg(args: &[Value], i: usize) -> f64 {
     args.get(i).and_then(num).unwrap_or(0.0)
 }
 
 /// The DnD condition codes: 0 equal, 1 left < right, 2 right < left.
-fn action_compare(lhs: f64, op: i64, rhs: f64) -> bool {
+pub(crate) fn action_compare(lhs: f64, op: i64, rhs: f64) -> bool {
     match op {
         1 => lhs < rhs,
         2 => rhs < lhs,
@@ -2150,7 +1580,7 @@ fn action_compare(lhs: f64, op: i64, rhs: f64) -> bool {
 }
 
 /// GM's DnD comparison codes: 0 =, 1 <, 2 >, 3 <=, 4 >=, 5 !=.
-fn compare(a: f64, op: i64, b: f64) -> bool {
+pub(crate) fn compare(a: f64, op: i64, b: f64) -> bool {
     // GM8's DnD check codes, settled against the game's own data: the
     // monster collision "if hp ? 1" (die when hp < 1) uses op 1, and
     // draw.bars' anticheat "if lives ? 999/1000" (a hacker's inflated
@@ -2169,10 +1599,10 @@ fn compare(a: f64, op: i64, b: f64) -> bool {
 }
 
 /// The runner's own text for a first parameter that is not a direction pad.
-const WRONG_MOVE_ARGUMENT: &str = "Wrong argument to action_move().";
+pub(crate) const WRONG_MOVE_ARGUMENT: &str = "Wrong argument to action_move().";
 
 /// Which of the nine pad positions carry a `1`, as 1-based positions.
-fn pad_marks(pad: &str) -> Vec<usize> {
+pub(crate) fn pad_marks(pad: &str) -> Vec<usize> {
     pad.as_bytes()
         .iter()
         .enumerate()
@@ -2186,7 +1616,7 @@ fn pad_marks(pad: &str) -> Vec<usize> {
 /// 6 = 0, 7 = 135, 8 = 90, 9 = 45 degrees — the 3x3 grid with y down. `None`
 /// marks a position that is not set, and the stop position carries `None` too.
 /// The runner validates only the length: any byte other than `1` is unmarked.
-fn direction_pad(pad: &str) -> Option<Vec<Option<f64>>> {
+pub(crate) fn direction_pad(pad: &str) -> Option<Vec<Option<f64>>> {
     const ANGLES: [Option<f64>; 9] = [
         Some(225.0),
         Some(270.0),
@@ -2210,21 +1640,39 @@ fn direction_pad(pad: &str) -> Option<Vec<Option<f64>>> {
     Some(out)
 }
 
-fn num(v: &Value) -> Option<f64> {
+pub(crate) fn num(v: &Value) -> Option<f64> {
     match v {
         Value::Real(n) => Some(*n),
         Value::Str(_) => None,
     }
 }
 
-
 /// A sprite draw with the sprite's origin carried along, so the renderer can
 /// place it the way the runner does: the origin lands on (x, y).
-fn gmrt_op_sprite(sprite: i32, subimg: f64, x: f64, y: f64, xs: f64, ys: f64, colour: u32, alpha: f64) -> crate::draw::Op {
+pub(crate) fn gmrt_op_sprite(
+    sprite: i32,
+    subimg: f64,
+    x: f64,
+    y: f64,
+    xs: f64,
+    ys: f64,
+    colour: u32,
+    alpha: f64,
+) -> crate::draw::Op {
     if crate::debug::flags().trace_rect {
         eprintln!("sprite {} at {},{} scale {},{}", sprite, x, y, xs, ys);
     }
-    crate::draw::Op::Sprite { sprite, subimg, x, y, xscale: xs, yscale: ys, rot: 0.0, colour, alpha }
+    crate::draw::Op::Sprite {
+        sprite,
+        subimg,
+        x,
+        y,
+        xscale: xs,
+        yscale: ys,
+        rot: 0.0,
+        colour,
+        alpha,
+    }
 }
 
 /// `table_00551db4`/`table_00551e48` round the component with the x87 round
@@ -2232,7 +1680,7 @@ fn gmrt_op_sprite(sprite: i32, subimg: f64, x: f64, y: f64, xs: f64, ys: f64, co
 /// `0x551e3c`/`0x551ed4` of the integer, store that integer as a double. Axis
 /// components are therefore exactly `+0.0`, not the ~1e-15 radian-trig
 /// residue (a direction `0.0001` off the axis also snaps).
-fn snap_lengthdir(v: f64) -> f64 {
+pub(crate) fn snap_lengthdir(v: f64) -> f64 {
     let rounded = gm_round(v);
     if (v - rounded).abs() < 1e-4 {
         rounded as i64 as f64
@@ -2246,7 +1694,7 @@ fn snap_lengthdir(v: f64) -> f64 {
 /// comparing the x87-rounded integer against the raw real exactly; a
 /// near-integer still takes the two-decimal branch (`100.0000000001` prints
 /// `100.00`), which is why there is no epsilon here.
-fn format_gm_number(n: f64) -> String {
+pub(crate) fn format_gm_number(n: f64) -> String {
     let rounded = gm_round(n);
     if n == rounded {
         format!("{}", rounded as i64)
@@ -2255,14 +1703,12 @@ fn format_gm_number(n: f64) -> String {
     }
 }
 
-
 /// The runner's `round()` and every integer argument coercion go through the
 /// x87 `fistp` helper FUN_00403498, whose rounding mode is the default
 /// round-to-nearest-even: round(2.5) = 2, round(3.5) = 4.
-fn gm_round(v: f64) -> f64 {
+pub(crate) fn gm_round(v: f64) -> f64 {
     v.round_ties_even()
 }
-
 
 /// A `&'static str` from an owned message, for the error variants that carry
 /// one. The messages are rare (I/O failures) and live for the process.

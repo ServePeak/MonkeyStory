@@ -32,11 +32,18 @@ fn a_message_reaches_the_host_and_its_button_comes_back() {
     assert_eq!(seen.len(), 1, "the host was asked once");
     assert_eq!(seen[0], Message::message("You got a banana!"));
     assert_eq!(
-        call(&mut world, "show_message_ext", &[s("Pick"), s("One"), s("Two"), s("Three")]),
+        call(
+            &mut world,
+            "show_message_ext",
+            &[s("Pick"), s("One"), s("Two"), s("Three")]
+        ),
         r(1.0),
         "the auto host answers the first button"
     );
-    assert_eq!(host.seen().last().unwrap().buttons, vec!["One", "Two", "Three"]);
+    assert_eq!(
+        host.seen().last().unwrap().buttons,
+        vec!["One", "Two", "Three"]
+    );
 }
 
 #[test]
@@ -46,10 +53,17 @@ fn a_question_takes_the_answer_the_host_gives() {
         // One answer per ask: the question and the DnD action both ask.
         let host = ScriptedHost::new(vec![answer, answer]);
         world.messages = Box::new(host.clone());
-        assert_eq!(call(&mut world, "show_question", &[s("Are you sure?")]), r(expected), "answer {answer}");
+        assert_eq!(
+            call(&mut world, "show_question", &[s("Are you sure?")]),
+            r(expected),
+            "answer {answer}"
+        );
         assert_eq!(host.seen()[0].text, "Are you sure?");
         // The DnD action asks the same way, so a "no" keeps its block from running.
-        assert_eq!(call(&mut world, "action_if_question", &[s("Well?")]), r(expected));
+        assert_eq!(
+            call(&mut world, "action_if_question", &[s("Well?")]),
+            r(expected)
+        );
     }
 }
 
@@ -90,8 +104,14 @@ fn a_prompt_returns_what_the_player_typed_or_the_games_default() {
     world.messages = Box::new(host.clone());
     // ScriptedHost returns the default text; the number path parses it, so a
     // non-numeric default reads 0 rather than failing.
-    assert_eq!(call(&mut world, "get_integer", &[s("How many?"), s("lots")]), r(0.0));
-    assert_eq!(host.seen()[0].input.is_some(), true, "and it was a prompt, not a message");
+    assert_eq!(
+        call(&mut world, "get_integer", &[s("How many?"), s("lots")]),
+        r(0.0)
+    );
+    assert!(
+        host.seen()[0].input.is_some(),
+        "and it was a prompt, not a message"
+    );
 }
 
 /// The style the game sets before it shows a box, from the Load object's own
@@ -101,12 +121,19 @@ fn a_prompt_returns_what_the_player_typed_or_the_games_default() {
 fn the_message_style_is_the_games_own() {
     let mut world = World::default();
     call(&mut world, "message_background", &[r(87.0)]);
-    call(&mut world, "message_text_font", &[s("Arial"), r(10.0), r(0.0), r(0.0)]);
+    call(
+        &mut world,
+        "message_text_font",
+        &[s("Arial"), r(10.0), r(0.0), r(0.0)],
+    );
     call(&mut world, "message_size", &[r(356.0), r(217.0)]);
     assert_eq!(world.message_style.background, Some(87));
     assert_eq!(world.message_style.text_font.0, "Arial");
     assert_eq!(world.message_style.text_font.1, 10);
-    assert_eq!((world.message_style.width, world.message_style.height), (356, 217));
+    assert_eq!(
+        (world.message_style.width, world.message_style.height),
+        (356, 217)
+    );
 }
 
 /// The game's own prompt, end to end: the Load object's alarm 0 runs
@@ -151,9 +178,11 @@ fn the_load_objects_prompt_reaches_the_host() {
     // Nothing is saved under that name, so the object's own `else` branch runs:
     // it styles the box and says so with an empty message. That second message is
     // the proof the branch ran, and it used to be a no-op that said nothing.
-    assert!(seen.len() >= 2, "and then said the save was not there: {seen:?}");
+    assert!(
+        seen.len() >= 2,
+        "and then said the save was not there: {seen:?}"
+    );
 }
-
 
 /// Kills: keeping `message_background`/`message_size` in the world while the
 /// host draws with its own untouched default. The death panel lost
@@ -165,7 +194,10 @@ fn the_world_hands_its_message_style_to_the_host() {
     struct SharedStyle(std::sync::Arc<parking_lot::Mutex<Style>>);
     impl MessageHost for SharedStyle {
         fn ask(&mut self, message: &Message) -> Answer {
-            Answer { button: 1, text: message.default.clone() }
+            Answer {
+                button: 1,
+                text: message.default.clone(),
+            }
         }
         fn set_style(&mut self, style: &Style) {
             *self.0.lock() = style.clone();
@@ -180,8 +212,16 @@ fn the_world_hands_its_message_style_to_the_host() {
     call(&mut world, "message_size", &[r(308.0), r(121.0)]);
     call(&mut world, "show_message", &[s("Hello")]);
     let style = seen.lock().clone();
-    assert_eq!(style.background, Some(86), "the named background reached the host");
-    assert_eq!((style.width, style.height), (308, 121), "the box size reached the host");
+    assert_eq!(
+        style.background,
+        Some(86),
+        "the named background reached the host"
+    );
+    assert_eq!(
+        (style.width, style.height),
+        (308, 121),
+        "the box size reached the host"
+    );
 }
 
 /// Kills: a click on an NPC that never reaches its Mouse Released event. The
@@ -209,7 +249,13 @@ fn clicking_an_npc_opens_its_chat() {
     world.messages = Box::new(host.clone());
     let npc = world
         .live()
-        .find(|i| world.objects.get(i.object).map(|o| o.name == "Hupinhealer").unwrap_or(false))
+        .find(|i| {
+            world
+                .objects
+                .get(i.object)
+                .map(|o| o.name == "Hupinhealer")
+                .unwrap_or(false)
+        })
         .map(|i| i.id)
         .expect("the healer is in MonkeyWood");
     let (cx, cy) = world
@@ -219,7 +265,11 @@ fn clicking_an_npc_opens_its_chat() {
     let mut rec = Recording::default();
     let size = (world.room_width, world.room_height);
     for f in 0..5 {
-        let mut input = Input { mouse_x: cx, mouse_y: cy, ..Input::empty() };
+        let mut input = Input {
+            mouse_x: cx,
+            mouse_y: cy,
+            ..Input::empty()
+        };
         if f == 0 {
             input.mouse.push(0);
             input.mouse_pressed.push(0);
@@ -230,7 +280,11 @@ fn clicking_an_npc_opens_its_chat() {
     }
     let seen = host.seen();
     assert_eq!(seen.len(), 1, "the healer asked one question: {seen:?}");
-    assert!(seen[0].text.starts_with("Hello. Good day"), "the chat text: {:?}", seen[0].text);
+    assert!(
+        seen[0].text.starts_with("Hello. Good day"),
+        "the chat text: {:?}",
+        seen[0].text
+    );
     assert_eq!(seen[0].buttons, vec!["HP", "MP", "None"]);
 }
 
@@ -246,9 +300,20 @@ fn a_closed_message_box_drops_the_keys_that_were_held() {
     use gmrt::frame::Input;
     let mut world = World::default();
     world.messages = Box::new(AutoHost::new());
-    world.set_input(Input { keys: vec![39], ..Input::empty() });
-    assert_eq!(call(&mut world, "keyboard_check", &[r(39.0)]), r(1.0), "Right is held");
-    call(&mut world, "show_question", &[s("Do you want to buy 1 for 50?")]);
+    world.set_input(Input {
+        keys: vec![39],
+        ..Input::empty()
+    });
+    assert_eq!(
+        call(&mut world, "keyboard_check", &[r(39.0)]),
+        r(1.0),
+        "Right is held"
+    );
+    call(
+        &mut world,
+        "show_question",
+        &[s("Do you want to buy 1 for 50?")],
+    );
     assert_eq!(
         call(&mut world, "keyboard_check", &[r(39.0)]),
         r(0.0),
@@ -256,13 +321,26 @@ fn a_closed_message_box_drops_the_keys_that_were_held() {
     );
     // The window still reports Right down on the next frame; the cleared
     // table must not turn that into a press edge.
-    world.set_input(Input { keys: vec![39], ..Input::empty() });
+    world.set_input(Input {
+        keys: vec![39],
+        ..Input::empty()
+    });
     assert_eq!(call(&mut world, "keyboard_check", &[r(39.0)]), r(0.0));
-    assert_eq!(call(&mut world, "keyboard_check_pressed", &[r(39.0)]), r(0.0));
+    assert_eq!(
+        call(&mut world, "keyboard_check_pressed", &[r(39.0)]),
+        r(0.0)
+    );
     // Releasing and pressing again is a real press.
     world.set_input(Input::empty());
-    world.set_input(Input { keys: vec![39], pressed: vec![39], ..Input::empty() });
-    assert_eq!(call(&mut world, "keyboard_check_pressed", &[r(39.0)]), r(1.0));
+    world.set_input(Input {
+        keys: vec![39],
+        pressed: vec![39],
+        ..Input::empty()
+    });
+    assert_eq!(
+        call(&mut world, "keyboard_check_pressed", &[r(39.0)]),
+        r(1.0)
+    );
 
     // The text prompt's handler (`FUN_005647f0`) is the one input dialog
     // that calls `FUN_00513eb8` after its form closes; `get_integer`'s

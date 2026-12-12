@@ -9,7 +9,8 @@ fn fonts() -> Option<Vec<Font>> {
     let bytes = std::fs::read(executable()?).ok()?;
     let header = find_header(&bytes).expect("header");
     let preamble = find_preamble(&bytes, header).expect("preamble");
-    let data = bytes[preamble.payload_offset..preamble.payload_offset + preamble.payload_len].to_vec();
+    let data =
+        bytes[preamble.payload_offset..preamble.payload_offset + preamble.payload_len].to_vec();
     let stream = parse_stream(&unshuffle(&preamble, data).expect("key")).expect("stream");
     Some(
         stream.sections[5]
@@ -36,12 +37,21 @@ fn the_atlas_is_a_glyph_sheet_and_its_bytes_are_a_plausible_alpha_map() {
     // A glyph sheet is mostly background (0) with some inked pixels.
     let zero = f0.atlas.pixels().iter().filter(|b| **b == 0).count();
     let inked = f0.atlas.pixels().iter().filter(|b| **b > 0).count();
-    assert!(zero > inked, "most of the sheet is empty: {zero} zeros vs {inked} inked");
+    assert!(
+        zero > inked,
+        "most of the sheet is empty: {zero} zeros vs {inked} inked"
+    );
     assert!(inked > 100, "but something is drawn: {inked}");
     for f in &list {
         let path = std::env::temp_dir().join(format!("atlas_{}.pgm", f.name));
         std::fs::write(&path, atlas_pgm(f)).expect("pgm");
-        eprintln!("{}: {}x{} written to {}", f.name, f.atlas.width, f.atlas.height, path.display());
+        eprintln!(
+            "{}: {}x{} written to {}",
+            f.name,
+            f.atlas.width,
+            f.atlas.height,
+            path.display()
+        );
     }
 }
 

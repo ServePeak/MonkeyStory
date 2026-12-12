@@ -51,8 +51,10 @@ pub struct Instance {
     /// which `action_move_start` returns to.
     pub xstart: f64,
     pub ystart: f64,
+    /// The position before this frame's motion, for collision revert.
     pub xprevious: f64,
     pub yprevious: f64,
+    /// Velocity components in pixels per step.
     pub hspeed: f64,
     pub vspeed: f64,
     /// The runner's stored `direction` (`+0x80`). The component refresh
@@ -66,15 +68,22 @@ pub struct Instance {
     /// Degrees; 270 is downwards in GameMaker's y-down space.
     pub gravity_direction: f64,
     pub friction: f64,
+    /// Animation state: current frame, advance per step, and scaling.
     pub image_index: f64,
     pub image_speed: f64,
     pub image_xscale: f64,
     pub image_yscale: f64,
+    /// Image rotation in degrees (the runner's `image_angle`).
     pub angle: f64,
+    /// Draw/collision ordering depth; lower draws first.
     pub depth: f64,
+    /// Whether the instance is drawn. Invisible instances still run.
     pub visible: bool,
+    /// Whether solid collisions apply to this instance.
     pub solid: bool,
+    /// Whether the instance survives a room change.
     pub persistent: bool,
+    /// Alarm countdowns in steps; -1 means unset.
     pub alarms: [i32; ALARM_COUNT],
     /// The runner's alive flag at +0x108; false means destroyed.
     pub alive: bool,
@@ -88,6 +97,8 @@ pub struct Instance {
 }
 
 impl Instance {
+    /// A fresh instance with runner defaults (invisible `sprite_index`
+    /// -1, alarms unset, user variables empty).
     pub fn new(id: i32, object: usize) -> Self {
         Instance {
             id,
@@ -157,6 +168,8 @@ impl Instance {
         };
     }
 
+    /// Set velocity from a speed/heading pair (the `FUN_004aafe0` path:
+    /// components update, the stored `direction` does not).
     pub fn set_speed_direction(&mut self, speed: f64, direction: f64) {
         let rad = direction.to_radians();
         // `FUN_004aafe0` derives the components from the stored speed and
@@ -171,6 +184,8 @@ impl Instance {
         match v {
             Value::Real(n) => Some(*n),
             Value::Str(_) => {
+                // `name` only labels the numeric path's errors; a string
+                // variable is simply absent here, never an error.
                 let _ = name;
                 None
             }
@@ -269,6 +284,7 @@ impl Instance {
         self.alarms.get(i).copied()
     }
 
+    /// Set alarm `i`; false when `i` is outside the runner's twelve.
     pub fn set_alarm(&mut self, i: usize, v: i32) -> bool {
         match self.alarms.get_mut(i) {
             Some(slot) => {
@@ -293,7 +309,9 @@ pub struct Vars {
 
 impl Vars {
     pub fn new() -> Self {
-        Vars { entries: Vec::new() }
+        Vars {
+            entries: Vec::new(),
+        }
     }
 
     pub fn len(&self) -> usize {
@@ -309,7 +327,8 @@ impl Vars {
     }
 
     fn position(&self, name: &str) -> Result<usize, usize> {
-        self.entries.binary_search_by(|(key, _)| key.as_str().cmp(name))
+        self.entries
+            .binary_search_by(|(key, _)| key.as_str().cmp(name))
     }
 
     pub fn get(&self, name: &str) -> Option<&Value> {

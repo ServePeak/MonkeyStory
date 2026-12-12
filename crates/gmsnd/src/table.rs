@@ -28,7 +28,7 @@ pub struct Entry {
 
 /// The runner's limit on a music name: 127 bytes or more fails with
 /// "Music file name too long for player."
-pub const MAX_MUSIC_NAME: usize = 127;
+const MAX_MUSIC_NAME: usize = 127;
 
 #[derive(Debug, Clone, Default)]
 pub struct Table {
@@ -40,7 +40,11 @@ impl Table {
         let mut entries = BTreeMap::new();
         for s in sounds {
             // The runner treats the ".mp3" records as music; the WAVs are effects.
-            let kind = if s.extension.eq_ignore_ascii_case(".mp3") { Kind::Music } else { Kind::Effect };
+            let kind = if s.extension.eq_ignore_ascii_case(".mp3") {
+                Kind::Music
+            } else {
+                Kind::Effect
+            };
             entries.insert(
                 s.name.clone(),
                 Entry {

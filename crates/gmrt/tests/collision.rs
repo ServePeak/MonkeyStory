@@ -6,13 +6,27 @@ use gmrt::world::{MaskData, ObjectDef, SpriteInfo, World};
 
 fn obj(name: &str, sprite: i32, mask: i32) -> ObjectDef {
     ObjectDef {
-        name: name.into(), parent: -1, sprite, mask, depth: 0.0,
-        solid: false, visible: true, persistent: false, events: vec![].into(),
+        name: name.into(),
+        parent: -1,
+        sprite,
+        mask,
+        depth: 0.0,
+        solid: false,
+        visible: true,
+        persistent: false,
+        events: vec![].into(),
     }
 }
 
 fn sprite(w: f64, h: f64, ox: f64, oy: f64) -> SpriteInfo {
-    SpriteInfo { width: w, height: h, xorigin: ox, yorigin: oy, masks: vec![], frames: 1 }
+    SpriteInfo {
+        width: w,
+        height: h,
+        xorigin: ox,
+        yorigin: oy,
+        masks: vec![],
+        frames: 1,
+    }
 }
 
 #[test]
@@ -52,10 +66,26 @@ fn masks_reject_a_box_overlap_without_a_pixel_overlap() {
     let mut other = vec![0u8; 16];
     other[15] = 1; // bottom-right
     let mut info = sprite(4.0, 4.0, 0.0, 0.0);
-    info.masks = vec![MaskData { width: 4, height: 4, left: 0.0, top: 0.0, right: 3.0, bottom: 3.0, pixels: lazy.into() }];
+    info.masks = vec![MaskData {
+        width: 4,
+        height: 4,
+        left: 0.0,
+        top: 0.0,
+        right: 3.0,
+        bottom: 3.0,
+        pixels: lazy.into(),
+    }];
     w.sprites.insert(0, info);
     let mut info2 = sprite(4.0, 4.0, 0.0, 0.0);
-    info2.masks = vec![MaskData { width: 4, height: 4, left: 0.0, top: 0.0, right: 3.0, bottom: 3.0, pixels: other.into() }];
+    info2.masks = vec![MaskData {
+        width: 4,
+        height: 4,
+        left: 0.0,
+        top: 0.0,
+        right: 3.0,
+        bottom: 3.0,
+        pixels: other.into(),
+    }];
     w.sprites.insert(1, info2);
     w.objects.push(obj("b", 1, -1));
     let a = w.create(0);
@@ -114,8 +144,24 @@ fn the_mask_frame_is_the_floor_of_the_image_index() {
     let mut w = World::default();
     w.objects.push(obj("a", 0, -1));
     w.objects.push(obj("b", 1, -1));
-    let full = MaskData { width: 4, height: 4, left: 0.0, top: 0.0, right: 3.0, bottom: 3.0, pixels: vec![1; 16].into() };
-    let empty = MaskData { width: 4, height: 4, left: 0.0, top: 0.0, right: 3.0, bottom: 3.0, pixels: vec![0; 16].into() };
+    let full = MaskData {
+        width: 4,
+        height: 4,
+        left: 0.0,
+        top: 0.0,
+        right: 3.0,
+        bottom: 3.0,
+        pixels: vec![1; 16].into(),
+    };
+    let empty = MaskData {
+        width: 4,
+        height: 4,
+        left: 0.0,
+        top: 0.0,
+        right: 3.0,
+        bottom: 3.0,
+        pixels: vec![0; 16].into(),
+    };
     let mut a = sprite(4.0, 4.0, 0.0, 0.0);
     a.frames = 2;
     a.masks = vec![full.clone(), empty];
@@ -128,9 +174,15 @@ fn the_mask_frame_is_the_floor_of_the_image_index() {
     w.get(ai).unwrap().image_index = 0.5;
     // FUN_004238e8 is floor: frame 0 is the frame in use, and it is opaque.
     // Rust's round() would select frame 1, whose mask is empty.
-    assert!(w.collides(ai, bi), "the floor frame 0 mask is the one tested");
+    assert!(
+        w.collides(ai, bi),
+        "the floor frame 0 mask is the one tested"
+    );
     w.get(ai).unwrap().image_index = 1.5;
-    assert!(!w.collides(ai, bi), "past 1.0 the empty frame 1 mask is tested");
+    assert!(
+        !w.collides(ai, bi),
+        "past 1.0 the empty frame 1 mask is tested"
+    );
 }
 
 #[test]
@@ -139,7 +191,15 @@ fn a_mask_index_overrides_the_sprite() {
     w.objects.push(obj("a", 0, 1));
     w.sprites.insert(0, sprite(4.0, 4.0, 0.0, 0.0));
     let mut mask = sprite(4.0, 4.0, 0.0, 0.0);
-    mask.masks = vec![MaskData { width: 4, height: 4, left: 0.0, top: 0.0, right: 3.0, bottom: 3.0, pixels: vec![1; 16].into() }];
+    mask.masks = vec![MaskData {
+        width: 4,
+        height: 4,
+        left: 0.0,
+        top: 0.0,
+        right: 3.0,
+        bottom: 3.0,
+        pixels: vec![1; 16].into(),
+    }];
     w.sprites.insert(1, mask);
     let a = w.create(0);
     let inst = w.get_ref(a).unwrap();
@@ -148,9 +208,21 @@ fn a_mask_index_overrides_the_sprite() {
 
 fn act(name: &str, field72: u32, relative: bool) -> Action {
     Action {
-        f04: 1, f0c: 0, f08: 0, bool16: false, bool20: false, bool24: false,
-        invert: false, field28: 0, name: name.into(), code: String::new(),
-        field36: 0, int_params: vec![], field72, relative, negate: false,
+        f04: 1,
+        f0c: 0,
+        f08: 0,
+        bool16: false,
+        bool20: false,
+        bool24: false,
+        invert: false,
+        field28: 0,
+        name: name.into(),
+        code: String::new(),
+        field36: 0,
+        int_params: vec![],
+        field72,
+        relative,
+        negate: false,
         str_params: vec![],
     }
 }
@@ -173,9 +245,14 @@ fn collision_events_fire_in_the_runners_object_grouped_pair_order() {
         ..act("", 0, false)
     };
     let mut a = obj("a", 0, -1);
-    a.events = vec![Event { group: 4, kind: 1, actions: vec![record_other] }].into();
+    a.events = vec![Event {
+        group: 4,
+        kind: 1,
+        actions: vec![record_other],
+    }]
+    .into();
     let mut w = World::default();
-    w.objects.push(a);          // object 0
+    w.objects.push(a); // object 0
     w.objects.push(obj("b", 0, -1)); // object 1
     w.sprites.insert(0, sprite(16.0, 16.0, 0.0, 0.0));
 
@@ -187,7 +264,10 @@ fn collision_events_fire_in_the_runners_object_grouped_pair_order() {
     let a2 = w.create(0);
     let b5 = w.create(1);
     for (id, tag) in [(b3, 3), (a1, 1), (b4, 4), (a2, 2), (b5, 5)] {
-        w.get(id).unwrap().vars.insert("tag".into(), Value::Real(tag as f64));
+        w.get(id)
+            .unwrap()
+            .vars
+            .insert("tag".into(), Value::Real(tag as f64));
     }
 
     phase(&mut w).expect("the collision phase runs");
@@ -196,7 +276,10 @@ fn collision_events_fire_in_the_runners_object_grouped_pair_order() {
         other => panic!("expected a recorded sequence, got {other:?}"),
     };
     // Runner: all of a1's b instances (3,4,5), then all of a2's (3,4,5).
-    assert_eq!(seq, 345345, "the runner groups instances by object; global-slot order gives 334545");
+    assert_eq!(
+        seq, 345345,
+        "the runner groups instances by object; global-slot order gives 334545"
+    );
 }
 
 /// FUN_00539bb4 tests each pair at its own turn, so an event that moves an
@@ -212,14 +295,26 @@ fn a_pair_created_by_an_earlier_collision_event_is_dispatched() {
         str_params: vec!["other.x = 100; other.y = 100;".into()],
         ..act("", 0, false)
     };
-    a.events = vec![Event { group: 4, kind: 1, actions: vec![move_b] }].into();
+    a.events = vec![Event {
+        group: 4,
+        kind: 1,
+        actions: vec![move_b],
+    }]
+    .into();
     w.objects.push(a);
     w.objects.push(obj("b", 0, -1));
     // c's collision with object 1 (b) creates a probe.
     let mut c = obj("c", 0, -1);
-    c.events = vec![Event { group: 4, kind: 1, actions: vec![Action {
-        name: "action_create_object".into(), int_params: vec![3], ..act("", 0, false)
-    }] }].into();
+    c.events = vec![Event {
+        group: 4,
+        kind: 1,
+        actions: vec![Action {
+            name: "action_create_object".into(),
+            int_params: vec![3],
+            ..act("", 0, false)
+        }],
+    }]
+    .into();
     w.objects.push(c);
     w.objects.push(obj("probe", 0, -1));
     w.sprites.insert(0, sprite(8.0, 8.0, 0.0, 0.0));
@@ -231,7 +326,10 @@ fn a_pair_created_by_an_earlier_collision_event_is_dispatched() {
     }
     w.invalidate_boxes();
     let pairs = phase(&mut w).expect("the collision phase runs");
-    assert!(pairs.contains(&(b_id, c_id)), "the new overlap was tested: {pairs:?}");
+    assert!(
+        pairs.contains(&(b_id, c_id)),
+        "the new overlap was tested: {pairs:?}"
+    );
     assert!(w.live().any(|i| i.object == 3), "c's collision event ran");
 }
 
@@ -253,16 +351,34 @@ fn a_dead_instance_skips_later_pairs_but_both_directions_of_a_tested_pair_still_
         group: 4,
         kind: 1,
         actions: vec![act("action_kill_object", u32::MAX, false)],
-    }].into();
+    }]
+    .into();
     w.objects.push(bullet);
     let mut enemy = obj("enemy", 1, -1);
     let inc = Action {
-        f04: 1, f0c: 7, f08: 603, bool16: false, bool20: false, bool24: true,
-        invert: true, field28: 0, name: String::new(), code: String::new(),
-        field36: 0, int_params: vec![], field72: u32::MAX, relative: false,
-        negate: false, str_params: vec!["hits += 1".into()],
+        f04: 1,
+        f0c: 7,
+        f08: 603,
+        bool16: false,
+        bool20: false,
+        bool24: true,
+        invert: true,
+        field28: 0,
+        name: String::new(),
+        code: String::new(),
+        field36: 0,
+        int_params: vec![],
+        field72: u32::MAX,
+        relative: false,
+        negate: false,
+        str_params: vec!["hits += 1".into()],
     };
-    enemy.events = vec![Event { group: 4, kind: 0, actions: vec![inc] }].into();
+    enemy.events = vec![Event {
+        group: 4,
+        kind: 0,
+        actions: vec![inc],
+    }]
+    .into();
     w.objects.push(enemy);
     w.sprites.insert(0, sprite(8.0, 8.0, 0.0, 0.0));
     w.sprites.insert(1, sprite(8.0, 8.0, 0.0, 0.0));
@@ -275,10 +391,21 @@ fn a_dead_instance_skips_later_pairs_but_both_directions_of_a_tested_pair_still_
         inst.y = 8.0;
     }
     phase(&mut w).unwrap();
-    assert!(w.get_ref(b).is_none(), "the bullet's own event destroyed it on the first pair");
+    assert!(
+        w.get_ref(b).is_none(),
+        "the bullet's own event destroyed it on the first pair"
+    );
     let hits = |w: &World, id: i32| w.get_ref(id).and_then(|i| i.vars.get("hits")).cloned();
-    assert_eq!(hits(&w, e1), Some(gmvm::value::Value::Real(1.0)), "the first enemy was hit in both directions");
-    assert_eq!(hits(&w, e2), None, "the second enemy is untouched: the bullet died on the first pair");
+    assert_eq!(
+        hits(&w, e1),
+        Some(gmvm::value::Value::Real(1.0)),
+        "the first enemy was hit in both directions"
+    );
+    assert_eq!(
+        hits(&w, e2),
+        None,
+        "the second enemy is untouched: the bullet died on the first pair"
+    );
 }
 
 /// The real banana pattern: the projectile has no enemy handler of its own;
@@ -288,21 +415,50 @@ fn a_dead_instance_skips_later_pairs_but_both_directions_of_a_tested_pair_still_
 #[test]
 fn a_banana_killed_by_the_first_enemy_does_not_hit_the_second() {
     let kill_other = Action {
-        f04: 1, f0c: 0, f08: 0, bool16: false, bool20: false, bool24: true,
-        invert: true, field28: 0, name: "action_kill_object".into(), code: String::new(),
-        field36: 0, int_params: vec![], field72: 4294967294, relative: false,
-        negate: false, str_params: vec![],
+        f04: 1,
+        f0c: 0,
+        f08: 0,
+        bool16: false,
+        bool20: false,
+        bool24: true,
+        invert: true,
+        field28: 0,
+        name: "action_kill_object".into(),
+        code: String::new(),
+        field36: 0,
+        int_params: vec![],
+        field72: 4294967294,
+        relative: false,
+        negate: false,
+        str_params: vec![],
     };
     let damage = Action {
-        f04: 1, f0c: 7, f08: 603, bool16: false, bool20: false, bool24: true,
-        invert: true, field28: 0, name: String::new(), code: String::new(),
-        field36: 0, int_params: vec![], field72: u32::MAX, relative: false,
-        negate: false, str_params: vec!["hits += 1".into()],
+        f04: 1,
+        f0c: 7,
+        f08: 603,
+        bool16: false,
+        bool20: false,
+        bool24: true,
+        invert: true,
+        field28: 0,
+        name: String::new(),
+        code: String::new(),
+        field36: 0,
+        int_params: vec![],
+        field72: u32::MAX,
+        relative: false,
+        negate: false,
+        str_params: vec!["hits += 1".into()],
     };
     let mut w = World::default();
     w.objects.push(obj("Banana", 0, -1));
     let mut enemy = obj("enemy", 1, -1);
-    enemy.events = vec![Event { group: 4, kind: 0, actions: vec![damage, kill_other] }].into();
+    enemy.events = vec![Event {
+        group: 4,
+        kind: 0,
+        actions: vec![damage, kill_other],
+    }]
+    .into();
     w.objects.push(enemy);
     w.sprites.insert(0, sprite(8.0, 8.0, 0.0, 0.0));
     w.sprites.insert(1, sprite(8.0, 8.0, 0.0, 0.0));
@@ -315,10 +471,21 @@ fn a_banana_killed_by_the_first_enemy_does_not_hit_the_second() {
         inst.y = 8.0;
     }
     phase(&mut w).unwrap();
-    assert!(w.get_ref(banana).is_none(), "the first enemy's kill-other destroyed the banana");
+    assert!(
+        w.get_ref(banana).is_none(),
+        "the first enemy's kill-other destroyed the banana"
+    );
     let hits = |w: &World, id: i32| w.get_ref(id).and_then(|i| i.vars.get("hits")).cloned();
-    assert_eq!(hits(&w, e1), Some(gmvm::value::Value::Real(1.0)), "the first enemy took the hit");
-    assert_eq!(hits(&w, e2), None, "the second enemy was not hit by the same banana");
+    assert_eq!(
+        hits(&w, e1),
+        Some(gmvm::value::Value::Real(1.0)),
+        "the first enemy took the hit"
+    );
+    assert_eq!(
+        hits(&w, e2),
+        None,
+        "the second enemy was not hit by the same banana"
+    );
 }
 
 /// The explicit multi-hit shapes stay multi-hit: a projectile whose handler
@@ -328,15 +495,32 @@ fn a_banana_killed_by_the_first_enemy_does_not_hit_the_second() {
 #[test]
 fn a_projectile_that_survives_its_hit_damages_every_overlapped_enemy() {
     let damage = Action {
-        f04: 1, f0c: 7, f08: 603, bool16: false, bool20: false, bool24: true,
-        invert: true, field28: 0, name: String::new(), code: String::new(),
-        field36: 0, int_params: vec![], field72: u32::MAX, relative: false,
-        negate: false, str_params: vec!["hits += 1".into()],
+        f04: 1,
+        f0c: 7,
+        f08: 603,
+        bool16: false,
+        bool20: false,
+        bool24: true,
+        invert: true,
+        field28: 0,
+        name: String::new(),
+        code: String::new(),
+        field36: 0,
+        int_params: vec![],
+        field72: u32::MAX,
+        relative: false,
+        negate: false,
+        str_params: vec!["hits += 1".into()],
     };
     let mut w = World::default();
     w.objects.push(obj("LuckyBanana", 0, -1));
     let mut enemy = obj("enemy", 1, -1);
-    enemy.events = vec![Event { group: 4, kind: 0, actions: vec![damage] }].into();
+    enemy.events = vec![Event {
+        group: 4,
+        kind: 0,
+        actions: vec![damage],
+    }]
+    .into();
     w.objects.push(enemy);
     w.sprites.insert(0, sprite(8.0, 8.0, 0.0, 0.0));
     w.sprites.insert(1, sprite(8.0, 8.0, 0.0, 0.0));
@@ -349,7 +533,10 @@ fn a_projectile_that_survives_its_hit_damages_every_overlapped_enemy() {
         inst.y = 8.0;
     }
     phase(&mut w).unwrap();
-    assert!(w.get_ref(banana).map(|i| i.alive).unwrap_or(false), "nothing killed the bouncing banana");
+    assert!(
+        w.get_ref(banana).map(|i| i.alive).unwrap_or(false),
+        "nothing killed the bouncing banana"
+    );
     let hits = |w: &World, id: i32| w.get_ref(id).and_then(|i| i.vars.get("hits")).cloned();
     assert_eq!(hits(&w, e1), Some(gmvm::value::Value::Real(1.0)));
     assert_eq!(hits(&w, e2), Some(gmvm::value::Value::Real(1.0)));
@@ -375,7 +562,12 @@ fn the_collision_phase_dispatches_both_directions() {
     // The runner's collision phase only tests pairs whose objects register
     // the event (4, other-object): the pair must register on BOTH sides.
     let mut a_def = obj("a", 0, -1);
-    a_def.events = vec![gmdata::object::Event { group: 4, kind: 1, actions: vec![] }].into();
+    a_def.events = vec![gmdata::object::Event {
+        group: 4,
+        kind: 1,
+        actions: vec![],
+    }]
+    .into();
     w.objects.push(a_def);
     w.objects.push(obj("b", 0, -1));
     w.sprites.insert(0, sprite(8.0, 8.0, 0.0, 0.0));
@@ -384,7 +576,10 @@ fn the_collision_phase_dispatches_both_directions() {
     let b = w.create(1);
     let pairs = phase(&mut w).unwrap();
     assert_eq!(pairs.len(), 1, "the eventful pair is tested");
-    assert!(w.get_ref(a).map(|i| i.alive).unwrap_or(false) && w.get_ref(b).map(|i| i.alive).unwrap_or(false));
+    assert!(
+        w.get_ref(a).map(|i| i.alive).unwrap_or(false)
+            && w.get_ref(b).map(|i| i.alive).unwrap_or(false)
+    );
 
     // And the eventless pair is never tested at all.
     let mut w2 = World::default();
@@ -395,7 +590,11 @@ fn the_collision_phase_dispatches_both_directions() {
     let a2 = w2.create(0);
     let b2 = w2.create(1);
     assert!(w2.bbox_of(a2).unwrap().overlaps(&w2.bbox_of(b2).unwrap()));
-    assert_eq!(phase(&mut w2).unwrap().len(), 0, "eventless pairs are never tested");
+    assert_eq!(
+        phase(&mut w2).unwrap().len(),
+        0,
+        "eventless pairs are never tested"
+    );
 }
 
 /// Kills: using the sprite rectangle as the collision box, and treating the
@@ -450,7 +649,10 @@ fn a_mask_box_is_the_bbox_and_its_pixels_start_at_the_sprite_origin() {
     w.get(player_id).unwrap().y = 8.0;
 
     let box_ = w.bbox_of(trigger_id).expect("the mask has a box");
-    assert_eq!((box_.left, box_.top, box_.right, box_.bottom), (2.0, 8.0, 8.0, 10.0));
+    assert_eq!(
+        (box_.left, box_.top, box_.right, box_.bottom),
+        (2.0, 8.0, 8.0, 10.0)
+    );
     assert!(
         w.collides(trigger_id, player_id),
         "the player's ink at (2,8) is on the trigger's only ink row"
@@ -496,7 +698,8 @@ fn a_pair_is_retested_after_the_previous_pairs_event_reverts_the_mover() {
             negate: false,
             str_params: vec![],
         }],
-    }].into();
+    }]
+    .into();
     w.objects.push(monster);
     let mut wall = obj("wall", 0, -1);
     wall.solid = true;
@@ -515,14 +718,20 @@ fn a_pair_is_retested_after_the_previous_pairs_event_reverts_the_mover() {
         inst.yprevious = y;
     }
     w.get(a).unwrap().hspeed = 3.0;
-    assert!(w.collides(a, b1) && w.collides(a, b2), "both tiles start overlapping");
+    assert!(
+        w.collides(a, b1) && w.collides(a, b2),
+        "both tiles start overlapping"
+    );
     phase(&mut w).unwrap();
     assert_eq!(
         w.get(a).unwrap().hspeed,
         -3.0,
         "the first wall flips hspeed exactly once; the reverted mover cannot hit the second tile"
     );
-    let (ax, ay) = { let g = w.get(a).unwrap(); (g.x, g.y) };
+    let (ax, ay) = {
+        let g = w.get(a).unwrap();
+        (g.x, g.y)
+    };
     assert_eq!((ax, ay), (-10.0, 0.0), "the solid pair reverted the mover");
 }
 
@@ -539,7 +748,8 @@ fn a_solid_landing_resets_both_axes_before_the_event() {
         group: 4,
         kind: 1,
         actions: vec![],
-    }].into();
+    }]
+    .into();
     w.objects.push(lander);
     let mut wall = obj("wall", 0, -1);
     wall.solid = true;
@@ -556,7 +766,10 @@ fn a_solid_landing_resets_both_axes_before_the_event() {
         inst.xprevious = px;
         inst.yprevious = py;
     }
-    assert!(w.collides(a, b), "the boxes touch on the platform's top row");
+    assert!(
+        w.collides(a, b),
+        "the boxes touch on the platform's top row"
+    );
     phase(&mut w).unwrap();
     // `FUN_004abf7c` copies xprevious/yprevious back together. The event's
     // own move_contact is what turns that reset into a landing; an axis-only
@@ -578,11 +791,21 @@ fn solid_actors_without_a_mutual_collision_event_do_not_pair() {
     let mut w = World::default();
     let mut mover = obj("Nubv2", 0, -1);
     mover.solid = true;
-    mover.events = vec![Event { group: 4, kind: 99, actions: vec![] }].into();
+    mover.events = vec![Event {
+        group: 4,
+        kind: 99,
+        actions: vec![],
+    }]
+    .into();
     w.objects.push(mover);
     let mut wall = obj("other", 0, -1);
     wall.solid = true;
-    wall.events = vec![Event { group: 4, kind: 98, actions: vec![] }].into();
+    wall.events = vec![Event {
+        group: 4,
+        kind: 98,
+        actions: vec![],
+    }]
+    .into();
     w.objects.push(wall);
     w.sprites.insert(0, sprite(8.0, 8.0, 0.0, 0.0));
     let a = w.create(0);
@@ -597,8 +820,15 @@ fn solid_actors_without_a_mutual_collision_event_do_not_pair() {
     w.get(a).unwrap().hspeed = 3.0;
     assert!(w.collides(a, b), "the boxes overlap");
     let pairs = phase(&mut w).unwrap();
-    assert!(pairs.is_empty(), "no object pair means no collision phase work");
-    assert_eq!(w.get(a).unwrap().x, 2.0, "the mover was not reset or pushed");
+    assert!(
+        pairs.is_empty(),
+        "no object pair means no collision phase work"
+    );
+    assert_eq!(
+        w.get(a).unwrap().x,
+        2.0,
+        "the mover was not reset or pushed"
+    );
 }
 
 /// The runner does not lift solid spawns either. Nubv2 is `solid` in the
@@ -627,7 +857,10 @@ fn a_solid_enemy_spawn_keeps_its_platform_overlap() {
     w.get(a).unwrap().hspeed = 5.0;
     assert!(w.collides(a, b), "the spawn starts inside the platform");
     w.settle_spawned_actor(a);
-    let (iy, iyp, iys) = { let inst = w.get(a).unwrap(); (inst.y, inst.yprevious, inst.ystart) };
+    let (iy, iyp, iys) = {
+        let inst = w.get(a).unwrap();
+        (inst.y, inst.yprevious, inst.ystart)
+    };
     assert_eq!(iy, 0.0, "a solid spawn keeps its authored y");
     assert_eq!(iyp, 0.0, "a solid spawn keeps yprevious");
     assert_eq!(iys, 0.0, "a solid spawn keeps ystart");
@@ -669,7 +902,10 @@ fn an_enemy_spawned_inside_a_solid_keeps_its_spawn_coordinates() {
     w.get(a).unwrap().hspeed = 5.0;
     assert!(w.collides(a, b), "the spawn starts inside the platform");
     w.settle_spawned_actor(a);
-    let (iy, iyp, iys) = { let inst = w.get(a).unwrap(); (inst.y, inst.yprevious, inst.ystart) };
+    let (iy, iyp, iys) = {
+        let inst = w.get(a).unwrap();
+        (inst.y, inst.yprevious, inst.ystart)
+    };
     assert_eq!(iy, 0.0, "the runner does not lift a spawn out of a solid");
     assert_eq!(iyp, 0.0, "yprevious must stay at the spawn row");
     assert_eq!(iys, 0.0, "ystart must stay at the spawn row");
@@ -688,7 +924,11 @@ fn the_real_object_table_uses_the_enemy_base_class() {
     let slot = game
         .rooms
         .iter()
-        .position(|r| r.as_ref().map(|r| r.name == "Monkey Cage 2").unwrap_or(false))
+        .position(|r| {
+            r.as_ref()
+                .map(|r| r.name == "Monkey Cage 2")
+                .unwrap_or(false)
+        })
         .expect("Monkey Cage 2");
     let room = game.rooms[slot].as_ref().unwrap();
     let world = mkboot::booted_world(&game, room).expect("a world");
@@ -714,8 +954,14 @@ fn the_real_object_table_uses_the_enemy_base_class() {
     assert!(!table.allows(nub, player), "early enemy vs player");
     assert!(!table.allows(nubv2, nub), "enemy type vs other enemy type");
     assert!(table.allows(nubv2, wall), "enemy still collides with Wall");
-    assert!(table.allows(nubv2, block), "enemy still collides with Monsterblock");
-    assert!(table.allows(nub, block), "NUB still collides with Monsterblock");
+    assert!(
+        table.allows(nubv2, block),
+        "enemy still collides with Monsterblock"
+    );
+    assert!(
+        table.allows(nub, block),
+        "NUB still collides with Monsterblock"
+    );
 }
 
 /// Kills: applying the enemy base class only to the collision-event phase.
@@ -751,9 +997,12 @@ fn a_solid_enemy_does_not_block_place_free_but_a_wall_does() {
         w.place_free_at(player, 0.0, 0.0),
         "the player must not be blocked by a solid enemy"
     );
-    assert!(w.place_free_at(foe, 0.0, 0.0), "the caller is never its own obstacle");
     assert!(
-        w.place_free_at(foe, 50.0, 50.0) == false,
+        w.place_free_at(foe, 0.0, 0.0),
+        "the caller is never its own obstacle"
+    );
+    assert!(
+        !w.place_free_at(foe, 50.0, 50.0),
         "a solid wall still blocks the enemy"
     );
 }
@@ -802,7 +1051,11 @@ fn the_real_town_rope_reaches_its_platform() {
     let slot = game
         .rooms
         .iter()
-        .position(|r| r.as_ref().map(|r| r.name == "MonkeyCageCity").unwrap_or(false))
+        .position(|r| {
+            r.as_ref()
+                .map(|r| r.name == "MonkeyCageCity")
+                .unwrap_or(false)
+        })
         .expect("MonkeyCageCity");
     let room = game.rooms[slot].as_ref().unwrap();
     let mut world = mkboot::booted_world(&game, room).expect("a world");
@@ -852,9 +1105,15 @@ fn a_projectile_spawn_is_not_lifted_out_of_the_platform() {
         inst.yprevious = y;
     }
     w.get(a).unwrap().hspeed = 5.0;
-    let (x0, y0) = { let g = w.get(a).unwrap(); (g.x, g.y) };
+    let (x0, y0) = {
+        let g = w.get(a).unwrap();
+        (g.x, g.y)
+    };
     w.settle_spawned_actor(a);
-    let (ax, ay) = { let g = w.get(a).unwrap(); (g.x, g.y) };
+    let (ax, ay) = {
+        let g = w.get(a).unwrap();
+        (g.x, g.y)
+    };
     assert_eq!((ax, ay), (x0, y0));
 }
 
@@ -874,17 +1133,31 @@ fn collision_probes_agree_before_and_after_warming_the_box_cache() {
     w.get(block).unwrap().y = 8.0;
     w.get(block).unwrap().solid = true;
 
-    let probes = [(7.0, 8.0), (8.0, 8.0), (15.0, 8.0), (16.0, 8.0), (24.0, 8.0)];
+    let probes = [
+        (7.0, 8.0),
+        (8.0, 8.0),
+        (15.0, 8.0),
+        (16.0, 8.0),
+        (24.0, 8.0),
+    ];
     let sample = |w: &World| -> Vec<(bool, bool)> {
         probes
             .iter()
-            .map(|&(x, y)| (w.place_free_at(player, x, y), w.place_empty_at(player, x, y)))
+            .map(|&(x, y)| {
+                (
+                    w.place_free_at(player, x, y),
+                    w.place_empty_at(player, x, y),
+                )
+            })
             .collect()
     };
     let cold = sample(&w);
     let _ = w.boxes(); // populate the id -> box map
     let warm = sample(&w);
-    assert_eq!(cold, warm, "the cached boxes must be the freshly computed ones");
+    assert_eq!(
+        cold, warm,
+        "the cached boxes must be the freshly computed ones"
+    );
     w.invalidate_boxes();
     assert_eq!(cold, sample(&w), "invalidating restores the same answers");
 }

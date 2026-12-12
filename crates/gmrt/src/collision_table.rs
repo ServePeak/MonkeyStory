@@ -65,7 +65,7 @@ impl CollisionTable {
         let mut table = CollisionTable {
             n,
             classes,
-            bits: vec![0; (n * n + 63) / 64],
+            bits: vec![0; (n * n).div_ceil(64)],
             inert: std::collections::HashSet::new(),
         };
         // Descendant lists are needed for the "event names an ancestor" rule.
@@ -107,7 +107,11 @@ impl CollisionTable {
                         table.set(child, owner);
                     }
                 }
-                current = if def.parent >= 0 { Some(def.parent as usize) } else { None };
+                current = if def.parent >= 0 {
+                    Some(def.parent as usize)
+                } else {
+                    None
+                };
             }
         }
         for object in 0..n {
@@ -190,7 +194,9 @@ fn class_of(objects: &[ObjectDef], object: usize) -> CollisionClass {
 }
 
 fn is_enemy(objects: &[ObjectDef], object: usize) -> bool {
-    let Some(def) = objects.get(object) else { return false };
+    let Some(def) = objects.get(object) else {
+        return false;
+    };
     if EARLY_ENEMIES.contains(&def.name.as_str()) {
         return true;
     }
@@ -230,7 +236,11 @@ mod tests {
             persistent: false,
             events: events
                 .into_iter()
-                .map(|(group, kind)| Event { group, kind, actions: vec![] })
+                .map(|(group, kind)| Event {
+                    group,
+                    kind,
+                    actions: vec![],
+                })
                 .collect::<Vec<_>>()
                 .into(),
         }
@@ -266,7 +276,10 @@ mod tests {
         assert_eq!(table.class_of(1), Some(CollisionClass::Enemy));
         assert_eq!(table.class_of(2), Some(CollisionClass::Enemy));
         assert!(!table.allows(1, 2), "two enemies are not a collision pair");
-        assert!(table.allows(1, 3), "an enemy still pairs with the wall its event names");
+        assert!(
+            table.allows(1, 3),
+            "an enemy still pairs with the wall its event names"
+        );
     }
 
     /// The policy does not erase the data's world pairs: a wall/block event

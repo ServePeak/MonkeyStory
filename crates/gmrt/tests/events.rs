@@ -20,7 +20,8 @@ fn action(kind: u32, name: &str, ints: Vec<u32>) -> Action {
         code: String::new(),
         field36: 0,
         int_params: ints,
-        field72: u32::MAX, relative: false,
+        field72: u32::MAX,
+        relative: false,
         negate: false,
         str_params: vec![],
     }
@@ -50,7 +51,15 @@ fn def(name: &str, events: Vec<Event>, parent: i32) -> ObjectDef {
 #[test]
 fn a_standard_action_is_dispatched_by_name() {
     let mut w = World::default();
-    w.objects.push(def("a", vec![Event { group: 0, kind: 0, actions: vec![action(0, "action_kill_object", vec![])] }], -1));
+    w.objects.push(def(
+        "a",
+        vec![Event {
+            group: 0,
+            kind: 0,
+            actions: vec![action(0, "action_kill_object", vec![])],
+        }],
+        -1,
+    ));
     let id = w.create(0);
     dispatch(&mut w, id, 0, 0).unwrap();
     assert_eq!(w.count(), 0, "the kill action destroyed the instance");
@@ -101,17 +110,39 @@ fn a_block_runs_its_members_and_ends_at_the_marker() {
     w.objects.push(def("b", vec![], -1));
     let id = w.create(0);
     dispatch(&mut w, id, 0, 0).unwrap();
-    assert!(!w.get_ref(id).map(|i| i.alive).unwrap_or(false), "the tail killed the caller");
+    assert!(
+        !w.get_ref(id).map(|i| i.alive).unwrap_or(false),
+        "the tail killed the caller"
+    );
     assert_eq!(w.count(), 1, "the block created one instance");
-    assert!(w.live().all(|i| i.object == 1), "and it is the second object");
+    assert!(
+        w.live().all(|i| i.object == 1),
+        "and it is the second object"
+    );
 }
 
 #[test]
 fn a_collision_event_is_not_concatenated_with_the_parents() {
     let mut w = World::default();
-    w.objects.push(def("parent", vec![Event { group: 4, kind: 0, actions: vec![action(0, "action_create_object", vec![0])] }], -1));
+    w.objects.push(def(
+        "parent",
+        vec![Event {
+            group: 4,
+            kind: 0,
+            actions: vec![action(0, "action_create_object", vec![0])],
+        }],
+        -1,
+    ));
     let child = 1;
-    w.objects.push(def("child", vec![Event { group: 4, kind: 0, actions: vec![action(0, "action_create_object", vec![0])] }], 0));
+    w.objects.push(def(
+        "child",
+        vec![Event {
+            group: 4,
+            kind: 0,
+            actions: vec![action(0, "action_create_object", vec![0])],
+        }],
+        0,
+    ));
     let id = w.create(child);
     dispatch(&mut w, id, 4, 0).unwrap();
     // FUN_004b1e34 returns the FIRST event in the parent chain: the child's
@@ -122,7 +153,15 @@ fn a_collision_event_is_not_concatenated_with_the_parents() {
 #[test]
 fn a_collision_event_inherits_from_a_parent_when_the_child_has_none() {
     let mut w = World::default();
-    w.objects.push(def("parent", vec![Event { group: 4, kind: 0, actions: vec![action(0, "action_create_object", vec![0])] }], -1));
+    w.objects.push(def(
+        "parent",
+        vec![Event {
+            group: 4,
+            kind: 0,
+            actions: vec![action(0, "action_create_object", vec![0])],
+        }],
+        -1,
+    ));
     w.objects.push(def("child", vec![], 0));
     let id = w.create(1);
     dispatch(&mut w, id, 4, 0).unwrap();
@@ -136,7 +175,11 @@ fn a_collision_event_can_name_a_parent_of_the_other_instance() {
     // the child (object 3). FUN_004b1e34's second loop walks the other chain.
     w.objects.push(def(
         "self",
-        vec![Event { group: 4, kind: 1, actions: vec![action(0, "action_create_object", vec![0])] }],
+        vec![Event {
+            group: 4,
+            kind: 1,
+            actions: vec![action(0, "action_create_object", vec![0])],
+        }],
         -1,
     ));
     w.objects.push(def("other-parent", vec![], -1));
@@ -151,7 +194,15 @@ fn a_collision_event_can_name_a_parent_of_the_other_instance() {
 #[test]
 fn a_non_collision_event_inherits_from_the_parent() {
     let mut w = World::default();
-    w.objects.push(def("parent", vec![Event { group: 0, kind: 0, actions: vec![action(0, "action_create_object", vec![2])] }], -1));
+    w.objects.push(def(
+        "parent",
+        vec![Event {
+            group: 0,
+            kind: 0,
+            actions: vec![action(0, "action_create_object", vec![2])],
+        }],
+        -1,
+    ));
     w.objects.push(def("child", vec![], 0));
     w.objects.push(def("safe", vec![], -1));
     let id = w.create(1);
@@ -162,18 +213,46 @@ fn a_non_collision_event_inherits_from_the_parent() {
 #[test]
 fn a_non_collision_event_inherits_but_the_child_overrides_it() {
     let mut w = World::default();
-    w.objects.push(def("parent", vec![Event { group: 0, kind: 0, actions: vec![action(0, "action_create_object", vec![2])] }], -1));
-    w.objects.push(def("child", vec![Event { group: 0, kind: 0, actions: vec![action(0, "action_create_object", vec![2])] }], 0));
+    w.objects.push(def(
+        "parent",
+        vec![Event {
+            group: 0,
+            kind: 0,
+            actions: vec![action(0, "action_create_object", vec![2])],
+        }],
+        -1,
+    ));
+    w.objects.push(def(
+        "child",
+        vec![Event {
+            group: 0,
+            kind: 0,
+            actions: vec![action(0, "action_create_object", vec![2])],
+        }],
+        0,
+    ));
     w.objects.push(def("safe", vec![], -1));
     let id = w.create(1);
     dispatch(&mut w, id, 0, 0).unwrap();
-    assert_eq!(w.count(), 2, "the child's own Create overrides the parent's");
+    assert_eq!(
+        w.count(),
+        2,
+        "the child's own Create overrides the parent's"
+    );
 }
 
 #[test]
 fn an_action_with_no_function_does_nothing() {
     let mut w = World::default();
-    w.objects.push(def("a", vec![Event { group: 0, kind: 0, actions: vec![action(0, "", vec![1, 2])] }], -1));
+    w.objects.push(def(
+        "a",
+        vec![Event {
+            group: 0,
+            kind: 0,
+            actions: vec![action(0, "", vec![1, 2])],
+        }],
+        -1,
+    ));
     let id = w.create(0);
     dispatch(&mut w, id, 0, 0).unwrap();
     assert_eq!(w.count(), 1);
@@ -182,7 +261,15 @@ fn an_action_with_no_function_does_nothing() {
 #[test]
 fn an_unknown_builtin_names_itself_in_the_error() {
     let mut w = World::default();
-    w.objects.push(def("a", vec![Event { group: 0, kind: 0, actions: vec![action(0, "action_no_such_thing", vec![])] }], -1));
+    w.objects.push(def(
+        "a",
+        vec![Event {
+            group: 0,
+            kind: 0,
+            actions: vec![action(0, "action_no_such_thing", vec![])],
+        }],
+        -1,
+    ));
     let id = w.create(0);
     let err = dispatch(&mut w, id, 0, 0).unwrap_err();
     assert!(format!("{err}").contains("action_no_such_thing"), "{err}");
@@ -221,7 +308,11 @@ fn action_if_compares_the_variable_with_its_second_parameter() {
         }
         w.self_id = id;
         dispatch(&mut w, id, 0, 0).expect("the event runs");
-        assert_eq!(w.count(), if expected { 2 } else { 1 }, "hspeed {value} is {expected}");
+        assert_eq!(
+            w.count(),
+            if expected { 2 } else { 1 },
+            "hspeed {value} is {expected}"
+        );
     }
 }
 
@@ -244,7 +335,11 @@ fn the_relative_flag_is_gated_by_bool16() {
     move_to.bool16 = false;
     w.objects.push(def(
         "a",
-        vec![Event { group: 0, kind: 0, actions: vec![move_to] }],
+        vec![Event {
+            group: 0,
+            kind: 0,
+            actions: vec![move_to],
+        }],
         -1,
     ));
     let id = w.create(0);
@@ -267,7 +362,11 @@ fn the_relative_flag_is_gated_by_bool16() {
     w.get(id).unwrap().y = 50.0;
     dispatch(&mut w, id, 0, 0).expect("the event runs");
     let inst = w.get_ref(id).unwrap();
-    assert_eq!((inst.x, inst.y), (110.0, 55.0), "gate set: the offset applies");
+    assert_eq!(
+        (inst.x, inst.y),
+        (110.0, 55.0),
+        "gate set: the offset applies"
+    );
 }
 
 #[test]
@@ -297,7 +396,11 @@ fn a_condition_is_true_when_it_is_not_zero() {
         event[0].actions[0].str_params = vec![format!("{value}")];
         w.self_id = id;
         dispatch(&mut w, id, 0, 0).expect("the event runs");
-        assert_eq!(w.count(), if expected { 2 } else { 1 }, "value {value} is {expected}");
+        assert_eq!(
+            w.count(),
+            if expected { 2 } else { 1 },
+            "value {value} is {expected}"
+        );
     }
 }
 
@@ -322,7 +425,10 @@ fn kill_object_runs_the_destroy_event() {
     let id = w.create(0);
     w.self_id = id;
     gmrt::builtins::call(&mut w, "action_kill_object", &[]).unwrap();
-    assert!(!w.get_ref(id).map(|i| i.alive).unwrap_or(false), "the caller is destroyed");
+    assert!(
+        !w.get_ref(id).map(|i| i.alive).unwrap_or(false),
+        "the caller is destroyed"
+    );
     assert_eq!(w.count(), 1, "the Destroy event's create ran");
     assert!(w.live().all(|i| i.object == 1), "and it is the b object");
 }
@@ -360,7 +466,11 @@ fn applies_to_a_parent_reaches_child_instances() {
     a.field72 = 1;
     w.objects.push(def(
         "exec",
-        vec![Event { group: 0, kind: 0, actions: vec![a] }],
+        vec![Event {
+            group: 0,
+            kind: 0,
+            actions: vec![a],
+        }],
         -1,
     ));
     w.objects.push(def("parent", vec![], -1));
@@ -368,7 +478,10 @@ fn applies_to_a_parent_reaches_child_instances() {
     let child = w.create(2);
     let exec = w.create(0);
     dispatch(&mut w, exec, 0, 0).unwrap();
-    assert!(!w.get_ref(child).unwrap().visible, "the parent-applies-to action reached the child");
+    assert!(
+        !w.get_ref(child).unwrap().visible,
+        "the parent-applies-to action reached the child"
+    );
 }
 
 /// The same target rule for a Set Variable action: its body is GML, and the
@@ -383,7 +496,11 @@ fn set_variable_applies_to_reaches_a_parent_and_an_instance_id() {
     by_parent.str_params = vec!["seen".into(), "7".into()];
     w.objects.push(def(
         "exec",
-        vec![Event { group: 0, kind: 0, actions: vec![by_parent] }],
+        vec![Event {
+            group: 0,
+            kind: 0,
+            actions: vec![by_parent],
+        }],
         -1,
     ));
     w.objects.push(def("parent", vec![], -1));

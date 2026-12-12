@@ -33,13 +33,31 @@ fn stat_buttons_do_not_flash_when_ability_points_are_zero() {
     // S opens Stats (object 0 Key Press 83 schedules Alarm 6).
     let mut rec = Recording::default();
     let size = (world.room_width, world.room_height);
-    frame(&mut world, &mut rec, &Input { pressed: vec![83], ..Input::empty() }, size).expect("open stats");
+    frame(
+        &mut world,
+        &mut rec,
+        &Input {
+            pressed: vec![83],
+            ..Input::empty()
+        },
+        size,
+    )
+    .expect("open stats");
     for _ in 0..4 {
         frame(&mut world, &mut rec, &Input::empty(), size).expect("Stats' alarm");
     }
-    assert!(world.live().any(|i| world.objects[i.object].name == "Stats"), "Stats opened");
+    assert!(
+        world
+            .live()
+            .any(|i| world.objects[i.object].name == "Stats"),
+        "Stats opened"
+    );
 
-    let monkey = world.live().find(|i| i.object == 0).map(|i| i.id).expect("Monkey");
+    let monkey = world
+        .live()
+        .find(|i| i.object == 0)
+        .map(|i| i.id)
+        .expect("Monkey");
     // REPRESSION1ST's own Alarm 0 has already set AP = 0 for a new character.
     assert_eq!(
         world.get_ref(monkey).and_then(|i| i.vars.get("AP")),
@@ -96,27 +114,43 @@ fn the_stat_numbers_are_on_the_window_on_its_first_frame() {
     frame(
         &mut world,
         &mut rec,
-        &Input { pressed: vec![83], mouse_x: 230.0, mouse_y: 170.0, ..Input::empty() },
+        &Input {
+            pressed: vec![83],
+            mouse_x: 230.0,
+            mouse_y: 170.0,
+            ..Input::empty()
+        },
         size,
     )
     .expect("open stats");
     let mut checked = None;
     for f in 0..8 {
         frame(&mut world, &mut rec, &Input::empty(), size).expect("a frame");
-        let stats = world.live().find(|i| world.objects[i.object].name == "Stats").map(|i| (i.id, i.x, i.y));
+        let stats = world
+            .live()
+            .find(|i| world.objects[i.object].name == "Stats")
+            .map(|i| (i.id, i.x, i.y));
         let Some((sid, sx, sy)) = stats else { continue };
         let drawer = world
             .live()
             .find(|i| world.objects[i.object].name == "stat drawer")
             .map(|i| (i.x, i.y))
             .expect("the stat drawer was created with Stats");
-        assert_eq!(drawer, (sx, sy), "frame {f}: the drawer is on Stats #{sid} from its first drawn frame");
+        assert_eq!(
+            drawer,
+            (sx, sy),
+            "frame {f}: the drawer is on Stats #{sid} from its first drawn frame"
+        );
         let close = world
             .live()
             .find(|i| world.objects[i.object].name == "closestats")
             .map(|i| (i.x, i.y))
             .expect("the close button was created with Stats");
-        assert_eq!(close, (sx + 156.0, sy + 6.0), "frame {f}: the close button is on Stats too");
+        assert_eq!(
+            close,
+            (sx + 156.0, sy + 6.0),
+            "frame {f}: the close button is on Stats too"
+        );
         checked = Some(f);
         break;
     }
@@ -142,7 +176,16 @@ fn dragging_the_stats_handle_moves_the_window() {
     mkboot::start(&mut world, room).expect("start");
     let mut rec = Recording::default();
     let size = (world.room_width, world.room_height);
-    frame(&mut world, &mut rec, &Input { pressed: vec![83], ..Input::empty() }, size).expect("open stats");
+    frame(
+        &mut world,
+        &mut rec,
+        &Input {
+            pressed: vec![83],
+            ..Input::empty()
+        },
+        size,
+    )
+    .expect("open stats");
     for _ in 0..5 {
         frame(&mut world, &mut rec, &Input::empty(), size).expect("Stats' alarm");
     }
@@ -179,7 +222,11 @@ fn dragging_the_stats_handle_moves_the_window() {
         .find(|i| world.objects[i.object].name == "Stats")
         .map(|i| (i.x, i.y))
         .expect("Stats still open");
-    assert_eq!(moved, (bx + 50.0, by + 20.0), "Stats follows the mouse pointer");
+    assert_eq!(
+        moved,
+        (bx + 50.0, by + 20.0),
+        "Stats follows the mouse pointer"
+    );
     assert_ne!(moved, start, "it moved away from its initial position");
 }
 
@@ -216,10 +263,21 @@ fn the_stats_window_opens_where_the_mouse_is() {
         .find(|i| world.objects[i.object].name == "Stats")
         .map(|i| (i.x, i.y))
         .expect("Stats opened");
-    let view = world.views.list.first().map(|v| (v.xview as f64, v.yview as f64)).unwrap_or((0.0, 0.0));
+    let view = world
+        .views
+        .list
+        .first()
+        .map(|v| (v.xview as f64, v.yview as f64))
+        .unwrap_or((0.0, 0.0));
     assert_eq!(stats, (320.0, 240.0), "Stats opens under the mouse");
     // The handle remembers the view-relative spawn, not the old 200,200.
     let monkey = world.live().find(|i| i.object == 0).expect("Monkey");
-    assert_eq!(monkey.vars.get("xper"), Some(&gmvm::value::Value::Real(320.0 - view.0)));
-    assert_eq!(monkey.vars.get("yper"), Some(&gmvm::value::Value::Real(240.0 - view.1)));
+    assert_eq!(
+        monkey.vars.get("xper"),
+        Some(&gmvm::value::Value::Real(320.0 - view.0))
+    );
+    assert_eq!(
+        monkey.vars.get("yper"),
+        Some(&gmvm::value::Value::Real(240.0 - view.1))
+    );
 }

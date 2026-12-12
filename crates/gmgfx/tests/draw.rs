@@ -4,12 +4,21 @@ use gmgfx::canvas::Canvas;
 use gmgfx::draw::{blit, Blend};
 use gmgfx::renderer::FrameRenderer;
 use gmgfx::texture::{texture_from_sprite, Texture};
-use std::collections::BTreeMap;
 use gmrt::render::Renderer;
 use gmrt::world::{ObjectDef, SpriteInfo, World};
+use std::collections::BTreeMap;
 
 fn tex(w: u32, h: u32, px: [u8; 4]) -> Texture {
-    Texture::raw(w, h, px.iter().cycle().take((w * h * 4) as usize).copied().collect::<Vec<u8>>().into(),)
+    Texture::raw(
+        w,
+        h,
+        px.iter()
+            .cycle()
+            .take((w * h * 4) as usize)
+            .copied()
+            .collect::<Vec<u8>>()
+            .into(),
+    )
 }
 
 #[test]
@@ -34,7 +43,7 @@ fn scaling_clips_at_the_edge_without_panic() {
 #[test]
 fn a_transparent_pixel_leaves_the_destination_alone() {
     let mut c = Canvas::new(2, 2);
-    c.fill_gm_colour(0x00FF_00);
+    c.fill_gm_colour(0x00_FF00);
     let t = Texture::raw(1, 1, vec![9, 9, 9, 0].into());
     blit(&mut c, &t, 0.0, 0.0, 1.0, 1.0, Blend::Normal);
     assert_eq!(c.get(0, 0), [0, 255, 0, 255], "still the fill colour");
@@ -71,7 +80,11 @@ fn a_filled_ellipse_paints_its_interior_and_an_outline_does_not() {
         alpha: 1.0,
     }]);
     r.end();
-    assert_eq!(r.canvas.get(16, 16), [0, 0, 255, 255], "the interior is filled red");
+    assert_eq!(
+        r.canvas.get(16, 16),
+        [0, 0, 255, 255],
+        "the interior is filled red"
+    );
 
     let mut outline = FrameRenderer::capture(&World::default(), 32, 32);
     outline.begin(32, 32);
@@ -85,17 +98,38 @@ fn a_filled_ellipse_paints_its_interior_and_an_outline_does_not() {
         alpha: 1.0,
     }]);
     outline.end();
-    assert_eq!(outline.canvas.get(16, 16), [0, 0, 0, 0], "outline leaves the interior empty");
+    assert_eq!(
+        outline.canvas.get(16, 16),
+        [0, 0, 0, 0],
+        "outline leaves the interior empty"
+    );
 }
 
 #[test]
 fn an_instance_draws_its_sub_image_at_its_position() {
     let mut w = World::default();
     w.objects.push(ObjectDef {
-        name: "a".into(), parent: -1, sprite: 0, mask: -1, depth: 0.0,
-        solid: false, visible: true, persistent: false, events: vec![].into(),
+        name: "a".into(),
+        parent: -1,
+        sprite: 0,
+        mask: -1,
+        depth: 0.0,
+        solid: false,
+        visible: true,
+        persistent: false,
+        events: vec![].into(),
     });
-    w.sprites.insert(0, SpriteInfo { width: 2.0, height: 2.0, xorigin: 1.0, yorigin: 1.0, masks: vec![], frames: 1 });
+    w.sprites.insert(
+        0,
+        SpriteInfo {
+            width: 2.0,
+            height: 2.0,
+            xorigin: 1.0,
+            yorigin: 1.0,
+            masks: vec![],
+            frames: 1,
+        },
+    );
     let id = w.create(0);
     w.get(id).unwrap().x = 8.0;
     w.get(id).unwrap().y = 8.0;
@@ -103,9 +137,23 @@ fn an_instance_draws_its_sub_image_at_its_position() {
     let mut r = FrameRenderer::capture(&w, 16, 16);
     std::sync::Arc::make_mut(&mut r.textures).insert(0, vec![tex(2, 2, [7, 8, 9, 255])]);
     r.begin(16, 16);
-    r.ops(&[gmrt::draw::Op::Sprite { sprite: 0, subimg: 0.0, x: 8.0, y: 8.0, xscale: 1.0, yscale: 1.0, rot: 0.0, colour: 0xFFFFFF, alpha: 1.0 }]);
+    r.ops(&[gmrt::draw::Op::Sprite {
+        sprite: 0,
+        subimg: 0.0,
+        x: 8.0,
+        y: 8.0,
+        xscale: 1.0,
+        yscale: 1.0,
+        rot: 0.0,
+        colour: 0xFFFFFF,
+        alpha: 1.0,
+    }]);
     r.end();
-    assert_eq!(r.canvas.get(7, 7), [7, 8, 9, 255], "origin 1,1 puts the top-left at 7,7");
+    assert_eq!(
+        r.canvas.get(7, 7),
+        [7, 8, 9, 255],
+        "origin 1,1 puts the top-left at 7,7"
+    );
     assert_eq!(r.canvas.get(8, 8), [7, 8, 9, 255]);
     assert_eq!(r.canvas.get(9, 9), [0, 0, 0, 0]);
 }
@@ -114,14 +162,37 @@ fn an_instance_draws_its_sub_image_at_its_position() {
 fn an_instance_without_a_sprite_draws_nothing() {
     let mut w = World::default();
     w.objects.push(ObjectDef {
-        name: "a".into(), parent: -1, sprite: -1, mask: -1, depth: 0.0,
-        solid: false, visible: true, persistent: false, events: vec![].into(),
+        name: "a".into(),
+        parent: -1,
+        sprite: -1,
+        mask: -1,
+        depth: 0.0,
+        solid: false,
+        visible: true,
+        persistent: false,
+        events: vec![].into(),
     });
     let _id = w.create(0);
     let mut r = FrameRenderer::capture(&w, 8, 8);
-    r.ops(&[gmrt::draw::Op::Sprite { sprite: 0, subimg: 0.0, x: 4.0, y: 4.0, xscale: 1.0, yscale: 1.0, rot: 0.0, colour: 0xFFFFFF, alpha: 1.0 }]);
+    r.ops(&[gmrt::draw::Op::Sprite {
+        sprite: 0,
+        subimg: 0.0,
+        x: 4.0,
+        y: 4.0,
+        xscale: 1.0,
+        yscale: 1.0,
+        rot: 0.0,
+        colour: 0xFFFFFF,
+        alpha: 1.0,
+    }]);
     assert_eq!(r.canvas.fingerprint(), Canvas::new(8, 8).fingerprint());
-    let empty = gmdata::sprite::Sprite { name: "s".into(), origin: (0, 0), frames: vec![], transparent: false, masks: vec![] };
+    let empty = gmdata::sprite::Sprite {
+        name: "s".into(),
+        origin: (0, 0),
+        frames: vec![],
+        transparent: false,
+        masks: vec![],
+    };
     assert!(texture_from_sprite(&empty, 0).is_none());
 }
 
@@ -136,12 +207,19 @@ fn an_instance_without_a_sprite_draws_nothing() {
 #[test]
 fn tinted_sprite_composites_alpha_like_the_twin() {
     let mut r = FrameRenderer::new(2, 2);
-    r.textures = std::sync::Arc::new(BTreeMap::from([(1, vec![tex(2, 2, [255, 255, 255, 85])])]).into());
+    r.textures =
+        std::sync::Arc::new(BTreeMap::from([(1, vec![tex(2, 2, [255, 255, 255, 85])])]).into());
     r.origins = BTreeMap::from([(1, (0.0, 0.0))]);
     r.ops(&[gmrt::draw::Op::Sprite {
-        sprite: 1, subimg: 0.0, x: 0.0, y: 0.0,
-        xscale: 1.0, yscale: 1.0, rot: 0.0,
-        colour: 0xFFFFFF, alpha: 0.6,
+        sprite: 1,
+        subimg: 0.0,
+        x: 0.0,
+        y: 0.0,
+        xscale: 1.0,
+        yscale: 1.0,
+        rot: 0.0,
+        colour: 0xFFFFFF,
+        alpha: 0.6,
     }]);
     let got = r.canvas.get(0, 0);
     assert_eq!(got[3], 51, "85 * (0.6 * 255) / 255, integer: {got:?}");
@@ -152,24 +230,52 @@ fn tinted_sprite_composites_alpha_like_the_twin() {
 fn gm_red_and_blue_reach_the_channels_they_name() {
     let mut red = FrameRenderer::new(4, 4);
     red.ops(&[gmrt::draw::Op::Rectangle {
-        x1: 0.0, y1: 0.0, x2: 3.0, y2: 3.0, filled: true, colour: 0x0000_00FF, alpha: 1.0,
+        x1: 0.0,
+        y1: 0.0,
+        x2: 3.0,
+        y2: 3.0,
+        filled: true,
+        colour: 0x0000_00FF,
+        alpha: 1.0,
     }]);
     assert_eq!(red.canvas.get(1, 1), [0, 0, 255, 255], "c_red paints red");
 
     let mut blue = FrameRenderer::new(4, 4);
     blue.ops(&[gmrt::draw::Op::Ellipse {
-        x1: 0.0, y1: 0.0, x2: 3.0, y2: 3.0, filled: true, colour: 0x00FF_0000, alpha: 1.0,
+        x1: 0.0,
+        y1: 0.0,
+        x2: 3.0,
+        y2: 3.0,
+        filled: true,
+        colour: 0x00_FF0000,
+        alpha: 1.0,
     }]);
-    assert_eq!(blue.canvas.get(1, 1), [255, 0, 0, 255], "c_blue paints blue");
+    assert_eq!(
+        blue.canvas.get(1, 1),
+        [255, 0, 0, 255],
+        "c_blue paints blue"
+    );
 
     // The sprite tint path uses the same conversion: a white texture tinted red
     // must be red, not blue.
     let mut tinted = FrameRenderer::new(2, 2);
-    tinted.textures = std::sync::Arc::new(BTreeMap::from([(1, vec![tex(2, 2, [255, 255, 255, 255])])]).into());
+    tinted.textures =
+        std::sync::Arc::new(BTreeMap::from([(1, vec![tex(2, 2, [255, 255, 255, 255])])]).into());
     tinted.origins = BTreeMap::from([(1, (0.0, 0.0))]);
     tinted.ops(&[gmrt::draw::Op::Sprite {
-        sprite: 1, subimg: 0.0, x: 0.0, y: 0.0, xscale: 1.0, yscale: 1.0,
-        rot: 0.0, colour: 0x0000_00FF, alpha: 1.0,
+        sprite: 1,
+        subimg: 0.0,
+        x: 0.0,
+        y: 0.0,
+        xscale: 1.0,
+        yscale: 1.0,
+        rot: 0.0,
+        colour: 0x0000_00FF,
+        alpha: 1.0,
     }]);
-    assert_eq!(tinted.canvas.get(0, 0), [0, 0, 255, 255], "red tint stays red");
+    assert_eq!(
+        tinted.canvas.get(0, 0),
+        [0, 0, 255, 255],
+        "red tint stays red"
+    );
 }

@@ -39,23 +39,24 @@
 
 use std::path::Path;
 
+/// The save container magic (`0x21c`), written by the runner's saver.
 pub const MAGIC: u32 = 0x21c;
 /// The port's named-globals extension. The original MSAV globals block stores
 /// compiler variable ids, which this runtime does not assign; the extension
 /// after the original trailing dwords carries the names so a save made here
 /// restores the game's globals too. A save with none stays byte-identical to
 /// the twin fixture.
-pub const NAMED_GLOBALS_MAGIC: u32 = 0x4D53_474C; // "MSGL"
+const NAMED_GLOBALS_MAGIC: u32 = 0x4D53_474C; // "MSGL"
 /// Second port extension: the runner's built-in per-instance fields, which
 /// `FUN_004ab990` writes before the user variables. An empty extension keeps
 /// older files (and the twin's byte fixture) unchanged.
-pub const INSTANCE_STATE_MAGIC: u32 = 0x4D53_494E; // "MSIN"
+const INSTANCE_STATE_MAGIC: u32 = 0x4D53_494E; // "MSIN"
 /// Third port extension: the runner's Value type tag. The runner writes a
 /// dword tag (0 real, 1 string) before each value (FUN_004a8bc4); the port's
 /// original layout infers the type from whether the string is empty, which
 /// turns an empty string into a real on load. This extension records the
 /// indices of empty strings so they come back as `Str("")`.
-pub const VALUE_TYPES_MAGIC: u32 = 0x4D53_5654; // "MSVT"
+const VALUE_TYPES_MAGIC: u32 = 0x4D53_5654; // "MSVT"
 
 /// The built-in instance state the runner persists in a save. The port used
 /// to restore only x/y and user variables, then actively zeroed motion, the
@@ -87,6 +88,9 @@ pub struct InstanceState {
 }
 
 /// What a save holds.
+/// One saved instance: `(object slot, x, y, [(name, value, text)])`.
+pub type SavedInstance = (usize, f64, f64, Vec<(String, f64, String)>);
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Save {
     /// The game's registration id: the runner writes this dword in the
@@ -111,7 +115,7 @@ pub struct Save {
     /// file carries 0 with no per-room dumps.
     pub room_count: u32,
     /// The current room's instances: object slot, x, y, and user variables.
-    pub instances: Vec<(usize, f64, f64, Vec<(String, f64, String)>)>,
+    pub instances: Vec<SavedInstance>,
     /// Globals by name, in the port's extension after the original trailing
     /// dwords. The numeric `globals` list above cannot name a variable that is
     /// not a resource slot; this one can. Empty saves omit the extension, so
@@ -147,12 +151,12 @@ pub fn write(path: &Path, save: &Save) -> std::io::Result<()> {
     write_bytes(path, &out)
 }
 
-fn encode_into(mut out: &mut Vec<u8>, save: &Save) {
+fn encode_into(out: &mut Vec<u8>, save: &Save) {
     out.extend_from_slice(&MAGIC.to_le_bytes());
     // Field 2: the game's registration id as a dword — the runner's
     // own header, not a serial string (subsystem-io.md row 2).
     out.extend_from_slice(&save.game_id.to_le_bytes());
-    out.extend_from_slice(&(save.room as i32).to_le_bytes());
+    out.extend_from_slice(&save.room.to_le_bytes());
     out.extend_from_slice(&save.transition.to_le_bytes());
     // Score and lives are dwords in the runner's writer; health is a double.
     out.extend_from_slice(&(save.score as i32).to_le_bytes());
@@ -180,9 +184,9 @@ fn encode_into(mut out: &mut Vec<u8>, save: &Save) {
         out.extend_from_slice(&y.to_le_bytes());
         out.extend_from_slice(&(vars.len() as u32).to_le_bytes());
         for (name, value, text) in vars {
-            put_str(&mut out, name);
+            put_str(out, name);
             out.extend_from_slice(&value.to_le_bytes());
-            put_str(&mut out, text);
+            put_str(out, text);
         }
     }
     // The trailing dwords (FUN_004e5c9a/0058f4b8).
@@ -195,9 +199,9 @@ fn encode_into(mut out: &mut Vec<u8>, save: &Save) {
         out.extend_from_slice(&NAMED_GLOBALS_MAGIC.to_le_bytes());
         out.extend_from_slice(&(save.named_globals.len() as u32).to_le_bytes());
         for (name, value, text) in &save.named_globals {
-            put_str(&mut out, name);
+            put_str(out, name);
             out.extend_from_slice(&value.to_le_bytes());
-            put_str(&mut out, text);
+            put_str(out, text);
         }
     }
     if !save.instance_state.is_empty() {
@@ -206,10 +210,22 @@ fn encode_into(mut out: &mut Vec<u8>, save: &Save) {
         for s in &save.instance_state {
             out.extend_from_slice(&s.sprite_index.to_le_bytes());
             for v in [
-                s.image_index, s.image_speed, s.image_xscale, s.image_yscale,
-                s.angle, s.depth, s.xstart, s.ystart, s.xprevious, s.yprevious,
-                s.hspeed, s.vspeed, s.last_direction, s.gravity,
-                s.gravity_direction, s.friction,
+                s.image_index,
+                s.image_speed,
+                s.image_xscale,
+                s.image_yscale,
+                s.angle,
+                s.depth,
+                s.xstart,
+                s.ystart,
+                s.xprevious,
+                s.yprevious,
+                s.hspeed,
+                s.vspeed,
+                s.last_direction,
+                s.gravity,
+                s.gravity_direction,
+                s.friction,
             ] {
                 out.extend_from_slice(&v.to_le_bytes());
             }
@@ -244,7 +260,10 @@ fn encode_into(mut out: &mut Vec<u8>, save: &Save) {
 fn write_bytes(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     #[cfg(target_arch = "wasm32")]
     {
-        mem_files().lock().unwrap().insert(path.to_string_lossy().into_owned(), bytes.to_vec());
+        mem_files()
+            .lock()
+            .unwrap()
+            .insert(path.to_string_lossy().into_owned(), bytes.to_vec());
         Ok(())
     }
     #[cfg(not(target_arch = "wasm32"))]
@@ -261,14 +280,23 @@ fn write_bytes(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 fn read_bytes(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
     #[cfg(target_arch = "wasm32")]
     {
-        Ok(mem_files().lock().unwrap().get(path.to_string_lossy().as_ref()).cloned())
+        Ok(mem_files()
+            .lock()
+            .unwrap()
+            .get(path.to_string_lossy().as_ref())
+            .cloned())
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
         use std::io::Read as _;
         let mut f = match std::fs::File::open(path) {
             Ok(f) => f,
-            Err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::IsADirectory) => {
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::IsADirectory
+                ) =>
+            {
                 return Ok(None);
             }
             Err(e) => return Err(e),
@@ -281,15 +309,21 @@ fn read_bytes(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
 
 #[cfg(target_arch = "wasm32")]
 fn mem_files() -> &'static std::sync::Mutex<std::collections::HashMap<String, Vec<u8>>> {
-    static FILES: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, Vec<u8>>>> =
-        std::sync::OnceLock::new();
+    static FILES: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<String, Vec<u8>>>,
+    > = std::sync::OnceLock::new();
     FILES.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
 }
 
 /// Web shell hooks: mirror the in-memory save files in/out of IndexedDB.
 #[cfg(target_arch = "wasm32")]
 pub fn mem_snapshot() -> Vec<(String, Vec<u8>)> {
-    mem_files().lock().unwrap().iter().map(|(k, v)| (k.clone(), v.clone())).collect()
+    mem_files()
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect()
 }
 #[cfg(target_arch = "wasm32")]
 pub fn mem_restore(files: Vec<(String, Vec<u8>)>) {
@@ -298,8 +332,29 @@ pub fn mem_restore(files: Vec<(String, Vec<u8>)>) {
 
 /// Read a save back, rejecting anything that is not one.
 pub fn read(path: &Path) -> std::io::Result<Option<Save>> {
-    let Some(bytes) = read_bytes(path)? else { return Ok(None) };
+    let Some(bytes) = read_bytes(path)? else {
+        return Ok(None);
+    };
     Ok(decode(&bytes))
+}
+
+/// Read up to `count` `(name, value, text)` variable triples, stopping at
+/// the first short read. Shared by the instance-variable and named-global
+/// blocks, which have identical layouts.
+fn read_var_triples(
+    count: usize,
+    f64_at: &mut dyn FnMut(&mut usize) -> Option<f64>,
+    str_at: &mut dyn FnMut(&mut usize) -> Option<String>,
+    at: &mut usize,
+) -> Vec<(String, f64, String)> {
+    let mut triples = Vec::new();
+    for _ in 0..count.min(1_000_000) {
+        let (Some(name), Some(value), Some(text)) = (str_at(at), f64_at(at), str_at(at)) else {
+            break;
+        };
+        triples.push((name, value, text));
+    }
+    triples
 }
 
 fn decode(bytes: &[u8]) -> Option<Save> {
@@ -343,7 +398,9 @@ fn decode(bytes: &[u8]) -> Option<Save> {
     let globals_count = u32_at(&mut at).unwrap_or(0) as usize;
     let mut globals = Vec::new();
     for _ in 0..globals_count.min(1_000_000) {
-        let (Some(id), Some(value)) = (u32_at(&mut at), f64_at(&mut at)) else { break };
+        let (Some(id), Some(value)) = (u32_at(&mut at), f64_at(&mut at)) else {
+            break;
+        };
         globals.push((id, value));
     }
     // The room count (FUN_004e5c53's dword) rides before the instances.
@@ -351,12 +408,15 @@ fn decode(bytes: &[u8]) -> Option<Save> {
     let count = u32_at(&mut at).unwrap_or(0) as usize;
     let mut instances = Vec::new();
     for _ in 0..count.min(1_000_000) {
-        let (Some(object), Some(x), Some(y), Some(n)) = (u32_at(&mut at), f64_at(&mut at), f64_at(&mut at), u32_at(&mut at)) else { break };
-        let mut vars = Vec::new();
-        for _ in 0..n.min(1_000_000) {
-            let (Some(name), Some(value), Some(text)) = (str_at(&mut at), f64_at(&mut at), str_at(&mut at)) else { break };
-            vars.push((name, value, text));
-        }
+        let (Some(object), Some(x), Some(y), Some(n)) = (
+            u32_at(&mut at),
+            f64_at(&mut at),
+            f64_at(&mut at),
+            u32_at(&mut at),
+        ) else {
+            break;
+        };
+        let vars = read_var_triples(n as usize, &mut |a| f64_at(a), &mut |a| str_at(a), &mut at);
         instances.push((object as usize, x, y, vars));
     }
     // The writer's trailing dwords (FUN_004e5c9a): keep them rather than
@@ -366,71 +426,105 @@ fn decode(bytes: &[u8]) -> Option<Save> {
         u32_at(&mut at).unwrap_or(888),
     ];
     let mut named_globals = Vec::new();
-    if bytes.get(at..at + 4).and_then(|b| b.try_into().ok()).map(u32::from_le_bytes)
+    if bytes
+        .get(at..at + 4)
+        .and_then(|b| b.try_into().ok())
+        .map(u32::from_le_bytes)
         == Some(NAMED_GLOBALS_MAGIC)
     {
         at += 4;
         let count = u32_at(&mut at).unwrap_or(0) as usize;
-        for _ in 0..count.min(1_000_000) {
-            let (Some(name), Some(value), Some(text)) = (str_at(&mut at), f64_at(&mut at), str_at(&mut at)) else { break };
-            named_globals.push((name, value, text));
-        }
+        named_globals = read_var_triples(count, &mut |a| f64_at(a), &mut |a| str_at(a), &mut at);
     }
     let mut instance_state = Vec::new();
-    if bytes.get(at..at + 4).and_then(|b| b.try_into().ok()).map(u32::from_le_bytes)
+    if bytes
+        .get(at..at + 4)
+        .and_then(|b| b.try_into().ok())
+        .map(u32::from_le_bytes)
         == Some(INSTANCE_STATE_MAGIC)
     {
         at += 4;
         let count = u32_at(&mut at).unwrap_or(0) as usize;
         for _ in 0..count.min(1_000_000) {
-            let Some(sprite_index) = u32_at(&mut at).map(|v| v as i32) else { break };
+            let Some(sprite_index) = u32_at(&mut at).map(|v| v as i32) else {
+                break;
+            };
             let mut values = [0.0f64; 16];
             let mut complete = true;
             for v in &mut values {
                 match f64_at(&mut at) {
                     Some(n) => *v = n,
-                    None => { complete = false; break; }
+                    None => {
+                        complete = false;
+                        break;
+                    }
                 }
             }
-            if !complete { break; }
-            let Some(flags) = (0..3).map(|_| u32_at(&mut at)).collect::<Option<Vec<_>>>() else { break };
+            if !complete {
+                break;
+            }
+            let Some(flags) = (0..3).map(|_| u32_at(&mut at)).collect::<Option<Vec<_>>>() else {
+                break;
+            };
             let mut alarms = [0i32; crate::instance::ALARM_COUNT];
             let mut complete = true;
             for alarm in &mut alarms {
                 match u32_at(&mut at) {
                     Some(n) => *alarm = n as i32,
-                    None => { complete = false; break; }
+                    None => {
+                        complete = false;
+                        break;
+                    }
                 }
             }
-            if !complete { break; }
+            if !complete {
+                break;
+            }
             instance_state.push(InstanceState {
                 sprite_index,
-                image_index: values[0], image_speed: values[1],
-                image_xscale: values[2], image_yscale: values[3],
-                angle: values[4], depth: values[5],
-                xstart: values[6], ystart: values[7],
-                xprevious: values[8], yprevious: values[9],
-                hspeed: values[10], vspeed: values[11],
-                last_direction: values[12], gravity: values[13],
-                gravity_direction: values[14], friction: values[15],
-                visible: flags[0] != 0, solid: flags[1] != 0, persistent: flags[2] != 0,
+                image_index: values[0],
+                image_speed: values[1],
+                image_xscale: values[2],
+                image_yscale: values[3],
+                angle: values[4],
+                depth: values[5],
+                xstart: values[6],
+                ystart: values[7],
+                xprevious: values[8],
+                yprevious: values[9],
+                hspeed: values[10],
+                vspeed: values[11],
+                last_direction: values[12],
+                gravity: values[13],
+                gravity_direction: values[14],
+                friction: values[15],
+                visible: flags[0] != 0,
+                solid: flags[1] != 0,
+                persistent: flags[2] != 0,
                 alarms,
             });
         }
     }
     let mut string_globals = Vec::new();
     let mut string_vars = Vec::new();
-    if bytes.get(at..at + 4).and_then(|b| b.try_into().ok()).map(u32::from_le_bytes)
+    if bytes
+        .get(at..at + 4)
+        .and_then(|b| b.try_into().ok())
+        .map(u32::from_le_bytes)
         == Some(VALUE_TYPES_MAGIC)
     {
         at += 4;
         let n = u32_at(&mut at).unwrap_or(0) as usize;
         for _ in 0..n.min(1_000_000) {
-            if let Some(i) = u32_at(&mut at) { string_globals.push(i as usize); }
+            if let Some(i) = u32_at(&mut at) {
+                string_globals.push(i as usize);
+            }
         }
         let n = u32_at(&mut at).unwrap_or(0) as usize;
         for _ in 0..n.min(1_000_000) {
-            let (Some(i), Some(j)) = (u32_at(&mut at), u32_at(&mut at)) else { break };
+            let (Some(i), Some(j)) = (u32_at(&mut at), u32_at(&mut at)) else {
+                break;
+            };
             string_vars.push((i as usize, j as usize));
         }
     }

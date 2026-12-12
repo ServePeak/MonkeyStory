@@ -12,7 +12,6 @@
 //!   0 =, 1 <, 2 >.
 
 use gmrt::world::World;
-use gmvm::host::Host;
 use gmvm::value::Value;
 
 fn real(n: f64) -> Value {
@@ -44,22 +43,92 @@ fn the_if_number_op_table_matches_the_runner() {
     assert!(count > 0.0, "the title has Button instances");
 
     // op 1: count < value.
-    assert_eq!(call(&mut w, "action_if_number", &[real(21.0), real(count + 10.0), real(1.0)]), 1.0);
-    assert_eq!(call(&mut w, "action_if_number", &[real(21.0), real(count - 1.0), real(1.0)]), 0.0);
+    assert_eq!(
+        call(
+            &mut w,
+            "action_if_number",
+            &[real(21.0), real(count + 10.0), real(1.0)]
+        ),
+        1.0
+    );
+    assert_eq!(
+        call(
+            &mut w,
+            "action_if_number",
+            &[real(21.0), real(count - 1.0), real(1.0)]
+        ),
+        0.0
+    );
     // op 2: value < count. Banana's Create uses `action_if_number(587, 0, 2)`
     // to test whether Ilbanstatus is present before consuming an upgrade.
-    assert_eq!(call(&mut w, "action_if_number", &[real(21.0), real(0.0), real(2.0)]), 1.0);
-    assert_eq!(call(&mut w, "action_if_number", &[real(21.0), real(count), real(2.0)]), 0.0);
-    assert_eq!(call(&mut w, "action_if_number", &[real(21.0), real(count - 1.0), real(2.0)]), 1.0);
+    assert_eq!(
+        call(
+            &mut w,
+            "action_if_number",
+            &[real(21.0), real(0.0), real(2.0)]
+        ),
+        1.0
+    );
+    assert_eq!(
+        call(
+            &mut w,
+            "action_if_number",
+            &[real(21.0), real(count), real(2.0)]
+        ),
+        0.0
+    );
+    assert_eq!(
+        call(
+            &mut w,
+            "action_if_number",
+            &[real(21.0), real(count - 1.0), real(2.0)]
+        ),
+        1.0
+    );
     // op 0 (and anything else): equality.
-    assert_eq!(call(&mut w, "action_if_number", &[real(21.0), real(count), real(0.0)]), 1.0);
-    assert_eq!(call(&mut w, "action_if_number", &[real(21.0), real(count + 1.0), real(0.0)]), 0.0);
+    assert_eq!(
+        call(
+            &mut w,
+            "action_if_number",
+            &[real(21.0), real(count), real(0.0)]
+        ),
+        1.0
+    );
+    assert_eq!(
+        call(
+            &mut w,
+            "action_if_number",
+            &[real(21.0), real(count + 1.0), real(0.0)]
+        ),
+        0.0
+    );
     // FUN_004e40f0 handles only -3 as "all". Any other negative is an empty
     // object list, so it must not report the room's total.
     let all = w.count() as f64;
-    assert_eq!(call(&mut w, "action_if_number", &[real(-3.0), real(all), real(0.0)]), 1.0);
-    assert_eq!(call(&mut w, "action_if_number", &[real(-1.0), real(all), real(0.0)]), 0.0);
-    assert_eq!(call(&mut w, "action_if_number", &[real(-2.0), real(0.0), real(0.0)]), 1.0);
+    assert_eq!(
+        call(
+            &mut w,
+            "action_if_number",
+            &[real(-3.0), real(all), real(0.0)]
+        ),
+        1.0
+    );
+    assert_eq!(
+        call(
+            &mut w,
+            "action_if_number",
+            &[real(-1.0), real(all), real(0.0)]
+        ),
+        0.0
+    );
+    assert_eq!(
+        call(
+            &mut w,
+            "action_if_number",
+            &[real(-2.0), real(0.0), real(0.0)]
+        ),
+        1.0
+    );
 }
 
 #[test]
@@ -79,19 +148,65 @@ fn room_restart_requests_the_current_room_not_the_first_room() {
     let mut w = world();
     w.current_room = Some(5);
     assert_eq!(call(&mut w, "room_restart", &[]), 0.0);
-    assert_eq!(w.room_change, Some(5), "room_restart must re-enter the caller's room");
+    assert_eq!(
+        w.room_change,
+        Some(5),
+        "room_restart must re-enter the caller's room"
+    );
 }
 
 #[test]
 fn the_if_variable_op_table_matches_the_runner() {
     let mut w = world();
     // op 1: lhs < rhs. op 2: lhs > rhs. op 0: equal.
-    assert_eq!(call(&mut w, "action_if_variable", &[real(1.0), real(2.0), real(1.0)]), 1.0);
-    assert_eq!(call(&mut w, "action_if_variable", &[real(2.0), real(1.0), real(1.0)]), 0.0);
-    assert_eq!(call(&mut w, "action_if_variable", &[real(2.0), real(1.0), real(2.0)]), 1.0);
-    assert_eq!(call(&mut w, "action_if_variable", &[real(1.0), real(2.0), real(2.0)]), 0.0);
-    assert_eq!(call(&mut w, "action_if_variable", &[real(3.0), real(3.0), real(0.0)]), 1.0);
-    assert_eq!(call(&mut w, "action_if_variable", &[real(3.0), real(4.0), real(0.0)]), 0.0);
+    assert_eq!(
+        call(
+            &mut w,
+            "action_if_variable",
+            &[real(1.0), real(2.0), real(1.0)]
+        ),
+        1.0
+    );
+    assert_eq!(
+        call(
+            &mut w,
+            "action_if_variable",
+            &[real(2.0), real(1.0), real(1.0)]
+        ),
+        0.0
+    );
+    assert_eq!(
+        call(
+            &mut w,
+            "action_if_variable",
+            &[real(2.0), real(1.0), real(2.0)]
+        ),
+        1.0
+    );
+    assert_eq!(
+        call(
+            &mut w,
+            "action_if_variable",
+            &[real(1.0), real(2.0), real(2.0)]
+        ),
+        0.0
+    );
+    assert_eq!(
+        call(
+            &mut w,
+            "action_if_variable",
+            &[real(3.0), real(3.0), real(0.0)]
+        ),
+        1.0
+    );
+    assert_eq!(
+        call(
+            &mut w,
+            "action_if_variable",
+            &[real(3.0), real(4.0), real(0.0)]
+        ),
+        0.0
+    );
 }
 
 #[test]
@@ -99,13 +214,34 @@ fn the_if_score_op_table_matches_the_runner() {
     let mut w = world();
     w.score = 314.0;
     // FUN_0054cf60: op 1 score < value, op 2 score > value, else equal.
-    assert_eq!(call(&mut w, "action_if_score", &[real(400.0), real(1.0)]), 1.0);
-    assert_eq!(call(&mut w, "action_if_score", &[real(300.0), real(1.0)]), 0.0);
-    assert_eq!(call(&mut w, "action_if_score", &[real(300.0), real(2.0)]), 1.0);
-    assert_eq!(call(&mut w, "action_if_score", &[real(400.0), real(2.0)]), 0.0);
-    assert_eq!(call(&mut w, "action_if_score", &[real(314.0), real(0.0)]), 1.0);
+    assert_eq!(
+        call(&mut w, "action_if_score", &[real(400.0), real(1.0)]),
+        1.0
+    );
+    assert_eq!(
+        call(&mut w, "action_if_score", &[real(300.0), real(1.0)]),
+        0.0
+    );
+    assert_eq!(
+        call(&mut w, "action_if_score", &[real(300.0), real(2.0)]),
+        1.0
+    );
+    assert_eq!(
+        call(&mut w, "action_if_score", &[real(400.0), real(2.0)]),
+        0.0
+    );
+    assert_eq!(
+        call(&mut w, "action_if_score", &[real(314.0), real(0.0)]),
+        1.0
+    );
     // The handler's `=` is a plain double compare, not an epsilon: a score one
     // ten-billionth away is not equal.
-    assert_eq!(call(&mut w, "action_if_score", &[real(314.0000000001), real(0.0)]), 0.0);
+    assert_eq!(
+        call(
+            &mut w,
+            "action_if_score",
+            &[real(314.0000000001), real(0.0)]
+        ),
+        0.0
+    );
 }
-

@@ -25,10 +25,15 @@ fn m7_save_round_trip_bit_exact() {
         health: 87.5,
         frame: 1_048_576,
         instances: vec![
-            (7, 320.0, 240.0, vec![
-                ("hp".to_string(), 100.0, String::new()),
-                ("name".to_string(), 0.0, "Monkey".to_string()),
-            ]),
+            (
+                7,
+                320.0,
+                240.0,
+                vec![
+                    ("hp".to_string(), 100.0, String::new()),
+                    ("name".to_string(), 0.0, "Monkey".to_string()),
+                ],
+            ),
             (12, -15.5, 1e9, vec![]),
         ],
         globals: vec![(1, 100.0), (2, 3.5)],
@@ -45,7 +50,10 @@ fn m7_save_round_trip_bit_exact() {
 
     assert_eq!(got.game_id, save.game_id);
     assert_eq!(got.room, save.room);
-    assert_eq!(got.transition, save.transition, "the transition kind survives");
+    assert_eq!(
+        got.transition, save.transition,
+        "the transition kind survives"
+    );
     assert_eq!(got.trailing, save.trailing, "the trailing dwords survive");
     assert_eq!(got.score, save.score);
     assert_eq!(got.lives, save.lives);

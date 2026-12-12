@@ -8,7 +8,8 @@ use crate::ast::{BinOp, Expr, Scope, Stmt, UnOp};
 use crate::error::Error;
 use crate::lexer::{lex, Kw, Tok, TokKind};
 
-pub struct Parser {
+/// Recursive-descent parser over a pre-lexed token stream.
+struct Parser {
     toks: Vec<Tok>,
     at: usize,
 }
@@ -98,6 +99,7 @@ impl Parser {
 
     // ---- statements ----------------------------------------------------
 
+    /// Parse one statement (also the entry point for a whole program).
     pub fn statement(&mut self) -> Result<Stmt, Error> {
         match self.peek().clone() {
             TokKind::Op("{") => self.block(),
@@ -139,7 +141,9 @@ impl Parser {
                 loop {
                     match self.bump() {
                         TokKind::Ident(n) => names.push(n),
-                        other => return self.err(format!("expected a variable name, found {other:?}")),
+                        other => {
+                            return self.err(format!("expected a variable name, found {other:?}"))
+                        }
                     }
                     if !self.eat_op(",") {
                         break;
@@ -154,7 +158,9 @@ impl Parser {
                 loop {
                     match self.bump() {
                         TokKind::Ident(n) => names.push(n),
-                        other => return self.err(format!("expected a variable name, found {other:?}")),
+                        other => {
+                            return self.err(format!("expected a variable name, found {other:?}"))
+                        }
                     }
                     if !self.eat_op(",") {
                         break;
@@ -245,7 +251,12 @@ impl Parser {
         };
         self.expect_op(")")?;
         let body = Box::new(self.statement()?);
-        Ok(Stmt::For { init, cond, step, body })
+        Ok(Stmt::For {
+            init,
+            cond,
+            step,
+            body,
+        })
     }
 
     fn switch_stmt(&mut self) -> Result<Stmt, Error> {
@@ -268,7 +279,10 @@ impl Parser {
                 return self.err("expected case or default");
             };
             let mut body = Vec::new();
-            while !matches!(self.peek(), TokKind::Keyword(Kw::Case) | TokKind::Keyword(Kw::Default) | TokKind::Op("}")) {
+            while !matches!(
+                self.peek(),
+                TokKind::Keyword(Kw::Case) | TokKind::Keyword(Kw::Default) | TokKind::Op("}")
+            ) {
                 if self.at_end() {
                     return self.err("unclosed switch");
                 }
@@ -326,7 +340,11 @@ impl Parser {
             if eat_semi {
                 self.eat_op(";");
             }
-            return Ok(Stmt::Assign { target: lhs, op: compound, value });
+            return Ok(Stmt::Assign {
+                target: lhs,
+                op: compound,
+                value,
+            });
         }
         // No assignment operator: carry on as an expression.
         let lhs = self.binary_from(lhs, 0)?;
@@ -342,6 +360,7 @@ impl Parser {
 
     // ---- expressions ---------------------------------------------------
 
+    /// Parse one expression at the lowest precedence.
     pub fn expr(&mut self) -> Result<Expr, Error> {
         self.binary(0)
     }
@@ -439,12 +458,24 @@ impl Parser {
                     Expr::Var { name, scope, index } => {
                         let mut all = index;
                         all.extend(idx);
-                        Expr::Var { name, scope, index: all }
+                        Expr::Var {
+                            name,
+                            scope,
+                            index: all,
+                        }
                     }
-                    Expr::ObjectVar { object, field, index } => {
+                    Expr::ObjectVar {
+                        object,
+                        field,
+                        index,
+                    } => {
                         let mut all = index;
                         all.extend(idx);
-                        Expr::ObjectVar { object, field, index: all }
+                        Expr::ObjectVar {
+                            object,
+                            field,
+                            index: all,
+                        }
                     }
                     other => Expr::Var {
                         name: format!("{other:?}"),
@@ -497,11 +528,23 @@ impl Parser {
                         other => return self.err(format!("expected a field, found {other:?}")),
                     };
                     return Ok(match scope {
-                        Some(scope) => Expr::Var { name: field, scope, index: Vec::new() },
-                        None => Expr::ObjectVar { object: name, field, index: Vec::new() },
+                        Some(scope) => Expr::Var {
+                            name: field,
+                            scope,
+                            index: Vec::new(),
+                        },
+                        None => Expr::ObjectVar {
+                            object: name,
+                            field,
+                            index: Vec::new(),
+                        },
                     });
                 }
-                Ok(Expr::Var { name, scope: Scope::Default, index: Vec::new() })
+                Ok(Expr::Var {
+                    name,
+                    scope: Scope::Default,
+                    index: Vec::new(),
+                })
             }
             other => self.err(format!("expression expected, found {other:?}")),
         }

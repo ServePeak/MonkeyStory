@@ -100,6 +100,13 @@ fn main() {
     println!("bucket3 Compact palette 8-bit: {b3_n} payloads, resident {b3_res} B ({:.2} MB), already optimal", b3_res as f64 / 1e6);
     println!("bucket4 Lazy unresolved:       {b4_n} payloads, resident {b4_res} B ({:.2} MB), compressed blobs", b4_res as f64 / 1e6);
     let total = b1_save + b2_save;
-    println!("Palette16 net saving on remainder: {total} B ({:.2} MB) -> {}", total as f64 / 1e6,
-        if total > 10_000_000 { "GO (>10 MB)" } else { "NO-GO (<=10 MB)" });
+    println!(
+        "Palette16 net saving on remainder: {total} B ({:.2} MB) -> {}",
+        total as f64 / 1e6,
+        if total > 10_000_000 {
+            "GO (>10 MB)"
+        } else {
+            "NO-GO (<=10 MB)"
+        }
+    );
 }

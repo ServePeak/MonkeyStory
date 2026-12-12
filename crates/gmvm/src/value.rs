@@ -13,8 +13,12 @@ use crate::error::Error;
 use std::rc::Rc;
 
 #[derive(Debug, Clone, PartialEq)]
+/// A GML value: a number, or a string. Numbers are the common case;
+/// strings exist for the name/text builtins.
 pub enum Value {
+    /// A floating-point number (the runner's only numeric type).
     Real(f64),
+    /// A string, shared so passing text around is a refcount bump.
     Str(Rc<str>),
 }
 
@@ -125,27 +129,41 @@ impl Value {
     }
 
     pub fn less(&self, other: &Value) -> Result<Value, Error> {
-        Ok(bool_value(self.condition_cmp(other)? == Some(std::cmp::Ordering::Less)))
+        Ok(bool_value(
+            self.condition_cmp(other)? == Some(std::cmp::Ordering::Less),
+        ))
     }
 
     pub fn less_eq(&self, other: &Value) -> Result<Value, Error> {
-        Ok(bool_value(matches!(self.condition_cmp(other)?, Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal))))
+        Ok(bool_value(matches!(
+            self.condition_cmp(other)?,
+            Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
+        )))
     }
 
     pub fn greater(&self, other: &Value) -> Result<Value, Error> {
-        Ok(bool_value(self.condition_cmp(other)? == Some(std::cmp::Ordering::Greater)))
+        Ok(bool_value(
+            self.condition_cmp(other)? == Some(std::cmp::Ordering::Greater),
+        ))
     }
 
     pub fn greater_eq(&self, other: &Value) -> Result<Value, Error> {
-        Ok(bool_value(matches!(self.condition_cmp(other)?, Some(std::cmp::Ordering::Greater | std::cmp::Ordering::Equal))))
+        Ok(bool_value(matches!(
+            self.condition_cmp(other)?,
+            Some(std::cmp::Ordering::Greater | std::cmp::Ordering::Equal)
+        )))
     }
 
     pub fn equal(&self, other: &Value) -> Result<Value, Error> {
-        Ok(bool_value(self.condition_cmp(other)? == Some(std::cmp::Ordering::Equal)))
+        Ok(bool_value(
+            self.condition_cmp(other)? == Some(std::cmp::Ordering::Equal),
+        ))
     }
 
     pub fn not_equal(&self, other: &Value) -> Result<Value, Error> {
-        Ok(bool_value(self.condition_cmp(other)? != Some(std::cmp::Ordering::Equal)))
+        Ok(bool_value(
+            self.condition_cmp(other)? != Some(std::cmp::Ordering::Equal),
+        ))
     }
 
     /// Levenshtein-free ordering: reals by value, strings by bytes.

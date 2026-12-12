@@ -27,7 +27,9 @@ fn convert_parallel(canvas: &[u8], out: &mut [u32], width: usize, threads: usize
     // row count so many frames can share one task split.
     use rayon::prelude::*;
     let row_px = width.max(1);
-    out.par_chunks_mut(row_px * 32).zip(canvas.par_chunks(width.max(1) * 4 * 32)).for_each(|(o, c)| convert_serial(c, o));
+    out.par_chunks_mut(row_px * 32)
+        .zip(canvas.par_chunks(width.max(1) * 4 * 32))
+        .for_each(|(o, c)| convert_serial(c, o));
 }
 
 fn bench(label: &str, w: usize, h: usize, iters: usize) {
@@ -45,9 +47,14 @@ fn bench(label: &str, w: usize, h: usize, iters: usize) {
     let mut serial = vec![0u32; npix];
     let mut parallel = vec![0u32; npix];
     convert_serial(&canvas, &mut serial);
-    let cores = thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
+    let cores = thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1);
     convert_parallel(&canvas, &mut parallel, w, cores);
-    assert_eq!(serial, parallel, "{label}: parallel output differs from serial");
+    assert_eq!(
+        serial, parallel,
+        "{label}: parallel output differs from serial"
+    );
 
     let t0 = Instant::now();
     for _ in 0..iters {

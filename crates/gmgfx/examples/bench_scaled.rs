@@ -15,12 +15,7 @@ fn texture(w: u32, h: u32) -> Texture {
     let mut pixels = Vec::with_capacity((w * h * 4) as usize);
     for y in 0..h {
         for x in 0..w {
-            pixels.extend_from_slice(&[
-                (x * 7) as u8,
-                (y * 11) as u8,
-                (x ^ y) as u8,
-                255,
-            ]);
+            pixels.extend_from_slice(&[(x * 7) as u8, (y * 11) as u8, (x ^ y) as u8, 255]);
         }
     }
     Texture::raw(w, h, pixels.into())

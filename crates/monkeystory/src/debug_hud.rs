@@ -91,7 +91,15 @@ mod font {
 /// `present_buffer` produces), top-left at (`x`, `y`), 1 px per font bit,
 /// clipped to the buffer. Characters without a glyph render as `?`-ish
 /// blanks — the labels only use the glyph set above.
-pub fn draw_text(buffer: &mut [u32], width: usize, height: usize, x: usize, y: usize, text: &str, colour: u32) {
+pub fn draw_text(
+    buffer: &mut [u32],
+    width: usize,
+    height: usize,
+    x: usize,
+    y: usize,
+    text: &str,
+    colour: u32,
+) {
     let mut cx = x;
     for ch in text.chars() {
         if let Some(g) = font::glyph(ch.to_ascii_uppercase()) {
@@ -142,15 +150,22 @@ fn rusage_cpu_rss() -> Option<(f64, u64)> {
     }
     const RUSAGE_SELF: i32 = 0;
     let mut usage = Rusage {
-        ru_utime: Timeval { tv_sec: 0, tv_usec: 0 },
-        ru_stime: Timeval { tv_sec: 0, tv_usec: 0 },
+        ru_utime: Timeval {
+            tv_sec: 0,
+            tv_usec: 0,
+        },
+        ru_stime: Timeval {
+            tv_sec: 0,
+            tv_usec: 0,
+        },
         ru_maxrss: 0,
         _tail: [0; 200],
     };
     if unsafe { getrusage(RUSAGE_SELF, &mut usage) } != 0 {
         return None;
     }
-    let cpu = usage.ru_utime.tv_sec as f64 + usage.ru_utime.tv_usec as f64 / 1e6
+    let cpu = usage.ru_utime.tv_sec as f64
+        + usage.ru_utime.tv_usec as f64 / 1e6
         + usage.ru_stime.tv_sec as f64
         + usage.ru_stime.tv_usec as f64 / 1e6;
     let rss = if cfg!(target_os = "macos") {
@@ -255,7 +270,11 @@ fn gpu_busy_fraction() -> Option<f64> {
                                 // Fall back to a double read in case this
                                 // driver reports a real-valued percent.
                                 let mut pct_f: f64 = 0.0;
-                                if CFNumberGetValue(value, 13, &mut pct_f as *mut f64 as *mut c_void) {
+                                if CFNumberGetValue(
+                                    value,
+                                    13,
+                                    &mut pct_f as *mut f64 as *mut c_void,
+                                ) {
                                     busy = Some((pct_f / 100.0).clamp(0.0, 1.0));
                                 }
                             }
@@ -325,7 +344,14 @@ impl Hud {
     /// `self.lines` onto each frame's display buffer before presenting
     /// (see `stamp`), every frame, so the overlay persists instead of
     /// flashing for the one frame a one-off stamped present survives.
-    pub fn tick(&mut self, work: Duration, presented: bool, live: usize, ops: usize, skipped: bool) {
+    pub fn tick(
+        &mut self,
+        work: Duration,
+        presented: bool,
+        live: usize,
+        ops: usize,
+        skipped: bool,
+    ) {
         self.ring[self.ring_pos] = work;
         self.ring_pos = (self.ring_pos + 1) % self.ring.len();
         self.sims_in_window += 1;
@@ -366,7 +392,11 @@ impl Hud {
             }
         };
         let (mean, p50, p95) = (
-            if samples.is_empty() { 0.0 } else { samples.iter().sum::<f64>() / samples.len() as f64 },
+            if samples.is_empty() {
+                0.0
+            } else {
+                samples.iter().sum::<f64>() / samples.len() as f64
+            },
             pct(0.50),
             pct(0.95),
         );
@@ -426,10 +456,7 @@ impl Hud {
                 present_rate,
                 present_rate > sim_rate * 1.15,
             ),
-            format!(
-                "WORK AVG {:>5.2}MS P50 {:>5.2} P95 {:>6.2}",
-                mean, p50, p95
-            ),
+            format!("WORK AVG {:>5.2}MS P50 {:>5.2} P95 {:>6.2}", mean, p50, p95),
             format!(
                 "CPU {:>5.1}%{}  RSS {:>6.0}MB{}",
                 cpu_pct.unwrap_or(0.0),
@@ -489,7 +516,12 @@ impl Hud {
         if self.lines.is_empty() || buffer.len() < width * height {
             return;
         }
-        let text_w = self.lines.iter().map(|l| l.len() * 4 + 4).max().unwrap_or(0);
+        let text_w = self
+            .lines
+            .iter()
+            .map(|l| l.len() * 4 + 4)
+            .max()
+            .unwrap_or(0);
         let text_h = self.lines.len() * 7 + 4;
         let x1 = (2 + text_w).min(width);
         let y1 = (2 + text_h).min(height);
@@ -513,6 +545,25 @@ mod tests {
         for c in "SIMPENTWORKAVGPCPU05.%/MSGRBEUNDLA-0123456789UVWTYK".chars() {
             assert!(font::glyph(c).is_some(), "no glyph for {c}");
         }
+    }
+
+    /// Kills: the HUD counters drifting from the frames they summarise.
+    /// `tick` counts sims always, presents only when presented; the ring
+    /// advances one slot per tick and wraps after 120.
+    #[test]
+    fn hud_tick_counts_and_wraps() {
+        let mut hud = Hud::new();
+        hud.tick(Duration::from_millis(1), true, 10, 20, false);
+        hud.tick(Duration::from_millis(2), false, 10, 20, true);
+        assert_eq!(hud.sims_in_window, 2);
+        assert_eq!(hud.presents_in_window, 1, "only the presented tick counts");
+        assert_eq!(hud.skips_in_window, 1);
+        assert_eq!(hud.ring_pos, 2);
+        assert_eq!(hud.ring[1], Duration::from_millis(2));
+        for _ in 0..118 {
+            hud.tick(Duration::ZERO, false, 0, 0, false);
+        }
+        assert_eq!(hud.ring_pos, 0, "ring wrapped after 120 ticks");
     }
 
     #[test]

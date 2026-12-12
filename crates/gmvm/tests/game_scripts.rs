@@ -19,7 +19,8 @@ fn scripts() -> Option<Vec<Script>> {
     let bytes = std::fs::read(executable()?).ok()?;
     let header = find_header(&bytes).expect("a header");
     let preamble = find_preamble(&bytes, header).expect("a preamble");
-    let data = bytes[preamble.payload_offset..preamble.payload_offset + preamble.payload_len].to_vec();
+    let data =
+        bytes[preamble.payload_offset..preamble.payload_offset + preamble.payload_len].to_vec();
     let decoded = unshuffle(&preamble, data).expect("a permutation key");
     let stream = parse_stream(&decoded).expect("a stream");
     Some(
@@ -41,10 +42,23 @@ struct Recording {
 }
 
 impl Host for Recording {
-    fn instance_get(&mut self, _w: Who, name: &str, _i: Option<u32>) -> Result<Option<Value>, Error> {
-        Ok(Some(r(0.0)).filter(|_| name == "argument0").or(Some(r(0.0))))
+    fn instance_get(
+        &mut self,
+        _w: Who,
+        name: &str,
+        _i: Option<u32>,
+    ) -> Result<Option<Value>, Error> {
+        Ok(Some(r(0.0))
+            .filter(|_| name == "argument0")
+            .or(Some(r(0.0))))
     }
-    fn instance_set(&mut self, _w: Who, _n: &str, _i: Option<u32>, _v: Value) -> Result<bool, Error> {
+    fn instance_set(
+        &mut self,
+        _w: Who,
+        _n: &str,
+        _i: Option<u32>,
+        _v: Value,
+    ) -> Result<bool, Error> {
         Ok(true)
     }
     fn call(&mut self, name: &str, args: &[Value]) -> Result<Value, Error> {
@@ -53,7 +67,8 @@ impl Host for Recording {
         Ok(r(0.0))
     }
     fn object_get(&mut self, object: &str, field: &str, _i: Option<u32>) -> Result<Value, Error> {
-        self.object_reads.push((object.to_string(), field.to_string()));
+        self.object_reads
+            .push((object.to_string(), field.to_string()));
         Ok(self.monkey.get(field).cloned().unwrap_or(r(0.0)))
     }
     fn object_set(&mut self, _o: &str, _f: &str, _i: Option<u32>, _v: Value) -> Result<(), Error> {
@@ -68,7 +83,10 @@ impl Host for Recording {
 
 fn run_script(name: &str, args: &[Value], monkey: &[(&str, f64)]) -> Option<(Recording, Value)> {
     let list = scripts()?;
-    let src = list.iter().find(|s| s.name == name).expect("script present");
+    let src = list
+        .iter()
+        .find(|s| s.name == name)
+        .expect("script present");
     let body = parse(&src.source).expect("script parses");
     let mut host = Recording::default();
     for (k, v) in monkey {
@@ -84,9 +102,11 @@ fn run_script(name: &str, args: &[Value], monkey: &[(&str, f64)]) -> Option<(Rec
 #[test]
 fn get_nth_returns_the_digit_the_body_says() {
     // get_nth: return argument0 div argument1 mod 10
-    let (_, v) = run_script("get_nth", &[r(37.0), r(2.0)], &[]).expect("fixture present (G1: no vacuous skips)");
+    let (_, v) = run_script("get_nth", &[r(37.0), r(2.0)], &[])
+        .expect("fixture present (G1: no vacuous skips)");
     assert_eq!(v, r(8.0));
-    let (_, v) = run_script("get_nth", &[r(1234.0), r(100.0)], &[]).expect("fixture present (G1: no vacuous skips)");
+    let (_, v) = run_script("get_nth", &[r(1234.0), r(100.0)], &[])
+        .expect("fixture present (G1: no vacuous skips)");
     // 1234 div 100 = 12; 12 mod 10 = 2.
     assert_eq!(v, r(2.0));
 }
@@ -95,14 +115,35 @@ fn get_nth_returns_the_digit_the_body_says() {
 fn mpbar_draws_with_the_ratio_of_monkey_mp() {
     // mpbar computes x2 = Monkey.fakemp / Monkey.MAXMP * width, then
     // draw_set_color(c_blue) and draw_sprite_part(...).
-    let Some((host, _)) = run_script("mpbar", &[r(10.0), r(20.0), r(100.0), r(8.0), r(0.0), r(0.0)], &[("fakemp", 50.0), ("MAXMP", 200.0)]) else { return; };
-    assert!(host.calls.contains(&"draw_set_color".to_string()), "{:?}", host.calls);
-    assert!(host.calls.contains(&"draw_sprite_part".to_string()), "{:?}", host.calls);
-    let fields: Vec<&str> = host.object_reads.iter().map(|(o, f)| {
-        assert_eq!(o, "Monkey");
-        f.as_str()
-    }).collect();
-    assert!(fields.contains(&"fakemp") && fields.contains(&"MAXMP"), "{fields:?}");
+    let Some((host, _)) = run_script(
+        "mpbar",
+        &[r(10.0), r(20.0), r(100.0), r(8.0), r(0.0), r(0.0)],
+        &[("fakemp", 50.0), ("MAXMP", 200.0)],
+    ) else {
+        return;
+    };
+    assert!(
+        host.calls.contains(&"draw_set_color".to_string()),
+        "{:?}",
+        host.calls
+    );
+    assert!(
+        host.calls.contains(&"draw_sprite_part".to_string()),
+        "{:?}",
+        host.calls
+    );
+    let fields: Vec<&str> = host
+        .object_reads
+        .iter()
+        .map(|(o, f)| {
+            assert_eq!(o, "Monkey");
+            f.as_str()
+        })
+        .collect();
+    assert!(
+        fields.contains(&"fakemp") && fields.contains(&"MAXMP"),
+        "{fields:?}"
+    );
 }
 
 #[test]

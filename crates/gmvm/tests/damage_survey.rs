@@ -3,7 +3,6 @@
 //! compared against the original runner's behaviour.
 
 use gmdata::fixtures::executable;
-use std::rc::Rc;
 
 #[test]
 fn damage_scripts_run() {
@@ -11,7 +10,8 @@ fn damage_scripts_run() {
     let bytes = std::fs::read(&path).unwrap();
     let header = gmdata::container::find_header(&bytes).unwrap();
     let preamble = gmdata::container::find_preamble(&bytes, header).unwrap();
-    let data = bytes[preamble.payload_offset..preamble.payload_offset + preamble.payload_len].to_vec();
+    let data =
+        bytes[preamble.payload_offset..preamble.payload_offset + preamble.payload_len].to_vec();
     let decoded = gmdata::container::unshuffle(&preamble, data).unwrap();
     let stream = gmdata::stream::parse(&decoded).unwrap();
 

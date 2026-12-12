@@ -70,7 +70,9 @@ fn main() {
         let mut cache = DecodeCache::new();
         reset();
         let start = Instant::now();
-        let pcm = cache.decode("Hit", &effect).expect("the synthetic WAV decodes");
+        let pcm = cache
+            .decode("Hit", &effect)
+            .expect("the synthetic WAV decodes");
         miss_time += start.elapsed();
         miss_bytes += reset();
         assert_eq!(pcm.len(), 22_050 * 2, "22.05 kHz resampled to 44.1 kHz");
@@ -87,7 +89,7 @@ fn main() {
         std::hint::black_box(&pcm);
     }
     let hit_time = start.elapsed();
-    let mut hit_bytes = reset();
+    let _hit_bytes = reset();
     assert!(
         std::sync::Arc::ptr_eq(&first, &cache.get("Hit").unwrap()),
         "the hit shares the decoded buffer"
@@ -97,7 +99,9 @@ fn main() {
     let mut music = DecodeCache::new();
     reset();
     let start = Instant::now();
-    let pcm = music.decode("HenesysBGM", &track).expect("the track decodes");
+    let pcm = music
+        .decode("HenesysBGM", &track)
+        .expect("the track decodes");
     let music_time = start.elapsed();
     let music_bytes = reset();
 

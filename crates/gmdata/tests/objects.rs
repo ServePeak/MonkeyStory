@@ -9,7 +9,8 @@ fn objects() -> Option<Vec<Object>> {
     let bytes = std::fs::read(executable()?).ok()?;
     let header = find_header(&bytes).expect("a header");
     let preamble = find_preamble(&bytes, header).expect("a preamble");
-    let data = bytes[preamble.payload_offset..preamble.payload_offset + preamble.payload_len].to_vec();
+    let data =
+        bytes[preamble.payload_offset..preamble.payload_offset + preamble.payload_len].to_vec();
     let decoded = unshuffle(&preamble, data).expect("a permutation key");
     let stream = parse(&decoded).expect("a stream");
     Some(
@@ -30,7 +31,10 @@ fn there_are_878_objects_each_consumed_exactly() {
 #[test]
 fn scorekeep_runs_the_recorded_actions() {
     let list = objects().expect("fixture present (G1: no vacuous skips)");
-    let o = list.iter().find(|o| o.name == "SCOREKEEP").expect("SCOREKEEP");
+    let o = list
+        .iter()
+        .find(|o| o.name == "SCOREKEEP")
+        .expect("SCOREKEEP");
     let names: Vec<&str> = o
         .events
         .iter()
@@ -58,7 +62,9 @@ fn actions_carry_params_not_code() {
     let named = actions.iter().filter(|a| !a.name.is_empty()).count();
     assert_eq!(named, 10_671);
     // Params are where the behaviour's data lives, e.g. a percentage and seven zeros.
-    let with_params = actions.iter().any(|a| !a.int_params.is_empty() && !a.str_params.is_empty());
+    let with_params = actions
+        .iter()
+        .any(|a| !a.int_params.is_empty() && !a.str_params.is_empty());
     assert!(with_params);
 }
 
@@ -73,5 +79,8 @@ fn events_end_with_the_terminator_and_have_ordered_kinds() {
             assert!(o.events.iter().all(|e| e.kind != -1), "{}", o.name);
         }
     }
-    assert!(with_events > 800, "most objects have event groups: {with_events}");
+    assert!(
+        with_events > 800,
+        "most objects have event groups: {with_events}"
+    );
 }

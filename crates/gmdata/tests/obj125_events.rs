@@ -20,7 +20,8 @@ fn object_125_events() {
     let bytes = std::fs::read(&path).unwrap();
     let header = find_header(&bytes).unwrap();
     let preamble = find_preamble(&bytes, header).unwrap();
-    let data = bytes[preamble.payload_offset..preamble.payload_offset + preamble.payload_len].to_vec();
+    let data =
+        bytes[preamble.payload_offset..preamble.payload_offset + preamble.payload_len].to_vec();
     let decoded = unshuffle(&preamble, data).unwrap();
     let stream = parse(&decoded).unwrap();
     // objects = sections[TWIN_SEC_OBJECTS = 7] per the section order
@@ -31,9 +32,19 @@ fn object_125_events() {
             match rec.decode() {
                 Ok(d) => match read(&d) {
                     Ok(o) => {
-                        println!("obj 125: name {:?} sprite(f04) {} events {}", o.name, o.f04, o.events.len());
+                        println!(
+                            "obj 125: name {:?} sprite(f04) {} events {}",
+                            o.name,
+                            o.f04,
+                            o.events.len()
+                        );
                         for e in &o.events {
-                            println!("  event group {} kind {} actions {}", e.group, e.kind, e.actions.len());
+                            println!(
+                                "  event group {} kind {} actions {}",
+                                e.group,
+                                e.kind,
+                                e.actions.len()
+                            );
                         }
                     }
                     Err(e) => println!("obj 125: read err {e:?}"),

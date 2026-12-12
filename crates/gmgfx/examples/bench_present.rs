@@ -41,12 +41,8 @@ fn main() {
     let mut buffer = vec![0u32; (w * h) as usize];
     let start = Instant::now();
     for _ in 0..ITERS {
-        for (slot, px) in buffer.iter_mut().zip(canvas.pixels.chunks_exact(4)) {
-            let b = px[0] as u32;
-            let g = px[1] as u32;
-            let r = px[2] as u32;
-            *slot = (r << 16) | (g << 8) | b;
-        }
+        // Shipped path (AVX2-dispatching since the device-opt pass).
+        gmgfx::canvas::bgra_to_0rgb(&canvas.pixels, &mut buffer, w as usize);
     }
     let convert = start.elapsed();
     std::hint::black_box(&buffer);
@@ -77,12 +73,12 @@ fn main() {
         100.0
     );
     println!(
-        "BGRA -> 0RGB 640x480 (byte-wise): {:.1} µs/frame, {:.0} MB/s",
+        "BGRA -> 0RGB 640x480 (shipped): {:.1} µs/frame, {:.0} MB/s",
         per(convert),
         surface_bytes * ITERS as f64 / convert.as_secs_f64() / 1e6
     );
     println!(
-        "BGRA -> 0RGB 640x480 (word mask): {:.1} µs/frame, {:.0} MB/s ({:+.1}% vs byte-wise)",
+        "BGRA -> 0RGB 640x480 (word mask): {:.1} µs/frame, {:.0} MB/s ({:+.1}% vs shipped)",
         per(masked),
         surface_bytes * ITERS as f64 / masked.as_secs_f64() / 1e6,
         (masked.as_secs_f64() / convert.as_secs_f64() - 1.0) * 100.0

@@ -16,24 +16,52 @@ pub enum Who {
     Global,
 }
 
+/// The VM's view of instances: resolve names, dispatch builtins, select
+/// `with` targets. One implementation per runtime (`gmrt::world::World`).
 pub trait Host {
     /// Read a variable on an instance. `None` means "no such variable"; an
     /// error is "not a variable at all" (the runner's wrong-name error).
-    fn instance_get(&mut self, who: Who, name: &str, index: Option<u32>) -> Result<Option<Value>, Error>;
+    fn instance_get(
+        &mut self,
+        who: Who,
+        name: &str,
+        index: Option<u32>,
+    ) -> Result<Option<Value>, Error>;
     /// Write a variable; `Ok(false)` when the instance has no such variable and
     /// it should be created.
-    fn instance_set(&mut self, who: Who, name: &str, index: Option<u32>, value: Value) -> Result<bool, Error>;
+    fn instance_set(
+        &mut self,
+        who: Who,
+        name: &str,
+        index: Option<u32>,
+        value: Value,
+    ) -> Result<bool, Error>;
     /// Call a builtin, a script or a library function by name.
     fn call(&mut self, name: &str, args: &[Value]) -> Result<Value, Error>;
     /// Read `Object.field`: an object accessor resolves against the object
     /// table, not against self. Hosts that do not model objects refuse it.
-    fn object_get(&mut self, _object: &str, _field: &str, _index: Option<u32>) -> Result<Value, Error> {
-        Err(Error::Message("object access is not available in this host"))
+    fn object_get(
+        &mut self,
+        _object: &str,
+        _field: &str,
+        _index: Option<u32>,
+    ) -> Result<Value, Error> {
+        Err(Error::Message(
+            "object access is not available in this host",
+        ))
     }
 
     /// Write `Object.field`.
-    fn object_set(&mut self, _object: &str, _field: &str, _index: Option<u32>, _value: Value) -> Result<(), Error> {
-        Err(Error::Message("object access is not available in this host"))
+    fn object_set(
+        &mut self,
+        _object: &str,
+        _field: &str,
+        _index: Option<u32>,
+        _value: Value,
+    ) -> Result<(), Error> {
+        Err(Error::Message(
+            "object access is not available in this host",
+        ))
     }
 
     /// Instances selected by `with (target)`.

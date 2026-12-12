@@ -16,11 +16,13 @@
 //! ```
 
 use crate::container::Error;
-use crate::sprite::SPRITE_VERSION;
 use crate::stream::{latin1, need, u32_at, Decoded};
 
+/// The object record version this reader implements.
 pub const OBJECT_VERSION: u32 = 0x1ae;
+/// The event record version this reader implements.
 pub const EVENT_VERSION: u32 = 0x190;
+/// The action record version this reader implements.
 pub const ACTION_VERSION: u32 = 0x1b8;
 
 #[derive(Debug, Clone)]
@@ -237,7 +239,11 @@ pub fn read(decoded: &Decoded) -> Result<Object, Error> {
             for _ in 0..count {
                 actions.push(read_action(p, &mut at)?);
             }
-            events.push(Event { group: group as u32, kind, actions });
+            events.push(Event {
+                group: group as u32,
+                kind,
+                actions,
+            });
         }
     }
     if at != p.len() {
@@ -255,6 +261,3 @@ pub fn read(decoded: &Decoded) -> Result<Object, Error> {
         events,
     })
 }
-
-/// `SPRITE_VERSION` matters to objects only because their sprite fields index it.
-pub const SPRITE_RECORD_VERSION: u32 = SPRITE_VERSION;

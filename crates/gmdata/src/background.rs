@@ -8,6 +8,7 @@ use crate::container::Error;
 use crate::sprite::{read_bitmap, Bitmap};
 use crate::stream::{latin1, need, u32_at, Decoded};
 
+/// The background record version this reader implements.
 pub const BACKGROUND_VERSION: u32 = 0x2c6;
 
 #[derive(Debug, Clone)]
@@ -18,7 +19,10 @@ pub struct Background {
 
 /// Read a named record as a background, requiring exact consumption.
 pub fn read(decoded: &Decoded) -> Result<Background, Error> {
-    let name = decoded.name.as_ref().ok_or(Error::MissingName("background"))?;
+    let name = decoded
+        .name
+        .as_ref()
+        .ok_or(Error::MissingName("background"))?;
     let p = &decoded.payload;
     need(p, 0, 4)?;
     let version = u32_at(p, 0);

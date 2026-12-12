@@ -9,3 +9,9 @@
 # needs a different NDK revision.
 [target.aarch64-linux-android]
 rustflags = ["-C", "link-arg=-Wl,-z,max-page-size=16384"]
+
+# Web: simd128 autovectorization for the shipped wasm build (device-opt
+# pass 2026-12-12). Browsers have shipped +simd128 since 2021; the flag is
+# inert on native targets (config is target-scoped).
+[target.wasm32-unknown-unknown]
+rustflags = ["-C", "target-feature=+simd128"]

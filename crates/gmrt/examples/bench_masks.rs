@@ -32,9 +32,18 @@ unsafe impl GlobalAlloc for Counting {
 static A: Counting = Counting;
 
 fn main() {
-    let masks: usize = std::env::var("MASKS").ok().and_then(|v| v.parse().ok()).unwrap_or(300);
-    let edge: usize = std::env::var("EDGE").ok().and_then(|v| v.parse().ok()).unwrap_or(64);
-    let runs: usize = std::env::var("RUNS").ok().and_then(|v| v.parse().ok()).unwrap_or(200);
+    let masks: usize = std::env::var("MASKS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(300);
+    let edge: usize = std::env::var("EDGE")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(64);
+    let runs: usize = std::env::var("RUNS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(200);
 
     let sprite = SpriteInfo {
         width: edge as f64,

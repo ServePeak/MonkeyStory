@@ -18,7 +18,10 @@ fn truncation_is_reported_at_every_stage() {
     short[0x1E_8480..0x1E_8484].copy_from_slice(&HEADER_MAGIC.to_le_bytes());
     short[0x1E_8484..0x1E_8488].copy_from_slice(&VERSION.to_le_bytes());
     let header = find_header(&short).expect("header");
-    assert!(matches!(find_preamble(&short, header), Err(Error::NoPreamble)));
+    assert!(matches!(
+        find_preamble(&short, header),
+        Err(Error::NoPreamble)
+    ));
 }
 
 #[test]
@@ -91,7 +94,15 @@ fn every_truncation_of_the_real_file_that_parses_does_not_panic() {
     // Cut the real file at a spread of points and require a Result, never a
     // panic, from each stage.
     let bytes = image().expect("fixture present (G1: no vacuous skips)");
-    for cut in [0, 64, 0x1E_8480, 0x1E_8480 + 8, 0x22_C32B, 0x22_CE6F, bytes.len() / 2] {
+    for cut in [
+        0,
+        64,
+        0x1E_8480,
+        0x1E_8480 + 8,
+        0x22_C32B,
+        0x22_CE6F,
+        bytes.len() / 2,
+    ] {
         let piece = &bytes[..cut.min(bytes.len())];
         let _ = find_header(piece);
         if let Ok(header) = find_header(piece) {

@@ -61,11 +61,9 @@ fn overlapping_pairs(boxes: &[(i32, Box2)]) -> Vec<(usize, usize)> {
     // ascending slot order, which is exactly what sort_unstable + dedup did,
     // without a Vec allocation (and its growth) for every one of the room's
     // ~600 boxes. The pair order the events dispatch in is unchanged.
-    let mut seen = vec![0u64; (boxes.len() + 63) / 64];
+    let mut seen = vec![0u64; boxes.len().div_ceil(64)];
     for (a, (_, box_a)) in boxes.iter().enumerate() {
-        for word in &mut seen {
-            *word = 0;
-        }
+        seen.fill(0);
         let x0 = (box_a.left / CELL).floor() as i32;
         let x1 = (box_a.right / CELL).floor() as i32;
         let y0 = (box_a.top / CELL).floor() as i32;
@@ -115,7 +113,11 @@ fn cell_bounds(b: &Box2) -> (i32, i32, i32, i32) {
 /// The bitset and output buffer are caller-owned scratch space: rebuilding
 /// both for each of the room's ~600 boxes was a per-frame allocation storm.
 fn cell_candidates(
-    grid: &std::collections::HashMap<(i32, i32), Vec<usize>>,
+    grid: &std::collections::HashMap<
+        (i32, i32),
+        Vec<usize>,
+        std::hash::BuildHasherDefault<crate::world::IdHasher>,
+    >,
     a: usize,
     boxes: &[(i32, Box2)],
     seen: &mut [u64],
@@ -167,12 +169,26 @@ type PairKey = (usize, usize, usize, usize);
 #[derive(Debug, Default)]
 pub struct CollisionScratch {
     boxes: Vec<(i32, Box2)>,
-    grid: std::collections::HashMap<(i32, i32), Vec<usize>>,
-    local_slot: std::collections::HashMap<i32, usize>,
-    slot_of: std::collections::HashMap<i32, usize>,
+    // Cheap hasher (loop iteration 10 variant): grid iteration order is
+    // never observed (candidates come out bitset-ascending; reset clears
+    // in any order), and local_slot/processed are lookup-only.
+    grid: std::collections::HashMap<
+        (i32, i32),
+        Vec<usize>,
+        std::hash::BuildHasherDefault<crate::world::IdHasher>,
+    >,
+    local_slot: crate::world::IdMap<usize>,
+    slot_of: crate::world::IdMap<usize>,
+    // Slot (into `boxes`) -> object index, filled once per phase from the
+    // same walk that builds `local_slot`'s ids: object is immutable for a
+    // box slot across the phase (refresh only rewrites the box), so
+    // enqueue/pair_key/dispatch read this instead of 2-4 get_ref probes
+    // per surviving pair.
+    box_object: Vec<usize>,
     dirty: std::collections::HashSet<i32>,
     pending: std::collections::BTreeMap<PairKey, (usize, usize)>,
-    processed: std::collections::HashSet<PairKey>,
+    processed:
+        std::collections::HashSet<PairKey, std::hash::BuildHasherDefault<crate::world::IdHasher>>,
     seen: Vec<u64>,
     candidates: Vec<usize>,
     moved: Vec<i32>,
@@ -199,15 +215,16 @@ impl CollisionScratch {
 
 fn pair_key(
     world: &World,
-    local_slot: &std::collections::HashMap<i32, usize>,
+    local_slot: &crate::world::IdMap<usize>,
     boxes: &[(i32, Box2)],
+    box_object: &[usize],
     a: usize,
     b: usize,
 ) -> Option<PairKey> {
     let ida = boxes[a].0;
     let idb = boxes[b].0;
-    let oa = world.get_ref(ida)?.object;
-    let ob = world.get_ref(idb)?.object;
+    let oa = *box_object.get(a)?;
+    let ob = *box_object.get(b)?;
     let local = |id: i32, object: usize| {
         local_slot.get(&id).copied().unwrap_or_else(|| {
             world
@@ -226,10 +243,14 @@ fn pair_key(
 
 fn enqueue(
     world: &World,
-    local_slot: &std::collections::HashMap<i32, usize>,
+    local_slot: &crate::world::IdMap<usize>,
     boxes: &[(i32, Box2)],
+    box_object: &[usize],
     pending: &mut std::collections::BTreeMap<PairKey, (usize, usize)>,
-    processed: &std::collections::HashSet<PairKey>,
+    processed: &std::collections::HashSet<
+        PairKey,
+        std::hash::BuildHasherDefault<crate::world::IdHasher>,
+    >,
     a: usize,
     b: usize,
 ) {
@@ -237,8 +258,8 @@ fn enqueue(
     // class policy is symmetric), so a disallowed pair can be dropped here
     // instead of costing a PairKey build, a BTreeMap insert and a later
     // `allows` check in the main loop for every overlapping pair.
-    let oa = world.get_ref(boxes[a].0).map(|i| i.object);
-    let ob = world.get_ref(boxes[b].0).map(|i| i.object);
+    let oa = box_object.get(a).copied();
+    let ob = box_object.get(b).copied();
     if let (Some(oa), Some(ob)) = (oa, ob) {
         let allowed = world
             .collision_table
@@ -249,7 +270,7 @@ fn enqueue(
             return;
         }
     }
-    if let Some(key) = pair_key(world, local_slot, boxes, a, b) {
+    if let Some(key) = pair_key(world, local_slot, boxes, box_object, a, b) {
         if !processed.contains(&key) {
             let (lo, hi) = if a < b { (a, b) } else { (b, a) };
             pending.entry(key).or_insert((lo, hi));
@@ -257,17 +278,9 @@ fn enqueue(
     }
 }
 
-/// Run the collision phase: every overlapping pair, in the runner's
-/// object-grouped order, tested at its own turn like `FUN_00539bb4`. A uniform
-/// grid keeps the candidate walk local; instances moved by an earlier event
-/// are refreshed in the grid and can create new pairs for later turns.
-pub fn phase(world: &mut World) -> Result<Vec<(i32, i32)>, Error> {
-    if world.collision_table.is_none() {
-        world.collision_table = Some(std::sync::Arc::new(
-            crate::collision_table::CollisionTable::from_defs(&world.objects),
-        ));
-    }
-    let mut s = world.collision_scratch.replace(CollisionScratch::default());
+/// Seed the broad phase: fill the grid, local slots and candidate pairs,
+/// and queue every plausible pair for its turn.
+fn seed_candidates(world: &mut World, s: &mut CollisionScratch) {
     s.reset();
     {
         let cached = world.boxes();
@@ -289,8 +302,19 @@ pub fn phase(world: &mut World) -> Result<Vec<(i32, i32)>, Error> {
             s.local_slot.insert(*id, slot);
         }
     }
+    // Slot -> object for the boxes vec, once per phase (object never
+    // changes for a box slot during the phase; refresh rewrites only
+    // the box). One get_ref per box replaces 2-4 per surviving pair in
+    // enqueue/pair_key below.
+    s.box_object.clear();
+    s.box_object.extend(
+        s.boxes
+            .iter()
+            .map(|(id, _)| world.get_ref(*id).map(|i| i.object).unwrap_or(usize::MAX)),
+    );
+    debug_assert_eq!(s.box_object.len(), s.boxes.len());
     s.seen.clear();
-    s.seen.resize((s.boxes.len() + 63) / 64, 0);
+    s.seen.resize(s.boxes.len().div_ceil(64), 0);
     for a in 0..s.boxes.len() {
         cell_candidates(&s.grid, a, &s.boxes, &mut s.seen, &mut s.candidates);
         for index in 0..s.candidates.len() {
@@ -300,6 +324,7 @@ pub fn phase(world: &mut World) -> Result<Vec<(i32, i32)>, Error> {
                     world,
                     &s.local_slot,
                     &s.boxes,
+                    &s.box_object,
                     &mut s.pending,
                     &s.processed,
                     a,
@@ -311,15 +336,32 @@ pub fn phase(world: &mut World) -> Result<Vec<(i32, i32)>, Error> {
     s.slot_of.clear();
     s.slot_of
         .extend(s.boxes.iter().enumerate().map(|(i, (id, _))| (*id, i)));
+}
 
+/// Run the collision phase: every overlapping pair, in the runner's
+/// object-grouped order, tested at its own turn like `FUN_00539bb4`. A uniform
+/// grid keeps the candidate walk local; instances moved by an earlier event
+/// are refreshed in the grid and can create new pairs for later turns.
+pub fn phase(world: &mut World) -> Result<Vec<(i32, i32)>, Error> {
+    if world.collision_table.is_none() {
+        world.collision_table = Some(std::sync::Arc::new(
+            crate::collision_table::CollisionTable::from_defs(&world.objects),
+        ));
+    }
+    let mut s = world.collision_scratch.replace(CollisionScratch::default());
+    seed_candidates(world, &mut s);
     // Refresh one instance in the grid after an event moved it.
     fn refresh(
         world: &World,
         id: i32,
         boxes: &mut [(i32, Box2)],
-        grid: &mut std::collections::HashMap<(i32, i32), Vec<usize>>,
+        grid: &mut std::collections::HashMap<
+            (i32, i32),
+            Vec<usize>,
+            std::hash::BuildHasherDefault<crate::world::IdHasher>,
+        >,
         dirty: &mut std::collections::HashSet<i32>,
-        slot_of: &std::collections::HashMap<i32, usize>,
+        slot_of: &crate::world::IdMap<usize>,
     ) -> Option<usize> {
         if !dirty.remove(&id) {
             return slot_of.get(&id).copied();
@@ -350,14 +392,29 @@ pub fn phase(world: &mut World) -> Result<Vec<(i32, i32)>, Error> {
         s.processed.insert(key);
         let mut ida = s.boxes[a].0;
         let mut idb = s.boxes[b].0;
-        refresh(world, ida, &mut s.boxes, &mut s.grid, &mut s.dirty, &s.slot_of);
-        refresh(world, idb, &mut s.boxes, &mut s.grid, &mut s.dirty, &s.slot_of);
+        refresh(
+            world,
+            ida,
+            &mut s.boxes,
+            &mut s.grid,
+            &mut s.dirty,
+            &s.slot_of,
+        );
+        refresh(
+            world,
+            idb,
+            &mut s.boxes,
+            &mut s.grid,
+            &mut s.dirty,
+            &s.slot_of,
+        );
         if !s.boxes[a].1.overlaps(&s.boxes[b].1) {
             continue;
         }
-        let (Some((mut oa, _)), Some((mut ob, _))) =
-            (world.object_and_slot(ida), world.object_and_slot(idb))
-        else { continue };
+        let (mut oa, mut ob) = (s.box_object[a], s.box_object[b]);
+        if oa == usize::MAX || ob == usize::MAX {
+            continue;
+        }
         // `FUN_00539bb4` takes instA from objA and instB from objB, with
         // objA being the lower object index in the pair table. It fires
         // A's event before B's, so bind self in that order.
@@ -389,15 +446,29 @@ pub fn phase(world: &mut World) -> Result<Vec<(i32, i32)>, Error> {
             continue;
         }
         if crate::debug::flags().coll_trace {
-            let pa = world.get_ref(ida).map(|i| (i.x, i.y, i.vspeed)).unwrap_or_default();
+            let pa = world
+                .get_ref(ida)
+                .map(|i| (i.x, i.y, i.vspeed))
+                .unwrap_or_default();
             let pb = world.get_ref(idb).map(|i| (i.x, i.y)).unwrap_or_default();
-            eprintln!("[COLL] pair {} obj{} {:?} vs {} obj{} {:?}", ida, oa, pa, idb, ob, pb);
+            eprintln!(
+                "[COLL] pair {} obj{} {:?} vs {} obj{} {:?}",
+                ida, oa, pa, idb, ob, pb
+            );
         }
         s.pairs.push((ida, idb));
         // Only actors whose transform actually changed need their grid cells
         // and pairs recomputed. Most pairs do not move either actor.
         let state_of = |w: &World, id: i32| {
-            w.get_ref(id).map(|i| (i.x, i.y, i.sprite_index, i.image_index.floor() as i64, i.object))
+            w.get_ref(id).map(|i| {
+                (
+                    i.x,
+                    i.y,
+                    i.sprite_index,
+                    i.image_index.floor() as i64,
+                    i.object,
+                )
+            })
         };
         let before_a = state_of(world, ida);
         let before_b = state_of(world, idb);
@@ -433,18 +504,29 @@ pub fn phase(world: &mut World) -> Result<Vec<(i32, i32)>, Error> {
         s.moved.extend(s.dirty.iter().copied());
         for index in 0..s.moved.len() {
             let id = s.moved[index];
-            let Some(slot) = refresh(world, id, &mut s.boxes, &mut s.grid, &mut s.dirty, &s.slot_of)
-            else {
+            let Some(slot) = refresh(
+                world,
+                id,
+                &mut s.boxes,
+                &mut s.grid,
+                &mut s.dirty,
+                &s.slot_of,
+            ) else {
                 continue;
             };
             cell_candidates(&s.grid, slot, &s.boxes, &mut s.seen, &mut s.candidates);
             for index in 0..s.candidates.len() {
                 let other = s.candidates[index];
-                let (lo, hi) = if other < slot { (other, slot) } else { (slot, other) };
+                let (lo, hi) = if other < slot {
+                    (other, slot)
+                } else {
+                    (slot, other)
+                };
                 enqueue(
                     world,
                     &s.local_slot,
                     &s.boxes,
+                    &s.box_object,
                     &mut s.pending,
                     &s.processed,
                     lo,
@@ -463,7 +545,12 @@ mod tests {
     use super::*;
 
     fn b(left: f64, top: f64, right: f64, bottom: f64) -> Box2 {
-        Box2 { left, top, right, bottom }
+        Box2 {
+            left,
+            top,
+            right,
+            bottom,
+        }
     }
 
     /// Kills: a grid that drops pairs whose boxes only touch at a cell
@@ -472,11 +559,11 @@ mod tests {
     fn the_grid_finds_exactly_the_pairs_the_brute_force_walk_finds() {
         let boxes = vec![
             (1, b(0.0, 0.0, 10.0, 10.0)),
-            (2, b(10.0, 5.0, 20.0, 15.0)),   // touches box 1 at x=10
-            (3, b(127.0, 0.0, 130.0, 4.0)),  // straddles a cell boundary
-            (4, b(128.0, 1.0, 140.0, 3.0)),  // overlaps box 3, other cell
+            (2, b(10.0, 5.0, 20.0, 15.0)),  // touches box 1 at x=10
+            (3, b(127.0, 0.0, 130.0, 4.0)), // straddles a cell boundary
+            (4, b(128.0, 1.0, 140.0, 3.0)), // overlaps box 3, other cell
             (5, b(500.0, 500.0, 510.0, 510.0)),
-            (6, b(-5.0, -5.0, 1.0, 1.0)),    // negative cells
+            (6, b(-5.0, -5.0, 1.0, 1.0)), // negative cells
         ];
         let mut expected = Vec::new();
         for a in 0..boxes.len() {

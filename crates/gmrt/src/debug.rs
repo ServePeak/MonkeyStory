@@ -7,6 +7,8 @@
 use std::sync::OnceLock;
 
 #[derive(Debug)]
+/// Diagnostic switches, read from the environment once per process. All
+/// off by default; `trace` gates the per-frame stderr narration.
 pub struct Flags {
     pub trace: bool,
     pub trace_rect: bool,
@@ -22,6 +24,7 @@ fn read(name: &str) -> bool {
     std::env::var_os(name).is_some()
 }
 
+/// The process-wide flags, parsed from the environment on first use.
 pub fn flags() -> &'static Flags {
     static FLAGS: OnceLock<Flags> = OnceLock::new();
     FLAGS.get_or_init(|| Flags {

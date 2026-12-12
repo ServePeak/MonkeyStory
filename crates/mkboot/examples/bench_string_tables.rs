@@ -91,7 +91,11 @@ fn main() {
     let mut local = Shared::shared(Arc::clone(&shared_resources));
     local.insert("room-local".into(), 1.0);
     assert_eq!(local.len(), RESOURCES + 1, "the write lands locally");
-    assert_eq!(shared_resources.len(), RESOURCES, "the game table is untouched");
+    assert_eq!(
+        shared_resources.len(),
+        RESOURCES,
+        "the game table is untouched"
+    );
 
     let layer = BackgroundLayer {
         enabled: true,

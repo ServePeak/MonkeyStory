@@ -16,10 +16,7 @@ pub struct Script {
 
 /// Read a named record as a script.
 pub fn read(decoded: &Decoded) -> Result<Script, Error> {
-    let name = decoded
-        .name
-        .as_ref()
-        .ok_or(Error::MissingName("script"))?;
+    let name = decoded.name.as_ref().ok_or(Error::MissingName("script"))?;
     let p = &decoded.payload;
     need(p, 0, 8)?;
     let len = u32_at(p, 4) as usize;

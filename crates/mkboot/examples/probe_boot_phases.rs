@@ -21,7 +21,10 @@ fn timed<T>(label: &str, mut f: impl FnMut() -> T) -> T {
             out = Some(r);
         }
     }
-    println!("{label}: {:.1} ms (min of 3, VM warm cache)", best.as_secs_f64() * 1e3);
+    println!(
+        "{label}: {:.1} ms (min of 3, VM warm cache)",
+        best.as_secs_f64() * 1e3
+    );
     out.unwrap()
 }
 
@@ -58,7 +61,10 @@ fn main() {
         }
     }
     walk(&dir.join("blobs"), &mut blobs);
-    let total_comp: u64 = blobs.iter().map(|p| std::fs::metadata(p).unwrap().len()).sum();
+    let total_comp: u64 = blobs
+        .iter()
+        .map(|p| std::fs::metadata(p).unwrap().len())
+        .sum();
     println!("blobs: {} files, {} B compressed", blobs.len(), total_comp);
     let _ = timed("tree all blobs read (compressed only)", || {
         let mut total = 0usize;
@@ -71,7 +77,9 @@ fn main() {
         let mut total = 0usize;
         for p in &blobs {
             let stored = std::fs::read(p).unwrap();
-            total += miniz_oxide::inflate::decompress_to_vec_zlib(&stored).unwrap().len();
+            total += miniz_oxide::inflate::decompress_to_vec_zlib(&stored)
+                .unwrap()
+                .len();
         }
         total
     });
@@ -85,7 +93,9 @@ fn main() {
             if let Some(a) = &s.audio {
                 let id = std::sync::Arc::as_ptr(a) as *const u8 as usize;
                 if seen.insert(id) {
-                    total += miniz_oxide::inflate::decompress_to_vec_zlib(a).unwrap_or_default().len();
+                    total += miniz_oxide::inflate::decompress_to_vec_zlib(a)
+                        .unwrap_or_default()
+                        .len();
                 }
             }
         }
@@ -102,7 +112,9 @@ fn main() {
                 .par_iter()
                 .map(|p| {
                     let stored = std::fs::read(p).unwrap();
-                    miniz_oxide::inflate::decompress_to_vec_zlib(&stored).unwrap().len()
+                    miniz_oxide::inflate::decompress_to_vec_zlib(&stored)
+                        .unwrap()
+                        .len()
                 })
                 .sum::<usize>()
         });

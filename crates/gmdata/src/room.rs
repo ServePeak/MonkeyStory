@@ -19,6 +19,7 @@
 use crate::container::Error;
 use crate::stream::{latin1, need, u32_at, Decoded};
 
+/// The room record version this reader implements.
 pub const ROOM_VERSION: u32 = 0x21d;
 
 /// One of a room's eight background layers, in the order `CRoom` stores them.

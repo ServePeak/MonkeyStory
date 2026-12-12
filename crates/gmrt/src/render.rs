@@ -86,12 +86,9 @@ impl Renderer for Recording {
     fn ops(&mut self, ops: &[crate::draw::Op]) {
         self.ops += ops.len();
         for op in ops {
-            match op {
-                crate::draw::Op::Sprite { sprite, alpha, .. } => {
-                    self.instances.push(*sprite);
-                    self.alphas.push(*alpha);
-                }
-                _ => {}
+            if let crate::draw::Op::Sprite { sprite, alpha, .. } = op {
+                self.instances.push(*sprite);
+                self.alphas.push(*alpha);
             }
         }
     }

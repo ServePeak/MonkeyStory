@@ -52,34 +52,46 @@ impl MusicPlayer {
         {
             let _ = dir;
             return if backend.play_music(name, name, looping) {
-                Outcome::Playing { path: name.to_string() }
+                Outcome::Playing {
+                    path: name.to_string(),
+                }
             } else {
-                Outcome::Refused { path: name.to_string() }
+                Outcome::Refused {
+                    path: name.to_string(),
+                }
             };
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
-        let cached = self.paths.get(name).filter(|p| std::path::Path::new(p).is_file()).cloned();
-        let path = match cached {
-            Some(p) => p,
-            None => {
-                if std::fs::create_dir_all(dir).is_err() {
-                    return Outcome::Refused { path: dir.display().to_string() };
+            let cached = self
+                .paths
+                .get(name)
+                .filter(|p| std::path::Path::new(p).is_file())
+                .cloned();
+            let path = match cached {
+                Some(p) => p,
+                None => {
+                    if std::fs::create_dir_all(dir).is_err() {
+                        return Outcome::Refused {
+                            path: dir.display().to_string(),
+                        };
+                    }
+                    let file = dir.join(format!("{}{}", entry.name, entry.extension));
+                    if std::fs::write(&file, &entry.bytes).is_err() {
+                        return Outcome::Refused {
+                            path: file.display().to_string(),
+                        };
+                    }
+                    let p = file.display().to_string();
+                    self.paths.insert(name.to_string(), p.clone());
+                    p
                 }
-                let file = dir.join(format!("{}{}", entry.name, entry.extension));
-                if std::fs::write(&file, &entry.bytes).is_err() {
-                    return Outcome::Refused { path: file.display().to_string() };
-                }
-                let p = file.display().to_string();
-                self.paths.insert(name.to_string(), p.clone());
-                p
+            };
+            if backend.play_music(name, &path, looping) {
+                Outcome::Playing { path }
+            } else {
+                Outcome::Refused { path }
             }
-        };
-        if backend.play_music(name, &path, looping) {
-            Outcome::Playing { path }
-        } else {
-            Outcome::Refused { path }
-        }
         }
     }
 

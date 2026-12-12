@@ -118,7 +118,12 @@ impl MobileHost {
         typed.push_str(text);
         // Reflect the characters in the edit field while the prompt is shown.
         let mut state = self.shared.lock();
-        if state.current.as_ref().map(|m| m.input.is_some()).unwrap_or(false) {
+        if state
+            .current
+            .as_ref()
+            .map(|m| m.input.is_some())
+            .unwrap_or(false)
+        {
             state.typed.push_str(text);
         }
     }
@@ -127,7 +132,9 @@ impl MobileHost {
     fn overlay(&self, canvas: &mut gmgfx::canvas::Canvas, font: Option<&gmdata::font::Font>) {
         let Some(font) = font else { return };
         let state = self.shared.lock();
-        let Some(message) = state.current.as_ref() else { return };
+        let Some(message) = state.current.as_ref() else {
+            return;
+        };
         let (w, h) = (canvas.width, canvas.height);
         let bw = message_bounds(w, state.style.width, 20);
         let bh = message_bounds(h, state.style.height, 10);
@@ -153,13 +160,21 @@ impl MobileHost {
         }
         if message.input.is_some() {
             pen_y += 6.0;
-            let value = if state.typed.is_empty() { &message.default } else { &state.typed };
+            let value = if state.typed.is_empty() {
+                &message.default
+            } else {
+                &state.typed
+            };
             for x in (x0 + 12)..(x0 + bw.saturating_sub(12)) {
                 canvas.set(x as i64, pen_y as i64, white);
             }
             gmgfx::text::draw_text(canvas, font, value, (x0 + 14) as f64, pen_y + 4.0, white);
         }
-        let hint = if message.input.is_some() { "type + tap to send" } else { "tap / Enter to close" };
+        let hint = if message.input.is_some() {
+            "type + tap to send"
+        } else {
+            "tap / Enter to close"
+        };
         gmgfx::text::draw_text(
             canvas,
             font,
@@ -183,12 +198,19 @@ impl MessageHost for MobileHost {
         let typed = if message.input.is_some() {
             let mut pending = self.typed.lock();
             let pending = std::mem::take(&mut *pending);
-            if pending.is_empty() { message.default.clone() } else { pending }
+            if pending.is_empty() {
+                message.default.clone()
+            } else {
+                pending
+            }
         } else {
             message.default.clone()
         };
         state.typed = typed.clone();
-        Answer { button: 0, text: typed }
+        Answer {
+            button: 0,
+            text: typed,
+        }
     }
 
     fn set_style(&mut self, style: &Style) {
@@ -203,13 +225,21 @@ impl Scene {
         slot: usize,
         carried: Vec<gmrt::instance::Instance>,
         first_boot: bool,
-        globals: Option<(f64, f64, f64, std::collections::HashMap<String, gmvm::value::Value>, u32)>,
+        globals: Option<(
+            f64,
+            f64,
+            f64,
+            std::collections::HashMap<String, gmvm::value::Value>,
+            u32,
+        )>,
         draw: Option<gmrt::draw::State>,
         canvas: Option<gmgfx::canvas::Canvas>,
         audio: &mut Option<Box<dyn gmrt::audio::Backend>>,
         host: &MobileHost,
     ) -> Result<Scene, Box<dyn std::error::Error>> {
-        Self::enter_with(game, assets, slot, carried, first_boot, globals, draw, canvas, audio, host, None)
+        Self::enter_with(
+            game, assets, slot, carried, first_boot, globals, draw, canvas, audio, host, None,
+        )
     }
 
     /// A `game_load` handover. The runner's reload state (`-300` ->
@@ -227,7 +257,19 @@ impl Scene {
         audio: &mut Option<Box<dyn gmrt::audio::Backend>>,
         host: &MobileHost,
     ) -> Result<Scene, Box<dyn std::error::Error>> {
-        Self::enter_with(game, assets, slot, Vec::new(), false, None, draw, canvas, audio, host, Some((save, rng)))
+        Self::enter_with(
+            game,
+            assets,
+            slot,
+            Vec::new(),
+            false,
+            None,
+            draw,
+            canvas,
+            audio,
+            host,
+            Some((save, rng)),
+        )
     }
 
     fn enter_with(
@@ -236,7 +278,13 @@ impl Scene {
         slot: usize,
         carried: Vec<gmrt::instance::Instance>,
         first_boot: bool,
-        globals: Option<(f64, f64, f64, std::collections::HashMap<String, gmvm::value::Value>, u32)>,
+        globals: Option<(
+            f64,
+            f64,
+            f64,
+            std::collections::HashMap<String, gmvm::value::Value>,
+            u32,
+        )>,
         draw: Option<gmrt::draw::State>,
         canvas: Option<gmgfx::canvas::Canvas>,
         audio: &mut Option<Box<dyn gmrt::audio::Backend>>,
@@ -273,7 +321,9 @@ impl Scene {
             let save_room = save.room;
             world.pending_load = Some(save);
             if !world.apply_pending_load() {
-                return Err(format!("the save names room {save_room}, but {slot} was entered").into());
+                return Err(
+                    format!("the save names room {save_room}, but {slot} was entered").into(),
+                );
             }
         } else {
             // The room's Create/Room Start events read the game-wide counters and
@@ -319,7 +369,12 @@ impl Scene {
                 layers: &room.backgrounds,
                 room: (room.width, room.height),
             };
-            let _ = gmrt::frame::draw(&mut world, &mut renderer, (room.width, room.height), Some(&background));
+            let _ = gmrt::frame::draw(
+                &mut world,
+                &mut renderer,
+                (room.width, room.height),
+                Some(&background),
+            );
         }
         Ok(Scene {
             slot,
@@ -381,7 +436,17 @@ impl Scene {
         ));
         let next = if let Some(save) = loaded {
             *audio = Some(self.world.audio_for_handover());
-            Scene::enter_loaded(game, assets, slot, save, self.world.rng, Some(draw), canvas.take(), audio, host)
+            Scene::enter_loaded(
+                game,
+                assets,
+                slot,
+                save,
+                self.world.rng,
+                Some(draw),
+                canvas.take(),
+                audio,
+                host,
+            )
         } else {
             // `FUN_0053e270(1)` on a restart fires Room End and Game End; a
             // plain room change (`first_boot == false`) fires Room End only.
@@ -396,7 +461,11 @@ impl Scene {
                 slot,
                 carried,
                 first_boot,
-                if first_boot { None } else { Some((lives, score, health, globals, rng)) },
+                if first_boot {
+                    None
+                } else {
+                    Some((lives, score, health, globals, rng))
+                },
                 Some(draw),
                 canvas.take(),
                 audio,
@@ -413,8 +482,7 @@ impl Scene {
                 eprintln!("handover to room {slot} failed: {e}");
                 // The failed entry consumed the surface; give the room we stay
                 // in one of its own size rather than a zero-sized canvas.
-                self.renderer.canvas =
-                    gmgfx::canvas::Canvas::new(self.surface.0, self.surface.1);
+                self.renderer.canvas = gmgfx::canvas::Canvas::new(self.surface.0, self.surface.1);
                 false
             }
         }
@@ -424,36 +492,90 @@ impl Scene {
 /// The Windows virtual-key numbers the game's own events use, mapped
 /// from winit's physical-key positions.
 fn vk_code(key: PhysicalKey) -> Option<u32> {
-    let PhysicalKey::Code(code) = key else { return None };
+    let PhysicalKey::Code(code) = key else {
+        return None;
+    };
     use winit::keyboard::KeyCode as K;
     Some(match code {
-        K::KeyA => 65, K::KeyB => 66, K::KeyC => 67, K::KeyD => 68,
-        K::KeyE => 69, K::KeyF => 70, K::KeyG => 71, K::KeyH => 72,
-        K::KeyI => 73, K::KeyJ => 74, K::KeyK => 75, K::KeyL => 76,
-        K::KeyM => 77, K::KeyN => 78, K::KeyO => 79, K::KeyP => 80,
-        K::KeyQ => 81, K::KeyR => 82, K::KeyS => 83, K::KeyT => 84,
-        K::KeyU => 85, K::KeyV => 86, K::KeyW => 87, K::KeyX => 88,
-        K::KeyY => 89, K::KeyZ => 90,
-        K::Digit0 => 48, K::Digit1 => 49, K::Digit2 => 50, K::Digit3 => 51,
-        K::Digit4 => 52, K::Digit5 => 53, K::Digit6 => 54, K::Digit7 => 55,
-        K::Digit8 => 56, K::Digit9 => 57,
-        K::Space => 32, K::Enter => 13, K::Backspace => 8,
+        K::KeyA => 65,
+        K::KeyB => 66,
+        K::KeyC => 67,
+        K::KeyD => 68,
+        K::KeyE => 69,
+        K::KeyF => 70,
+        K::KeyG => 71,
+        K::KeyH => 72,
+        K::KeyI => 73,
+        K::KeyJ => 74,
+        K::KeyK => 75,
+        K::KeyL => 76,
+        K::KeyM => 77,
+        K::KeyN => 78,
+        K::KeyO => 79,
+        K::KeyP => 80,
+        K::KeyQ => 81,
+        K::KeyR => 82,
+        K::KeyS => 83,
+        K::KeyT => 84,
+        K::KeyU => 85,
+        K::KeyV => 86,
+        K::KeyW => 87,
+        K::KeyX => 88,
+        K::KeyY => 89,
+        K::KeyZ => 90,
+        K::Digit0 => 48,
+        K::Digit1 => 49,
+        K::Digit2 => 50,
+        K::Digit3 => 51,
+        K::Digit4 => 52,
+        K::Digit5 => 53,
+        K::Digit6 => 54,
+        K::Digit7 => 55,
+        K::Digit8 => 56,
+        K::Digit9 => 57,
+        K::Space => 32,
+        K::Enter => 13,
+        K::Backspace => 8,
         K::ShiftLeft | K::ShiftRight => 16,
         K::ControlLeft | K::ControlRight => 17,
         K::AltLeft | K::AltRight => 18,
         K::Escape => 27,
-        K::ArrowLeft => 37, K::ArrowUp => 38, K::ArrowRight => 39, K::ArrowDown => 40,
-        K::F1 => 112, K::F2 => 113, K::F3 => 114, K::F4 => 115,
-        K::F5 => 116, K::F6 => 117, K::F7 => 118, K::F8 => 119,
-        K::F9 => 120, K::F10 => 121, K::F11 => 122, K::F12 => 123,
+        K::ArrowLeft => 37,
+        K::ArrowUp => 38,
+        K::ArrowRight => 39,
+        K::ArrowDown => 40,
+        K::F1 => 112,
+        K::F2 => 113,
+        K::F3 => 114,
+        K::F4 => 115,
+        K::F5 => 116,
+        K::F6 => 117,
+        K::F7 => 118,
+        K::F8 => 119,
+        K::F9 => 120,
+        K::F10 => 121,
+        K::F11 => 122,
+        K::F12 => 123,
         // The game binds these too; dropping them made mobile silently ignore
         // menu/scroll keys the desktop front end sends.
-        K::PageUp => 33, K::PageDown => 34, K::End => 35, K::Home => 36,
-        K::Insert => 45, K::Delete => 46,
-        K::Numpad0 => 96, K::Numpad1 => 97, K::Numpad2 => 98, K::Numpad3 => 99,
-        K::Numpad4 => 100, K::Numpad5 => 101, K::Numpad6 => 102, K::Numpad7 => 103,
-        K::Numpad8 => 104, K::Numpad9 => 105,
-        K::NumpadAdd => 107, K::NumpadDecimal => 110,
+        K::PageUp => 33,
+        K::PageDown => 34,
+        K::End => 35,
+        K::Home => 36,
+        K::Insert => 45,
+        K::Delete => 46,
+        K::Numpad0 => 96,
+        K::Numpad1 => 97,
+        K::Numpad2 => 98,
+        K::Numpad3 => 99,
+        K::Numpad4 => 100,
+        K::Numpad5 => 101,
+        K::Numpad6 => 102,
+        K::Numpad7 => 103,
+        K::Numpad8 => 104,
+        K::Numpad9 => 105,
+        K::NumpadAdd => 107,
+        K::NumpadDecimal => 110,
         _ => return None,
     })
 }
@@ -508,11 +630,7 @@ impl App {
     /// The window's pixels to the room's surface: the game's own
     /// coordinates the events read.
     fn to_surface(&self, x: f64, y: f64) -> (f64, f64) {
-        let (sw, sh) = self
-            .scene
-            .as_ref()
-            .map(|s| s.surface)
-            .unwrap_or((640, 480));
+        let (sw, sh) = self.scene.as_ref().map(|s| s.surface).unwrap_or((640, 480));
         let (sx, sy) = match self.window.as_ref().map(|w| w.inner_size()) {
             Some(size) if size.width > 0 && size.height > 0 => (
                 x * sw as f64 / size.width as f64,
@@ -531,7 +649,6 @@ impl App {
             None => (sx, sy),
         }
     }
-
 
     fn boot(&mut self, event_loop: &ActiveEventLoop) {
         if self.game.is_none() {
@@ -586,9 +703,23 @@ impl App {
                         Some(Box::new(NullBackend::new()))
                     }
                 };
-                match Scene::enter(game, assets, slot, Vec::new(), true, None, None, None, &mut audio, &self.host) {
+                match Scene::enter(
+                    game,
+                    assets,
+                    slot,
+                    Vec::new(),
+                    true,
+                    None,
+                    None,
+                    None,
+                    &mut audio,
+                    &self.host,
+                ) {
                     Ok(scene) => {
-                        eprintln!("booted: {} ({}x{})", scene.name, scene.surface.0, scene.surface.1);
+                        eprintln!(
+                            "booted: {} ({}x{})",
+                            scene.name, scene.surface.0, scene.surface.1
+                        );
                         self.scene = Some(scene);
                         // The first scene built the world and warmed every
                         // per-game cache; the runtime now works from the
@@ -610,9 +741,15 @@ impl App {
 
     /// One paced frame: run it, handle the room change, present.
     fn tick(&mut self, event_loop: &ActiveEventLoop) {
-        let Some(game) = self.game.as_ref() else { return };
-        let Some(assets) = self.assets.as_ref() else { return };
-        let Some(scene) = self.scene.as_mut() else { return };
+        let Some(game) = self.game.as_ref() else {
+            return;
+        };
+        let Some(assets) = self.assets.as_ref() else {
+            return;
+        };
+        let Some(scene) = self.scene.as_mut() else {
+            return;
+        };
         // Pace to the room's own speed, like the runner and the desktop
         // shell do.
         let speed = room_ref(game, scene.slot).speed.max(1) as u64;
@@ -636,6 +773,12 @@ impl App {
             wheel_up: std::mem::take(&mut self.wheel_up),
             wheel_down: std::mem::take(&mut self.wheel_down),
         };
+        // Pass-23 pre-raster skip, armed only with no message open
+        // (mirrors the desktop HUD gate: the overlay is painted into the
+        // canvas after `frame()`, outside the signature, so a skip under
+        // an open message could freeze stale box pixels). Set every tick
+        // so opening/closing a message takes effect immediately.
+        scene.world.skip_signature = !self.host.open();
         let target = scene.step(&input);
         // Read the flags after the frame: events dispatched during it are the
         // ones that requested the restart or quit.
@@ -649,7 +792,11 @@ impl App {
         } else if let Some(target) = target {
             // room_goto(-1) is room_restart: the runner repeats the current
             // room, not the title. An empty slot must not be entered.
-            let slot = if target < 0 { scene.slot } else { target as usize };
+            let slot = if target < 0 {
+                scene.slot
+            } else {
+                target as usize
+            };
             if game.rooms.get(slot).and_then(|r| r.as_ref()).is_none() {
                 eprintln!("room change to {slot} skipped: that room slot is empty");
             } else {
@@ -671,7 +818,8 @@ impl App {
         // Present the canvas (BGRA bytes) as 0RGB u32.
         if let (Some(window), Some(surface)) = (self.window.as_ref(), self.surface.as_mut()) {
             let (w, h) = (scene.surface.0, scene.surface.1);
-            if w > 0 && h > 0
+            if w > 0
+                && h > 0
                 && surface
                     .resize(NonZeroU32::new(w).unwrap(), NonZeroU32::new(h).unwrap())
                     .is_ok()
@@ -855,7 +1003,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// packages under `assets/`. The activity's AssetManager is the only path to
 /// it; writing it out once lets the unchanged `mkboot::load` read it.
 #[cfg(target_os = "android")]
-fn asset_exe_path(app: &winit::platform::android::activity::AndroidApp) -> Option<std::path::PathBuf> {
+fn asset_exe_path(
+    app: &winit::platform::android::activity::AndroidApp,
+) -> Option<std::path::PathBuf> {
     use std::io::Read;
     let manager = app.asset_manager();
     // Prefer the extracted tree (docs/gamedata-tree.md) when the APK carries it.
@@ -866,8 +1016,12 @@ fn asset_exe_path(app: &winit::platform::android::activity::AndroidApp) -> Optio
         if let Some(mut listing) = manager.open_dir(&d) {
             let mut name = [0u8; 512];
             while let Ok(n) = listing.read(&mut name) {
-                if n == 0 { break; }
-                let entry = String::from_utf8_lossy(&name[..n]).trim_end_matches('\0').to_string();
+                if n == 0 {
+                    break;
+                }
+                let entry = String::from_utf8_lossy(&name[..n])
+                    .trim_end_matches('\0')
+                    .to_string();
                 let rel = format!("{}/{}", d.to_string_lossy(), entry);
                 let rel_c = std::ffi::CString::new(rel.as_str()).ok()?;
                 if entry.ends_with(".z") || entry == "index.bin" || entry == "records.bin" {
@@ -875,7 +1029,9 @@ fn asset_exe_path(app: &winit::platform::android::activity::AndroidApp) -> Optio
                         let mut bytes = Vec::new();
                         if asset.read_to_end(&mut bytes).ok().is_some() {
                             let dest = root.join(&rel);
-                            if let Some(parent) = dest.parent() { std::fs::create_dir_all(parent).ok()?; }
+                            if let Some(parent) = dest.parent() {
+                                std::fs::create_dir_all(parent).ok()?;
+                            }
                             std::fs::write(&dest, &bytes).ok()?;
                         }
                     }
@@ -887,7 +1043,10 @@ fn asset_exe_path(app: &winit::platform::android::activity::AndroidApp) -> Optio
         }
     }
     if tree_ok && root.join("gamedata/index.bin").is_file() {
-        eprintln!("extracted gamedata tree from APK to {}", root.join("gamedata").display());
+        eprintln!(
+            "extracted gamedata tree from APK to {}",
+            root.join("gamedata").display()
+        );
         return Some(root.join("gamedata"));
     }
     let name = std::ffi::CString::new("MonkeyStoryv400.exe").ok()?;
@@ -906,7 +1065,10 @@ fn asset_exe_path(app: &winit::platform::android::activity::AndroidApp) -> Optio
 fn android_main(app: winit::platform::android::activity::AndroidApp) {
     use winit::platform::android::EventLoopBuilderExtAndroid;
     let exe = asset_exe_path(&app).unwrap_or_else(exe_path);
-    let event_loop = EventLoop::builder().with_android_app(app).build().expect("event loop");
+    let event_loop = EventLoop::builder()
+        .with_android_app(app)
+        .build()
+        .expect("event loop");
     let mut app_state = App::new(exe);
     event_loop.run_app(&mut app_state).expect("run");
 }
@@ -972,8 +1134,11 @@ mod decode_tests {
         let header = gmdata::container::find_header(&bytes).expect("header");
         let pre = gmdata::container::find_preamble(&bytes, header).expect("preamble");
         let data = bytes[pre.payload_offset..pre.payload_offset + pre.payload_len].to_vec();
-        let stream = gmdata::stream::parse(&gmdata::container::unshuffle(&pre, data).expect("key")).expect("stream");
-        stream.sections[0].records.iter()
+        let stream = gmdata::stream::parse(&gmdata::container::unshuffle(&pre, data).expect("key"))
+            .expect("stream");
+        stream.sections[0]
+            .records
+            .iter()
             .filter_map(|r| gmdata::sound::read(&r.decode().ok()?).ok())
             .collect()
     }
@@ -983,11 +1148,22 @@ mod decode_tests {
         let list = sounds();
         let jump = list.iter().find(|s| s.name == "Jump").expect("Jump sound");
         let jump = decode(&jump.audio.clone().unwrap_or_default()).expect("wav decodes");
-        assert!(jump.pcm.len() > 100, "Jump produced {} samples", jump.pcm.len());
+        assert!(
+            jump.pcm.len() > 100,
+            "Jump produced {} samples",
+            jump.pcm.len()
+        );
         assert_eq!(jump.sample_rate, 22_050, "the game's effects are 22.05 kHz");
-        let bgm = list.iter().find(|s| s.name == "HenesysBGM").expect("BGM sound");
+        let bgm = list
+            .iter()
+            .find(|s| s.name == "HenesysBGM")
+            .expect("BGM sound");
         let bgm = decode(&bgm.audio.clone().unwrap_or_default()).expect("mp3 decodes");
-        assert!(bgm.pcm.len() > 1000, "HenesysBGM produced {} samples", bgm.pcm.len());
+        assert!(
+            bgm.pcm.len() > 1000,
+            "HenesysBGM produced {} samples",
+            bgm.pcm.len()
+        );
         assert_eq!(bgm.sample_rate, 22_050, "the game's music is 22.05 kHz");
 
         // The AAudio device is 44.1 kHz: resampling doubles the sample count
@@ -1001,7 +1177,11 @@ mod decode_tests {
             *jump.pcm.last().expect("non-empty"),
             "the tail sample survives"
         );
-        assert_eq!(resample(&jump.pcm, 44_100, 44_100), jump.pcm, "identity at the device rate");
+        assert_eq!(
+            resample(&jump.pcm, 44_100, 44_100),
+            jump.pcm,
+            "identity at the device rate"
+        );
     }
 }
 
@@ -1009,18 +1189,24 @@ mod decode_tests {
 mod mixer_tests {
     use crate::audio_mixer::{mix, Voice};
     use std::collections::BTreeMap;
-    
+
     #[test]
     fn overlapping_voices_sum_and_the_device_clips() {
         let mut named: BTreeMap<String, Vec<Voice>> = BTreeMap::new();
-        named.insert("Hit".into(), vec![
-            Voice::new(vec![0.6, 0.6], false),
-            Voice::new(vec![0.6, 0.6], false),
-        ]);
+        named.insert(
+            "Hit".into(),
+            vec![
+                Voice::new(vec![0.6, 0.6], false),
+                Voice::new(vec![0.6, 0.6], false),
+            ],
+        );
         let mut out = [0.0f32; 2];
         mix(named.values_mut(), &mut out);
         assert_eq!(out, [1.0, 1.0], "two loud hits clip at the device range");
-        assert!(named["Hit"].iter().all(|v| v.finished()), "both one-shots ended");
+        assert!(
+            named["Hit"].iter().all(|v| v.finished()),
+            "both one-shots ended"
+        );
         mix(named.values_mut(), &mut out);
         assert_eq!(out, [1.0, 1.0], "finished voices are not replayed");
     }
@@ -1032,10 +1218,52 @@ mod mixer_tests {
         named.insert("BGM".into(), vec![Voice::new(vec![0.25, 0.5, 0.75], true)]);
         let mut out = [0.0f32; 3];
         mix(named.values_mut(), &mut out);
-        assert_eq!(out, [0.35, 0.5, 0.75], "the blip contributes only to the first frame");
-        assert_eq!(named["BGM"][0].pos, 3, "the loop kept stepping through the whole buffer");
+        assert_eq!(
+            out,
+            [0.35, 0.5, 0.75],
+            "the blip contributes only to the first frame"
+        );
+        assert_eq!(
+            named["BGM"][0].pos, 3,
+            "the loop kept stepping through the whole buffer"
+        );
         mix(named.values_mut(), &mut out);
         assert_eq!(named["Blip"].len(), 0, "the spent one-shot is retired");
         assert_eq!(named["BGM"][0].pos, 6, "the loop wraps and keeps playing");
+    }
+}
+
+#[cfg(test)]
+mod vk_tests {
+    use super::vk_code;
+    use winit::keyboard::{KeyCode as K, PhysicalKey};
+
+    fn code(k: K) -> Option<u32> {
+        vk_code(PhysicalKey::Code(k))
+    }
+
+    /// Kills: the mobile shell's key map drifting from the desktop/web
+    /// shells. Letters and digits are their ASCII codes; both shifts fold
+    /// to VK 16, both ctrls to 17, both alts to 18, as GM has one code per
+    /// modifier; unmapped keys answer None instead of a guessed code.
+    #[test]
+    fn mobile_vk_codes_match_the_desktop_table() {
+        assert_eq!(code(K::KeyA), Some(65));
+        assert_eq!(code(K::KeyZ), Some(90));
+        assert_eq!(code(K::Digit0), Some(48));
+        assert_eq!(code(K::Digit9), Some(57));
+        assert_eq!(code(K::Space), Some(32));
+        assert_eq!(code(K::Enter), Some(13));
+        assert_eq!(code(K::ShiftLeft), Some(16));
+        assert_eq!(code(K::ShiftRight), Some(16));
+        assert_eq!(code(K::ControlLeft), Some(17));
+        assert_eq!(code(K::ControlRight), Some(17));
+        assert_eq!(code(K::AltLeft), Some(18));
+        assert_eq!(code(K::AltRight), Some(18));
+        assert_eq!(code(K::Escape), Some(27));
+        assert_eq!(code(K::ArrowLeft), Some(37));
+        assert_eq!(code(K::F1), Some(112));
+        assert_eq!(code(K::Numpad5), Some(101));
+        assert_eq!(code(K::NumLock), None, "unmapped keys are dropped");
     }
 }

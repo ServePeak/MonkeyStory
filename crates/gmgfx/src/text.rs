@@ -175,14 +175,19 @@ pub fn draw_text_opt(
                         // Opaque coverage is a write, which is exactly what
                         // `blend_pixel`'s alpha-255 branch does.
                         let at = dst_row + dx as usize * 4;
-                        canvas.pixels[at..at + 4].copy_from_slice(&[colour[0], colour[1], colour[2], 255]);
+                        canvas.pixels[at..at + 4]
+                            .copy_from_slice(&[colour[0], colour[1], colour[2], 255]);
                     } else {
                         canvas.blend_pixel(dx, dst_y, [colour[0], colour[1], colour[2], alpha]);
                     }
                 }
             }
         }
-        pen += if adv == 0 { (gw + 1) as f64 } else { adv as f64 };
+        pen += if adv == 0 {
+            (gw + 1) as f64
+        } else {
+            adv as f64
+        };
     }
     pen
 }

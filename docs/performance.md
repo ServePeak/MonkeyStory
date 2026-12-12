@@ -317,9 +317,16 @@ cells and walks only the candidates sharing a cell with it:
   walk is still the runner's object-grouped pair order;
 * the object-pair filter is a bitset table (§2.5), so a pair whose objects
   register no matching `4/<object>` event never reaches the mask test.
+* the phase's maps use the cheap splitmix `IdHasher` (loop iteration 10,
+  same hasher as §3.9): grid iteration order is never observed
+  (candidates come out bitset-ascending), and `box_object` (slot →
+  object, built once per phase) replaces 2–4 `get_ref` hash probes per
+  surviving pair in `enqueue`/`pair_key`/dispatch. Quiet-window Mac
+  A/B: CPU/frame medians 2.213 → 1.800 ms with the phase change
+  (step 664→494 µs, collision 426→345 µs in `bench_phases`).
 
 ### 3.2 The frame's bounding boxes are computed once
-`crates/gmrt/src/world.rs` — `boxes()`, `bbox_of`, `box_by_id`,
+`crates/gmrt/src/world/bbox.rs` (cache fields in `world/mod.rs`) — `boxes()`, `bbox_of`, `box_by_id`,
 `invalidate_box_cache`.
 
 Collision probes and distance queries ask for the same boxes hundreds of times
@@ -333,7 +340,7 @@ the cost this replaced: resolving each id through `get_ref` made the walk
 quadratic in the cage's 600+ instances.
 
 ### 3.3 Parsed GML is cached per source string
-`crates/gmrt/src/world.rs` — `program_for`, `code_cache`.
+`crates/gmrt/src/world/eval.rs` — `program_for`, `code_cache`.
 
 A code action's GML is parsed on first run and the `Rc<Vec<Stmt>>` is reused, the
 same way the runner compiles a code action once at load. Without it, every
@@ -387,14 +394,19 @@ bounded in practice, unbounded only if the game itself errors every frame — an
 is the one place memory deliberately does not come back.
 
 ### 3.9 The instance indexes are maintained, never scanned
-`crates/gmrt/src/world.rs` — `id_index`, `object_ids`, `create`,
+`crates/gmrt/src/world/` (`mod.rs` indexes, `instances.rs` access, `spawn.rs` create) — `id_index`, `object_ids`, `create`,
 `rebuild_id_index`, `object_and_slot`, `ids_of_object`, `purge_dead`.
 
 Two indexes sit beside `instances`, and both exist because the obvious scan was
 quadratic in a 615-instance room:
 
-* `id_index: HashMap<i32, usize>` makes `get_ref` a hash lookup. Scanning the
-  vector per call is what made `boxes()` and the mask probes quadratic.
+* `id_index: IdMap<usize>` (splitmix-finalizer `IdHasher`, loop
+  iteration 8) makes `get_ref` a hash lookup without SipHash cost on
+  sequential ids. The map is get/insert/remove only — never iterated
+  for observable order — so the hasher is parity-invisible. Quiet-window
+  Mac A/B: CPU/frame medians 2.393 → 2.183 ms (−8.8%, all pairs ≥0).
+  Scanning the vector per call is what made `boxes()` and the mask
+  probes quadratic.
 * `object_ids: Vec<Vec<i32>>` holds each object's ids in creation order, so an
   event phase that walks "this object's instances" reads a slice instead of
   scanning all 600+ for each of the game's 878 object slots. `ids_of_object`
@@ -405,6 +417,13 @@ quadratic in a 615-instance room:
 * `destroy` marks `alive = false` and leaves the record in place: the runner
   keeps destroyed memory readable for the rest of the current event, and
   `purge_dead` drops the dead in one `retain` at the end of the frame.
+* the event caches (`action_lists_cache`, `has_actions_cache`,
+  `phase_objects_cache`) use a combining `TupleHasher` (loop
+  iteration 11) for the same reason: probed per dispatch and per
+  visible instance, never iterated observably. `ui_roots` (draw)
+  uses the `u32` sibling `U32Map`. `globals` deliberately keeps
+  SipHash: `game_save` iterates it and `string_globals` stores
+  iteration positions, so its order is save-file observable.
 
 ### 3.10 Builtin and variable lookups are not linear scans
 `crates/gmvm/src/registry.rs` — `lookup`; `crates/gmvm/src/scope.rs`.
@@ -820,14 +839,13 @@ cgroup/thermal load (load avg 26-32), never Mac absolutes.
 
 ### Verified INVALID or refuted on our hardware/corpus (do not re-propose)
 
-- **Rank 2 (zlib-rs swap)**: fetched flate2 1.1.11 + zlib-rs 0.6.9 in a
-  scratch crate and ran the full 2,308-blob tree corpus (44.4 MB comp ->
-  156.4 MB raw), outputs bit-identical both ways. miniz_oxide 0.8 was FASTER
-  in all 3 trials (203/183/137 MB/s vs read_to_end 176/111/69 and read_exact
-  122/108/88 MB/s; the VM throttled progressively so absolute values decay,
-  but the ordering never flipped). The report's WASM-derived 1.8-3x claim
-  does not hold on this x86 VM corpus. Deferred: could differ on Apple
-  Silicon NEON dispatch, unmeasured; retest on Mac before swapping.
+- **Rank 2 (zlib-rs swap)** — VM verdict stands on the VM (miniz faster
+  3/3, see ledger §4); **superseded on Mac Intel and shipped there**
+  (loop iteration 1, 2026-12-11): full-corpus retest reversed the
+  ranking (+16…+34% median for zlib-rs legs, byte-identical), landed
+  as `gmdata::inflate` (zlib-rs `Inflate` direct). Boundary: Intel
+  only — Apple-Silicon NEON retest owed before claiming AS; deflate
+  stays miniz_oxide. Do not cite the VM numbers as a Mac verdict.
 - **Rank 4 xxh3 half**: xxh3_64 1,060 us vs FNV-word 937 us at 640x550 on
   this VM (xxh3 slower). The DrawList pre-raster half was NOT implemented:
   the renderer state that determines output (textures/fonts identity+gen,

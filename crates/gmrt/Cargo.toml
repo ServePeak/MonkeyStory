@@ -13,3 +13,4 @@ thiserror = "2"
 
 [dev-dependencies]
 mkboot = { path = "../mkboot" }
+libc = "0.2"

@@ -68,14 +68,36 @@ fn move_point_aims_at_the_point_without_moving() {
         inst.y = 100.0;
     }
     // Target up-and-right of the instance: dx = +50, dy = -100.
-    call(&mut w, "action_move_point", &[real(150.0), real(0.0), real(10.0)]);
+    call(
+        &mut w,
+        "action_move_point",
+        &[real(150.0), real(0.0), real(10.0)],
+    );
     let inst = w.get_ref(id).unwrap();
-    assert_eq!((inst.x, inst.y), (100.0, 100.0), "no teleport: only the motion is set");
-    assert!((inst.speed() - 10.0).abs() < 1e-9, "speed is the given speed");
-    assert!(inst.vspeed < 0.0, "a target ABOVE must give negative vspeed (y-down): {}", inst.vspeed);
-    assert!(inst.hspeed > 0.0, "a target to the right gives positive hspeed: {}", inst.hspeed);
+    assert_eq!(
+        (inst.x, inst.y),
+        (100.0, 100.0),
+        "no teleport: only the motion is set"
+    );
+    assert!(
+        (inst.speed() - 10.0).abs() < 1e-9,
+        "speed is the given speed"
+    );
+    assert!(
+        inst.vspeed < 0.0,
+        "a target ABOVE must give negative vspeed (y-down): {}",
+        inst.vspeed
+    );
+    assert!(
+        inst.hspeed > 0.0,
+        "a target to the right gives positive hspeed: {}",
+        inst.hspeed
+    );
     let ratio = inst.vspeed / inst.hspeed;
-    assert!((ratio + 2.0).abs() < 1e-6, "the direction is toward the point (dy/dx = -2): {ratio}");
+    assert!(
+        (ratio + 2.0).abs() < 1e-6,
+        "the direction is toward the point (dy/dx = -2): {ratio}"
+    );
 }
 
 /// `FUN_004ab2dc`/`FUN_004ab310` refresh direction and speed through
@@ -95,10 +117,17 @@ fn move_point_to_the_current_position_resets_the_heading() {
         // Face up: hspeed 0, vspeed -10, stored direction 90.
         inst.set_speed_direction(10.0, 90.0);
     }
-    call(&mut w, "action_move_point", &[real(100.0), real(100.0), real(10.0)]);
+    call(
+        &mut w,
+        "action_move_point",
+        &[real(100.0), real(100.0), real(10.0)],
+    );
     let inst = w.get_ref(id).unwrap();
     assert_eq!((inst.x, inst.y), (100.0, 100.0), "no teleport");
-    assert_eq!(inst.hspeed, 10.0, "the both-zero refresh resets direction to 0");
+    assert_eq!(
+        inst.hspeed, 10.0,
+        "the both-zero refresh resets direction to 0"
+    );
     assert_eq!(inst.vspeed, 0.0, "no stale upward heading: {}", inst.vspeed);
 }
 
@@ -119,10 +148,20 @@ fn move_point_keeps_raw_components_when_the_speed_is_unchanged() {
         inst.vspeed = 0.0;
     }
     // hypot(6.00005, 8) = 10.00003, which the runner snaps to stored 10.
-    call(&mut w, "action_move_point", &[real(6.00005), real(-8.0), real(10.0)]);
+    call(
+        &mut w,
+        "action_move_point",
+        &[real(6.00005), real(-8.0), real(10.0)],
+    );
     let inst = w.get_ref(id).unwrap();
-    assert_eq!(inst.hspeed, 6.00005, "the guarded speed setter leaves the delta alone");
-    assert_eq!(inst.vspeed, -8.0, "the guarded speed setter leaves the delta alone");
+    assert_eq!(
+        inst.hspeed, 6.00005,
+        "the guarded speed setter leaves the delta alone"
+    );
+    assert_eq!(
+        inst.vspeed, -8.0,
+        "the guarded speed setter leaves the delta alone"
+    );
 }
 
 /// `action_reverse_ydir` (`FUN_0054b2cc` -> `FUN_004ab310`): negates ONLY the
@@ -139,8 +178,16 @@ fn reverse_ydir_flips_only_the_vertical_speed() {
     }
     call(&mut w, "action_reverse_ydir", &[]);
     let inst = w.get_ref(id).unwrap();
-    assert!((inst.vspeed + 5.0).abs() < 1e-9, "vspeed flipped: {}", inst.vspeed);
-    assert!((inst.hspeed - 3.0).abs() < 1e-9, "hspeed untouched: {}", inst.hspeed);
+    assert!(
+        (inst.vspeed + 5.0).abs() < 1e-9,
+        "vspeed flipped: {}",
+        inst.vspeed
+    );
+    assert!(
+        (inst.hspeed - 3.0).abs() < 1e-9,
+        "hspeed untouched: {}",
+        inst.hspeed
+    );
 }
 
 /// `action_end_game` (`FUN_0054c308` -> `FUN_004e5818`): sets the quit flag
@@ -191,11 +238,19 @@ fn set_life_honours_the_relative_flag() {
 fn draw_rectangle_records_the_corner_order() {
     let mut w = world();
     let before = w.draw.ops.len();
-    call(&mut w, "action_draw_rectangle", &[real(10.0), real(20.0), real(30.0), real(40.0)]);
+    call(
+        &mut w,
+        "action_draw_rectangle",
+        &[real(10.0), real(20.0), real(30.0), real(40.0)],
+    );
     assert_eq!(w.draw.ops.len(), before + 1, "exactly one draw op");
     match &w.draw.ops[before] {
         Op::Rectangle { x1, y1, x2, y2, .. } => {
-            assert_eq!((*x1, *y1, *x2, *y2), (10.0, 20.0, 30.0, 40.0), "corners in order");
+            assert_eq!(
+                (*x1, *y1, *x2, *y2),
+                (10.0, 20.0, 30.0, 40.0),
+                "corners in order"
+            );
         }
         other => panic!("a rectangle op, got {other:?}"),
     }
@@ -207,7 +262,11 @@ fn draw_rectangle_records_the_corner_order() {
 fn draw_ellipse_records_an_ellipse_with_the_given_bounds() {
     let mut w = world();
     let before = w.draw.ops.len();
-    call(&mut w, "action_draw_ellipse", &[real(5.0), real(6.0), real(25.0), real(46.0)]);
+    call(
+        &mut w,
+        "action_draw_ellipse",
+        &[real(5.0), real(6.0), real(25.0), real(46.0)],
+    );
     assert_eq!(w.draw.ops.len(), before + 1, "exactly one draw op");
     match &w.draw.ops[before] {
         Op::Ellipse { x1, y1, x2, y2, .. } => {
@@ -235,7 +294,11 @@ fn draw_life_draws_the_lives_count_as_text() {
     w.action_relative = true;
     w.lives = 3.0;
     let before = w.draw.ops.len();
-    call(&mut w, "action_draw_life", &[real(70.0), real(29.0), Value::Str("".into())]);
+    call(
+        &mut w,
+        "action_draw_life",
+        &[real(70.0), real(29.0), Value::Str("".into())],
+    );
     match &w.draw.ops[before] {
         Op::Text { text, x, y, .. } => {
             assert_eq!(text, "3", "the lives global, as text");
@@ -245,7 +308,11 @@ fn draw_life_draws_the_lives_count_as_text() {
     }
     // A caption is prepended, as FUN_00405c44 concatenates it.
     let before = w.draw.ops.len();
-    call(&mut w, "action_draw_life", &[real(10.0), real(20.0), Value::Str("Lives: ".into())]);
+    call(
+        &mut w,
+        "action_draw_life",
+        &[real(10.0), real(20.0), Value::Str("Lives: ".into())],
+    );
     match &w.draw.ops[before] {
         Op::Text { text, .. } => assert_eq!(text, "Lives: 3"),
         other => panic!("a text op, got {other:?}"),
@@ -268,21 +335,33 @@ fn relative_draw_actions_add_the_callers_position() {
     w.action_relative = true;
 
     let before = w.draw.ops.len();
-    call(&mut w, "action_draw_text", &[Value::Str("hi".into()), real(10.0), real(20.0)]);
+    call(
+        &mut w,
+        "action_draw_text",
+        &[Value::Str("hi".into()), real(10.0), real(20.0)],
+    );
     match &w.draw.ops[before] {
         Op::Text { x, y, .. } => assert_eq!((*x, *y), (110.0, 220.0)),
         other => panic!("a text op, got {other:?}"),
     }
 
     let before = w.draw.ops.len();
-    call(&mut w, "action_draw_variable", &[Value::Str("7".into()), real(10.0), real(20.0)]);
+    call(
+        &mut w,
+        "action_draw_variable",
+        &[Value::Str("7".into()), real(10.0), real(20.0)],
+    );
     match &w.draw.ops[before] {
         Op::Text { x, y, .. } => assert_eq!((*x, *y), (110.0, 220.0)),
         other => panic!("a text op, got {other:?}"),
     }
 
     let before = w.draw.ops.len();
-    call(&mut w, "action_draw_sprite", &[real(3.0), real(10.0), real(20.0), real(-1.0)]);
+    call(
+        &mut w,
+        "action_draw_sprite",
+        &[real(3.0), real(10.0), real(20.0), real(-1.0)],
+    );
     match &w.draw.ops[before] {
         Op::Sprite { x, y, .. } => assert_eq!((*x, *y), (110.0, 220.0)),
         other => panic!("a sprite op, got {other:?}"),
@@ -303,25 +382,41 @@ fn dnd_rectangles_and_ellipses_take_the_outline_flag_from_parameter_five() {
     // bool16 is set on nearly every DnD action; it must not decide the fill.
     w.action_checkbox = true;
     let before = w.draw.ops.len();
-    call(&mut w, "action_draw_rectangle", &[real(5.0), real(6.0), real(25.0), real(46.0), real(0.0)]);
+    call(
+        &mut w,
+        "action_draw_rectangle",
+        &[real(5.0), real(6.0), real(25.0), real(46.0), real(0.0)],
+    );
     match &w.draw.ops[before] {
         Op::Rectangle { filled, .. } => assert!(*filled, "parameter 0 means filled"),
         other => panic!("a rectangle op, got {other:?}"),
     }
     let before = w.draw.ops.len();
-    call(&mut w, "action_draw_rectangle", &[real(5.0), real(6.0), real(25.0), real(46.0), real(1.0)]);
+    call(
+        &mut w,
+        "action_draw_rectangle",
+        &[real(5.0), real(6.0), real(25.0), real(46.0), real(1.0)],
+    );
     match &w.draw.ops[before] {
         Op::Rectangle { filled, .. } => assert!(!*filled, "parameter 1 means outline"),
         other => panic!("a rectangle op, got {other:?}"),
     }
     let before = w.draw.ops.len();
-    call(&mut w, "action_draw_ellipse", &[real(5.0), real(6.0), real(25.0), real(46.0), real(0.0)]);
+    call(
+        &mut w,
+        "action_draw_ellipse",
+        &[real(5.0), real(6.0), real(25.0), real(46.0), real(0.0)],
+    );
     match &w.draw.ops[before] {
         Op::Ellipse { filled, .. } => assert!(*filled, "parameter 0 means filled"),
         other => panic!("an ellipse op, got {other:?}"),
     }
     let before = w.draw.ops.len();
-    call(&mut w, "action_draw_ellipse", &[real(5.0), real(6.0), real(25.0), real(46.0), real(1.0)]);
+    call(
+        &mut w,
+        "action_draw_ellipse",
+        &[real(5.0), real(6.0), real(25.0), real(46.0), real(1.0)],
+    );
     match &w.draw.ops[before] {
         Op::Ellipse { filled, .. } => assert!(!*filled, "parameter 1 means outline"),
         other => panic!("an ellipse op, got {other:?}"),
@@ -334,10 +429,16 @@ fn dnd_rectangles_and_ellipses_take_the_outline_flag_from_parameter_five() {
 fn end_sound_stops_only_the_named_sound() {
     let mut w = world();
     let a = w.sound_name(6).expect("sound 6 exists");
-    let b = w.sound_name(7).or_else(|| w.sound_name(5)).expect("another sound exists");
+    let b = w
+        .sound_name(7)
+        .or_else(|| w.sound_name(5))
+        .expect("another sound exists");
     w.audio.play_effect(&a, &[], false);
     w.audio.play_effect(&b, &[], false);
-    assert!(w.audio.is_playing(&a) && w.audio.is_playing(&b), "both are playing");
+    assert!(
+        w.audio.is_playing(&a) && w.audio.is_playing(&b),
+        "both are playing"
+    );
 
     call(&mut w, "action_end_sound", &[real(6.0)]);
     assert!(!w.audio.is_playing(&a), "sound 6 stopped");
@@ -399,7 +500,8 @@ fn an_empty_text_parameter_is_empty_text_not_zero() {
                     "0".into(),
                 ],
             }],
-        }].into(),
+        }]
+        .into(),
     });
     let id = w.create(w.objects.len() - 1);
     w.get(id).unwrap().x = 100.0;

@@ -29,7 +29,13 @@ fn clicking_the_pet_icon_spawns_the_pet_on_the_monkey() {
 
     let icon = world
         .live()
-        .find(|i| world.objects.get(i.object).map(|o| o.name == "Getmonkyout").unwrap_or(false))
+        .find(|i| {
+            world
+                .objects
+                .get(i.object)
+                .map(|o| o.name == "Getmonkyout")
+                .unwrap_or(false)
+        })
         .map(|i| i.id)
         .expect("the pet icon is in the room");
     let b = world.bbox_of(icon).expect("the icon has a box");
@@ -37,7 +43,13 @@ fn clicking_the_pet_icon_spawns_the_pet_on_the_monkey() {
     frame(
         &mut world,
         &mut Recording::default(),
-        &Input { mouse: vec![0], mouse_pressed: vec![0], mouse_x: mx, mouse_y: my, ..Input::empty() },
+        &Input {
+            mouse: vec![0],
+            mouse_pressed: vec![0],
+            mouse_x: mx,
+            mouse_y: my,
+            ..Input::empty()
+        },
         size,
     )
     .expect("click the pet icon");
@@ -49,7 +61,13 @@ fn clicking_the_pet_icon_spawns_the_pet_on_the_monkey() {
         .expect("the Monkey");
     let pet = world
         .live()
-        .find(|i| world.objects.get(i.object).map(|o| o.name == "PetMonkey").unwrap_or(false))
+        .find(|i| {
+            world
+                .objects
+                .get(i.object)
+                .map(|o| o.name == "PetMonkey")
+                .unwrap_or(false)
+        })
         .map(|i| (i.x, i.y, i.visible))
         .expect("the click created the pet");
     assert!(pet.2, "the pet is visible");

@@ -32,7 +32,11 @@ fn a_nub_contact_hurts_and_knocks_the_monkey_back_forty_pixels() {
     mkboot::start(&mut w, room).expect("start");
     w.audio = Box::new(gmsnd::backend::NullBackend::new());
 
-    let player = w.live().find(|i| i.object == 0).map(|i| i.id).expect("Monkey");
+    let player = w
+        .live()
+        .find(|i| i.object == 0)
+        .map(|i| i.id)
+        .expect("Monkey");
     let nub = w.create(7);
     {
         let mut p = w.get(player).unwrap();
@@ -56,7 +60,12 @@ fn a_nub_contact_hurts_and_knocks_the_monkey_back_forty_pixels() {
     let size = (w.room_width, w.room_height);
     frame(&mut w, &mut rec, &Input::empty(), size).expect("frame");
 
-    assert!(w.health < before, "the contact dealt damage: {} -> {}", before, w.health);
+    assert!(
+        w.health < before,
+        "the contact dealt damage: {} -> {}",
+        before,
+        w.health
+    );
     let x = w.get_ref(player).expect("the Monkey survived").x;
     assert_eq!(
         (x - 100.0).abs(),

@@ -33,7 +33,17 @@ fn draw_grid(canvas: &mut Canvas, tex: &Texture) {
     // overdraw is a fair proxy; use 738 blits to stress the path.
     for ty in 0..18i64 {
         for tx in 0..41i64 {
-            blit_part(canvas, tex, 0, 0, 32, 32, (tx * 32) as f64, (ty * 32) as f64, Blend::Normal);
+            blit_part(
+                canvas,
+                tex,
+                0,
+                0,
+                32,
+                32,
+                (tx * 32) as f64,
+                (ty * 32) as f64,
+                Blend::Normal,
+            );
         }
     }
 }
@@ -69,11 +79,24 @@ fn main() {
         for _ in 0..2000 {
             for ty in 0..15i64 {
                 for tx in 0..21i64 {
-                    blit_part(&mut canvas, &tex, 7, 5, 33, 29, (tx * 32 - 3) as f64, (ty * 32 - 2) as f64, Blend::Normal);
+                    blit_part(
+                        &mut canvas,
+                        &tex,
+                        7,
+                        5,
+                        33,
+                        29,
+                        (tx * 32 - 3) as f64,
+                        (ty * 32 - 2) as f64,
+                        Blend::Normal,
+                    );
                 }
             }
         }
         best = best.min(t0.elapsed().as_secs_f64() * 1e6 / 2000.0);
     }
-    println!("offset part grid: {best:.1} us/grid (min of 3x2000) fingerprint={:#018x}", canvas.fingerprint());
+    println!(
+        "offset part grid: {best:.1} us/grid (min of 3x2000) fingerprint={:#018x}",
+        canvas.fingerprint()
+    );
 }

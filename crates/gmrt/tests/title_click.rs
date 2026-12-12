@@ -15,14 +15,23 @@ fn scripted_click_fires_button_events() {
     let room = game.rooms[slot].as_ref().expect("a live slot");
     let mut world = mkboot::world(&game, room).expect("a world");
     mkboot::game_start(&mut world).expect("game start");
-    println!("boot: {} instances, {} objects, {} scripts",
-             world.count(), world.objects.len(), world.scripts.len());
+    println!(
+        "boot: {} instances, {} objects, {} scripts",
+        world.count(),
+        world.objects.len(),
+        world.scripts.len()
+    );
     let (w, h) = (world.room_width, world.room_height);
     println!("room {}x{}", w, h);
     for f in 0..4u32 {
         let input = if f == 1 {
-            Input { mouse_x: w as f64 / 2.0, mouse_y: h as f64 / 2.0,
-                    mouse: vec![0], mouse_pressed: vec![0], ..Input::empty() }
+            Input {
+                mouse_x: w as f64 / 2.0,
+                mouse_y: h as f64 / 2.0,
+                mouse: vec![0],
+                mouse_pressed: vec![0],
+                ..Input::empty()
+            }
         } else {
             Input::empty()
         };

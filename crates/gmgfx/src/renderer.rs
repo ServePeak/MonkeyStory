@@ -38,9 +38,26 @@ pub struct ViewRect {
 impl ViewRect {
     /// The first visible view's rectangle, mapped into its port.
     pub fn of(v: &gmrt::view::View) -> Self {
-        let sx = if v.wview != 0 { v.wport as f64 / v.wview as f64 } else { 1.0 };
-        let sy = if v.hview != 0 { v.hport as f64 / v.hview as f64 } else { 1.0 };
-        ViewRect { x: v.xview, y: v.yview, w: v.wview, h: v.hview, px: v.xport as f64, py: v.yport as f64, sx, sy }
+        let sx = if v.wview != 0 {
+            v.wport as f64 / v.wview as f64
+        } else {
+            1.0
+        };
+        let sy = if v.hview != 0 {
+            v.hport as f64 / v.hview as f64
+        } else {
+            1.0
+        };
+        ViewRect {
+            x: v.xview,
+            y: v.yview,
+            w: v.wview,
+            h: v.hview,
+            px: v.xport as f64,
+            py: v.yport as f64,
+            sx,
+            sy,
+        }
     }
 }
 
@@ -144,7 +161,11 @@ impl FrameRenderer {
             .filter(|i| i.visible)
             .map(|i| (i.depth, i.id))
             .collect();
-        ordered.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal).then(a.1.cmp(&b.1)));
+        ordered.sort_by(|a, b| {
+            b.0.partial_cmp(&a.0)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then(a.1.cmp(&b.1))
+        });
         self.items.clear();
         // Refresh origins in place on a reused renderer (capture_into):
         // collect() built a whole new BTreeMap per room change and dropped
@@ -155,9 +176,15 @@ impl FrameRenderer {
         }
         self.origins.retain(|k, _| world.sprites.contains_key(k));
         for (_, id) in ordered {
-            let Some(inst) = world.get_ref(id) else { continue };
+            let Some(inst) = world.get_ref(id) else {
+                continue;
+            };
             let sprite = world.sprite_of(inst);
-            let origin = world.sprites.get(&sprite).map(|s| (s.xorigin, s.yorigin)).unwrap_or((0.0, 0.0));
+            let origin = world
+                .sprites
+                .get(&sprite)
+                .map(|s| (s.xorigin, s.yorigin))
+                .unwrap_or((0.0, 0.0));
             self.items.insert(
                 id,
                 DrawItem {
@@ -181,7 +208,7 @@ impl FrameRenderer {
     /// with the instances the way the runner's own draw list is.
     /// Drop the last-raster signature (pass 23): the composed canvas no
     /// longer holds a reusable frame (room entry, resize, clear).
-    pub fn invalidate_skip(&mut self) {
+    fn invalidate_skip(&mut self) {
         self.last_raster_signature = None;
         self.pending_signature = None;
         self.frame_skipped = false;
@@ -219,7 +246,11 @@ impl FrameRenderer {
         // a stable signature and skips.
         h.word(layers.len() as u64);
         for (i, layer) in layers.iter().enumerate() {
-            let (ox, oy) = self.background_offsets.get(i).copied().unwrap_or((0.0, 0.0));
+            let (ox, oy) = self
+                .background_offsets
+                .get(i)
+                .copied()
+                .unwrap_or((0.0, 0.0));
             if layer.enabled {
                 h.f64(ox + layer.hspeed as f64);
                 h.f64(oy + layer.vspeed as f64);
@@ -334,7 +365,10 @@ impl FrameRenderer {
         // same band offset, so tiled, stretched and plain layers all replay
         // byte-identically into a band. (Lines and ellipse outlines are the
         // canvas-dependent walks; they live in the op pass, not here.)
-        let bands = rayon::current_num_threads().min(8).min(h as usize / 64).max(1);
+        let bands = rayon::current_num_threads()
+            .min(8)
+            .min(h as usize / 64)
+            .max(1);
         if bands <= 1 {
             return self.layers_serial(behind, layers, backgrounds, room);
         }
@@ -354,7 +388,8 @@ impl FrameRenderer {
                 if rows == 0 {
                     break;
                 }
-                let (band_slice, tail) = std::mem::take(&mut rest).split_at_mut(rows * w as usize * 4);
+                let (band_slice, tail) =
+                    std::mem::take(&mut rest).split_at_mut(rows * w as usize * 4);
                 out.push(band_slice);
                 rest = tail;
             }
@@ -390,7 +425,9 @@ impl FrameRenderer {
             if !layer.enabled || layer.foreground != !behind {
                 continue;
             }
-            let Some(tex) = backgrounds.get(&layer.background) else { continue };
+            let Some(tex) = backgrounds.get(&layer.background) else {
+                continue;
+            };
             if tex.width == 0 || tex.height == 0 {
                 continue;
             }
@@ -406,14 +443,30 @@ impl FrameRenderer {
                 // aspect, so it fills the room exactly.
                 let (dx, dy) = self.map(0.0, 0.0);
                 let (x1, y1) = self.map(room.0 as f64, room.1 as f64);
-                blit(&mut self.canvas, tex, dx, dy - self.y_offset as f64, (x1 - dx) / tw, (y1 - dy) / th, Blend::Normal);
+                blit(
+                    &mut self.canvas,
+                    tex,
+                    dx,
+                    dy - self.y_offset as f64,
+                    (x1 - dx) / tw,
+                    (y1 - dy) / th,
+                    Blend::Normal,
+                );
                 continue;
             }
             // A tiled layer wraps its scroll offset by one tile; the extra
             // tile on the left/top fills the uncovered edge. A non-tiled layer
             // simply moves with its speed.
-            let ox = if layer.tile_h { raw_ox.rem_euclid(tw) } else { raw_ox };
-            let oy = if layer.tile_v { raw_oy.rem_euclid(th) } else { raw_oy };
+            let ox = if layer.tile_h {
+                raw_ox.rem_euclid(tw)
+            } else {
+                raw_ox
+            };
+            let oy = if layer.tile_v {
+                raw_oy.rem_euclid(th)
+            } else {
+                raw_oy
+            };
             let base_x = layer.x as f64 + ox;
             let base_y = layer.y as f64 + oy;
             let cols = if layer.tile_h {
@@ -426,8 +479,16 @@ impl FrameRenderer {
             } else {
                 1
             };
-            let first_x = if layer.tile_h && ox != 0.0 { base_x - tw } else { base_x };
-            let first_y = if layer.tile_v && oy != 0.0 { base_y - th } else { base_y };
+            let first_x = if layer.tile_h && ox != 0.0 {
+                base_x - tw
+            } else {
+                base_x
+            };
+            let first_y = if layer.tile_v && oy != 0.0 {
+                base_y - th
+            } else {
+                base_y
+            };
             // B7: one pass for the whole grid. The view mapping is affine, so
             // at a unit scale the grid is the same integer steps the per-tile
             // loop produced, and the clip and set-up happen once per layer
@@ -438,14 +499,32 @@ impl FrameRenderer {
             let (bx, by) = self.map(first_x, first_y);
             let by = by - self.y_offset as f64;
             if scale_x == 1.0 && scale_y == 1.0 {
-                blit_tiled(&mut self.canvas, tex, bx, by, 1.0, 1.0, cols, rows, Blend::Normal);
+                blit_tiled(
+                    &mut self.canvas,
+                    tex,
+                    bx,
+                    by,
+                    1.0,
+                    1.0,
+                    cols,
+                    rows,
+                    Blend::Normal,
+                );
             } else {
                 for ty in 0..rows {
                     for tx in 0..cols {
                         let wx = first_x + tx as f64 * tw;
                         let wy = first_y + ty as f64 * th;
                         let (dx, dy) = self.map(wx, wy);
-                        blit(&mut self.canvas, tex, dx, dy - self.y_offset as f64, scale_x, scale_y, Blend::Normal);
+                        blit(
+                            &mut self.canvas,
+                            tex,
+                            dx,
+                            dy - self.y_offset as f64,
+                            scale_x,
+                            scale_y,
+                            Blend::Normal,
+                        );
                     }
                 }
             }
@@ -484,9 +563,12 @@ impl Renderer for FrameRenderer {
             // bands is a pure fill, so the bytes cannot differ.
             let stride = self.canvas.width as usize * 4;
             if stride > 0 {
-                self.canvas.pixels.par_chunks_mut(stride * 16).for_each(|chunk| {
-                    crate::canvas::fill_pixels(chunk, colour);
-                });
+                self.canvas
+                    .pixels
+                    .par_chunks_mut(stride * 16)
+                    .for_each(|chunk| {
+                        crate::canvas::fill_pixels(chunk, colour);
+                    });
             }
         } else {
             self.canvas.fill_gm_colour(colour);
@@ -573,7 +655,7 @@ impl FrameRenderer {
         }
     }
 
-    pub fn ops_parallel(&mut self, ops: &[gmrt::draw::Op]) {
+    fn ops_parallel(&mut self, ops: &[gmrt::draw::Op]) {
         use rayon::prelude::*;
         let (w, h) = (self.canvas.width, self.canvas.height);
         // Lines (Bresenham from the clipped start) and ellipse outlines
@@ -598,7 +680,10 @@ impl FrameRenderer {
             self.ops_serial(ops);
             return;
         }
-        let bands = rayon::current_num_threads().min(8).min(h as usize / 64).max(1);
+        let bands = rayon::current_num_threads()
+            .min(8)
+            .min(h as usize / 64)
+            .max(1);
         if bands <= 1 {
             self.ops_serial(ops);
             return;
@@ -632,7 +717,8 @@ impl FrameRenderer {
                 if hi <= lo {
                     break;
                 }
-                let (band_slice, tail) = std::mem::take(&mut rest).split_at_mut((hi - lo) * w as usize * 4);
+                let (band_slice, tail) =
+                    std::mem::take(&mut rest).split_at_mut((hi - lo) * w as usize * 4);
                 slices.push(band_slice);
                 rest = tail;
             }
@@ -667,8 +753,20 @@ impl FrameRenderer {
         };
         let yo = self.y_offset as f64;
         match op {
-            Op::Sprite { sprite, subimg, x, y, xscale, yscale, rot, colour, alpha } => {
-                let Some(frames) = self.textures.get(sprite) else { return };
+            Op::Sprite {
+                sprite,
+                subimg,
+                x,
+                y,
+                xscale,
+                yscale,
+                rot,
+                colour,
+                alpha,
+            } => {
+                let Some(frames) = self.textures.get(sprite) else {
+                    return;
+                };
                 if frames.is_empty() {
                     return;
                 }
@@ -676,10 +774,31 @@ impl FrameRenderer {
                 let tex = &frames[index];
                 let (ox, oy) = self.origins.get(sprite).copied().unwrap_or((0.0, 0.0));
                 let (dx, dy) = self.map(x - ox * xscale, y - oy * yscale);
-                blit_rotated(&mut self.canvas, tex, dx, dy - yo, xscale * sx, yscale * sy, *rot, *colour, *alpha);
+                blit_rotated(
+                    &mut self.canvas,
+                    tex,
+                    dx,
+                    dy - yo,
+                    xscale * sx,
+                    yscale * sy,
+                    *rot,
+                    *colour,
+                    *alpha,
+                );
             }
-            Op::SpriteStretched { sprite, subimg, x, y, w, h, colour, alpha } => {
-                let Some(frames) = self.textures.get(sprite) else { return };
+            Op::SpriteStretched {
+                sprite,
+                subimg,
+                x,
+                y,
+                w,
+                h,
+                colour,
+                alpha,
+            } => {
+                let Some(frames) = self.textures.get(sprite) else {
+                    return;
+                };
                 if frames.is_empty() {
                     return;
                 }
@@ -687,11 +806,35 @@ impl FrameRenderer {
                 let tex = &frames[index];
                 let (dx, dy) = self.map(*x, *y);
                 if tex.width > 0 && tex.height > 0 {
-                    blit_tinted(&mut self.canvas, tex, dx, dy - yo, w * sx / tex.width as f64, h * sy / tex.height as f64, *colour, *alpha);
+                    blit_tinted(
+                        &mut self.canvas,
+                        tex,
+                        dx,
+                        dy - yo,
+                        w * sx / tex.width as f64,
+                        h * sy / tex.height as f64,
+                        *colour,
+                        *alpha,
+                    );
                 }
             }
-            Op::SpritePart { sprite, subimg, left, top, w, h, x, y, xscale, yscale, colour, alpha } => {
-                let Some(frames) = self.textures.get(sprite) else { return };
+            Op::SpritePart {
+                sprite,
+                subimg,
+                left,
+                top,
+                w,
+                h,
+                x,
+                y,
+                xscale,
+                yscale,
+                colour,
+                alpha,
+            } => {
+                let Some(frames) = self.textures.get(sprite) else {
+                    return;
+                };
                 if frames.is_empty() {
                     return;
                 }
@@ -731,28 +874,109 @@ impl FrameRenderer {
                     *alpha,
                 );
             }
-            Op::Rectangle { x1, y1, x2, y2, filled, colour, alpha } => {
+            Op::Rectangle {
+                x1,
+                y1,
+                x2,
+                y2,
+                filled,
+                colour,
+                alpha,
+            } => {
                 let (dx1, dy1) = self.map(*x1, *y1);
                 let (dx2, dy2) = self.map(*x2, *y2);
-                draw_rect(&mut self.canvas, dx1, dy1 - yo, dx2, dy2 - yo, *filled, *colour, *alpha, sx);
+                draw_rect(
+                    &mut self.canvas,
+                    dx1,
+                    dy1 - yo,
+                    dx2,
+                    dy2 - yo,
+                    *filled,
+                    *colour,
+                    *alpha,
+                    sx,
+                );
             }
-            Op::Line { x1, y1, x2, y2, colour, alpha } => {
+            Op::Line {
+                x1,
+                y1,
+                x2,
+                y2,
+                colour,
+                alpha,
+            } => {
                 let (dx1, dy1) = self.map(*x1, *y1);
                 let (dx2, dy2) = self.map(*x2, *y2);
-                draw_line(&mut self.canvas, dx1, dy1 - yo, dx2, dy2 - yo, *colour, *alpha);
+                draw_line(
+                    &mut self.canvas,
+                    dx1,
+                    dy1 - yo,
+                    dx2,
+                    dy2 - yo,
+                    *colour,
+                    *alpha,
+                );
             }
-            Op::Ellipse { x1, y1, x2, y2, filled, colour, alpha } => {
+            Op::Ellipse {
+                x1,
+                y1,
+                x2,
+                y2,
+                filled,
+                colour,
+                alpha,
+            } => {
                 let (dx1, dy1) = self.map(*x1, *y1);
                 let (dx2, dy2) = self.map(*x2, *y2);
-                draw_ellipse(&mut self.canvas, dx1, dy1 - yo, dx2, dy2 - yo, *filled, *colour, *alpha);
+                draw_ellipse(
+                    &mut self.canvas,
+                    dx1,
+                    dy1 - yo,
+                    dx2,
+                    dy2 - yo,
+                    *filled,
+                    *colour,
+                    *alpha,
+                );
             }
-            Op::Tile { bg, sx, sy, w, h, x, y } => {
-                let Some(tex) = self.backgrounds.get(bg) else { return };
+            Op::Tile {
+                bg,
+                sx,
+                sy,
+                w,
+                h,
+                x,
+                y,
+            } => {
+                let Some(tex) = self.backgrounds.get(bg) else {
+                    return;
+                };
                 let (dx, dy) = self.map(*x, *y);
-                blit_part(&mut self.canvas, tex, *sx, *sy, *w, *h, dx, dy - yo, Blend::Normal);
+                blit_part(
+                    &mut self.canvas,
+                    tex,
+                    *sx,
+                    *sy,
+                    *w,
+                    *h,
+                    dx,
+                    dy - yo,
+                    Blend::Normal,
+                );
             }
-            Op::Text { font, text, x, y, colour, alpha, halign, valign } => {
-                let Some(f) = self.fonts.get(font) else { return };
+            Op::Text {
+                font,
+                text,
+                x,
+                y,
+                colour,
+                alpha,
+                halign,
+                valign,
+            } => {
+                let Some(f) = self.fonts.get(font) else {
+                    return;
+                };
                 let (dx, dy) = self.map(*x, *y);
                 let dy = dy - yo;
                 let rgba = bgr_to_bgra(*colour, *alpha);
@@ -774,11 +998,15 @@ impl FrameRenderer {
                 for line in text_lines(text) {
                     let line_x = match *halign {
                         1 => {
-                            let width = draw_text_opt(&mut self.canvas, f, line, dx, pen_y, rgba, false) - dx;
+                            let width =
+                                draw_text_opt(&mut self.canvas, f, line, dx, pen_y, rgba, false)
+                                    - dx;
                             dx - (width / 2.0).floor()
                         }
                         2 => {
-                            let width = draw_text_opt(&mut self.canvas, f, line, dx, pen_y, rgba, false) - dx;
+                            let width =
+                                draw_text_opt(&mut self.canvas, f, line, dx, pen_y, rgba, false)
+                                    - dx;
                             dx - width
                         }
                         _ => dx,
@@ -864,7 +1092,16 @@ fn bgr_to_bgra(colour: u32, alpha: f64) -> [u8; 4] {
     [b, g, r, (alpha.clamp(0.0, 1.0) * 255.0) as u8]
 }
 
-fn blit_tinted(dst: &mut Canvas, tex: &Texture, x: f64, y: f64, xs: f64, ys: f64, colour: u32, alpha: f64) {
+fn blit_tinted(
+    dst: &mut Canvas,
+    tex: &Texture,
+    x: f64,
+    y: f64,
+    xs: f64,
+    ys: f64,
+    colour: u32,
+    alpha: f64,
+) {
     blit_rotated(dst, tex, x, y, xs, ys, 0.0, colour, alpha);
 }
 
@@ -873,7 +1110,17 @@ fn blit_tinted(dst: &mut Canvas, tex: &Texture, x: f64, y: f64, xs: f64, ys: f64
 /// (x, y) anchor — matching the runner's transform order (translate to
 /// origin, rotate, scale, translate back). A zero rotation takes the
 /// axis-aligned fast paths.
-fn blit_rotated(dst: &mut Canvas, tex: &Texture, x: f64, y: f64, xs: f64, ys: f64, rot: f64, colour: u32, alpha: f64) {
+fn blit_rotated(
+    dst: &mut Canvas,
+    tex: &Texture,
+    x: f64,
+    y: f64,
+    xs: f64,
+    ys: f64,
+    rot: f64,
+    colour: u32,
+    alpha: f64,
+) {
     if rot == 0.0 {
         if colour == 0x00FF_FFFF && alpha >= 0.999 {
             blit(dst, tex, x, y, xs, ys, Blend::Normal);
@@ -887,14 +1134,19 @@ fn blit_rotated(dst: &mut Canvas, tex: &Texture, x: f64, y: f64, xs: f64, ys: f6
         let h = (tex.height as f64 * ys.abs()).round().max(1.0) as i64;
         let x0 = x.round() as i64;
         let y0 = y.round() as i64;
-        let Some((dx_start, dx_end, dy_start, dy_end)) = crate::clip::visible(dst.width, dst.height, x0, y0, w, h) else {
+        let Some((dx_start, dx_end, dy_start, dy_end)) =
+            crate::clip::visible(dst.width, dst.height, x0, y0, w, h)
+        else {
             return;
         };
         for dy in dy_start..dy_end {
             for dx in dx_start..dx_end {
                 let tx = (((dx - x0) as f64 / w as f64) * tex.width as f64) as u32;
                 let ty = (((dy - y0) as f64 / h as f64) * tex.height as f64) as u32;
-                let p = tex.pixel(tx.min(tex.width.saturating_sub(1)), ty.min(tex.height.saturating_sub(1)));
+                let p = tex.pixel(
+                    tx.min(tex.width.saturating_sub(1)),
+                    ty.min(tex.height.saturating_sub(1)),
+                );
                 if p[3] == 0 {
                     continue;
                 }
@@ -902,12 +1154,17 @@ fn blit_rotated(dst: &mut Canvas, tex: &Texture, x: f64, y: f64, xs: f64, ys: f6
                 // floating-point multiplication drifted one LSB for 154 of
                 // the 256x256 alpha pairs.
                 let a = crate::canvas::div255(p[3] as u32 * tint[3] as u32) as u8;
-                blend(dst, dx, dy, [
-                    crate::canvas::div255(p[0] as u32 * tint[0] as u32) as u8,
-                    crate::canvas::div255(p[1] as u32 * tint[1] as u32) as u8,
-                    crate::canvas::div255(p[2] as u32 * tint[2] as u32) as u8,
-                    a,
-                ]);
+                blend(
+                    dst,
+                    dx,
+                    dy,
+                    [
+                        crate::canvas::div255(p[0] as u32 * tint[0] as u32) as u8,
+                        crate::canvas::div255(p[1] as u32 * tint[1] as u32) as u8,
+                        crate::canvas::div255(p[2] as u32 * tint[2] as u32) as u8,
+                        a,
+                    ],
+                );
             }
         }
         return;
@@ -931,7 +1188,12 @@ fn blit_rotated(dst: &mut Canvas, tex: &Texture, x: f64, y: f64, xs: f64, ys: f6
         let dy = (sy - 0.0) * ys;
         (x + dx * cos + dy * sin, y - dx * sin + dy * cos)
     };
-    let pts = [forward(0.0, 0.0), forward(fw, 0.0), forward(0.0, fh), forward(fw, fh)];
+    let pts = [
+        forward(0.0, 0.0),
+        forward(fw, 0.0),
+        forward(0.0, fh),
+        forward(fw, fh),
+    ];
     let min_x = pts.iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
     let max_x = pts.iter().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max);
     let min_y = pts.iter().map(|p| p.1).fold(f64::INFINITY, f64::min);
@@ -956,12 +1218,17 @@ fn blit_rotated(dst: &mut Canvas, tex: &Texture, x: f64, y: f64, xs: f64, ys: f6
                 continue;
             }
             let a = crate::canvas::div255(p[3] as u32 * tint[3] as u32) as u8;
-            blend(dst, px, py, [
-                crate::canvas::div255(p[0] as u32 * tint[0] as u32) as u8,
-                crate::canvas::div255(p[1] as u32 * tint[1] as u32) as u8,
-                crate::canvas::div255(p[2] as u32 * tint[2] as u32) as u8,
-                a,
-            ]);
+            blend(
+                dst,
+                px,
+                py,
+                [
+                    crate::canvas::div255(p[0] as u32 * tint[0] as u32) as u8,
+                    crate::canvas::div255(p[1] as u32 * tint[1] as u32) as u8,
+                    crate::canvas::div255(p[2] as u32 * tint[2] as u32) as u8,
+                    a,
+                ],
+            );
         }
     }
 }
@@ -971,8 +1238,7 @@ fn blit_rotated(dst: &mut Canvas, tex: &Texture, x: f64, y: f64, xs: f64, ys: f6
 /// `blend`), exposed for the M3 differential suite. The twin's
 /// `twin_px_blend` is the oracle this must match bit-exactly.
 /// `src` and `tint` are BGRA, like the canvas.
-pub fn tint_blend_pixel(dst: &mut Canvas, x: i64, y: i64, src: [u8; 4],
-                        tint: [u8; 4]) {
+pub fn tint_blend_pixel(dst: &mut Canvas, x: i64, y: i64, src: [u8; 4], tint: [u8; 4]) {
     if src[3] == 0 {
         return;
     }
@@ -984,23 +1250,36 @@ pub fn tint_blend_pixel(dst: &mut Canvas, x: i64, y: i64, src: [u8; 4],
     let a = crate::canvas::div255(src[3] as u32 * tint[3] as u32);
     let ia = 255u32 - a;
     let modc = |s: u8, m: u8| crate::canvas::div255(s as u32 * m as u32);
-    let mix = |s: u8, m: u8, d: u8| {
-        crate::canvas::div255(modc(s, m) * a + d as u32 * ia)
-    };
+    let mix = |s: u8, m: u8, d: u8| crate::canvas::div255(modc(s, m) * a + d as u32 * ia);
     let out_a = a + crate::canvas::div255(dst.get(x, y)[3] as u32 * ia);
-    dst.set(x, y, [
-        mix(src[0], tint[0], dst.get(x, y)[0]) as u8,
-        mix(src[1], tint[1], dst.get(x, y)[1]) as u8,
-        mix(src[2], tint[2], dst.get(x, y)[2]) as u8,
-        out_a as u8,
-    ]);
+    dst.set(
+        x,
+        y,
+        [
+            mix(src[0], tint[0], dst.get(x, y)[0]) as u8,
+            mix(src[1], tint[1], dst.get(x, y)[1]) as u8,
+            mix(src[2], tint[2], dst.get(x, y)[2]) as u8,
+            out_a as u8,
+        ],
+    );
 }
 
-fn draw_rect(dst: &mut Canvas, x1: f64, y1: f64, x2: f64, y2: f64, filled: bool, colour: u32, alpha: f64, _scale: f64) {
+fn draw_rect(
+    dst: &mut Canvas,
+    x1: f64,
+    y1: f64,
+    x2: f64,
+    y2: f64,
+    filled: bool,
+    colour: u32,
+    alpha: f64,
+    _scale: f64,
+) {
     let rgba = bgr_to_bgra(colour, alpha);
     // A rectangle the game computed by dividing by an unset variable is an
     // infinity, which Direct3D clips away and a loop would chase for ever.
-    let Some((lx, rx, ty, by)) = crate::clip::clip_rect(dst.width, dst.height, x1, y1, x2, y2) else {
+    let Some((lx, rx, ty, by)) = crate::clip::clip_rect(dst.width, dst.height, x1, y1, x2, y2)
+    else {
         return;
     };
     if filled {
@@ -1043,7 +1322,9 @@ fn draw_line(dst: &mut Canvas, x1: f64, y1: f64, x2: f64, y2: f64, colour: u32, 
     // Bresenham, which is what the runner's line drawing reduces to — on the
     // part of the segment that is on the canvas.
     let rgba = bgr_to_bgra(colour, alpha);
-    let Some(((sx0, sy0), (sx1, sy1))) = crate::clip::clip_line(dst.width, dst.height, x1, y1, x2, y2) else {
+    let Some(((sx0, sy0), (sx1, sy1))) =
+        crate::clip::clip_line(dst.width, dst.height, x1, y1, x2, y2)
+    else {
         return;
     };
     let (mut x0, mut y0) = (sx0, sy0);
@@ -1070,25 +1351,28 @@ fn draw_line(dst: &mut Canvas, x1: f64, y1: f64, x2: f64, y2: f64, colour: u32, 
     }
 }
 
-fn draw_ellipse(dst: &mut Canvas, x1: f64, y1: f64, x2: f64, y2: f64, filled: bool, colour: u32, alpha: f64) {
+fn draw_ellipse(
+    dst: &mut Canvas,
+    x1: f64,
+    y1: f64,
+    x2: f64,
+    y2: f64,
+    filled: bool,
+    colour: u32,
+    alpha: f64,
+) {
     let rgba = bgr_to_bgra(colour, alpha);
     let (cx, cy) = ((x1 + x2) / 2.0, (y1 + y2) / 2.0);
     let (rx, ry) = ((x2 - x1).abs() / 2.0, (y2 - y1).abs() / 2.0);
-    if !(cx.is_finite() && cy.is_finite() && rx.is_finite() && ry.is_finite()) || rx <= 0.0 || ry <= 0.0 {
+    if !(cx.is_finite() && cy.is_finite() && rx.is_finite() && ry.is_finite())
+        || rx <= 0.0
+        || ry <= 0.0
+    {
         return;
     }
     // An ellipse that misses the canvas draws nothing, and one that covers it
     // is walked at most around the canvas' own perimeter.
-    if crate::clip::clip_rect(
-        dst.width,
-        dst.height,
-        cx - rx,
-        cy - ry,
-        cx + rx,
-        cy + ry,
-    )
-    .is_none()
-    {
+    if crate::clip::clip_rect(dst.width, dst.height, cx - rx, cy - ry, cx + rx, cy + ry).is_none() {
         return;
     }
     if filled {

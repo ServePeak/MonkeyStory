@@ -28,14 +28,19 @@ fn walk(dir: &Path, prefix: &Path, out: &mut Vec<(String, PathBuf)>) {
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let src = PathBuf::from(args.get(1).map(String::as_str).unwrap_or("gamedata"));
-    let dst = PathBuf::from(args.get(2).map(String::as_str).unwrap_or("web/gamedata.pack"));
+    let dst = PathBuf::from(
+        args.get(2)
+            .map(String::as_str)
+            .unwrap_or("web/gamedata.pack"),
+    );
     let mut files = Vec::new();
     walk(&src, Path::new(""), &mut files);
     files.sort_by(|a, b| a.0.cmp(&b.0));
     if let Some(parent) = dst.parent() {
         std::fs::create_dir_all(parent).expect("create output dir");
     }
-    let mut out = std::fs::File::create(&dst).unwrap_or_else(|e| panic!("create {}: {e}", dst.display()));
+    let mut out =
+        std::fs::File::create(&dst).unwrap_or_else(|e| panic!("create {}: {e}", dst.display()));
     out.write_all(b"PKM1").unwrap();
     out.write_all(&(files.len() as u32).to_le_bytes()).unwrap();
     for (name, path) in &files {

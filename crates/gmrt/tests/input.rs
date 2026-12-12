@@ -10,11 +10,17 @@ fn r(v: f64) -> Value {
 }
 
 fn held(keys: &[u32]) -> Input {
-    Input { keys: keys.to_vec(), ..Input::empty() }
+    Input {
+        keys: keys.to_vec(),
+        ..Input::empty()
+    }
 }
 
 fn with_mouse(buttons: &[u32]) -> Input {
-    Input { mouse: buttons.to_vec(), ..Input::empty() }
+    Input {
+        mouse: buttons.to_vec(),
+        ..Input::empty()
+    }
 }
 
 #[test]
@@ -25,7 +31,10 @@ fn a_held_key_is_checkable_and_a_released_key_is_not() {
     assert_eq!(w.call("keyboard_check", &[r(39.0)]).unwrap(), r(0.0));
     w.set_input(held(&[]));
     assert_eq!(w.call("keyboard_check", &[r(37.0)]).unwrap(), r(0.0));
-    assert_eq!(w.call("keyboard_check_released", &[r(37.0)]).unwrap(), r(1.0));
+    assert_eq!(
+        w.call("keyboard_check_released", &[r(37.0)]).unwrap(),
+        r(1.0)
+    );
 }
 
 #[test]
@@ -33,10 +42,16 @@ fn pressed_is_the_edge_between_frames() {
     let mut w = World::default();
     // Frame 1: the key appears, so it is pressed this frame.
     w.set_input(held(&[37]));
-    assert_eq!(w.call("keyboard_check_pressed", &[r(37.0)]).unwrap(), r(1.0));
+    assert_eq!(
+        w.call("keyboard_check_pressed", &[r(37.0)]).unwrap(),
+        r(1.0)
+    );
     // Frame 2: still held, but no longer a fresh press.
     w.set_input(held(&[37]));
-    assert_eq!(w.call("keyboard_check_pressed", &[r(37.0)]).unwrap(), r(0.0));
+    assert_eq!(
+        w.call("keyboard_check_pressed", &[r(37.0)]).unwrap(),
+        r(0.0)
+    );
     assert_eq!(w.call("keyboard_check", &[r(37.0)]).unwrap(), r(1.0));
 }
 
@@ -44,7 +59,11 @@ fn pressed_is_the_edge_between_frames() {
 fn key_codes_are_rounded_and_out_of_range_is_nothing() {
     let mut w = World::default();
     w.set_input(held(&[37]));
-    assert_eq!(w.call("keyboard_check", &[r(36.6)]).unwrap(), r(1.0), "rounded to 37");
+    assert_eq!(
+        w.call("keyboard_check", &[r(36.6)]).unwrap(),
+        r(1.0),
+        "rounded to 37"
+    );
     // Out of range is a miss even when the table is empty. Folding it onto
     // vk_nokey made -1, 256 and 300 answer 1 with nothing held.
     w.set_input(held(&[]));
@@ -59,8 +78,16 @@ fn key_codes_are_rounded_and_out_of_range_is_nothing() {
 fn key_codes_round_to_nearest_even() {
     let mut w = World::default();
     w.set_input(held(&[36, 38]));
-    assert_eq!(w.call("keyboard_check", &[r(36.5)]).unwrap(), r(1.0), "36.5 ties to 36");
-    assert_eq!(w.call("keyboard_check", &[r(37.5)]).unwrap(), r(1.0), "37.5 ties to 38");
+    assert_eq!(
+        w.call("keyboard_check", &[r(36.5)]).unwrap(),
+        r(1.0),
+        "36.5 ties to 36"
+    );
+    assert_eq!(
+        w.call("keyboard_check", &[r(37.5)]).unwrap(),
+        r(1.0),
+        "37.5 ties to 38"
+    );
 }
 
 /// vk_nokey (0) is 1 when NOTHING is held; vk_anykey (1) is 1 when anything
@@ -69,11 +96,27 @@ fn key_codes_round_to_nearest_even() {
 fn vk_nokey_and_vk_anykey_scan_the_table() {
     let mut w = World::default();
     w.set_input(held(&[]));
-    assert_eq!(w.call("keyboard_check", &[r(0.0)]).unwrap(), r(1.0), "vk_nokey with nothing held");
-    assert_eq!(w.call("keyboard_check", &[r(1.0)]).unwrap(), r(0.0), "vk_anykey with nothing held");
+    assert_eq!(
+        w.call("keyboard_check", &[r(0.0)]).unwrap(),
+        r(1.0),
+        "vk_nokey with nothing held"
+    );
+    assert_eq!(
+        w.call("keyboard_check", &[r(1.0)]).unwrap(),
+        r(0.0),
+        "vk_anykey with nothing held"
+    );
     w.set_input(held(&[37]));
-    assert_eq!(w.call("keyboard_check", &[r(0.0)]).unwrap(), r(0.0), "vk_nokey with a key held");
-    assert_eq!(w.call("keyboard_check", &[r(1.0)]).unwrap(), r(1.0), "vk_anykey with a key held");
+    assert_eq!(
+        w.call("keyboard_check", &[r(0.0)]).unwrap(),
+        r(0.0),
+        "vk_nokey with a key held"
+    );
+    assert_eq!(
+        w.call("keyboard_check", &[r(1.0)]).unwrap(),
+        r(1.0),
+        "vk_anykey with a key held"
+    );
 }
 
 /// `keyboard_check_pressed`/`released` also special-case 0/1: vk_nokey asks
@@ -82,22 +125,60 @@ fn vk_nokey_and_vk_anykey_scan_the_table() {
 #[test]
 fn vk_nokey_and_vk_anykey_scan_the_edge_tables() {
     let mut w = World::default();
-    assert_eq!(w.call("keyboard_check_pressed", &[r(0.0)]).unwrap(), r(1.0), "nothing pressed");
+    assert_eq!(
+        w.call("keyboard_check_pressed", &[r(0.0)]).unwrap(),
+        r(1.0),
+        "nothing pressed"
+    );
     assert_eq!(w.call("keyboard_check_pressed", &[r(1.0)]).unwrap(), r(0.0));
-    assert_eq!(w.call("keyboard_check_released", &[r(0.0)]).unwrap(), r(1.0), "nothing released");
-    assert_eq!(w.call("keyboard_check_released", &[r(1.0)]).unwrap(), r(0.0));
+    assert_eq!(
+        w.call("keyboard_check_released", &[r(0.0)]).unwrap(),
+        r(1.0),
+        "nothing released"
+    );
+    assert_eq!(
+        w.call("keyboard_check_released", &[r(1.0)]).unwrap(),
+        r(0.0)
+    );
 
     w.set_input(held(&[37]));
-    assert_eq!(w.call("keyboard_check_pressed", &[r(0.0)]).unwrap(), r(0.0), "a key was pressed");
-    assert_eq!(w.call("keyboard_check_pressed", &[r(1.0)]).unwrap(), r(1.0), "a key was pressed");
-    assert_eq!(w.call("keyboard_check_released", &[r(0.0)]).unwrap(), r(1.0), "no release yet");
-    assert_eq!(w.call("keyboard_check_released", &[r(1.0)]).unwrap(), r(0.0));
+    assert_eq!(
+        w.call("keyboard_check_pressed", &[r(0.0)]).unwrap(),
+        r(0.0),
+        "a key was pressed"
+    );
+    assert_eq!(
+        w.call("keyboard_check_pressed", &[r(1.0)]).unwrap(),
+        r(1.0),
+        "a key was pressed"
+    );
+    assert_eq!(
+        w.call("keyboard_check_released", &[r(0.0)]).unwrap(),
+        r(1.0),
+        "no release yet"
+    );
+    assert_eq!(
+        w.call("keyboard_check_released", &[r(1.0)]).unwrap(),
+        r(0.0)
+    );
 
     w.set_input(held(&[]));
-    assert_eq!(w.call("keyboard_check_pressed", &[r(0.0)]).unwrap(), r(1.0), "nothing pressed");
+    assert_eq!(
+        w.call("keyboard_check_pressed", &[r(0.0)]).unwrap(),
+        r(1.0),
+        "nothing pressed"
+    );
     assert_eq!(w.call("keyboard_check_pressed", &[r(1.0)]).unwrap(), r(0.0));
-    assert_eq!(w.call("keyboard_check_released", &[r(0.0)]).unwrap(), r(0.0), "a key was released");
-    assert_eq!(w.call("keyboard_check_released", &[r(1.0)]).unwrap(), r(1.0), "a key was released");
+    assert_eq!(
+        w.call("keyboard_check_released", &[r(0.0)]).unwrap(),
+        r(0.0),
+        "a key was released"
+    );
+    assert_eq!(
+        w.call("keyboard_check_released", &[r(1.0)]).unwrap(),
+        r(1.0),
+        "a key was released"
+    );
 }
 
 #[test]
@@ -106,13 +187,29 @@ fn mouse_buttons_are_checkable() {
     // GML buttons are 1-based (left/right/middle); both shells and the port's
     // event tables are 0-based, so GML 1 is port slot 0.
     w.set_input(with_mouse(&[0]));
-    assert_eq!(w.call("mouse_check_button", &[r(1.0)]).unwrap(), r(1.0), "GML 1 is left (slot 0)");
+    assert_eq!(
+        w.call("mouse_check_button", &[r(1.0)]).unwrap(),
+        r(1.0),
+        "GML 1 is left (slot 0)"
+    );
     assert_eq!(w.call("mouse_check_button", &[r(2.0)]).unwrap(), r(0.0));
-    assert_eq!(w.call("mouse_check_button", &[r(0.0)]).unwrap(), r(0.0), "something is held, so mb_none is false");
+    assert_eq!(
+        w.call("mouse_check_button", &[r(0.0)]).unwrap(),
+        r(0.0),
+        "something is held, so mb_none is false"
+    );
     w.set_input(with_mouse(&[1]));
-    assert_eq!(w.call("mouse_check_button", &[r(2.0)]).unwrap(), r(1.0), "GML 2 is right (slot 1)");
+    assert_eq!(
+        w.call("mouse_check_button", &[r(2.0)]).unwrap(),
+        r(1.0),
+        "GML 2 is right (slot 1)"
+    );
     w.set_input(with_mouse(&[2]));
-    assert_eq!(w.call("mouse_check_button", &[r(3.0)]).unwrap(), r(1.0), "GML 3 is middle (slot 2)");
+    assert_eq!(
+        w.call("mouse_check_button", &[r(3.0)]).unwrap(),
+        r(1.0),
+        "GML 3 is middle (slot 2)"
+    );
 }
 
 /// `table_00564f04` scans the three-button table for -1 (mb_any) and 0
@@ -121,8 +218,16 @@ fn mouse_buttons_are_checkable() {
 fn mouse_any_and_none_scan_the_button_table() {
     let mut w = World::default();
     w.set_input(with_mouse(&[]));
-    assert_eq!(w.call("mouse_check_button", &[r(-1.0)]).unwrap(), r(0.0), "mb_any with nothing held");
-    assert_eq!(w.call("mouse_check_button", &[r(0.0)]).unwrap(), r(1.0), "mb_none with nothing held");
+    assert_eq!(
+        w.call("mouse_check_button", &[r(-1.0)]).unwrap(),
+        r(0.0),
+        "mb_any with nothing held"
+    );
+    assert_eq!(
+        w.call("mouse_check_button", &[r(0.0)]).unwrap(),
+        r(1.0),
+        "mb_none with nothing held"
+    );
 
     w.set_input(with_mouse(&[1]));
     assert_eq!(w.call("mouse_check_button", &[r(-1.0)]).unwrap(), r(1.0));
@@ -131,7 +236,11 @@ fn mouse_any_and_none_scan_the_button_table() {
     // The runner's loop is buttons 1..3 only; a port-invalid slot 3 is not one
     // of them.
     w.set_input(with_mouse(&[3]));
-    assert_eq!(w.call("mouse_check_button", &[r(-1.0)]).unwrap(), r(0.0), "only slots 0..2 are buttons");
+    assert_eq!(
+        w.call("mouse_check_button", &[r(-1.0)]).unwrap(),
+        r(0.0),
+        "only slots 0..2 are buttons"
+    );
     assert_eq!(w.call("mouse_check_button", &[r(0.0)]).unwrap(), r(1.0));
 }
 
@@ -142,11 +251,27 @@ fn mouse_button_codes_round_ties_even_and_reject_out_of_range() {
     let mut w = World::default();
     w.set_input(with_mouse(&[1])); // right, GML 2
     assert_eq!(w.call("mouse_check_button", &[r(2.0)]).unwrap(), r(1.0));
-    assert_eq!(w.call("mouse_check_button", &[r(1.5)]).unwrap(), r(1.0), "1.5 ties to 2");
-    assert_eq!(w.call("mouse_check_button", &[r(2.5)]).unwrap(), r(1.0), "2.5 ties to 2");
-    assert_eq!(w.call("mouse_check_button", &[r(3.5)]).unwrap(), r(0.0), "3.5 ties to 4, out of range");
+    assert_eq!(
+        w.call("mouse_check_button", &[r(1.5)]).unwrap(),
+        r(1.0),
+        "1.5 ties to 2"
+    );
+    assert_eq!(
+        w.call("mouse_check_button", &[r(2.5)]).unwrap(),
+        r(1.0),
+        "2.5 ties to 2"
+    );
+    assert_eq!(
+        w.call("mouse_check_button", &[r(3.5)]).unwrap(),
+        r(0.0),
+        "3.5 ties to 4, out of range"
+    );
     assert_eq!(w.call("mouse_check_button", &[r(4.0)]).unwrap(), r(0.0));
-    assert_eq!(w.call("mouse_check_button", &[r(-2.0)]).unwrap(), r(0.0), "not mb_any");
+    assert_eq!(
+        w.call("mouse_check_button", &[r(-2.0)]).unwrap(),
+        r(0.0),
+        "not mb_any"
+    );
 }
 
 /// `table_00565000`/`table_005650fc` run the same -1/0/1..3 branches over the
@@ -154,21 +279,65 @@ fn mouse_button_codes_round_ties_even_and_reject_out_of_range() {
 #[test]
 fn mouse_edge_tables_use_the_runner_numbering() {
     let mut w = World::default();
-    w.set_input(Input { mouse_pressed: vec![0], mouse_released: vec![2], ..Input::empty() });
-    assert_eq!(w.call("mouse_check_button_pressed", &[r(1.0)]).unwrap(), r(1.0), "left is slot 0");
-    assert_eq!(w.call("mouse_check_button_pressed", &[r(2.0)]).unwrap(), r(0.0));
-    assert_eq!(w.call("mouse_check_button_pressed", &[r(-1.0)]).unwrap(), r(1.0));
-    assert_eq!(w.call("mouse_check_button_pressed", &[r(0.0)]).unwrap(), r(0.0));
-    assert_eq!(w.call("mouse_check_button_released", &[r(3.0)]).unwrap(), r(1.0), "middle is slot 2");
-    assert_eq!(w.call("mouse_check_button_released", &[r(1.0)]).unwrap(), r(0.0));
-    assert_eq!(w.call("mouse_check_button_released", &[r(-1.0)]).unwrap(), r(1.0));
-    assert_eq!(w.call("mouse_check_button_released", &[r(0.0)]).unwrap(), r(0.0));
+    w.set_input(Input {
+        mouse_pressed: vec![0],
+        mouse_released: vec![2],
+        ..Input::empty()
+    });
+    assert_eq!(
+        w.call("mouse_check_button_pressed", &[r(1.0)]).unwrap(),
+        r(1.0),
+        "left is slot 0"
+    );
+    assert_eq!(
+        w.call("mouse_check_button_pressed", &[r(2.0)]).unwrap(),
+        r(0.0)
+    );
+    assert_eq!(
+        w.call("mouse_check_button_pressed", &[r(-1.0)]).unwrap(),
+        r(1.0)
+    );
+    assert_eq!(
+        w.call("mouse_check_button_pressed", &[r(0.0)]).unwrap(),
+        r(0.0)
+    );
+    assert_eq!(
+        w.call("mouse_check_button_released", &[r(3.0)]).unwrap(),
+        r(1.0),
+        "middle is slot 2"
+    );
+    assert_eq!(
+        w.call("mouse_check_button_released", &[r(1.0)]).unwrap(),
+        r(0.0)
+    );
+    assert_eq!(
+        w.call("mouse_check_button_released", &[r(-1.0)]).unwrap(),
+        r(1.0)
+    );
+    assert_eq!(
+        w.call("mouse_check_button_released", &[r(0.0)]).unwrap(),
+        r(0.0)
+    );
 
     let mut w = World::default();
-    assert_eq!(w.call("mouse_check_button_pressed", &[r(0.0)]).unwrap(), r(1.0), "nothing pressed");
-    assert_eq!(w.call("mouse_check_button_pressed", &[r(-1.0)]).unwrap(), r(0.0));
-    assert_eq!(w.call("mouse_check_button_released", &[r(0.0)]).unwrap(), r(1.0), "nothing released");
-    assert_eq!(w.call("mouse_check_button_released", &[r(-1.0)]).unwrap(), r(0.0));
+    assert_eq!(
+        w.call("mouse_check_button_pressed", &[r(0.0)]).unwrap(),
+        r(1.0),
+        "nothing pressed"
+    );
+    assert_eq!(
+        w.call("mouse_check_button_pressed", &[r(-1.0)]).unwrap(),
+        r(0.0)
+    );
+    assert_eq!(
+        w.call("mouse_check_button_released", &[r(0.0)]).unwrap(),
+        r(1.0),
+        "nothing released"
+    );
+    assert_eq!(
+        w.call("mouse_check_button_released", &[r(-1.0)]).unwrap(),
+        r(0.0)
+    );
 }
 
 /// A window loop knows the edges itself, so the lists it passes are honoured
@@ -176,14 +345,33 @@ fn mouse_edge_tables_use_the_runner_numbering() {
 #[test]
 fn an_explicit_press_is_honoured() {
     let mut w = World::default();
-    w.set_input(Input { pressed: vec![37], ..Input::empty() });
-    assert_eq!(w.call("keyboard_check_pressed", &[r(37.0)]).unwrap(), r(1.0));
-    assert_eq!(w.call("keyboard_check", &[r(37.0)]).unwrap(), r(0.0), "not held");
+    w.set_input(Input {
+        pressed: vec![37],
+        ..Input::empty()
+    });
+    assert_eq!(
+        w.call("keyboard_check_pressed", &[r(37.0)]).unwrap(),
+        r(1.0)
+    );
+    assert_eq!(
+        w.call("keyboard_check", &[r(37.0)]).unwrap(),
+        r(0.0),
+        "not held"
+    );
 
     let mut w = World::default();
-    w.set_input(Input { keys: vec![37], ..Input::empty() });
-    w.set_input(Input { released: vec![37], ..Input::empty() });
-    assert_eq!(w.call("keyboard_check_released", &[r(37.0)]).unwrap(), r(1.0));
+    w.set_input(Input {
+        keys: vec![37],
+        ..Input::empty()
+    });
+    w.set_input(Input {
+        released: vec![37],
+        ..Input::empty()
+    });
+    assert_eq!(
+        w.call("keyboard_check_released", &[r(37.0)]).unwrap(),
+        r(1.0)
+    );
 }
 
 /// The runner edits `keyboard_string` from `WM_CHAR`, so a real window's
@@ -196,10 +384,23 @@ fn an_explicit_press_is_honoured() {
 fn a_backspace_press_edits_keyboard_string() {
     let mut w = World::default();
     w.keyboard_string = "Jia".into();
-    w.set_input(Input { keys: vec![8], pressed: vec![8], ..Input::empty() });
-    assert_eq!(w.keyboard_string, "Ji", "the Backspace edge deletes one character");
-    w.set_input(Input { keys: vec![8], ..Input::empty() });
-    assert_eq!(w.keyboard_string, "Ji", "holding it does not repeat without a new edge");
+    w.set_input(Input {
+        keys: vec![8],
+        pressed: vec![8],
+        ..Input::empty()
+    });
+    assert_eq!(
+        w.keyboard_string, "Ji",
+        "the Backspace edge deletes one character"
+    );
+    w.set_input(Input {
+        keys: vec![8],
+        ..Input::empty()
+    });
+    assert_eq!(
+        w.keyboard_string, "Ji",
+        "holding it does not repeat without a new edge"
+    );
 }
 
 /// `mouse_lastbutton` is a state variable GML reads directly. Reading the
@@ -208,7 +409,9 @@ fn a_backspace_press_edits_keyboard_string() {
 #[test]
 fn mouse_lastbutton_tracks_the_current_frame() {
     let button = |w: &mut World| {
-        w.instance_get(Who::Self_, "mouse_lastbutton", None).unwrap().unwrap()
+        w.instance_get(Who::Self_, "mouse_lastbutton", None)
+            .unwrap()
+            .unwrap()
     };
     let mut w = World::default();
     w.set_input(with_mouse(&[]));
@@ -230,12 +433,24 @@ fn keyboard_key_holds_the_key_that_went_down() {
     let key = |w: &mut World| w.instance_get(Who::Self_, "keyboard_key", None).unwrap();
     let mut w = World::default();
     assert_eq!(key(&mut w), Some(r(0.0)), "nothing is down");
-    w.set_input(Input { keys: vec![37], ..Input::empty() });
+    w.set_input(Input {
+        keys: vec![37],
+        ..Input::empty()
+    });
     assert_eq!(key(&mut w), Some(r(37.0)), "left went down");
-    w.set_input(Input { keys: vec![37, 39], ..Input::empty() });
+    w.set_input(Input {
+        keys: vec![37, 39],
+        ..Input::empty()
+    });
     assert_eq!(key(&mut w), Some(r(39.0)), "then right");
-    w.set_input(Input { keys: vec![39], ..Input::empty() });
+    w.set_input(Input {
+        keys: vec![39],
+        ..Input::empty()
+    });
     assert_eq!(key(&mut w), Some(r(39.0)), "left's release leaves it");
-    w.set_input(Input { keys: vec![], ..Input::empty() });
+    w.set_input(Input {
+        keys: vec![],
+        ..Input::empty()
+    });
     assert_eq!(key(&mut w), Some(r(0.0)), "its own release clears it");
 }

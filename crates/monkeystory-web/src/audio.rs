@@ -22,9 +22,7 @@ use std::sync::Arc;
 use gmsnd::backend::Backend;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
-use web_sys::{
-    window, AudioBuffer, AudioBufferSourceNode, Blob, GainNode, HtmlAudioElement, Url,
-};
+use web_sys::{window, AudioBuffer, AudioBufferSourceNode, Blob, GainNode, HtmlAudioElement, Url};
 
 /// One sounding effect instance.
 struct Voice {
@@ -67,7 +65,9 @@ impl WebAudioBackend {
         let mut backend = WebAudioBackend::default();
         for s in game.sounds.iter().flatten() {
             if let Some(bytes) = &s.audio {
-                backend.bytes_by_name.insert(s.name.clone(), Arc::clone(bytes));
+                backend
+                    .bytes_by_name
+                    .insert(s.name.clone(), Arc::clone(bytes));
                 if s.extension.eq_ignore_ascii_case(".mp3") {
                     backend.music_names.insert(s.name.clone());
                 }
@@ -107,7 +107,9 @@ impl WebAudioBackend {
         let buf = arr.buffer();
         // decodeAudioData(arrayBuffer) — copy into an ArrayBuffer the
         // browser owns; the promise resolves with an AudioBuffer.
-        let Ok(promise) = ctx.decode_audio_data(&buf) else { return };
+        let Ok(promise) = ctx.decode_audio_data(&buf) else {
+            return;
+        };
         let name = name.to_string();
         let _ = wasm_bindgen_futures::spawn_local(async move {
             if let Ok(v) = JsFuture::from(promise).await {
@@ -123,7 +125,9 @@ impl WebAudioBackend {
         if !self.unlocked {
             return; // silent until the first gesture
         }
-        let Ok(source) = ctx.create_buffer_source() else { return };
+        let Ok(source) = ctx.create_buffer_source() else {
+            return;
+        };
         source.set_buffer(Some(buffer));
         source.set_loop(looping);
         let Ok(gain) = ctx.create_gain() else { return };
@@ -131,7 +135,10 @@ impl WebAudioBackend {
         let _ = source.connect_with_audio_node(&gain);
         let _ = gain.connect_with_audio_node(&dest);
         let _ = source.start();
-        self.voices.entry(name.to_string()).or_default().push(Voice { source, gain });
+        self.voices
+            .entry(name.to_string())
+            .or_default()
+            .push(Voice { source, gain });
     }
 
     fn play_music_element(&mut self, name: &str, looping: bool) -> bool {
@@ -139,9 +146,13 @@ impl WebAudioBackend {
             return false; // the eleven non-music resources: MCI refused them too
         }
         self.stop_music();
-        let Some(bytes) = self.bytes_by_name.get(name).cloned() else { return false };
+        let Some(bytes) = self.bytes_by_name.get(name).cloned() else {
+            return false;
+        };
         let el = HtmlAudioElement::new().ok().or_else(|| {
-            window().and_then(|w| w.document()).and_then(|d| d.create_element("audio").ok())
+            window()
+                .and_then(|w| w.document())
+                .and_then(|d| d.create_element("audio").ok())
                 .and_then(|e| e.dyn_into::<HtmlAudioElement>().ok())
         });
         let Some(el) = el else { return false };
@@ -159,7 +170,9 @@ impl WebAudioBackend {
                 }
             }
         };
-        let Ok(url) = Url::create_object_url_with_blob(&blob) else { return false };
+        let Ok(url) = Url::create_object_url_with_blob(&blob) else {
+            return false;
+        };
         el.set_src(&url);
         el.set_loop(looping);
         self.music_element = Some(el.clone());
@@ -194,7 +207,11 @@ impl Backend for WebAudioBackend {
     fn play_music(&mut self, name: &str, path: &str, looping: bool) -> bool {
         // On wasm the "path" is the track name (gmsnd::music wasm branch);
         // resolve by name, falling back to path for robustness.
-        let key = if self.bytes_by_name.contains_key(name) { name } else { path };
+        let key = if self.bytes_by_name.contains_key(name) {
+            name
+        } else {
+            path
+        };
         self.play_music_element(key, looping)
     }
 
@@ -208,7 +225,12 @@ impl Backend for WebAudioBackend {
     }
 
     fn play_effect(&mut self, name: &str, bytes: &[u8], looping: bool) {
-        if let Some(buffer) = self.buffers.get(name).cloned().or_else(|| take_pending(name)) {
+        if let Some(buffer) = self
+            .buffers
+            .get(name)
+            .cloned()
+            .or_else(|| take_pending(name))
+        {
             self.buffers.insert(name.to_string(), buffer.clone());
             self.play_buffer(name, &buffer, looping);
             return;
@@ -221,7 +243,12 @@ impl Backend for WebAudioBackend {
     }
 
     fn play_effect_shared(&mut self, name: &str, bytes: Arc<[u8]>, looping: bool) {
-        if let Some(buffer) = self.buffers.get(name).cloned().or_else(|| take_pending(name)) {
+        if let Some(buffer) = self
+            .buffers
+            .get(name)
+            .cloned()
+            .or_else(|| take_pending(name))
+        {
             self.buffers.insert(name.to_string(), buffer.clone());
             self.play_buffer(name, &buffer, looping);
             return;
@@ -250,6 +277,9 @@ impl Backend for WebAudioBackend {
         if self.music_name.as_deref() == Some(name) {
             return self.unlocked;
         }
-        self.voices.get(name).map(|v| !v.is_empty()).unwrap_or(false)
+        self.voices
+            .get(name)
+            .map(|v| !v.is_empty())
+            .unwrap_or(false)
     }
 }

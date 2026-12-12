@@ -9,7 +9,8 @@ fn inventory() -> Option<Inventory> {
     let bytes = std::fs::read(executable()?).ok()?;
     let header = find_header(&bytes).expect("a header");
     let preamble = find_preamble(&bytes, header).expect("a preamble");
-    let data = bytes[preamble.payload_offset..preamble.payload_offset + preamble.payload_len].to_vec();
+    let data =
+        bytes[preamble.payload_offset..preamble.payload_offset + preamble.payload_len].to_vec();
     let stream = parse(&unshuffle(&preamble, data).expect("a permutation key")).expect("a stream");
     Some(build(&stream).expect("an inventory"))
 }
@@ -20,14 +21,29 @@ fn the_counts_are_the_ones_the_independent_reader_reports() {
     let c = &inv.counts;
     assert_eq!(
         (
-            c.sounds, c.sprites, c.backgrounds, c.paths, c.scripts, c.fonts, c.timelines,
-            c.objects, c.rooms, c.empty_slots
+            c.sounds,
+            c.sprites,
+            c.backgrounds,
+            c.paths,
+            c.scripts,
+            c.fonts,
+            c.timelines,
+            c.objects,
+            c.rooms,
+            c.empty_slots
         ),
         (46, 907, 154, 0, 14, 3, 0, 878, 78, 193)
     );
     // The named records are exactly the sum of the per-type counts.
-    let named = c.sounds + c.sprites + c.backgrounds + c.paths + c.scripts + c.fonts
-        + c.timelines + c.objects + c.rooms;
+    let named = c.sounds
+        + c.sprites
+        + c.backgrounds
+        + c.paths
+        + c.scripts
+        + c.fonts
+        + c.timelines
+        + c.objects
+        + c.rooms;
     assert_eq!(named, 2_080);
     assert_eq!(named + c.empty_slots, 2_273);
 }
@@ -61,7 +77,10 @@ fn names_are_never_empty_and_one_duplicate_is_expected() {
         ("objects", &inv.objects),
         ("rooms", &inv.rooms),
     ] {
-        assert!(list.iter().all(|n| !n.is_empty()), "{label} has an empty name");
+        assert!(
+            list.iter().all(|n| !n.is_empty()),
+            "{label} has an empty name"
+        );
     }
     // The game ships seventeen sprites named `hurtl`, all different sizes.
     // Name lookups must therefore resolve by index, never by name.

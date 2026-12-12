@@ -21,9 +21,15 @@ fn font0() -> Font {
     let pre = find_preamble(&bytes, header).unwrap();
     let data = bytes[pre.payload_offset..pre.payload_offset + pre.payload_len].to_vec();
     let st = parse_stream(&unshuffle(&pre, data).unwrap()).unwrap();
-    let fonts: Vec<Font> =
-        st.sections[5].records.iter().filter_map(|r| read_font(&r.decode().ok()?).ok()).collect();
-    fonts.into_iter().find(|f| f.name == "font0").expect("font0")
+    let fonts: Vec<Font> = st.sections[5]
+        .records
+        .iter()
+        .filter_map(|r| read_font(&r.decode().ok()?).ok())
+        .collect();
+    fonts
+        .into_iter()
+        .find(|f| f.name == "font0")
+        .expect("font0")
 }
 
 /// Render one Text op on a blank canvas and return the ink bounding box.
@@ -95,7 +101,11 @@ fn a_newline_starts_a_new_line_at_the_original_x() {
     // The second line's ink sits exactly one line height below the first
     // line's ink, and both glyphs have the same ink height, so the block's
     // bottom edge moves down by precisely the line height.
-    assert_eq!(two.3, one.3 + lh, "the second line starts a line height lower: one {one:?} two {two:?}");
+    assert_eq!(
+        two.3,
+        one.3 + lh,
+        "the second line starts a line height lower: one {one:?} two {two:?}"
+    );
     assert_eq!(two.1, one.1, "the first line is unmoved: {two:?}");
 }
 
@@ -106,7 +116,11 @@ fn a_trailing_newline_does_not_add_a_phantom_line() {
     let lh = gmgfx::text::line_height(&font0()) as i64;
     let top = ink_box("A\n", 10.0, 100.0, 0, 0).expect("draws");
     let bottom = ink_box("A\n", 10.0, 100.0, 0, 2).expect("draws");
-    assert_eq!(top.1 - bottom.1, lh, "one line, not two: {top:?} {bottom:?}");
+    assert_eq!(
+        top.1 - bottom.1,
+        lh,
+        "one line, not two: {top:?} {bottom:?}"
+    );
 }
 
 /// Kills: centring/right-aligning against the whole string instead of each
@@ -120,7 +134,11 @@ fn halign_centres_and_right_aligns_each_line_on_x() {
     // FUN_005193a8 places a glyph at pen + its left bearing, not at the
     // bare pen. font0's M has a bearing of one pixel.
     let bearing = gmgfx::text::Table::of(&font0(), gmgfx::text::Table::Bearing, b'M') as i64;
-    assert_eq!(left.0, 200 + bearing, "left-aligned ink starts at pen + bearing");
+    assert_eq!(
+        left.0,
+        200 + bearing,
+        "left-aligned ink starts at pen + bearing"
+    );
     assert!(
         (centre.0 - (200 - w / 2)).abs() <= 2,
         "centred ink starts near x - width/2: centre {:?} width {}",
@@ -131,11 +149,18 @@ fn halign_centres_and_right_aligns_each_line_on_x() {
     // so the last glyph's ink stops one advance-to-width gap short of x.
     let gap = gmgfx::text::Table::of(&font0(), gmgfx::text::Table::Advance, b'M')
         - gmgfx::text::Table::of(&font0(), gmgfx::text::Table::Width, b'M');
-    assert_eq!(right.2, 200 + bearing - gap as i64 - 1, "right-aligned ink ends at pen + bearing - gap - 1: {right:?}");
+    assert_eq!(
+        right.2,
+        200 + bearing - gap as i64 - 1,
+        "right-aligned ink ends at pen + bearing - gap - 1: {right:?}"
+    );
     // Each line aligns independently: the shorter line must not drag the
     // longer one's right edge.
     let mixed = ink_box("MM\nI", 200.0, 50.0, 2, 0).expect("draws");
-    assert_eq!(mixed.2, right.2, "the widest line still ends at the same edge: {mixed:?}");
+    assert_eq!(
+        mixed.2, right.2,
+        "the widest line still ends at the same edge: {mixed:?}"
+    );
 }
 
 /// `Op::Sprite` carries `rot` and the renderer pivots about the sprite's
@@ -148,8 +173,14 @@ fn a_rotated_sprite_pivots_about_its_origin() {
     // An 8x2 opaque bar, origin at (0,0).
     let draw = |rot: f64| {
         let mut r = FrameRenderer::new(40, 40);
-        std::sync::Arc::make_mut(&mut r.textures)
-            .insert(0, vec![gmgfx::texture::Texture::raw(8, 2, vec![255; 8 * 2 * 4].into())]);
+        std::sync::Arc::make_mut(&mut r.textures).insert(
+            0,
+            vec![gmgfx::texture::Texture::raw(
+                8,
+                2,
+                vec![255; 8 * 2 * 4].into(),
+            )],
+        );
         r.origins.insert(0, (0.0, 0.0));
         r.begin(40, 40);
         r.ops(&[Op::Sprite {

@@ -20,7 +20,10 @@ fn the_keyword_table_is_complete() {
     // the symbol operators they mean.
     let all = kinds(src);
     assert_eq!(all.len(), 24);
-    let keywords = all.iter().filter(|k| matches!(k, TokKind::Keyword(_))).count();
+    let keywords = all
+        .iter()
+        .filter(|k| matches!(k, TokKind::Keyword(_)))
+        .count();
     let word_ops = all.iter().filter(|k| matches!(k, TokKind::Op(_))).count();
     assert_eq!((keywords, word_ops), (18, 6), "{all:?}");
 }
@@ -36,7 +39,10 @@ fn word_xor_and_caret_are_distinct_operators() {
 
 #[test]
 fn two_char_operators_are_single_tokens() {
-    for op in [":=", "+=", "-=", "*=", "/=", "|=", "&=", "^=", "<<", ">>", "&&", "||", "<=", "==", "!=", "<>", ">="] {
+    for op in [
+        ":=", "+=", "-=", "*=", "/=", "|=", "&=", "^=", "<<", ">>", "&&", "||", "<=", "==", "!=",
+        "<>", ">=",
+    ] {
         let toks = kinds(op);
         assert_eq!(toks.len(), 1, "{op} lexed as {toks:?}");
         assert!(matches!(toks[0], TokKind::Op(_)));
@@ -45,7 +51,10 @@ fn two_char_operators_are_single_tokens() {
 
 #[test]
 fn one_char_operators_and_punctuation() {
-    for op in ["=", "(", ")", "[", "]", ";", ":", ",", "<", ">", "+", "-", "*", "/", "!", ".", "|", "&", "^", "~"] {
+    for op in [
+        "=", "(", ")", "[", "]", ";", ":", ",", "<", ">", "+", "-", "*", "/", "!", ".", "|", "&",
+        "^", "~",
+    ] {
         assert_eq!(kinds(op).len(), 1, "{op}");
     }
 }
@@ -78,7 +87,11 @@ fn true_and_false_are_the_numeric_literals_one_and_zero() {
     assert_eq!(kinds("false"), vec![TokKind::Num(0.0)]);
     assert_eq!(
         kinds("a=true"),
-        vec![TokKind::Ident("a".into()), TokKind::Op("="), TokKind::Num(1.0)]
+        vec![
+            TokKind::Ident("a".into()),
+            TokKind::Op("="),
+            TokKind::Num(1.0)
+        ]
     );
 }
 
@@ -98,7 +111,10 @@ fn a_stray_character_is_a_typed_error_with_a_position() {
 
 #[test]
 fn identifiers_allow_underscores_and_letters() {
-    assert_eq!(kinds("_a1 b_c"), vec![TokKind::Ident("_a1".into()), TokKind::Ident("b_c".into())]);
+    assert_eq!(
+        kinds("_a1 b_c"),
+        vec![TokKind::Ident("_a1".into()), TokKind::Ident("b_c".into())]
+    );
     // A keyword prefix is not a keyword: `iffy` is an identifier.
     assert_eq!(kinds("iffy"), vec![TokKind::Ident("iffy".into())]);
 }

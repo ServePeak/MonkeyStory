@@ -98,12 +98,29 @@ impl Scene {
         carried: Vec<gmrt::instance::Instance>,
         first_boot: bool,
         audio: &mut Option<Box<dyn gmrt::audio::Backend>>,
-        globals: Option<(f64, f64, f64, std::collections::HashMap<String, gmvm::value::Value>, u32)>,
+        globals: Option<(
+            f64,
+            f64,
+            f64,
+            std::collections::HashMap<String, gmvm::value::Value>,
+            u32,
+        )>,
         draw: Option<gmrt::draw::State>,
         messages: Option<Box<dyn gmrt::message::MessageHost>>,
     ) -> Result<Scene, Box<dyn std::error::Error>> {
         Self::enter_with(
-            game, slot, textures, backgrounds, carried, first_boot, audio, globals, draw, messages, None, None,
+            game,
+            slot,
+            textures,
+            backgrounds,
+            carried,
+            first_boot,
+            audio,
+            globals,
+            draw,
+            messages,
+            None,
+            None,
         )
     }
 
@@ -119,13 +136,29 @@ impl Scene {
         carried: Vec<gmrt::instance::Instance>,
         first_boot: bool,
         audio: &mut Option<Box<dyn gmrt::audio::Backend>>,
-        globals: Option<(f64, f64, f64, std::collections::HashMap<String, gmvm::value::Value>, u32)>,
+        globals: Option<(
+            f64,
+            f64,
+            f64,
+            std::collections::HashMap<String, gmvm::value::Value>,
+            u32,
+        )>,
         draw: Option<gmrt::draw::State>,
         messages: Option<Box<dyn gmrt::message::MessageHost>>,
         canvas: gmgfx::canvas::Canvas,
     ) -> Result<Scene, Box<dyn std::error::Error>> {
         Self::enter_with(
-            game, slot, textures, backgrounds, carried, first_boot, audio, globals, draw, messages, None,
+            game,
+            slot,
+            textures,
+            backgrounds,
+            carried,
+            first_boot,
+            audio,
+            globals,
+            draw,
+            messages,
+            None,
             Some(canvas),
         )
     }
@@ -148,7 +181,18 @@ impl Scene {
         messages: Option<Box<dyn gmrt::message::MessageHost>>,
     ) -> Result<Scene, Box<dyn std::error::Error>> {
         Self::enter_with(
-            game, slot, textures, backgrounds, Vec::new(), false, audio, None, draw, messages, Some((save, rng)), None,
+            game,
+            slot,
+            textures,
+            backgrounds,
+            Vec::new(),
+            false,
+            audio,
+            None,
+            draw,
+            messages,
+            Some((save, rng)),
+            None,
         )
     }
 
@@ -167,8 +211,18 @@ impl Scene {
         canvas: gmgfx::canvas::Canvas,
     ) -> Result<Scene, Box<dyn std::error::Error>> {
         Self::enter_with(
-            game, slot, textures, backgrounds, Vec::new(), false, audio, None, draw, messages,
-            Some((save, rng)), Some(canvas),
+            game,
+            slot,
+            textures,
+            backgrounds,
+            Vec::new(),
+            false,
+            audio,
+            None,
+            draw,
+            messages,
+            Some((save, rng)),
+            Some(canvas),
         )
     }
 
@@ -180,7 +234,13 @@ impl Scene {
         carried: Vec<gmrt::instance::Instance>,
         first_boot: bool,
         audio: &mut Option<Box<dyn gmrt::audio::Backend>>,
-        globals: Option<(f64, f64, f64, std::collections::HashMap<String, gmvm::value::Value>, u32)>,
+        globals: Option<(
+            f64,
+            f64,
+            f64,
+            std::collections::HashMap<String, gmvm::value::Value>,
+            u32,
+        )>,
         draw: Option<gmrt::draw::State>,
         // The player-facing message host must be in the World before the room's
         // creation code runs: the Inputname room's creation code calls
@@ -305,7 +365,12 @@ impl Scene {
             layers: &room.backgrounds,
             room: (room.width, room.height),
         };
-        gmrt::frame::draw(&mut world, &mut renderer, (room.width, room.height), Some(&background))?;
+        gmrt::frame::draw(
+            &mut world,
+            &mut renderer,
+            (room.width, room.height),
+            Some(&background),
+        )?;
         Ok(Scene {
             slot,
             name: room.name.clone(),
@@ -319,7 +384,6 @@ impl Scene {
         })
     }
 }
-
 
 /// The room caption is usually the map name, but the town's record reuses the
 /// generic "Monkey Cage" caption while its resource is `MonkeyCageCity`. The
@@ -340,7 +404,10 @@ fn display_caption(name: &str, caption: &str) -> String {
 /// applications. minifb's macOS `topmost` flag is off here, and keeping one
 /// constructor means a room-change rebuild cannot silently turn it back on.
 fn window_options() -> WindowOptions {
-    WindowOptions { topmost: false, ..WindowOptions::default() }
+    WindowOptions {
+        topmost: false,
+        ..WindowOptions::default()
+    }
 }
 
 /// The title bar names both the game and the map, so the map is visible even
@@ -382,7 +449,18 @@ fn restart_scene(
     *audio = Some(world.audio_for_handover());
     let draw = world.draw.state.clone();
     let first = game.room_order.first().copied().unwrap_or(0) as usize;
-    Scene::enter(game, first, textures, backgrounds, Vec::new(), true, audio, None, Some(draw), messages)
+    Scene::enter(
+        game,
+        first,
+        textures,
+        backgrounds,
+        Vec::new(),
+        true,
+        audio,
+        None,
+        Some(draw),
+        messages,
+    )
 }
 
 /// Rooms reachable from `slot` by a portal, for the ahead-of-time warm-up.
@@ -395,7 +473,10 @@ fn preload_targets(game: &mkboot::Game, slot: usize) -> Vec<usize> {
     fn push(out: &mut Vec<usize>, game: &mkboot::Game, slot: usize, n: i64) {
         if n >= 0 {
             let n = n as usize;
-            if n != slot && game.rooms.get(n).map(|r| r.is_some()).unwrap_or(false) && !out.contains(&n) {
+            if n != slot
+                && game.rooms.get(n).map(|r| r.is_some()).unwrap_or(false)
+                && !out.contains(&n)
+            {
                 out.push(n);
             }
         }
@@ -404,18 +485,24 @@ fn preload_targets(game: &mkboot::Game, slot: usize) -> Vec<usize> {
         let mut rest = code;
         while let Some(at) = rest.find("room_goto") {
             rest = &rest[at + "room_goto".len()..];
-            let Some(t) = rest.trim_start().strip_prefix('(') else { continue };
+            let Some(t) = rest.trim_start().strip_prefix('(') else {
+                continue;
+            };
             let t = t.trim_start();
             let neg = t.starts_with('-');
             let digits = if neg { &t[1..] } else { t };
-            let end = digits.find(|c: char| !c.is_ascii_digit()).unwrap_or(digits.len());
+            let end = digits
+                .find(|c: char| !c.is_ascii_digit())
+                .unwrap_or(digits.len());
             if end > 0 {
                 if let Ok(n) = digits[..end].parse::<i64>() {
                     push(out, game, slot, if neg { -n } else { n });
                 }
                 continue;
             }
-            let end = t.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).unwrap_or(t.len());
+            let end = t
+                .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                .unwrap_or(t.len());
             if end > 0 {
                 if let Some(v) = game.resources.get(&t[..end]) {
                     push(out, game, slot, *v as i64);
@@ -806,7 +893,9 @@ fn metal_view_on_demand(win: &Window) {
         let name = if utf8.is_null() {
             "?".to_string()
         } else {
-            std::ffi::CStr::from_ptr(utf8).to_string_lossy().into_owned()
+            std::ffi::CStr::from_ptr(utf8)
+                .to_string_lossy()
+                .into_owned()
         };
         // `isPaused` is read back rather than assumed: a selector that did not
         // take leaves the link running, and the window would otherwise look
@@ -852,7 +941,11 @@ fn metal_view_draw(win: &Window) -> bool {
         // window stayed blank at the title forever (audio fine, `--debug`
         // unaffected because it disarms the skips and re-presents).
         let send_id: IdMsg = std::mem::transmute(objc_msgSend as *const ());
-        if send_id(view, sel_registerName(b"currentDrawable\0".as_ptr() as *const c_char)).is_null()
+        if send_id(
+            view,
+            sel_registerName(b"currentDrawable\0".as_ptr() as *const c_char),
+        )
+        .is_null()
         {
             return false;
         }
@@ -904,7 +997,15 @@ fn move_window_hidden(win: &Window, x: isize, y: isize) {
     unsafe {
         let hwnd = win.get_window_handle();
         if !hwnd.is_null() {
-            SetWindowPos(hwnd, std::ptr::null_mut(), x as i32, y as i32, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
+            SetWindowPos(
+                hwnd,
+                std::ptr::null_mut(),
+                x as i32,
+                y as i32,
+                0,
+                0,
+                SWP_NOSIZE | SWP_NOZORDER,
+            );
         }
     }
 }
@@ -1039,7 +1140,6 @@ fn claim_user_interactive_qos() {
 #[cfg(not(target_os = "macos"))]
 fn claim_user_interactive_qos() {}
 
-
 /// Windows console plumbing for the GUI-subsystem binary (see the crate
 /// attribute above). Always tries `AttachConsole(ATTACH_PARENT_PROCESS)`:
 /// launched from a terminal that succeeds and the boot/log lines stay
@@ -1064,12 +1164,28 @@ fn windows_console_for_log_flags() {
     unsafe {
         if AttachConsole(ATTACH_PARENT_PROCESS) != 0 {
             for (which, name, access) in [
-                (STD_OUTPUT_HANDLE, b"CONOUT$\0".as_slice(), GENERIC_READ | 0x4000_0000),
-                (STD_ERROR_HANDLE, b"CONOUT$\0".as_slice(), GENERIC_READ | 0x4000_0000),
+                (
+                    STD_OUTPUT_HANDLE,
+                    b"CONOUT$\0".as_slice(),
+                    GENERIC_READ | 0x4000_0000,
+                ),
+                (
+                    STD_ERROR_HANDLE,
+                    b"CONOUT$\0".as_slice(),
+                    GENERIC_READ | 0x4000_0000,
+                ),
                 (STD_INPUT_HANDLE, b"CONIN$\0".as_slice(), GENERIC_READ),
             ] {
                 if bad(GetStdHandle(which)) {
-                    let f = CreateFileA(name.as_ptr(), access, FILE_SHARE_READ_WRITE, std::ptr::null_mut(), OPEN_ALWAYS, 0, std::ptr::null_mut());
+                    let f = CreateFileA(
+                        name.as_ptr(),
+                        access,
+                        FILE_SHARE_READ_WRITE,
+                        std::ptr::null_mut(),
+                        OPEN_ALWAYS,
+                        0,
+                        std::ptr::null_mut(),
+                    );
                     if !bad(f) {
                         SetStdHandle(which, f);
                     }
@@ -1078,19 +1194,33 @@ fn windows_console_for_log_flags() {
             return;
         }
         let wants_log = std::env::args().any(|a| {
-            a == "--debug" || a == "--logstats" || a == "--keymap"
-                || a.starts_with("--headless") || a.starts_with("--sweep")
-                || a.starts_with("--frames") || a.starts_with("--png=")
+            a == "--debug"
+                || a == "--logstats"
+                || a == "--keymap"
+                || a.starts_with("--headless")
+                || a.starts_with("--sweep")
+                || a.starts_with("--frames")
+                || a.starts_with("--png=")
         });
         if !wants_log {
             return;
         }
-        let Ok(exe) = std::env::current_exe() else { return };
+        let Ok(exe) = std::env::current_exe() else {
+            return;
+        };
         let Some(dir) = exe.parent() else { return };
         let mut path = dir.join("monkeystory.log").to_string_lossy().into_owned();
         path.push('\0');
         for which in [STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
-            let f = CreateFileA(path.as_ptr(), FILE_APPEND_DATA, FILE_SHARE_READ_WRITE, std::ptr::null_mut(), OPEN_ALWAYS, 0, std::ptr::null_mut());
+            let f = CreateFileA(
+                path.as_ptr(),
+                FILE_APPEND_DATA,
+                FILE_SHARE_READ_WRITE,
+                std::ptr::null_mut(),
+                OPEN_ALWAYS,
+                0,
+                std::ptr::null_mut(),
+            );
             if !bad(f) {
                 SetStdHandle(which, f);
             }
@@ -1269,14 +1399,32 @@ extern "system" {
     fn GetCursorPos(point: *mut Point) -> i32;
     fn ScreenToClient(hwnd: *mut std::ffi::c_void, point: *mut Point) -> i32;
     fn LoadCursorW(hinst: *mut std::ffi::c_void, name: *const u16) -> *mut std::ffi::c_void;
-    fn SetCursor(hwnd: *mut std::ffi::c_void, cursor: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
-    fn LoadImageW(hinst: *mut std::ffi::c_void, name: *const u16, type_: u32, cx: u32, cy: u32, load: u32) -> *mut std::ffi::c_void;
+    fn SetCursor(
+        hwnd: *mut std::ffi::c_void,
+        cursor: *mut std::ffi::c_void,
+    ) -> *mut std::ffi::c_void;
+    fn LoadImageW(
+        hinst: *mut std::ffi::c_void,
+        name: *const u16,
+        type_: u32,
+        cx: u32,
+        cy: u32,
+        load: u32,
+    ) -> *mut std::ffi::c_void;
     fn GetModuleHandleW(module_name: *const u16) -> *mut std::ffi::c_void;
     fn SendMessageW(hwnd: *mut std::ffi::c_void, msg: u32, wparam: usize, lparam: isize) -> isize;
     fn LoadIconW(hinst: *mut std::ffi::c_void, name: *const u16) -> *mut std::ffi::c_void;
     fn SetClassLongPtrW(hwnd: *mut std::ffi::c_void, index: isize, value: isize) -> usize;
     fn ShowWindow(hwnd: *mut std::ffi::c_void, cmd_show: i32) -> i32;
-    fn SetWindowPos(hwnd: *mut std::ffi::c_void, insert_after: *mut std::ffi::c_void, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> i32;
+    fn SetWindowPos(
+        hwnd: *mut std::ffi::c_void,
+        insert_after: *mut std::ffi::c_void,
+        x: i32,
+        y: i32,
+        cx: i32,
+        cy: i32,
+        flags: u32,
+    ) -> i32;
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -1307,7 +1455,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut positional: Vec<String> = Vec::new();
     for arg in std::env::args().skip(1) {
         if let Some(rest) = arg.strip_prefix("--headless=") {
-            headless = Some(rest.parse().map_err(|e| format!("--headless={rest}: {e}"))?);
+            headless = Some(
+                rest.parse()
+                    .map_err(|e| format!("--headless={rest}: {e}"))?,
+            );
         } else if let Some(rest) = arg.strip_prefix("--png=") {
             let mut it = rest.splitn(2, ':');
             let path = it.next().unwrap_or_default().to_string();
@@ -1323,16 +1474,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         } else if let Some(rest) = arg.strip_prefix("--type-at=") {
             typed_at = Some(rest.parse().map_err(|e| format!("--type-at={rest}: {e}"))?);
         } else if let Some(rest) = arg.strip_prefix("--click-at=") {
-            let (frame, point) = rest.split_once(':').ok_or_else(|| format!("--click-at={rest}: expected frame:x,y"))?;
+            let (frame, point) = rest
+                .split_once(':')
+                .ok_or_else(|| format!("--click-at={rest}: expected frame:x,y"))?;
             let mut xy = point.split(',');
             let (x, y) = match (xy.next(), xy.next()) {
                 (Some(x), Some(y)) => (
-                    x.parse::<f64>().map_err(|e| format!("--click-at x {x}: {e}"))?,
-                    y.parse::<f64>().map_err(|e| format!("--click-at y {y}: {e}"))?,
+                    x.parse::<f64>()
+                        .map_err(|e| format!("--click-at x {x}: {e}"))?,
+                    y.parse::<f64>()
+                        .map_err(|e| format!("--click-at y {y}: {e}"))?,
                 ),
                 _ => return Err(format!("--click-at={rest}: expected frame:x,y").into()),
             };
-            let frame = frame.parse::<u32>().map_err(|e| format!("--click-at frame {frame}: {e}"))?;
+            let frame = frame
+                .parse::<u32>()
+                .map_err(|e| format!("--click-at frame {frame}: {e}"))?;
             scripted_clicks.push((frame, x, y));
         } else if let Some(rest) = arg.strip_prefix("--hold=") {
             let parts: Vec<&str> = rest.split(':').collect();
@@ -1340,12 +1497,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 return Err(format!("--hold={rest}: expected key:from:to").into());
             }
             scripted_holds.push((
-                parts[0].parse::<u32>().map_err(|e| format!("--hold key: {e}"))?,
-                parts[1].parse::<u32>().map_err(|e| format!("--hold from: {e}"))?,
-                parts[2].parse::<u32>().map_err(|e| format!("--hold to: {e}"))?,
+                parts[0]
+                    .parse::<u32>()
+                    .map_err(|e| format!("--hold key: {e}"))?,
+                parts[1]
+                    .parse::<u32>()
+                    .map_err(|e| format!("--hold from: {e}"))?,
+                parts[2]
+                    .parse::<u32>()
+                    .map_err(|e| format!("--hold to: {e}"))?,
             ));
         } else if let Some(rest) = arg.strip_prefix("--click=") {
-            let (x, y) = rest.split_once(',').ok_or_else(|| format!("--click={rest}: expected x,y"))?;
+            let (x, y) = rest
+                .split_once(',')
+                .ok_or_else(|| format!("--click={rest}: expected x,y"))?;
             click = Some((
                 x.parse::<f64>().map_err(|e| format!("--click x: {e}"))?,
                 y.parse::<f64>().map_err(|e| format!("--click y: {e}"))?,
@@ -1360,7 +1525,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         } else if let Some(rest) = arg.strip_prefix("--frames-dir=") {
             frames_dir = Some(rest.to_string());
         } else if let Some(rest) = arg.strip_prefix("--frames-every=") {
-            frames_every = rest.parse::<u32>().map_err(|e| format!("--frames-every={rest}: {e}"))?.max(1);
+            frames_every = rest
+                .parse::<u32>()
+                .map_err(|e| format!("--frames-every={rest}: {e}"))?
+                .max(1);
         } else if arg == "--keymap" {
             keymap = true;
         } else if arg == "--debug" {
@@ -1393,15 +1561,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let num = |key: &str| -> Option<u32> {
                 let idx = obj.find(&format!("\"{key}\""))?;
                 let rest = &obj[idx..];
-                let digits: String = rest.chars().skip_while(|c| !c.is_ascii_digit() && *c != '-').take_while(|c| c.is_ascii_digit() || *c == '-').collect();
+                let digits: String = rest
+                    .chars()
+                    .skip_while(|c| !c.is_ascii_digit() && *c != '-')
+                    .take_while(|c| c.is_ascii_digit() || *c == '-')
+                    .collect();
                 digits.parse().ok()
             };
             let frame = num("frame");
             let Some(frame) = frame else { continue };
             if let Some(click) = obj.contains("\"click\"").then_some(()) {
                 // "click":[x,y]
-                if let Some(arr) = obj.split("\"click\"").nth(1).and_then(|s| s.split('[').nth(1)).and_then(|s| s.split(']').next()) {
-                    let nums: Vec<f64> = arr.split(',').filter_map(|v| v.trim().parse().ok()).collect();
+                if let Some(arr) = obj
+                    .split("\"click\"")
+                    .nth(1)
+                    .and_then(|s| s.split('[').nth(1))
+                    .and_then(|s| s.split(']').next())
+                {
+                    let nums: Vec<f64> = arr
+                        .split(',')
+                        .filter_map(|v| v.trim().parse().ok())
+                        .collect();
                     if nums.len() == 2 {
                         scripted_clicks.push((frame, nums[0], nums[1]));
                     }
@@ -1409,8 +1589,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let _ = click;
             }
             if obj.contains("\"key\"") {
-                if let Some(name) = obj.split("\"key\"").nth(1).and_then(|s| s.split('"').nth(1)) {
-                    if let Some((_, vk)) = keys::TABLE.iter().find(|(k, _)| format!("{k:?}").eq_ignore_ascii_case(name)) {
+                if let Some(name) = obj
+                    .split("\"key\"")
+                    .nth(1)
+                    .and_then(|s| s.split('"').nth(1))
+                {
+                    if let Some((_, vk)) = keys::TABLE
+                        .iter()
+                        .find(|(k, _)| format!("{k:?}").eq_ignore_ascii_case(name))
+                    {
                         let until = num("until").unwrap_or(frame + 1);
                         scripted_holds.push((*vk, frame, until));
                     }
@@ -1481,22 +1668,34 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // A real output device when the platform has one; the runtime then plays
     // the game's music and effects instead of recording that it was asked to.
     #[cfg(feature = "real")]
-    let mut audio: Option<Box<dyn gmrt::audio::Backend>> = match gmsnd::backend_rodio::RodioBackend::new() {
-        Some(backend) => {
-            eprintln!("audio: an output device was opened");
-            Some(Box::new(backend))
-        }
-        None => {
-            eprintln!("audio: no output device; sounds are recorded, not played");
-            None
-        }
-    };
+    let mut audio: Option<Box<dyn gmrt::audio::Backend>> =
+        match gmsnd::backend_rodio::RodioBackend::new() {
+            Some(backend) => {
+                eprintln!("audio: an output device was opened");
+                Some(Box::new(backend))
+            }
+            None => {
+                eprintln!("audio: no output device; sounds are recorded, not played");
+                None
+            }
+        };
     #[cfg(not(feature = "real"))]
     let mut audio: Option<Box<dyn gmrt::audio::Backend>> = {
         eprintln!("audio: built without the rodio backend; sounds are recorded, not played");
         None
     };
-    let mut scene = Scene::enter(&game, slot, &textures, &backgrounds, Vec::new(), true, &mut audio, None, None, None)?;
+    let mut scene = Scene::enter(
+        &game,
+        slot,
+        &textures,
+        &backgrounds,
+        Vec::new(),
+        true,
+        &mut audio,
+        None,
+        None,
+        None,
+    )?;
     // The first scene built the world and warmed every per-game cache; the
     // runtime now works from the shared texture/sound tables, so Game's own
     // payload references can go (see `Game::shed_payloads`).
@@ -1529,7 +1728,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             win.set_target_fps(60);
             apply_window_icon(&win);
             cap_metal_view_fps(&win, 60);
-    metal_layer_on_demand(&win);
+            metal_layer_on_demand(&win);
             // Present the title's already-composed canvas before pausing the
             // view, exactly like `resize_window`'s preview: `Scene::enter`
             // composed it, and a paused view's first manual `draw` can race
@@ -1538,7 +1737,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // link picks the buffer up unconditionally.
             {
                 let preview = present_buffer(&scene.renderer.canvas, scene.surface);
-                let _ = win.update_with_buffer(&preview, scene.surface.0 as usize, scene.surface.1 as usize);
+                let _ = win.update_with_buffer(
+                    &preview,
+                    scene.surface.0 as usize,
+                    scene.surface.1 as usize,
+                );
             }
             metal_view_on_demand(&win);
             // The game draws its own cursor (object 125); the OS pointer would
@@ -1569,9 +1772,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "game_load",
             &[gmvm::value::Value::Str(name.as_str().into())],
         )?;
-        eprintln!("loading {name}: {answer:?}, room change {:?}", scene.world.room_change);
+        eprintln!(
+            "loading {name}: {answer:?}, room change {:?}",
+            scene.world.room_change
+        );
         if scene.world.pending_load.is_none() {
-            return Err(format!("--load={name}: no save was found in {}", scene.world.audio_dir.display()).into());
+            return Err(format!(
+                "--load={name}: no save was found in {}",
+                scene.world.audio_dir.display()
+            )
+            .into());
         }
     }
     let window = &shared.window;
@@ -1659,119 +1869,145 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 // room_restart: the same room again.
                 scene.slot
             } else {
-                    target as usize
-                };
-                // Do not tear the current room down for a target the room table
-                // does not contain. The table is sparse; a bad `room_goto` must be
-                // reported, not turned into a half-destroyed scene whose next
-                // draw asks for a room that is not there.
-                if !room_is_live(&game, slot) {
-                    // A silent skip stranded the player in the old room with
-                    // the pending warp already consumed. The room table is
-                    // sparse, so an invalid target is a real error (G1), not
-                    // something to log and carry on from.
-                    return Err(std::io::Error::new(
-                        std::io::ErrorKind::InvalidData,
-                        format!("room change to {slot} failed: that room slot is empty"),
-                    )
-                    .into());
-                } else {
-                    // A loaded save travels with the handover. The runner keeps
-                    // one room-state word, so a warp and a `game_load` cannot
-                    // both be pending: the later request replaces the earlier.
-                    // The dump applies only when it names the room being
-                    // entered; a warp requested after the load wins and the
-                    // dump is dropped.
-                    let pending_load = scene.world.pending_load.take();
-                    let loaded = pending_load.filter(|save| save.room == slot as i32);
-                    // The new room's entry reset cleared the runner's tables
-                    // (`FUN_00513eb8`); whatever the outgoing room still held
-                    // down is stale there until it is released and pressed
-                    // again. Carry that state to the new world below.
-                    let outgoing_input = scene.world.input.clone();
-                    // The message host belongs to the binary, not to a room.
-                    // `Scene::enter` builds a fresh World with the headless
-                    // AutoHost; taking that one instead of the old host turned
-                    // every message after the first room change into an instant
-                    // auto-answer (NPC chat and the death panel flashed past).
-                    let carried_messages = carry_messages(&mut scene.world);
-                    // The runner's draw state is process-global; a new room's
-                    // World starts at the defaults unless it is carried.
-                    let draw = scene.world.draw.state.clone();
-                    let next = if let Some(save) = loaded {
-                        // The reload path rebuilds the room from the dump; see
-                        // `Scene::enter_loaded`.
-                        audio = Some(scene.world.audio_for_handover());
-                        // E2: hand the outgoing canvas over instead of letting the
-                        // new scene allocate and zero another full surface. A
-                        // failed entry restores a buffer of the scene's own size.
-                        let canvas = std::mem::replace(
-                            &mut scene.renderer.canvas,
-                            gmgfx::canvas::Canvas::new(0, 0),
-                        );
-                        match Scene::enter_loaded_reusing(
-                            &game, slot, &textures, &backgrounds, save, scene.world.rng, Some(draw),
-                            &mut audio, Some(carried_messages), canvas,
-                        ) {
-                            Ok(next) => Ok(next),
-                            Err(e) => {
-                                scene.renderer.canvas =
-                                    gmgfx::canvas::Canvas::new(scene.surface.0, scene.surface.1);
-                                Err(e)
-                            }
+                target as usize
+            };
+            // Do not tear the current room down for a target the room table
+            // does not contain. The table is sparse; a bad `room_goto` must be
+            // reported, not turned into a half-destroyed scene whose next
+            // draw asks for a room that is not there.
+            if !room_is_live(&game, slot) {
+                // A silent skip stranded the player in the old room with
+                // the pending warp already consumed. The room table is
+                // sparse, so an invalid target is a real error (G1), not
+                // something to log and carry on from.
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    format!("room change to {slot} failed: that room slot is empty"),
+                )
+                .into());
+            } else {
+                // A loaded save travels with the handover. The runner keeps
+                // one room-state word, so a warp and a `game_load` cannot
+                // both be pending: the later request replaces the earlier.
+                // The dump applies only when it names the room being
+                // entered; a warp requested after the load wins and the
+                // dump is dropped.
+                let pending_load = scene.world.pending_load.take();
+                let loaded = pending_load.filter(|save| save.room == slot as i32);
+                // The new room's entry reset cleared the runner's tables
+                // (`FUN_00513eb8`); whatever the outgoing room still held
+                // down is stale there until it is released and pressed
+                // again. Carry that state to the new world below.
+                let outgoing_input = scene.world.input.clone();
+                // The message host belongs to the binary, not to a room.
+                // `Scene::enter` builds a fresh World with the headless
+                // AutoHost; taking that one instead of the old host turned
+                // every message after the first room change into an instant
+                // auto-answer (NPC chat and the death panel flashed past).
+                let carried_messages = carry_messages(&mut scene.world);
+                // The runner's draw state is process-global; a new room's
+                // World starts at the defaults unless it is carried.
+                let draw = scene.world.draw.state.clone();
+                let next = if let Some(save) = loaded {
+                    // The reload path rebuilds the room from the dump; see
+                    // `Scene::enter_loaded`.
+                    audio = Some(scene.world.audio_for_handover());
+                    // E2: hand the outgoing canvas over instead of letting the
+                    // new scene allocate and zero another full surface. A
+                    // failed entry restores a buffer of the scene's own size.
+                    let canvas = std::mem::replace(
+                        &mut scene.renderer.canvas,
+                        gmgfx::canvas::Canvas::new(0, 0),
+                    );
+                    match Scene::enter_loaded_reusing(
+                        &game,
+                        slot,
+                        &textures,
+                        &backgrounds,
+                        save,
+                        scene.world.rng,
+                        Some(draw),
+                        &mut audio,
+                        Some(carried_messages),
+                        canvas,
+                    ) {
+                        Ok(next) => Ok(next),
+                        Err(e) => {
+                            scene.renderer.canvas =
+                                gmgfx::canvas::Canvas::new(scene.surface.0, scene.surface.1);
+                            Err(e)
                         }
-                    } else {
-                        // The runner tears the room down (Room End, then every Destroy
-                        // event) and carries the persistent instances into the new room.
-                        let _ = mkboot::end_room(&mut scene.world, false);
-                        let carried = scene.world.take_persistent();
-                        // The runner's globals persist across room changes: lives, score
-                        // and health belong to the game, not the room. Losing them reset
-                        // lives to 0, which opened the game's own anticheat gates (a
-                        // fresh `lives` reads 0, and `if lives < 1` is its hacked-lives
-                        // check) and rickrolled the room.
-                        let (lives, score, health) = (scene.world.lives, scene.world.score, scene.world.health);
-                        let globals = scene.world.globals.clone();
-                        let rng = scene.world.rng;
-                        audio = Some(scene.world.audio_for_handover());
-                        let canvas = std::mem::replace(
-                            &mut scene.renderer.canvas,
-                            gmgfx::canvas::Canvas::new(0, 0),
-                        );
-                        Scene::enter_reusing(&game, slot, &textures, &backgrounds, carried, false, &mut audio, Some((lives, score, health, globals, rng)), Some(draw), Some(carried_messages), canvas)
-                            .map_err(|e| {
-                                scene.renderer.canvas =
-                                    gmgfx::canvas::Canvas::new(scene.surface.0, scene.surface.1);
-                                e
-                            })
-                            .map(|mut next| {
-                                // `enter` already seeded these before Create/Room Start;
-                                // keep the assignment for clarity and for callers that
-                                // change globals while the scene is being built.
-                                next.world.lives = lives;
-                                next.world.score = score;
-                                next.world.health = health;
-                                next
-                            })
-                    };
-                    match next {
-                        Ok(next) => {
-                            scene = next;
-                            scene.world.stale_held_input(&outgoing_input);
-                            *shared.size.lock() = scene.surface;
-                            last_presented = None;
-                            shared.buffer.lock().clear();
-                            shared
-                                .buffer
-                                .lock()
-                                .resize((scene.surface.0 * scene.surface.1) as usize, 0);
-                            apply_scene_window(window, &scene.caption, scene.surface, &scene.renderer.canvas)?;
-                            // Bug 5 (AOT warm-up) for the room just entered.
-                            preload_room_textures(&game, slot, &textures, &backgrounds);
-                        }
-                        Err(e) => eprintln!("room change to {slot} failed: {e}"),
                     }
+                } else {
+                    // The runner tears the room down (Room End, then every Destroy
+                    // event) and carries the persistent instances into the new room.
+                    let _ = mkboot::end_room(&mut scene.world, false);
+                    let carried = scene.world.take_persistent();
+                    // The runner's globals persist across room changes: lives, score
+                    // and health belong to the game, not the room. Losing them reset
+                    // lives to 0, which opened the game's own anticheat gates (a
+                    // fresh `lives` reads 0, and `if lives < 1` is its hacked-lives
+                    // check) and rickrolled the room.
+                    let (lives, score, health) =
+                        (scene.world.lives, scene.world.score, scene.world.health);
+                    let globals = scene.world.globals.clone();
+                    let rng = scene.world.rng;
+                    audio = Some(scene.world.audio_for_handover());
+                    let canvas = std::mem::replace(
+                        &mut scene.renderer.canvas,
+                        gmgfx::canvas::Canvas::new(0, 0),
+                    );
+                    Scene::enter_reusing(
+                        &game,
+                        slot,
+                        &textures,
+                        &backgrounds,
+                        carried,
+                        false,
+                        &mut audio,
+                        Some((lives, score, health, globals, rng)),
+                        Some(draw),
+                        Some(carried_messages),
+                        canvas,
+                    )
+                    .map_err(|e| {
+                        scene.renderer.canvas =
+                            gmgfx::canvas::Canvas::new(scene.surface.0, scene.surface.1);
+                        e
+                    })
+                    .map(|mut next| {
+                        // `enter` already seeded these before Create/Room Start;
+                        // keep the assignment for clarity and for callers that
+                        // change globals while the scene is being built.
+                        next.world.lives = lives;
+                        next.world.score = score;
+                        next.world.health = health;
+                        next
+                    })
+                };
+                match next {
+                    Ok(next) => {
+                        scene = next;
+                        scene.world.stale_held_input(&outgoing_input);
+                        *shared.size.lock() = scene.surface;
+                        last_presented = None;
+                        shared.buffer.lock().clear();
+                        shared
+                            .buffer
+                            .lock()
+                            .resize((scene.surface.0 * scene.surface.1) as usize, 0);
+                        apply_scene_window(
+                            window,
+                            &scene.caption,
+                            scene.surface,
+                            &scene.renderer.canvas,
+                        )?;
+                        // Bug 5 (AOT warm-up) for the room just entered.
+                        preload_room_textures(&game, slot, &textures, &backgrounds);
+                    }
+                    Err(e) => eprintln!("room change to {slot} failed: {e}"),
                 }
+            }
         }
 
         // `game_restart`/`action_restart_game`: start over from the first
@@ -1785,7 +2021,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let outgoing_input = scene.world.input.clone();
             let carried_messages = carry_messages(&mut scene.world);
             let first = game.room_order.first().copied().unwrap_or(0) as usize;
-            match restart_scene(&game, &mut scene.world, &textures, &backgrounds, &mut audio, Some(carried_messages)) {
+            match restart_scene(
+                &game,
+                &mut scene.world,
+                &textures,
+                &backgrounds,
+                &mut audio,
+                Some(carried_messages),
+            ) {
                 Ok(next) => {
                     scene = next;
                     scene.world.stale_held_input(&outgoing_input);
@@ -1797,7 +2040,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         .resize((scene.surface.0 * scene.surface.1) as usize, 0);
                     // Keep the physical mouse state: clearing it made a Restart
                     // click look like a fresh press in the title room.
-                    apply_scene_window(window, &scene.caption, scene.surface, &scene.renderer.canvas)?;
+                    apply_scene_window(
+                        window,
+                        &scene.caption,
+                        scene.surface,
+                        &scene.renderer.canvas,
+                    )?;
                     // Bug 5 (AOT warm-up) for the room just entered.
                     preload_room_textures(&game, slot, &textures, &backgrounds);
                 }
@@ -1815,7 +2063,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // The frame follows the camera after the Draw events and presents the
         // list through it. Keep the renderer's rect in sync for mouse mapping,
         // including a frame that warped before presentation.
-        scene.renderer.view = scene.world.views.draw_rect()
+        scene.renderer.view = scene
+            .world
+            .views
+            .draw_rect()
             .map(|_| ViewRect::of(&scene.world.views.list[0]));
 
         input.clear();
@@ -1885,7 +2136,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let raw_mouse = win.get_mouse_pos(MouseMode::Pass);
                 let live_mouse = windows_cursor_client_pos(win).or(raw_mouse);
                 let (sw, sh) = (scene.surface.0 as f32, scene.surface.1 as f32);
-                let inside = matches!(live_mouse, Some((x, y)) if x >= 0.0 && y >= 0.0 && x < sw && y < sh);
+                let inside =
+                    matches!(live_mouse, Some((x, y)) if x >= 0.0 && y >= 0.0 && x < sw && y < sh);
                 let want_visible = !inside;
                 if cursor_visible != Some(want_visible) {
                     set_os_cursor_visible(win, want_visible);
@@ -1969,7 +2221,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // the room coords the game's mouse events read.
             if (2..6).contains(&frames_run) {
                 let (wx, wy) = match scene.renderer.view.as_ref() {
-                    Some(v) => ((x - v.px) / v.sx + v.x as f64, (y - v.py) / v.sy + v.y as f64),
+                    Some(v) => (
+                        (x - v.px) / v.sx + v.x as f64,
+                        (y - v.py) / v.sy + v.y as f64,
+                    ),
                     None => (x, y),
                 };
                 input.mouse_x = wx;
@@ -1982,7 +2237,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         for (frame, x, y) in &scripted_clicks {
             if (*frame..frame + 4).contains(&frames_run) {
                 let (wx, wy) = match scene.renderer.view.as_ref() {
-                    Some(v) => ((*x - v.px) / v.sx + v.x as f64, (*y - v.py) / v.sy + v.y as f64),
+                    Some(v) => (
+                        (*x - v.px) / v.sx + v.x as f64,
+                        (*y - v.py) / v.sy + v.y as f64,
+                    ),
                     None => (*x, *y),
                 };
                 input.mouse_x = wx;
@@ -2013,7 +2271,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // The room table is sparse, so repair a stale slot by the scene's name
         // before it reaches the room lookup. This is the path the crash report
         // hit: an empty slot reached `game.rooms[slot].as_ref().expect(...)`.
-        if game.rooms.get(scene.slot).and_then(|r| r.as_ref()).is_none() {
+        if game
+            .rooms
+            .get(scene.slot)
+            .and_then(|r| r.as_ref())
+            .is_none()
+        {
             if let Some(live) = game
                 .rooms
                 .iter()
@@ -2067,10 +2330,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         if !scene.world.frame_skipped {
             scene.renderer.layers(
-            false,
-            &room.backgrounds,
-            &scene.backgrounds,
-            (scene.room_width, scene.room_height),
+                false,
+                &room.backgrounds,
+                &scene.backgrounds,
+                (scene.room_width, scene.room_height),
             );
         }
         frames_run += 1;
@@ -2117,12 +2380,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // lines refresh within one frame of a roll.
             if let Some(h) = hud.as_ref() {
                 let mut buffer = shared.buffer.lock();
-                h.stamp(&mut buffer, scene.surface.0 as usize, scene.surface.1 as usize);
+                h.stamp(
+                    &mut buffer,
+                    scene.surface.0 as usize,
+                    scene.surface.1 as usize,
+                );
             }
             let mut window_mutex = window.lock();
             if let Some(win) = window_mutex.as_mut() {
                 let buffer = shared.buffer.lock();
-                win.update_with_buffer(&buffer, scene.surface.0 as usize, scene.surface.1 as usize)?;
+                win.update_with_buffer(
+                    &buffer,
+                    scene.surface.0 as usize,
+                    scene.surface.1 as usize,
+                )?;
                 if metal_view_draw(win) {
                     presented = true;
                 } else {
@@ -2155,9 +2426,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // unchanged), so either flag means this iteration painted nothing.
         let skipped_frame = scene.world.frame_skipped || skip_present;
         if let Some(h) = hud.as_mut() {
-            h.tick(work_started.elapsed(), presented, scene.world.count(), scene.world.draw.ops.len() + scene.world.draw.overlay.len(), skipped_frame);
+            h.tick(
+                work_started.elapsed(),
+                presented,
+                scene.world.count(),
+                scene.world.draw.ops.len() + scene.world.draw.overlay.len(),
+                skipped_frame,
+            );
         } else if let Some(h) = stats_hud.as_mut() {
-            h.tick(work_started.elapsed(), presented, scene.world.count(), scene.world.draw.ops.len() + scene.world.draw.overlay.len(), skipped_frame);
+            h.tick(
+                work_started.elapsed(),
+                presented,
+                scene.world.count(),
+                scene.world.draw.ops.len() + scene.world.draw.overlay.len(),
+                skipped_frame,
+            );
         }
 
         // Pace to the room's own speed, which the runner reads per room.
@@ -2232,301 +2515,5 @@ fn is_new_press(held: &[u32], code: u32) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{
-        display_caption, is_new_press, present_buffer, restart_scene, room_ref, window_options,
-        window_title, Scene,
-    };
-
-    /// Kills: letting a newly created room window show its own uninitialised
-    /// (gray) backing until the next frame. `Scene::enter` has already drawn
-    /// the destination's clear colour and behind layers; that canvas is what
-    /// the replacement window must present before it is swapped in.
-    #[test]
-    fn the_replacement_window_starts_with_the_rooms_picture() {
-        let mut canvas = gmgfx::canvas::Canvas::new(2, 1);
-        // Canvas is BGRA: blue, green.
-        canvas.pixels[0..8].copy_from_slice(&[255, 0, 0, 255, 0, 255, 0, 255]);
-        let buffer = present_buffer(&canvas, (2, 1));
-        assert_eq!(buffer, vec![0x0000_00ff, 0x0000_ff00]);
-    }
-
-    /// Kills: indexing `game.rooms[slot]` and unwrapping the Option. The room
-    /// table is sparse (8 of the shipped 86 slots are empty), so a scene whose
-    /// slot no longer names a room took the process down with
-    /// `Option::expect` before it could fall back. The scene's name is the
-    /// identity that survives; the slot is only a hint.
-    #[test]
-    fn an_empty_room_slot_uses_the_scenes_room_instead_of_panicking() {
-        let path = gmdata::fixtures::executable().expect("fixture present (G1: no vacuous skips)");
-        let (game, _stream) = mkboot::load(std::path::Path::new(&path)).expect("the game");
-        let gap = game
-            .rooms
-            .iter()
-            .position(|r| r.is_none())
-            .expect("the shipped room table has empty slots");
-        let chosen = room_ref(&game, gap, "Monkey Cage");
-        assert_eq!(chosen.name, "Monkey Cage");
-        assert!(!super::room_is_live(&game, gap));
-        let live = game.rooms.iter().position(|r| r.is_some()).expect("a live room");
-        assert!(super::room_is_live(&game, live));
-    }
-
-    /// Kills: rebuilding the destination World with `rng = 0`. The runner's
-    /// LCG is process-global, so resetting it made the first `action_if_dice`
-    /// roll in every new room a guaranteed success.
-    #[test]
-    fn a_room_change_carries_the_random_state() {
-        let path = gmdata::fixtures::executable().expect("fixture present (G1: no vacuous skips)");
-        let (game, _stream) = mkboot::load(std::path::Path::new(&path)).expect("the game");
-        let slot = *game.room_order.first().expect("room order") as usize;
-        let room = game.rooms[slot].as_ref().expect("the title room");
-        let mut from = mkboot::booted_world(&game, room).expect("a world");
-        from.rng = 0x1234_5678;
-        let textures: std::sync::Arc<gmgfx::texture::SpriteTable> =
-            std::sync::Arc::new(std::collections::BTreeMap::<
-                i32,
-                Vec<gmgfx::texture::Texture>,
-            >::new().into());
-        let backgrounds: std::sync::Arc<gmgfx::texture::BackgroundTable> =
-            std::sync::Arc::new(
-                std::collections::BTreeMap::<u32, gmgfx::texture::Texture>::new().into(),
-            );
-        let mut audio = None;
-        let scene = Scene::enter(
-            &game, slot, &textures, &backgrounds, Vec::new(), false, &mut audio,
-            Some((from.lives, from.score, from.health, from.globals.clone(), from.rng)), None, None,
-        ).expect("the destination scene");
-        assert_eq!(scene.world.rng, 0x1234_5678);
-    }
-
-    /// Kills: treating a restart as a plain room change. The runner's
-    /// `FUN_0053e4c0` calls `FUN_0053e270(1)`, which fires Room End *and*
-    /// Game End before every room is freed, and `FUN_0053e404` never writes
-    /// the draw globals; a restart therefore keeps the outgoing draw state.
-    #[test]
-    fn a_restart_fires_game_end_and_keeps_the_draw_state() {
-        use gmdata::object::{Action, Event, Object};
-        let path = gmdata::fixtures::executable().expect("fixture present (G1: no vacuous skips)");
-        let (game, _stream) = mkboot::load(std::path::Path::new(&path)).expect("the game");
-        let object = |name: &str, events: Vec<Event>| Object {
-            name: name.into(), f04: 0, f08: false, f09: true, f0c: 0,
-            f10: false, f14: u32::MAX, f18: u32::MAX, events,
-        };
-        let create = |object: u32| Action {
-            f04: 0, f08: 0, f0c: 0, bool16: false, bool20: false, bool24: false,
-            invert: false, field28: 0, name: "action_create_object".into(),
-            code: String::new(), field36: 0, int_params: vec![object],
-            field72: u32::MAX, relative: false, negate: false, str_params: vec![],
-        };
-        let mut old = gmrt::world::World::default();
-        old.objects.push(gmrt::world::ObjectDef::from_record(
-            "restarting".into(),
-            &object("restarting", vec![Event { group: 7, kind: 3, actions: vec![create(1)] }]),
-            0.0,
-        ));
-        old.objects.push(gmrt::world::ObjectDef::from_record(
-            "game_end_marker".into(),
-            &object("game_end_marker", vec![]),
-            0.0,
-        ));
-        old.sprites.insert(0, gmrt::world::SpriteInfo {
-            width: 8.0, height: 8.0, xorigin: 4.0, yorigin: 4.0, masks: vec![], frames: 1,
-        });
-        old.current_room = Some(0);
-        old.create(0);
-        old.draw.state.colour = 0x0012_3456;
-        old.draw.state.alpha = 0.25;
-        old.draw.state.font = 5;
-        old.draw.state.halign = 2;
-        old.draw.state.valign = 1;
-        let textures: std::sync::Arc<gmgfx::texture::SpriteTable> =
-            std::sync::Arc::new(std::collections::BTreeMap::<
-                i32,
-                Vec<gmgfx::texture::Texture>,
-            >::new().into());
-        let backgrounds: std::sync::Arc<gmgfx::texture::BackgroundTable> =
-            std::sync::Arc::new(
-                std::collections::BTreeMap::<u32, gmgfx::texture::Texture>::new().into(),
-            );
-        let mut audio = None;
-        let scene = restart_scene(&game, &mut old, &textures, &backgrounds, &mut audio, None)
-            .expect("the restarted scene");
-        assert!(
-            old.live().any(|i| i.object == 1),
-            "the restart teardown did not fire Game End (7,3)"
-        );
-        assert_eq!(scene.world.draw.state.colour, 0x0012_3456, "colour");
-        assert_eq!(scene.world.draw.state.alpha, 0.25, "alpha");
-        assert_eq!(scene.world.draw.state.font, 5, "font");
-        assert_eq!(
-            (scene.world.draw.state.halign, scene.world.draw.state.valign),
-            (2, 1),
-            "alignment"
-        );
-    }
-
-    /// Kills: rebuilding the destination World with `DrawList::default()`.
-    /// The runner's draw state (`DAT_0058d344`/`DAT_0058d348`, font and
-    /// alignment) is process-global: room entry and `game_load` never write
-    /// it, so the outgoing room's last `draw_set_*` values are live in the
-    /// next one.
-    #[test]
-    fn a_room_change_carries_the_draw_state() {
-        let path = gmdata::fixtures::executable().expect("fixture present (G1: no vacuous skips)");
-        let (game, _stream) = mkboot::load(std::path::Path::new(&path)).expect("the game");
-        let slot = *game.room_order.first().expect("room order") as usize;
-        let room = game.rooms[slot].as_ref().expect("the title room");
-        let mut from = mkboot::booted_world(&game, room).expect("a world");
-        from.draw.state.colour = 0x0012_3456;
-        from.draw.state.alpha = 0.25;
-        from.draw.state.font = 5;
-        from.draw.state.halign = 2;
-        from.draw.state.valign = 1;
-        let textures: std::sync::Arc<gmgfx::texture::SpriteTable> =
-            std::sync::Arc::new(std::collections::BTreeMap::<
-                i32,
-                Vec<gmgfx::texture::Texture>,
-            >::new().into());
-        let backgrounds: std::sync::Arc<gmgfx::texture::BackgroundTable> =
-            std::sync::Arc::new(
-                std::collections::BTreeMap::<u32, gmgfx::texture::Texture>::new().into(),
-            );
-        let mut audio = None;
-        let scene = Scene::enter(
-            &game, slot, &textures, &backgrounds, Vec::new(), false, &mut audio,
-            Some((from.lives, from.score, from.health, from.globals.clone(), from.rng)),
-            Some(from.draw.state.clone()), None,
-        ).expect("the destination scene");
-        assert_eq!(scene.world.draw.state.colour, 0x0012_3456, "colour");
-        assert_eq!(scene.world.draw.state.alpha, 0.25, "alpha");
-        assert_eq!(scene.world.draw.state.font, 5, "font");
-        assert_eq!(
-            (scene.world.draw.state.halign, scene.world.draw.state.valign),
-            (2, 1),
-            "alignment"
-        );
-    }
-
-    /// Kills: a room change or restart rebuilding the window with a different
-    /// z-order policy. This build is a normal window, not an always-on-top
-    /// overlay.
-    #[test]
-    fn every_window_is_created_as_a_normal_window() {
-        assert!(!window_options().topmost);
-    }
-
-    /// Kills: a title that names only the game, or only the map.
-    #[test]
-    fn the_title_names_the_game_and_the_map() {
-        assert_eq!(
-            window_title("Monkey Cage: Nub Hunting Ground"),
-            "MonkeyStory - Monkey Cage: Nub Hunting Ground"
-        );
-    }
-
-    /// Kills: accepting both minifb's delayed `get_keys_pressed` edge and the
-    /// edge the runtime derives from the held list, which opened the menu and
-    /// immediately closed it on a single Escape press.
-    #[test]
-    fn a_held_key_does_not_get_a_second_press_edge() {
-        assert!(!is_new_press(&[27], 27), "held Escape is not a second press");
-        assert!(!is_new_press(&[39], 39), "held Right is not a second press");
-        assert!(is_new_press(&[], 27), "a tapped Escape still gets its edge");
-        assert!(is_new_press(&[39], 27), "another held key does not mask Escape");
-    }
-    /// Kills: taking the message host from the *new* room (which is always the
-    /// headless AutoHost) instead of carrying the window host out of the old
-    /// one. After the first portal, NPC chat and the death panel answered
-    /// themselves and disappeared before the player could see them.
-    #[test]
-    fn the_player_message_host_survives_a_room_change() {
-        let mut old = gmrt::world::World::default();
-        old.messages = Box::new(gmrt::message::ScriptedHost::new(vec![2]));
-        let carried = super::carry_messages(&mut old);
-        // The old world got a headless host, and the carried one still has the
-        // player's scripted answer.
-        assert_eq!(
-            old.messages.ask(&gmrt::message::Message::message("old")),
-            gmrt::message::Answer::button(1),
-            "the torn-down room gets a headless host"
-        );
-        let mut new = gmrt::world::World::default();
-        new.messages = carried;
-        assert_eq!(
-            new.messages.ask(&gmrt::message::Message::message("new")),
-            gmrt::message::Answer::button(2),
-            "the player-facing host crosses into the next room"
-        );
-    }
-
-
-    /// Kills: using a room caption the data itself reuses. The town's record
-    /// says "Monkey Cage", so the title bar never showed the town's name;
-    /// its resource name is `MonkeyCageCity`.
-    #[test]
-    fn a_generic_caption_falls_back_to_the_room_name() {
-        assert_eq!(display_caption("MonkeyCageCity", "Monkey Cage"), "MonkeyCageCity");
-        assert_eq!(
-            display_caption("Monkey Cage", "Monkey Cage: Nub Hunting Ground"),
-            "Monkey Cage: Nub Hunting Ground"
-        );
-        assert_eq!(display_caption("MonkeyWood", "Monkey Wood"), "Monkey Wood");
-    }
-
-    /// Kills: entering the saved room normally before applying the dump. The
-    /// runner's reload state (`-300` -> `FUN_0053e51c` -> `FUN_004e58c5`)
-    /// rebuilds the saved room from its own instance list and runs no room
-    /// creation code, no Create and no Room Start. The cage's creation code
-    /// starts its BGM, so entering it first leaves a sound the save never asked
-    /// for.
-    #[test]
-    fn loading_a_save_does_not_run_the_rooms_creation_code() {
-        let path = gmdata::fixtures::executable().expect("fixture present (G1: no vacuous skips)");
-        let (game, _stream) = mkboot::load(std::path::Path::new(&path)).expect("the game");
-        let slot = mkboot::room_slot(&game, "Monkey Cage").expect("the cage");
-        let room = game.rooms[slot].as_ref().expect("the cage room");
-        assert!(room.creation_code.contains("sound_loop"), "fixture: the room starts its music");
-        let textures: std::sync::Arc<gmgfx::texture::SpriteTable> =
-            std::sync::Arc::new(std::collections::BTreeMap::<
-                i32,
-                Vec<gmgfx::texture::Texture>,
-            >::new().into());
-        let backgrounds: std::sync::Arc<gmgfx::texture::BackgroundTable> =
-            std::sync::Arc::new(
-                std::collections::BTreeMap::<u32, gmgfx::texture::Texture>::new().into(),
-            );
-        let recorder = gmrt::audio::NullBackend::new();
-        let mut audio: Option<Box<dyn gmrt::audio::Backend>> = Some(Box::new(recorder.clone()));
-        let save = gmrt::save::Save {
-            game_id: game.game_id,
-            room: slot as i32,
-            transition: 0,
-            score: 0.0,
-            lives: 1.0,
-            health: 100.0,
-            frame: 0,
-            globals: Vec::new(),
-            trailing: [777, 888],
-            room_count: 1,
-            instances: Vec::new(),
-            named_globals: Vec::new(),
-            instance_state: Vec::new(),
-            string_globals: Vec::new(),
-            string_vars: Vec::new(),
-        };
-        let scene = Scene::enter_loaded(&game, slot, &textures, &backgrounds, save, 0x5EED_1234, None, &mut audio, None)
-            .expect("the loaded scene");
-        assert_eq!(scene.world.current_room, Some(slot as i32));
-        assert_eq!(
-            scene.world.rng, 0x5EED_1234,
-            "the live LCG state must survive game_load"
-        );
-        assert!(
-            recorder.calls().is_empty(),
-            "the room's creation code ran during the load: {:?}",
-            recorder.calls()
-        );
-    }
-
-}
+#[path = "main/tests.rs"]
+mod tests;

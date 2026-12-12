@@ -6,11 +6,11 @@
 //! same canvas, which is asserted before timing. A counting allocator reports
 //! bytes per op so the removed allocation is visible.
 
+use gmdata::font::Font;
+use gmdata::sprite::Bitmap;
 use gmgfx::canvas::Canvas;
 use gmgfx::renderer::FrameRenderer;
 use gmgfx::text::draw_text;
-use gmdata::font::Font;
-use gmdata::sprite::Bitmap;
 use gmrt::draw::Op;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -95,7 +95,7 @@ fn main() {
     };
 
     let mut old_canvas = Canvas::new(640, 480);
-    let mut new_canvas = Canvas::new(640, 480);
+    let _new_canvas = Canvas::new(640, 480);
     old_op(&mut old_canvas, &f, text);
     let mut r = FrameRenderer::new(640, 480);
     r.fonts.insert(4, Arc::clone(&f));

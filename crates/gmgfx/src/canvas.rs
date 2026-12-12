@@ -32,7 +32,7 @@ pub fn fill_pixels(pixels: &mut [u8], bgr: u32) {
     for px in &mut chunks {
         px.copy_from_slice(&wide);
     }
-    for px in chunks.into_remainder().chunks_exact_mut(4) {
+    for px in chunks.into_remainder().as_chunks_mut::<4>().0 {
         px.copy_from_slice(&quad);
     }
 }
@@ -40,12 +40,60 @@ pub fn fill_pixels(pixels: &mut [u8], bgr: u32) {
 /// Serial BGRA -> 0RGB core (one `chunks_exact(4)` walk). Kept as the
 /// reference the parallel paths must match byte for byte.
 fn bgra_to_0rgb_serial(canvas: &[u8], out: &mut [u32]) {
+    bgra_to_0rgb_serial_dispatch(canvas, out);
+}
+
+/// Scalar BGRA -> 0RGB walk (the reference above). Split from `bgra_to_0rgb_serial`
+/// so the AVX2 path can fall back to it per-tail.
+fn bgra_to_0rgb_scalar(canvas: &[u8], out: &mut [u32]) {
     for (slot, px) in out.iter_mut().zip(canvas.chunks_exact(4)) {
         let b = px[0] as u32;
         let g = px[1] as u32;
         let r = px[2] as u32;
         *slot = (r << 16) | (g << 8) | b;
     }
+}
+
+/// AVX2 BGRA -> 0RGB (device-opt pass 2026-12-12): 8 pixels per iter.
+/// Per pixel: load BGRA quad, shuffle to RGBA bytes `(r,g,b,0)`, store as
+/// the `u32` slot (little-endian => `(r<<16)|(g<<8)|b`). The 256-bit
+/// shuffle control is per-128-bit-lane on this encoding, so each lane's
+/// indices address its own half — the mask below is the per-lane absolute
+/// form verified byte-equal to the scalar walk in `tests::bgra_to_0rgb_...`.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn bgra_to_0rgb_avx2(canvas: &[u8], out: &mut [u32]) {
+    use std::arch::x86_64::*;
+    let n = out.len().min(canvas.len() / 4);
+    let wide = n / 8;
+    let mask = _mm256_setr_epi8(
+        0, 1, 2, -128, 4, 5, 6, -128, 8, 9, 10, -128, 12, 13, 14, -128, 0, 1, 2, -128, 4, 5, 6,
+        -128, 8, 9, 10, -128, 12, 13, 14, -128,
+    );
+    for i in 0..wide {
+        let s = canvas.as_ptr().add(i * 32);
+        let v = _mm256_loadu_si256(s as *const __m256i);
+        let r = _mm256_shuffle_epi8(v, mask);
+        _mm256_storeu_si256(out.as_mut_ptr().add(i * 8) as *mut __m256i, r);
+    }
+    let done = wide * 8;
+    bgra_to_0rgb_scalar(&canvas[done * 4..], &mut out[done..]);
+}
+
+/// Dispatch: AVX2 when the host has it (this Mac does; the check is cached
+/// by `is_x86_feature_detected`), scalar elsewhere. The serial wrapper
+/// above keeps its name for the parallel-band callers.
+fn bgra_to_0rgb_serial_dispatch(canvas: &[u8], out: &mut [u32]) {
+    #[cfg(target_arch = "x86_64")]
+    {
+        if is_x86_feature_detected!("avx2") {
+            // SAFETY: feature checked above; slices were truncated to the
+            // same pixel count by the caller.
+            unsafe { bgra_to_0rgb_avx2(canvas, out) };
+            return;
+        }
+    }
+    bgra_to_0rgb_scalar(canvas, out);
 }
 
 /// Convert canvas BGRA bytes to the 0RGB `u32` slice a window presents,
@@ -90,6 +138,7 @@ pub const fn div255(x: u32) -> u32 {
 }
 
 impl Canvas {
+    /// A zero-filled RGBA canvas of the given size.
     pub fn new(width: u32, height: u32) -> Self {
         Canvas {
             width,
@@ -112,10 +161,12 @@ impl Canvas {
         self.pixels.resize(width as usize * height as usize * 4, 0);
     }
 
+    /// Whether `(x, y)` addresses a pixel of this canvas.
     pub fn in_bounds(&self, x: i64, y: i64) -> bool {
         x >= 0 && y >= 0 && (x as u32) < self.width && (y as u32) < self.height
     }
 
+    /// Write one pixel; out-of-bounds writes are dropped.
     pub fn set(&mut self, x: i64, y: i64, px: [u8; 4]) {
         if !self.in_bounds(x, y) {
             return;
@@ -143,20 +194,30 @@ impl Canvas {
         let ia = 255u32 - a;
         let mix = |s: u8, d: u8| div255(s as u32 * a + d as u32 * ia) as u8;
         let out_a = a + div255(under[3] as u32 * ia);
-        self.set(x, y, [
-            mix(src[0], under[0]),
-            mix(src[1], under[1]),
-            mix(src[2], under[2]),
-            out_a as u8,
-        ]);
+        self.set(
+            x,
+            y,
+            [
+                mix(src[0], under[0]),
+                mix(src[1], under[1]),
+                mix(src[2], under[2]),
+                out_a as u8,
+            ],
+        );
     }
 
+    /// Read one pixel; out-of-bounds reads are transparent black.
     pub fn get(&self, x: i64, y: i64) -> [u8; 4] {
         if !self.in_bounds(x, y) {
             return [0, 0, 0, 0];
         }
         let i = ((y as u32 * self.width + x as u32) * 4) as usize;
-        [self.pixels[i], self.pixels[i + 1], self.pixels[i + 2], self.pixels[i + 3]]
+        [
+            self.pixels[i],
+            self.pixels[i + 1],
+            self.pixels[i + 2],
+            self.pixels[i + 3],
+        ]
     }
 
     /// Write the canvas as a binary PPM, which needs no encoder to inspect.
@@ -164,7 +225,7 @@ impl Canvas {
         use std::io::Write;
         let mut out = Vec::with_capacity(self.pixels.len() / 4 * 3 + 32);
         out.extend_from_slice(format!("P6\n{} {}\n255\n", self.width, self.height).as_bytes());
-        for px in self.pixels.chunks_exact(4) {
+        for px in self.pixels.as_chunks::<4>().0 {
             // PPM is RGB; the canvas stores BGRA.
             out.push(px[2]);
             out.push(px[1]);
@@ -201,7 +262,11 @@ impl Canvas {
         ihdr.extend_from_slice(&h.to_be_bytes());
         ihdr.extend_from_slice(&[8, 6, 0, 0, 0]);
         chunk(&mut png, b"IHDR", &ihdr);
-        chunk(&mut png, b"IDAT", &miniz_oxide::deflate::compress_to_vec_zlib(&raw, 6));
+        chunk(
+            &mut png,
+            b"IDAT",
+            &miniz_oxide::deflate::compress_to_vec_zlib(&raw, 6),
+        );
         chunk(&mut png, b"IEND", &[]);
         std::fs::write(path, png)
     }
@@ -228,6 +293,42 @@ impl Canvas {
             h = h.wrapping_mul(PRIME);
         }
         h
+    }
+}
+
+/// One PNG chunk: length, type, data, CRC over type and data.
+fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
+    out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+    let mut crc = Crc32::new();
+    crc.update(kind);
+    crc.update(data);
+    out.extend_from_slice(kind);
+    out.extend_from_slice(data);
+    out.extend_from_slice(&crc.finish().to_be_bytes());
+}
+
+/// The CRC-32 PNG uses, table-free (the frames are small).
+struct Crc32 {
+    value: u32,
+}
+
+impl Crc32 {
+    fn new() -> Self {
+        Crc32 { value: 0xffff_ffff }
+    }
+
+    fn update(&mut self, bytes: &[u8]) {
+        for byte in bytes {
+            self.value ^= *byte as u32;
+            for _ in 0..8 {
+                let mask = if self.value & 1 != 0 { 0xedb8_8320 } else { 0 };
+                self.value = (self.value >> 1) ^ mask;
+            }
+        }
+    }
+
+    fn finish(self) -> u32 {
+        self.value ^ 0xffff_ffff
     }
 }
 
@@ -292,42 +393,32 @@ mod tests {
         b.fill_gm_colour(0xFFFFFF);
         let before = b.fingerprint();
         b.pixels[0] ^= 1;
-        assert_ne!(before, b.fingerprint(), "a canvas shorter than one word is hashed");
-    }
-}
-
-/// One PNG chunk: length, type, data, CRC over type and data.
-fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
-    out.extend_from_slice(&(data.len() as u32).to_be_bytes());
-    let mut crc = Crc32::new();
-    crc.update(kind);
-    crc.update(data);
-    out.extend_from_slice(kind);
-    out.extend_from_slice(data);
-    out.extend_from_slice(&crc.finish().to_be_bytes());
-}
-
-/// The CRC-32 PNG uses, table-free (the frames are small).
-struct Crc32 {
-    value: u32,
-}
-
-impl Crc32 {
-    fn new() -> Self {
-        Crc32 { value: 0xffff_ffff }
+        assert_ne!(
+            before,
+            b.fingerprint(),
+            "a canvas shorter than one word is hashed"
+        );
     }
 
-    fn update(&mut self, bytes: &[u8]) {
-        for byte in bytes {
-            self.value ^= *byte as u32;
-            for _ in 0..8 {
-                let mask = if self.value & 1 != 0 { 0xedb8_8320 } else { 0 };
-                self.value = (self.value >> 1) ^ mask;
+    #[test]
+    fn bgra_to_0rgb_dispatch_matches_scalar_reference() {
+        // Every length class: empty, sub-word, exact 8px block, tail
+        // remainders, and the two room sizes. The AVX2 path and the scalar
+        // reference must agree byte for byte (0RGB slot = (r<<16)|(g<<8)|b).
+        for &n in &[0usize, 1, 3, 7, 8, 9, 15, 16, 17, 640 * 480, 1300 * 550] {
+            let mut canvas = vec![0u8; n * 4];
+            for (i, px) in canvas.iter_mut().enumerate() {
+                *px = ((i * 31 + 7) & 0xff) as u8;
             }
+            let mut want = vec![0u32; n];
+            bgra_to_0rgb_scalar(&canvas, &mut want);
+            let mut got = vec![0u32; n];
+            bgra_to_0rgb_serial(&canvas, &mut got);
+            assert_eq!(got, want, "n={n}");
+            // Truncation: shorter out/canvas wins, same as the callers zip.
+            let mut short = vec![0xdead_beefu32; n / 2];
+            bgra_to_0rgb_serial(&canvas, &mut short);
+            assert_eq!(&short[..], &want[..n / 2], "truncated n={n}");
         }
-    }
-
-    fn finish(self) -> u32 {
-        self.value ^ 0xffff_ffff
     }
 }

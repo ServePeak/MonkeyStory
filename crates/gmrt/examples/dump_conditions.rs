@@ -17,7 +17,11 @@ fn main() {
                     format!("{}:{slot}", a.name),
                     *a.int_params.get(2).unwrap_or(&99),
                     a.str_params.first().cloned().unwrap_or_default(),
-                    format!("{:?} op3={:?}", a.str_params.get(1).cloned().unwrap_or_default(), a.str_params.get(2)),
+                    format!(
+                        "{:?} op3={:?}",
+                        a.str_params.get(1).cloned().unwrap_or_default(),
+                        a.str_params.get(2)
+                    ),
                     a.negate,
                 );
                 *seen.entry(key).or_default() += 1;

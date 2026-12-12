@@ -39,8 +39,13 @@ fn speed_and_direction_agree_with_hspeed_and_vspeed() {
 fn the_accessor_names_the_runner_uses_all_resolve() {
     let mut i = Instance::new(7, 3);
     for (name, _) in [
-        ("x", 1.5), ("y", 2.5), ("hspeed", 0.5), ("vspeed", -0.5),
-        ("image_index", 2.0), ("image_speed", 0.25), ("depth", -100.0),
+        ("x", 1.5),
+        ("y", 2.5),
+        ("hspeed", 0.5),
+        ("vspeed", -0.5),
+        ("image_index", 2.0),
+        ("image_speed", 0.25),
+        ("depth", -100.0),
     ] {
         assert!(i.get(name).is_some(), "{name} should read");
     }

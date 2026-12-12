@@ -8,8 +8,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // 1) clean tree
     let g = mkboot::load_path(&tree)?;
-    println!("clean tree: sprites={} sounds={} backgrounds={} rooms={}",
-        g.sprites.len(), g.sounds.len(), g.backgrounds.len(), g.rooms.len());
+    println!(
+        "clean tree: sprites={} sounds={} backgrounds={} rooms={}",
+        g.sprites.len(),
+        g.sounds.len(),
+        g.backgrounds.len(),
+        g.rooms.len()
+    );
 
     // 2) mis-nested: outer/gamedata/<tree contents>
     let outer = std::path::PathBuf::from("/tmp/ms_misnested");
@@ -20,12 +25,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     // blobs: symlink the whole dir in (load only touches them lazily for
     // fonts; sprites/backgrounds resolve on demand, so a link suffices)
-        #[cfg(unix)]
-    std::os::unix::fs::symlink(std::fs::canonicalize(tree.join("blobs"))?,
-        outer.join("gamedata").join("blobs"))?;
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(
+        std::fs::canonicalize(tree.join("blobs"))?,
+        outer.join("gamedata").join("blobs"),
+    )?;
     let g2 = mkboot::load_path(&outer.join("gamedata"))?;
-    println!("mis-nested: sprites={} sounds={} backgrounds={} rooms={}",
-        g2.sprites.len(), g2.sounds.len(), g2.backgrounds.len(), g2.rooms.len());
+    println!(
+        "mis-nested: sprites={} sounds={} backgrounds={} rooms={}",
+        g2.sprites.len(),
+        g2.sounds.len(),
+        g2.backgrounds.len(),
+        g2.rooms.len()
+    );
     assert_eq!(g.sprites.len(), g2.sprites.len());
 
     // 3) empty dir: clear error, not a bare Os NotFound
@@ -40,8 +52,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // 4) exe path, when given
     if args.len() > 2 {
         let g3 = mkboot::load_path(std::path::Path::new(&args[2]))?;
-        println!("exe: sprites={} sounds={} backgrounds={} rooms={}",
-            g3.sprites.len(), g3.sounds.len(), g3.backgrounds.len(), g3.rooms.len());
+        println!(
+            "exe: sprites={} sounds={} backgrounds={} rooms={}",
+            g3.sprites.len(),
+            g3.sounds.len(),
+            g3.backgrounds.len(),
+            g3.rooms.len()
+        );
     }
     println!("LOAD_PATH_PROBE_OK");
     Ok(())

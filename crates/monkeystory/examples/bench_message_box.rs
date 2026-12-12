@@ -44,6 +44,14 @@ static ALLOC: Counting = Counting;
 /// `messages.rs` calls this after presenting the window; a bench has none.
 fn metal_view_draw(_win: &minifb::Window) {}
 
+/// The modal loop's Windows cursor helpers (`main.rs`); off Windows these
+/// are the non-Windows definitions — no window exists in this harness.
+fn windows_cursor_client_pos(_win: &minifb::Window) -> Option<(f32, f32)> {
+    None
+}
+
+fn set_os_cursor_visible(_win: &mut minifb::Window, _visible: bool) {}
+
 const WIDTH: u32 = 640;
 const HEIGHT: u32 = 480;
 
@@ -167,7 +175,12 @@ fn old_draw_box(
             canvas.pixels[at + 2] = ((*px >> 16) & 0xFF) as u8;
             canvas.pixels[at + 3] = 255;
         }
-        let rgba = [(style.text_font.2 >> 16) as u8, (style.text_font.2 >> 8) as u8, style.text_font.2 as u8, 255];
+        let rgba = [
+            (style.text_font.2 >> 16) as u8,
+            (style.text_font.2 >> 8) as u8,
+            style.text_font.2 as u8,
+            255,
+        ];
         let (tx, ty) = (x0 as f64 + 24.0, y0 as f64 + 16.0);
         let line_h = gmgfx::text::line_height(font);
         let step = line_h.max(12.0) + 2.0;
@@ -263,7 +276,9 @@ fn main() {
     let shared = shared();
     let style = style();
     let message = message();
-    let seed: Vec<u32> = (0..WIDTH * HEIGHT).map(|i| 0x0011_0000 | (i & 0xFFFF)).collect();
+    let seed: Vec<u32> = (0..WIDTH * HEIGHT)
+        .map(|i| 0x0011_0000 | (i & 0xFFFF))
+        .collect();
 
     // The frame the box is drawn over, byte-identical for both paths: the
     // model is that the box only replaces its own rectangle.

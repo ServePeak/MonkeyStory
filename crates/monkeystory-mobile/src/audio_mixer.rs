@@ -23,7 +23,11 @@ impl Voice {
 
     /// A voice over samples another voice or the decode cache also plays.
     pub fn from_shared(pcm: std::sync::Arc<[f32]>, looping: bool) -> Self {
-        Voice { pcm, pos: 0, looping }
+        Voice {
+            pcm,
+            pos: 0,
+            looping,
+        }
     }
 
     /// A finished one-shot voice is retired on the next callback. Looping

@@ -12,7 +12,9 @@ fn invert_flags() {
                     if a.name.starts_with("action_if_number") {
                         println!(
                             "obj {} event {}/{}: object={} value={} op={} invert={}",
-                            slot, e.group, e.kind,
+                            slot,
+                            e.group,
+                            e.kind,
                             a.str_params.first().cloned().unwrap_or_default(),
                             a.str_params.get(1).cloned().unwrap_or_default(),
                             a.str_params.get(2).cloned().unwrap_or_default(),

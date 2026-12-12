@@ -38,8 +38,16 @@ fn main() {
     reused.canvas = Canvas::new(640, 480);
     reused.capture_into(&world, 640, 480);
     assert_eq!(
-        (fresh.canvas.width, fresh.canvas.height, fresh.canvas.pixels.len()),
-        (reused.canvas.width, reused.canvas.height, reused.canvas.pixels.len()),
+        (
+            fresh.canvas.width,
+            fresh.canvas.height,
+            fresh.canvas.pixels.len()
+        ),
+        (
+            reused.canvas.width,
+            reused.canvas.height,
+            reused.canvas.pixels.len()
+        ),
         "reused canvas differs from a fresh one"
     );
     assert_eq!(fresh.items.len(), reused.items.len(), "snapshot differs");

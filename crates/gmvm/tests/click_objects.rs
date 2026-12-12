@@ -13,7 +13,8 @@ fn mouse_event_objects() {
     let bytes = std::fs::read(&path).unwrap();
     let header = find_header(&bytes).unwrap();
     let preamble = find_preamble(&bytes, header).unwrap();
-    let data = bytes[preamble.payload_offset..preamble.payload_offset + preamble.payload_len].to_vec();
+    let data =
+        bytes[preamble.payload_offset..preamble.payload_offset + preamble.payload_len].to_vec();
     let decoded = unshuffle(&preamble, data).unwrap();
     let stream = parse(&decoded).unwrap();
     // objects = sections[7] (the FUN_00544fa0 order: sounds 0, sprites 1,
@@ -37,9 +38,15 @@ fn mouse_event_objects() {
         }
         if has_mouse {
             with_mouse += 1;
-            println!("mouse: {:?} events {:?}", o.name,
-                     o.events.iter().filter(|e| e.group == 6)
-                         .map(|e| e.kind).collect::<Vec<_>>());
+            println!(
+                "mouse: {:?} events {:?}",
+                o.name,
+                o.events
+                    .iter()
+                    .filter(|e| e.group == 6)
+                    .map(|e| e.kind)
+                    .collect::<Vec<_>>()
+            );
         }
         if left_pressed {
             with_left_pressed += 1;

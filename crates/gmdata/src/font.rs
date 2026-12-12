@@ -18,7 +18,9 @@ use crate::container::Error;
 use crate::sprite::Bitmap;
 use crate::stream::{latin1, need, u32_at, Decoded};
 
+/// The font record version this reader implements.
 pub const FONT_VERSION: u32 = 800;
+/// Glyphs per font: one per byte value.
 pub const GLYPH_CHARS: usize = 256;
 
 #[derive(Debug, Clone)]

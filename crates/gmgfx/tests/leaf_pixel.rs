@@ -11,7 +11,8 @@ fn leaf_edge_pixel_sources() {
     let bytes = std::fs::read(&path).unwrap();
     let header = find_header(&bytes).unwrap();
     let preamble = find_preamble(&bytes, header).unwrap();
-    let data = bytes[preamble.payload_offset..preamble.payload_offset + preamble.payload_len].to_vec();
+    let data =
+        bytes[preamble.payload_offset..preamble.payload_offset + preamble.payload_len].to_vec();
     let decoded = unshuffle(&preamble, data).unwrap();
     let stream = parse(&decoded).unwrap();
     let sprites = &stream.sections[1].records;
@@ -20,8 +21,13 @@ fn leaf_edge_pixel_sources() {
         if seen == 51 {
             let d = r.decode().unwrap();
             let s = read(&d).unwrap();
-            println!("sprite 51: {:?} {}x{} frames {}", s.name,
-                     s.frames[0].width, s.frames[0].height, s.frames.len());
+            println!(
+                "sprite 51: {:?} {}x{} frames {}",
+                s.name,
+                s.frames[0].width,
+                s.frames[0].height,
+                s.frames.len()
+            );
             // the leaf's pixel at (60,52) — the sprite-space coords of
             // the render's (556,376) with the sprite at (496,324)
             for (x, y) in [(60u32, 52u32), (61, 52), (60, 53), (44, 60), (64, 60)] {

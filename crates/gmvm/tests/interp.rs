@@ -20,10 +20,23 @@ struct Fake {
 }
 
 impl Host for Fake {
-    fn instance_get(&mut self, _w: Who, name: &str, index: Option<u32>) -> Result<Option<Value>, Error> {
-        Ok(Some(self.vars.get(&key(name, index)).cloned().unwrap_or(r(0.0))))
+    fn instance_get(
+        &mut self,
+        _w: Who,
+        name: &str,
+        index: Option<u32>,
+    ) -> Result<Option<Value>, Error> {
+        Ok(Some(
+            self.vars.get(&key(name, index)).cloned().unwrap_or(r(0.0)),
+        ))
     }
-    fn instance_set(&mut self, _w: Who, name: &str, index: Option<u32>, v: Value) -> Result<bool, Error> {
+    fn instance_set(
+        &mut self,
+        _w: Who,
+        name: &str,
+        index: Option<u32>,
+        v: Value,
+    ) -> Result<bool, Error> {
         self.vars.insert(key(name, index), v);
         Ok(true)
     }
@@ -70,7 +83,8 @@ fn loops_run_and_break_and_continue() {
     let (_, host) = run("i = 0; while 1 { i += 1; if i > 3 then break; };").unwrap();
     assert_eq!(host.vars["i"], r(4.0));
 
-    let (_, host) = run("s = 0; for (i = 0; i < 5; i += 1) { if i == 2 then continue; s += i; };").unwrap();
+    let (_, host) =
+        run("s = 0; for (i = 0; i < 5; i += 1) { if i == 2 then continue; s += i; };").unwrap();
     assert_eq!(host.vars["s"], r(8.0), "0+1+3+4");
 
     let (_, host) = run("i = 0; do { i += 1; } until i >= 3;").unwrap();
@@ -97,7 +111,8 @@ fn switch_falls_through_and_compares_strings_by_value() {
     let (_, host) = run(r#"s = "b"; r = 0; switch (s) { case "a": r = 1; break; case "b": r = 2; break; default: r = 3; };"#).unwrap();
     assert_eq!(host.vars["r"], r(2.0));
 
-    let (_, host) = run("x = 5; r = 0; switch (x) { case 1: r = 1; break; default: r = 7; }").unwrap();
+    let (_, host) =
+        run("x = 5; r = 0; switch (x) { case 1: r = 1; break; default: r = 7; }").unwrap();
     assert_eq!(host.vars["r"], r(7.0));
 }
 

@@ -56,34 +56,62 @@ fn action_sound_rounds_its_resource_index() {
             other => format!("{other:?}"),
         })
         .collect();
-    assert_eq!(names, vec!["HenesysBGM".to_string()], "0.6 rounds to slot 1");
+    assert_eq!(
+        names,
+        vec!["HenesysBGM".to_string()],
+        "0.6 rounds to slot 1"
+    );
 }
 
 #[test]
 fn sound_loop_starts_music_and_sound_isplaying_reports_it() {
     let mut w = world_with_sounds();
-    let started = w.call("sound_loop", &[Value::Str("HenesysBGM".into())]).unwrap();
+    let started = w
+        .call("sound_loop", &[Value::Str("HenesysBGM".into())])
+        .unwrap();
     assert_eq!(started, r(1.0), "the backend accepted it");
-    assert_eq!(w.call("sound_isplaying", &[Value::Str("HenesysBGM".into())]).unwrap(), r(1.0));
-    w.call("sound_stop", &[Value::Str("HenesysBGM".into())]).unwrap();
-    assert_eq!(w.call("sound_isplaying", &[Value::Str("HenesysBGM".into())]).unwrap(), r(0.0));
+    assert_eq!(
+        w.call("sound_isplaying", &[Value::Str("HenesysBGM".into())])
+            .unwrap(),
+        r(1.0)
+    );
+    w.call("sound_stop", &[Value::Str("HenesysBGM".into())])
+        .unwrap();
+    assert_eq!(
+        w.call("sound_isplaying", &[Value::Str("HenesysBGM".into())])
+            .unwrap(),
+        r(0.0)
+    );
 }
 
 #[test]
 fn sound_play_plays_an_effect_from_bytes() {
     let mut w = world_with_sounds();
     w.call("sound_play", &[Value::Str("Jump".into())]).unwrap();
-    assert_eq!(w.call("sound_isplaying", &[Value::Str("Jump".into())]).unwrap(), r(1.0));
+    assert_eq!(
+        w.call("sound_isplaying", &[Value::Str("Jump".into())])
+            .unwrap(),
+        r(1.0)
+    );
 }
 
 #[test]
 fn sound_stop_all_clears_everything() {
     let mut w = world_with_sounds();
     w.call("sound_play", &[Value::Str("Jump".into())]).unwrap();
-    w.call("sound_loop", &[Value::Str("HenesysBGM".into())]).unwrap();
+    w.call("sound_loop", &[Value::Str("HenesysBGM".into())])
+        .unwrap();
     w.call("sound_stop_all", &[]).unwrap();
-    assert_eq!(w.call("sound_isplaying", &[Value::Str("Jump".into())]).unwrap(), r(0.0));
-    assert_eq!(w.call("sound_isplaying", &[Value::Str("HenesysBGM".into())]).unwrap(), r(0.0));
+    assert_eq!(
+        w.call("sound_isplaying", &[Value::Str("Jump".into())])
+            .unwrap(),
+        r(0.0)
+    );
+    assert_eq!(
+        w.call("sound_isplaying", &[Value::Str("HenesysBGM".into())])
+            .unwrap(),
+        r(0.0)
+    );
 }
 
 #[test]
@@ -91,12 +119,18 @@ fn sound_loop_reports_zero_when_the_backend_refuses() {
     let mut w = world_with_sounds();
     // The null backend refuses names it was told to; this stands in for MCI
     // failing on a file it cannot open.
-    let mut null = gmsnd::backend::NullBackend::new();
+    let null = gmsnd::backend::NullBackend::new();
     null.refuse("HenesysBGM");
     w.audio = Box::new(null);
-    let started = w.call("sound_loop", &[Value::Str("HenesysBGM".into())]).unwrap();
+    let started = w
+        .call("sound_loop", &[Value::Str("HenesysBGM".into())])
+        .unwrap();
     assert_eq!(started, r(0.0), "a refused track does not report playing");
-    assert_eq!(w.call("sound_isplaying", &[Value::Str("HenesysBGM".into())]).unwrap(), r(0.0));
+    assert_eq!(
+        w.call("sound_isplaying", &[Value::Str("HenesysBGM".into())])
+            .unwrap(),
+        r(0.0)
+    );
 }
 
 /// The game addresses sounds by index, not by name: its compiler turns
@@ -115,7 +149,11 @@ fn a_sound_index_resolves_to_its_resource() {
     let mut world = mkboot::world(&game, room).expect("a world");
     let recorder = gmsnd::backend::NullBackend::new();
     world.audio = Box::new(recorder.clone());
-    let hop = world.resources.get("Jump").copied().expect("the Jump sound") as i32;
+    let hop = world
+        .resources
+        .get("Jump")
+        .copied()
+        .expect("the Jump sound") as i32;
     let bgm = world.resources.get("HenesysBGM").copied().expect("the BGM") as i32;
     assert_eq!(world.sound_name(hop), Some("Jump".to_string()));
     assert_eq!(world.sound_name(bgm), Some("HenesysBGM".to_string()));
@@ -130,15 +168,25 @@ fn a_sound_index_resolves_to_its_resource() {
             other => format!("{other:?}"),
         })
         .collect();
-    assert_eq!(played, vec!["Jump".to_string()], "the effect at that index played");
+    assert_eq!(
+        played,
+        vec!["Jump".to_string()],
+        "the effect at that index played"
+    );
 
     // `sound_loop(index)` starts the music, and `sound_isplaying(index)` says so.
-    let started = gmrt::builtins::call(&mut world, "sound_loop", &[r(bgm as f64)]).expect("the call");
+    let started =
+        gmrt::builtins::call(&mut world, "sound_loop", &[r(bgm as f64)]).expect("the call");
     assert_eq!(started, Value::Real(1.0), "the music started");
-    let playing = gmrt::builtins::call(&mut world, "sound_isplaying", &[r(bgm as f64)]).expect("the call");
+    let playing =
+        gmrt::builtins::call(&mut world, "sound_isplaying", &[r(bgm as f64)]).expect("the call");
     assert_eq!(playing, Value::Real(1.0));
     let extracted = world.audio_dir.join("HenesysBGM.mp3");
-    assert!(extracted.exists(), "the music was written out: {}", extracted.display());
+    assert!(
+        extracted.exists(),
+        "the music was written out: {}",
+        extracted.display()
+    );
     assert_eq!(
         std::fs::metadata(&extracted).map(|m| m.len()).unwrap_or(0),
         1_284_306,
@@ -167,7 +215,8 @@ fn the_cages_creation_code_starts_its_music() {
     let mut world = mkboot::world(&game, room).expect("a world");
     let bgm = world.resources.get("HenesysBGM").copied().expect("the BGM") as i32;
     mkboot::start(&mut world, room).expect("the room starts");
-    let playing = gmrt::builtins::call(&mut world, "sound_isplaying", &[r(bgm as f64)]).expect("the call");
+    let playing =
+        gmrt::builtins::call(&mut world, "sound_isplaying", &[r(bgm as f64)]).expect("the call");
     assert_eq!(playing, Value::Real(1.0), "the room's music is playing");
 }
 
@@ -179,12 +228,23 @@ fn the_cages_creation_code_starts_its_music() {
 #[test]
 fn a_second_music_track_stops_the_first_one() {
     let mut w = world_with_sounds();
-    w.call("sound_loop", &[Value::Str("HenesysBGM".into())]).unwrap();
-    assert_eq!(w.call("sound_isplaying", &[Value::Str("HenesysBGM".into())]).unwrap(), r(1.0));
-    w.call("sound_loop", &[Value::Str("ElliniaBGM".into())]).unwrap();
-    assert_eq!(w.call("sound_isplaying", &[Value::Str("ElliniaBGM".into())]).unwrap(), r(1.0));
+    w.call("sound_loop", &[Value::Str("HenesysBGM".into())])
+        .unwrap();
     assert_eq!(
-        w.call("sound_isplaying", &[Value::Str("HenesysBGM".into())]).unwrap(),
+        w.call("sound_isplaying", &[Value::Str("HenesysBGM".into())])
+            .unwrap(),
+        r(1.0)
+    );
+    w.call("sound_loop", &[Value::Str("ElliniaBGM".into())])
+        .unwrap();
+    assert_eq!(
+        w.call("sound_isplaying", &[Value::Str("ElliniaBGM".into())])
+            .unwrap(),
+        r(1.0)
+    );
+    assert_eq!(
+        w.call("sound_isplaying", &[Value::Str("HenesysBGM".into())])
+            .unwrap(),
         r(0.0),
         "the old BGM was stopped, not mixed with the new one"
     );

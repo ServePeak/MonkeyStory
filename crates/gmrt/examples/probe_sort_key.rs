@@ -20,13 +20,28 @@ fn main() {
         Ok(p) => mkboot::load(std::path::Path::new(&p)).unwrap().0,
         Err(_) => mkboot::load_path(std::path::Path::new("gamedata")).unwrap(),
     };
-    let cage = game.rooms.iter().flatten().find(|r| r.name == "Monkey Cage").unwrap().clone();
+    let cage = game
+        .rooms
+        .iter()
+        .flatten()
+        .find(|r| r.name == "Monkey Cage")
+        .unwrap()
+        .clone();
     let mut w = mkboot::booted_world(&game, &cage).unwrap();
     mkboot::start(&mut w, &cage).unwrap();
     // Settle a few frames so the live set is the steady cage population.
     let mut rec = Recording::default();
     for _ in 0..30 {
-        frame(&mut w, &mut { let mut r = Recording::default(); r }, &Input::empty(), (1300, 550)).unwrap();
+        frame(
+            &mut w,
+            &mut {
+                let mut r = Recording::default();
+                r
+            },
+            &Input::empty(),
+            (1300, 550),
+        )
+        .unwrap();
     }
     frame(&mut w, &mut rec, &Input::empty(), (1300, 550)).unwrap();
     let live = w.count();
@@ -64,19 +79,29 @@ fn main() {
     // ids unique ascending (creation order), like the real builder.
     let base: Vec<(f64, u32, f64, u8, i32, u32)> = (0..items)
         .map(|i| {
-            let d = if depths.is_empty() { 0.0 } else { depths[(rnd() as usize) % depths.len()] };
-            let g = if rnd() % 10 == 0 { (rnd() % 4 + 1) as u32 } else { 0 };
+            let d = if depths.is_empty() {
+                0.0
+            } else {
+                depths[(rnd() as usize) % depths.len()]
+            };
+            let g = if rnd() % 10 == 0 {
+                (rnd() % 4 + 1) as u32
+            } else {
+                0
+            };
             (d, g, d, 0u8, i as i32, i as u32)
         })
         .collect();
 
-    let shape = |v: &[(f64, u32, f64, u8, i32, u32)]| -> Vec<(f64, u32, f64, u8, i32, u32)> { v.to_vec() };
+    let shape =
+        |v: &[(f64, u32, f64, u8, i32, u32)]| -> Vec<(f64, u32, f64, u8, i32, u32)> { v.to_vec() };
 
     // Trial: current tuple comparator (exact frame.rs shape).
     let trial_tuple = |v: &Vec<(f64, u32, f64, u8, i32, u32)>| -> Vec<u32> {
         let mut a = shape(v);
         a.sort_unstable_by(|x, y| {
-            y.0.partial_cmp(&x.0).unwrap_or(std::cmp::Ordering::Equal)
+            y.0.partial_cmp(&x.0)
+                .unwrap_or(std::cmp::Ordering::Equal)
                 .then(x.1.cmp(&y.1))
                 .then(y.2.partial_cmp(&x.2).unwrap_or(std::cmp::Ordering::Equal))
                 .then(x.3.cmp(&y.3))
@@ -92,14 +117,25 @@ fn main() {
     // still one integer compare per element pair.
     fn ord_bits(f: f64) -> u64 {
         let b = f.to_bits();
-        if b >> 63 == 1 { !b } else { b | (1u64 << 63) }
+        if b >> 63 == 1 {
+            !b
+        } else {
+            b | (1u64 << 63)
+        }
     }
     let trial_key = |v: &Vec<(f64, u32, f64, u8, i32, u32)>| -> Vec<u32> {
         let mut a: Vec<((u64, u32, u64, u8, i32), u32)> = v
             .iter()
             .map(|t| ((ord_bits(t.0), t.1, ord_bits(t.2), t.3, t.4), t.5))
             .collect();
-        a.sort_unstable_by(|x, y| y.0.0.cmp(&x.0.0).then(x.0.1.cmp(&y.0.1)).then(y.0.2.cmp(&x.0.2)).then(x.0.3.cmp(&y.0.3)).then(x.0.4.cmp(&y.0.4)));
+        a.sort_unstable_by(|x, y| {
+            y.0 .0
+                .cmp(&x.0 .0)
+                .then(x.0 .1.cmp(&y.0 .1))
+                .then(y.0 .2.cmp(&x.0 .2))
+                .then(x.0 .3.cmp(&y.0 .3))
+                .then(x.0 .4.cmp(&y.0 .4))
+        });
         a.iter().map(|t| t.1).collect()
     };
 
@@ -121,7 +157,10 @@ fn main() {
                 best = d;
             }
         }
-        println!("{label}: {:.2} us/sort of {items} items (min of 3x{trials}, VM)", best.as_secs_f64() * 1e6);
+        println!(
+            "{label}: {:.2} us/sort of {items} items (min of 3x{trials}, VM)",
+            best.as_secs_f64() * 1e6
+        );
         best
     };
     let t_tuple = timeit("tuple comparator (current)", &|| trial_tuple(&base));

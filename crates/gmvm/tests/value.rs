@@ -2,8 +2,12 @@
 
 use gmvm::value::Value;
 
-fn r(v: f64) -> Value { Value::Real(v) }
-fn s(v: &str) -> Value { Value::Str(v.into()) }
+fn r(v: f64) -> Value {
+    Value::Real(v)
+}
+fn s(v: &str) -> Value {
+    Value::Str(v.into())
+}
 
 #[test]
 fn truth_is_at_least_one_half() {
@@ -29,7 +33,11 @@ fn arithmetic_is_real_and_plus_concatenates_strings() {
 #[test]
 fn comparisons_use_the_runners_epsilon_and_nan_rules() {
     let nan = Value::Real(f64::NAN);
-    assert_eq!(r(1.0).equal(&r(1.0 + 1e-14)).unwrap(), r(1.0), "within epsilon is equal");
+    assert_eq!(
+        r(1.0).equal(&r(1.0 + 1e-14)).unwrap(),
+        r(1.0),
+        "within epsilon is equal"
+    );
     assert_eq!(r(1.0).equal(&r(1.0 + 1e-11)).unwrap(), r(0.0));
     assert_eq!(r(1.0).less(&r(1.0 + 1e-11)).unwrap(), r(1.0));
     assert_eq!(nan.equal(&r(0.0)).unwrap(), r(0.0));
@@ -40,9 +48,15 @@ fn comparisons_use_the_runners_epsilon_and_nan_rules() {
 
 #[test]
 fn real_division_by_zero_is_a_typed_error() {
-    assert_eq!(r(1.0).div_real(&r(0.0)), Err(gmvm::error::Error::DivisionByZero));
+    assert_eq!(
+        r(1.0).div_real(&r(0.0)),
+        Err(gmvm::error::Error::DivisionByZero)
+    );
     assert_eq!(r(1.0).div(&r(0.0)), Err(gmvm::error::Error::DivisionByZero));
-    assert_eq!(r(1.0).modulo(&r(0.0)), Err(gmvm::error::Error::DivisionByZero));
+    assert_eq!(
+        r(1.0).modulo(&r(0.0)),
+        Err(gmvm::error::Error::DivisionByZero)
+    );
     assert_eq!(r(1.0).div_real(&r(4.0)), Ok(r(0.25)));
 }
 
@@ -75,7 +89,6 @@ fn logical_operators_are_arithmetic_on_reals() {
     assert_eq!(r(0.0).or_(&r(5.0)).unwrap(), r(1.0));
 }
 
-#[test]
 /// The word `xor` is logical; `^` is the bitwise form. Using bxor for both
 /// made `1 xor 2` answer 3 instead of 0.
 #[test]

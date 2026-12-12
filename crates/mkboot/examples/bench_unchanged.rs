@@ -5,8 +5,8 @@
 //! surface size. VM numbers only; the Mac upload cost it would save is
 //! not measured here.
 
-use gmrt::frame::{frame_with_background, FrameBackground, Input};
 use gmgfx::renderer::FrameRenderer;
+use gmrt::frame::{frame_with_background, FrameBackground, Input};
 use std::time::Instant;
 
 fn run(label: &str, game: &mkboot::Game, room: &gmdata::room::Room) {
@@ -17,7 +17,9 @@ fn run(label: &str, game: &mkboot::Game, room: &gmdata::room::Room) {
     let mut renderer = FrameRenderer::capture(&w, surface.0, surface.1);
     renderer.textures = std::sync::Arc::new(mkboot::textures(game).into());
     renderer.fonts = mkboot::fonts(game);
-    renderer.view = views.draw_rect().map(|_| gmgfx::renderer::ViewRect::of(&views.list[0]));
+    renderer.view = views
+        .draw_rect()
+        .map(|_| gmgfx::renderer::ViewRect::of(&views.list[0]));
     // backgrounds: renderer.room installs the table once; give it the same
     // map the shell builds so behind layers tile identically.
     let bgs = std::sync::Arc::new(mkboot::backgrounds(game).into());
@@ -29,14 +31,28 @@ fn run(label: &str, game: &mkboot::Game, room: &gmdata::room::Room) {
     };
     // Settle: let Create/anim states reach steady state.
     for _ in 0..30 {
-        frame_with_background(&mut w, &mut renderer, &Input::empty(), (room.width, room.height), Some(mk_bg())).unwrap();
+        frame_with_background(
+            &mut w,
+            &mut renderer,
+            &Input::empty(),
+            (room.width, room.height),
+            Some(mk_bg()),
+        )
+        .unwrap();
     }
     let mut prev: Option<u64> = None;
     let mut unchanged = 0usize;
     let frames = 300usize;
     let t0 = Instant::now();
     for _ in 0..frames {
-        frame_with_background(&mut w, &mut renderer, &Input::empty(), (room.width, room.height), Some(mk_bg())).unwrap();
+        frame_with_background(
+            &mut w,
+            &mut renderer,
+            &Input::empty(),
+            (room.width, room.height),
+            Some(mk_bg()),
+        )
+        .unwrap();
         let fp = renderer.canvas.fingerprint();
         if prev == Some(fp) {
             unchanged += 1;
@@ -67,6 +83,12 @@ fn main() {
     let head = *game.room_order.first().unwrap() as usize;
     let title = game.rooms[head].clone().unwrap();
     run(&format!("title({})", title.name), &game, &title);
-    let cage = game.rooms.iter().flatten().find(|r| r.name == "Monkey Cage").unwrap().clone();
+    let cage = game
+        .rooms
+        .iter()
+        .flatten()
+        .find(|r| r.name == "Monkey Cage")
+        .unwrap()
+        .clone();
     run("cage", &game, &cage);
 }

@@ -33,7 +33,9 @@ pub fn action_lists(world: &World, object: usize, group: u32, kind: u32) -> Vec<
             break;
         }
         guard += 1;
-        let Some(def) = world.objects.get(o) else { break };
+        let Some(def) = world.objects.get(o) else {
+            break;
+        };
         let lists = def.actions_for(group, kind);
         if !lists.is_empty() {
             return lists.into_iter().map(|l| l.to_vec()).collect();
@@ -59,8 +61,14 @@ pub fn has_actions(world: &World, object: usize, group: u32, kind: u32) -> bool 
             break;
         }
         guard += 1;
-        let Some(def) = world.objects.get(o) else { break };
-        if def.events.iter().any(|e| e.group == group && e.kind as u32 == kind) {
+        let Some(def) = world.objects.get(o) else {
+            break;
+        };
+        if def
+            .events
+            .iter()
+            .any(|e| e.group == group && e.kind as u32 == kind)
+        {
             return true;
         }
         current = if def.parent >= 0 {
@@ -84,7 +92,12 @@ pub fn dispatch(world: &mut World, id: i32, group: u32, kind: u32) -> Result<(),
 /// second direction still runs if the first event destroyed its instance.
 /// This does NOT carry to later pairs: `FUN_004ad1a0` re-tests both alive
 /// flags per pair, and the phase skips pairs involving a dead instance.
-pub(crate) fn dispatch_dead(world: &mut World, id: i32, group: u32, kind: u32) -> Result<(), Error> {
+pub(crate) fn dispatch_dead(
+    world: &mut World,
+    id: i32,
+    group: u32,
+    kind: u32,
+) -> Result<(), Error> {
     dispatch_inner(world, id, group, kind, true)
 }
 
@@ -143,7 +156,11 @@ fn dispatch_inner(
     }
     let trace = crate::debug::flags().trace;
     if trace {
-        let def = world.objects.get(object).map(|d| d.name.clone()).unwrap_or_default();
+        let def = world
+            .objects
+            .get(object)
+            .map(|d| d.name.clone())
+            .unwrap_or_default();
         eprintln!("event {group}/{kind} on {def} ({id})");
     }
     let result = (|| {
@@ -153,7 +170,11 @@ fn dispatch_inner(
         Ok(())
     })();
     if let Err(e) = &result {
-        let def = world.objects.get(object).map(|d| d.name.clone()).unwrap_or_default();
+        let def = world
+            .objects
+            .get(object)
+            .map(|d| d.name.clone())
+            .unwrap_or_default();
         eprintln!("event {group}/{kind} on {def} ({id}): {e}");
     }
     world.self_id = saved;
@@ -169,7 +190,7 @@ fn dispatch_inner(
 /// action whose `bool20` flag is set (`FUN_004b1d8c` reads CAction+0x11), not
 /// necessarily one whose name starts with `action_if`: the question actions
 /// use the same executor.
-pub fn run_actions(world: &mut World, actions: &[Action], jumps: &[u32]) -> Result<(), Error> {
+fn run_actions(world: &mut World, actions: &[Action], jumps: &[u32]) -> Result<(), Error> {
     let mut i = 0;
     while i < actions.len() {
         // A destroy action does NOT end the list. The game's death chains rely
@@ -223,7 +244,12 @@ pub(crate) fn block_jumps(actions: &[Action]) -> Vec<u32> {
 /// condition calls FUN_004b1a60, which runs the then-body, then consumes the
 /// else marker and either runs or skips the else-body. Every other action is
 /// one slot.
-fn dispatch_one(world: &mut World, actions: &[Action], i: usize, jumps: &[u32]) -> Result<usize, Error> {
+fn dispatch_one(
+    world: &mut World,
+    actions: &[Action],
+    i: usize,
+    jumps: &[u32],
+) -> Result<usize, Error> {
     if i >= actions.len() {
         return Ok(actions.len());
     }
@@ -286,7 +312,11 @@ fn dispatch_one(world: &mut World, actions: &[Action], i: usize, jumps: &[u32]) 
         _ if a.bool20 => run_condition(world, actions, i, jumps),
         _ => {
             if crate::debug::flags().trace {
-                eprintln!("  action {:?} {:?}", a.name, &a.str_params[..a.str_params.len().min(3)]);
+                eprintln!(
+                    "  action {:?} {:?}",
+                    a.name,
+                    &a.str_params[..a.str_params.len().min(3)]
+                );
             }
             run_for_targets(world, a)?;
             Ok(i + 1)
@@ -302,7 +332,12 @@ fn dispatch_one(world: &mut World, actions: &[Action], i: usize, jumps: &[u32]) 
 /// and the else marker lives inside the begin's range. That is why
 /// `following_block` cannot simply return the whole begin body: the condition
 /// has to stop at the else marker and choose one half.
-fn run_condition(world: &mut World, actions: &[Action], i: usize, jumps: &[u32]) -> Result<usize, Error> {
+fn run_condition(
+    world: &mut World,
+    actions: &[Action],
+    i: usize,
+    jumps: &[u32],
+) -> Result<usize, Error> {
     let a = &actions[i];
     let saved_self = world.self_id;
     // Only CAction+0x12 (the third boolean, parsed as `invert`/bool24) makes
@@ -321,7 +356,11 @@ fn run_condition(world: &mut World, actions: &[Action], i: usize, jumps: &[u32])
             u32::MAX => &single,
             // CAction+0x48 == -2 is the collision's other instance.
             4294967294 => {
-                if other[0] != 0 { &other } else { &[] }
+                if other[0] != 0 {
+                    &other
+                } else {
+                    &[]
+                }
             }
             object => {
                 multi = world.of_object(object as usize);
@@ -450,7 +489,9 @@ fn is_qualified_reference(text: &str) -> bool {
     if object.is_empty() || field.is_empty() {
         return false;
     }
-    object.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == ' ')
+    object
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == ' ')
         && field.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
@@ -664,11 +705,7 @@ fn run_for_targets(world: &mut World, a: &Action) -> Result<(), Error> {
 /// Run a piece of GML in the action's applies-to scope: the same target rule
 /// as `run_for_targets` (FUN_004b1910 binds self from CAction+0x48), for the
 /// "Set Variable" and code actions whose body is GML rather than a builtin.
-fn run_gml_for_targets(world
-
-: &mut World
-, a: &Action, source: &str
-) -> Result<(), Error> {
+fn run_gml_for_targets(world: &mut World, a: &Action, source: &str) -> Result<(), Error> {
     if crate::debug::flags().mp_watch && source.contains("MP") {
         eprintln!("[GML] action {:?} source: {}", a.name, source);
     }
@@ -676,7 +713,9 @@ fn run_gml_for_targets(world
         let sid = world.self_id;
         let onrope = world.eval_expression("Monkey.onrope").ok();
         let jp = world.eval_expression("jpcontrol").ok();
-        let pressed = world.eval_expression("keyboard_check_pressed(jpcontrol)").ok();
+        let pressed = world
+            .eval_expression("keyboard_check_pressed(jpcontrol)")
+            .ok();
         let lit = world.eval_expression("keyboard_check_pressed(18)").ok();
         let pm = world.eval_expression("place_meeting(x,y+1,Wall)").ok();
         let spdb = world.eval_expression("spdb").ok();

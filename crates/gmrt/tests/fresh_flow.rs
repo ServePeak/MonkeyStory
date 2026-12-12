@@ -16,8 +16,11 @@ use gmrt::frame::{frame, Input};
 use gmrt::render::Recording;
 
 fn load_game() -> mkboot::Game {
-    let path = gmdata::fixtures::executable().expect("MONKEYSTORY_EXE must be set (G1: no vacuous skips)");
-    mkboot::load(std::path::Path::new(&path)).expect("the game loads").0
+    let path =
+        gmdata::fixtures::executable().expect("MONKEYSTORY_EXE must be set (G1: no vacuous skips)");
+    mkboot::load(std::path::Path::new(&path))
+        .expect("the game loads")
+        .0
 }
 
 /// Enter a room the way the app's room change does: Create events, the room's
@@ -35,7 +38,10 @@ fn enter_room_opt(
     index: i32,
     first_boot: bool,
 ) -> gmrt::world::World {
-    let room = game.rooms[index as usize].as_ref().expect("the room").clone();
+    let room = game.rooms[index as usize]
+        .as_ref()
+        .expect("the room")
+        .clone();
     let mut w = mkboot::world(game, &room).expect("the world builds");
     w.current_room = Some(index);
     w.score = world.score;
@@ -96,7 +102,13 @@ fn var(world: &gmrt::world::World, id: i32, name: &str) -> f64 {
 fn monkey_id(world: &gmrt::world::World) -> Option<i32> {
     world
         .live()
-        .find(|i| world.objects.get(i.object).map(|o| o.name == "Monkey").unwrap_or(false))
+        .find(|i| {
+            world
+                .objects
+                .get(i.object)
+                .map(|o| o.name == "Monkey")
+                .unwrap_or(false)
+        })
         .map(|i| i.id)
 }
 
@@ -105,15 +117,22 @@ fn the_fresh_game_initializes_lives_health_and_the_stat_chain() {
     let game = load_game();
 
     // ---- the title: first boot runs Game Start ----
-    let mut world =
-        enter_room_opt(&game, &gmrt::world::World::default(), game.room_order[0] as i32, true);
+    let mut world = enter_room_opt(
+        &game,
+        &gmrt::world::World::default(),
+        game.room_order[0] as i32,
+        true,
+    );
 
     // Prep's Game Start ran: the runner's lives and health are set.
     assert_eq!(world.lives, 1.0, "Prep sets lives to 1 at game start");
     assert_eq!(world.health, 100.0, "Prep sets health to 100 at game start");
 
     // ---- click PLAY (Button 21), follow to Inputname ----
-    assert!(click_button(&mut world, "Button"), "the title has a play button");
+    assert!(
+        click_button(&mut world, "Button"),
+        "the title has a play button"
+    );
     let next = drain(&mut world, 60).expect("PLAY leads to a room change");
     assert_eq!(
         game.rooms[next as usize].as_ref().unwrap().name,
@@ -134,7 +153,11 @@ fn the_fresh_game_initializes_lives_health_and_the_stat_chain() {
 
     // ---- the cage: the Monkey exists with the initialized stats ----
     let m = monkey_id(&world).expect("the cage has the Monkey");
-    assert_eq!(var(&world, m, "maxhp"), 100.0, "room start sets maxhp (lives == 1)");
+    assert_eq!(
+        var(&world, m, "maxhp"),
+        100.0,
+        "room start sets maxhp (lives == 1)"
+    );
     assert_eq!(world.health, 100.0, "health carried as 100");
 
     // Run 150 frames idle: the fake stats chase the real ones and the score
@@ -145,7 +168,10 @@ fn the_fresh_game_initializes_lives_health_and_the_stat_chain() {
         frame(&mut world, &mut r, &input, (640, 480)).expect("the frame runs");
     }
 
-    assert_eq!(world.score, 314.0, "the XP zero point (expbar subtracts 314)");
+    assert_eq!(
+        world.score, 314.0,
+        "the XP zero point (expbar subtracts 314)"
+    );
     let m = monkey_id(&world).expect("the Monkey survives the frames");
     let (health, maxhp) = (world.health, var(&world, m, "maxhp"));
     let fakehp = var(&world, m, "fakehp");
@@ -159,7 +185,10 @@ fn the_fresh_game_initializes_lives_health_and_the_stat_chain() {
         (fakemp - mp).abs() < 2.0,
         "the MP bar settled on the real MP: fakemp {fakemp} vs MP {mp}"
     );
-    assert!(mp > 0.0, "MP was initialized (the bar has something to show)");
+    assert!(
+        mp > 0.0,
+        "MP was initialized (the bar has something to show)"
+    );
 }
 
 /// G4: the reported fall-through, verified through the player's own path —
@@ -177,10 +206,16 @@ fn the_monkey_lands_on_the_cage_floor_through_the_real_flow() {
         game.room_order[0] as i32,
         true,
     );
-    assert!(click_button(&mut world, "Button"), "the title has a play button");
+    assert!(
+        click_button(&mut world, "Button"),
+        "the title has a play button"
+    );
     let next = drain(&mut world, 60).expect("PLAY leads to a room change");
     let mut world = enter_room(&game, &world, next);
-    assert!(click_button(&mut world, "Playbutton"), "Inputname has the play button");
+    assert!(
+        click_button(&mut world, "Playbutton"),
+        "Inputname has the play button"
+    );
     let next = drain(&mut world, 120).expect("the play button leads to the cage");
     let mut world = enter_room(&game, &world, next);
 
@@ -211,7 +246,7 @@ fn the_monkey_lands_on_the_cage_floor_through_the_real_flow() {
                 // room's floor under the feet.
                 let box_me = world.bbox_of(m).expect("a box");
                 assert!(
-                    box_me.bottom <= bottom as f64,
+                    box_me.bottom <= bottom,
                     "landed inside the room: bottom {} vs room {}",
                     box_me.bottom,
                     bottom

@@ -35,8 +35,18 @@ unsafe impl GlobalAlloc for Counting {
 static GLOBAL: Counting = Counting;
 
 const NAMES: [&str; 12] = [
-    "hp", "maxhp", "mp", "maxmp", "LEVEL", "EXP", "spdb", "haste", "AP", "avoid",
-    "Invincible", "direction",
+    "hp",
+    "maxhp",
+    "mp",
+    "maxmp",
+    "LEVEL",
+    "EXP",
+    "spdb",
+    "haste",
+    "AP",
+    "avoid",
+    "Invincible",
+    "direction",
 ];
 
 fn vars() -> Vars {
@@ -98,7 +108,11 @@ fn main() {
     std::hint::black_box(sink);
     std::hint::black_box(&vars);
 
-    let line = |label: &str, old: std::time::Duration, old_bytes: usize, new: std::time::Duration, new_bytes: usize| {
+    let line = |label: &str,
+                old: std::time::Duration,
+                old_bytes: usize,
+                new: std::time::Duration,
+                new_bytes: usize| {
         println!(
             "{label}: old {:.1} ns / {} B -> new {:.1} ns / {} B  ({:.1}% of old time)",
             old.as_secs_f64() * 1e9 / OPS as f64,
@@ -108,6 +122,18 @@ fn main() {
             100.0 * new.as_secs_f64() / old.as_secs_f64()
         );
     };
-    line("user-variable read ", old_read, old_read_bytes, new_read, new_read_bytes);
-    line("user-variable write", old_write, old_write_bytes, new_write, new_write_bytes);
+    line(
+        "user-variable read ",
+        old_read,
+        old_read_bytes,
+        new_read,
+        new_read_bytes,
+    );
+    line(
+        "user-variable write",
+        old_write,
+        old_write_bytes,
+        new_write,
+        new_write_bytes,
+    );
 }

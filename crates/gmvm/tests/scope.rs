@@ -19,17 +19,30 @@ struct Fake {
 }
 
 impl Host for Fake {
-    fn instance_get(&mut self, _who: Who, name: &str, index: Option<u32>) -> Result<Option<Value>, Error> {
+    fn instance_get(
+        &mut self,
+        _who: Who,
+        name: &str,
+        index: Option<u32>,
+    ) -> Result<Option<Value>, Error> {
         match name {
             "x" if index.is_none() => Ok(Some(r(self.x))),
             "y" if index.is_none() => Ok(Some(r(self.y))),
-            _ if index.is_some() => Ok(Some(self.user.get(&key(name, index)).cloned().unwrap_or(r(0.0)))),
+            _ if index.is_some() => Ok(Some(
+                self.user.get(&key(name, index)).cloned().unwrap_or(r(0.0)),
+            )),
             // A user variable reads 0 before it is written.
             _ => Ok(Some(self.user.get(name).cloned().unwrap_or(r(0.0)))),
         }
     }
 
-    fn instance_set(&mut self, _who: Who, name: &str, index: Option<u32>, value: Value) -> Result<bool, Error> {
+    fn instance_set(
+        &mut self,
+        _who: Who,
+        name: &str,
+        index: Option<u32>,
+        value: Value,
+    ) -> Result<bool, Error> {
         match name {
             "x" if index.is_none() => {
                 if let Value::Real(v) = value {
@@ -96,16 +109,25 @@ fn a_globalvar_writes_the_global_table() {
 
 #[test]
 fn an_unset_user_variable_reads_zero() {
-    let mut s = Scope::new();
+    let s = Scope::new();
     let mut host = Fake::default();
-    assert_eq!(s.get("never_written", None, Who::Self_, &mut host).unwrap(), r(0.0));
+    assert_eq!(
+        s.get("never_written", None, Who::Self_, &mut host).unwrap(),
+        r(0.0)
+    );
 }
 
 #[test]
 fn array_indices_are_checked_and_two_dimensional_ones_are_encoded() {
     assert_eq!(Scope::encode_index(&[r(3.0)]).unwrap(), Some(3));
-    assert_eq!(Scope::encode_index(&[r(2.0), r(5.0)]).unwrap(), Some(2 * MAX_INDEX + 5));
-    assert_eq!(Scope::encode_index(&[r(-1.0)]).unwrap_err(), Error::ArrayIndexNegative);
+    assert_eq!(
+        Scope::encode_index(&[r(2.0), r(5.0)]).unwrap(),
+        Some(2 * MAX_INDEX + 5)
+    );
+    assert_eq!(
+        Scope::encode_index(&[r(-1.0)]).unwrap_err(),
+        Error::ArrayIndexNegative
+    );
     assert_eq!(
         Scope::encode_index(&[r(MAX_INDEX as f64)]).unwrap_err(),
         Error::ArrayIndexLarge
@@ -124,7 +146,6 @@ fn indexed_instance_variables_round_trip() {
     assert_eq!(s.get("arr", other, Who::Self_, &mut host).unwrap(), r(0.0));
 }
 
-
 /// `other.x` must read the other instance even when a local named `x` is
 /// alive: the runner resolves the prefix before the name.
 #[test]
@@ -138,5 +159,9 @@ fn a_local_does_not_shadow_other_dot_x() {
     assert_eq!(s.get("x", None, Who::Other, &mut host), Ok(r(42.0)));
     s.set("x", None, Who::Other, &mut host, r(99.0)).unwrap();
     assert_eq!(host.x, 99.0, "the write hit the other instance");
-    assert_eq!(s.get("x", None, Who::Self_, &mut host), Ok(r(7.0)), "local still intact");
+    assert_eq!(
+        s.get("x", None, Who::Self_, &mut host),
+        Ok(r(7.0)),
+        "local still intact"
+    );
 }

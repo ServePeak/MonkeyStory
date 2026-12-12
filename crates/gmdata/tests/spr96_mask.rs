@@ -13,7 +13,8 @@ fn sprite_96_mask_vs_pixels() {
     let bytes = std::fs::read(&path).unwrap();
     let header = find_header(&bytes).unwrap();
     let preamble = find_preamble(&bytes, header).unwrap();
-    let data = bytes[preamble.payload_offset..preamble.payload_offset + preamble.payload_len].to_vec();
+    let data =
+        bytes[preamble.payload_offset..preamble.payload_offset + preamble.payload_len].to_vec();
     let decoded = unshuffle(&preamble, data).unwrap();
     let stream = parse(&decoded).unwrap();
     let s = stream.sections[1]
@@ -31,9 +32,17 @@ fn sprite_96_mask_vs_pixels() {
         if seen == 96 {
             println!("sprite 96: {:?} origin {:?}", sp.name, sp.origin);
             let f = &sp.frames[0];
-            println!("frame0: {}x{}, mask count {}", f.width, f.height, sp.masks.len());
+            println!(
+                "frame0: {}x{}, mask count {}",
+                f.width,
+                f.height,
+                sp.masks.len()
+            );
             if let Some(m) = sp.masks.first() {
-                println!("mask0: {}x{} bbox l{} r{} b{} t{}", m.width, m.height, m.left, m.right, m.bottom, m.top);
+                println!(
+                    "mask0: {}x{} bbox l{} r{} b{} t{}",
+                    m.width, m.height, m.left, m.right, m.bottom, m.top
+                );
                 for y in 0..6u32 {
                     let mut row = String::new();
                     for x in 0..8u32 {

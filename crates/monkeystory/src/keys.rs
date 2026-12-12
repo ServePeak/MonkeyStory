@@ -142,6 +142,74 @@ pub fn typed_char(key: Key, shift: bool) -> Option<char> {
 mod tests {
     use super::*;
 
+    /// Kills: two different physical keys sharing a virtual code, or a
+    /// letter key mapping away from its ASCII. The web and mobile shells
+    /// mirror this table exactly, so drift here breaks every platform.
+    #[test]
+    fn the_table_maps_letters_to_ascii_without_collisions() {
+        for (key, vk) in TABLE.iter() {
+            if let Key::A
+            | Key::B
+            | Key::C
+            | Key::D
+            | Key::E
+            | Key::F
+            | Key::G
+            | Key::H
+            | Key::I
+            | Key::J
+            | Key::K
+            | Key::L
+            | Key::M
+            | Key::N
+            | Key::O
+            | Key::P
+            | Key::Q
+            | Key::R
+            | Key::S
+            | Key::T
+            | Key::U
+            | Key::V
+            | Key::W
+            | Key::X
+            | Key::Y
+            | Key::Z = key
+            {
+                assert_eq!(
+                    *vk,
+                    format!("{key:?}").chars().next().unwrap() as u32 % 32 + 64,
+                    "{key:?} is its ASCII letter"
+                );
+            }
+        }
+        // The deliberate aliases: GM has one virtual code per enter and per
+        // modifier, so both physical keys share it (13/16/17/18), exactly as
+        // the web shell folds them. Every other code belongs to one key.
+        let aliased = [
+            Key::NumPadEnter,
+            Key::RightShift,
+            Key::RightCtrl,
+            Key::RightAlt,
+        ];
+        let mut seen = std::collections::HashSet::new();
+        for (key, vk) in TABLE.iter() {
+            if aliased.contains(key) {
+                assert!(
+                    seen.contains(vk),
+                    "{key:?} aliases an earlier key's code {vk}"
+                );
+                continue;
+            }
+            assert!(
+                seen.insert(*vk),
+                "virtual code {vk} claimed twice (second: {key:?})"
+            );
+        }
+        for code in [13u32, 16, 17, 18] {
+            assert!(seen.contains(&code), "modifier/enter code {code} present");
+        }
+    }
+
     /// Kills: returning the virtual-key letter unconditionally, which made the
     /// name prompt ignore Shift and turn every typed name into capitals.
     #[test]

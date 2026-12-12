@@ -7,6 +7,8 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
+/// The frame phases, in spine order; discriminants index `PHASES` and the
+/// accumulator arrays, so variants must stay in this order.
 #[derive(Clone, Copy)]
 pub enum Phase {
     PurgeInput = 0,
@@ -20,6 +22,7 @@ pub enum Phase {
     EndStepPresent = 8,
 }
 
+/// Display names for `Phase`, same order as the enum.
 pub const PHASES: [&str; 9] = [
     "purge/input",
     "begin step",
@@ -36,6 +39,7 @@ static ENABLED: AtomicBool = AtomicBool::new(false);
 static INIT: std::sync::Once = std::sync::Once::new();
 static NANOS: [AtomicU64; 9] = [const { AtomicU64::new(0) }; 9];
 
+/// Whether phase timing is being recorded in this process.
 pub fn enabled() -> bool {
     INIT.call_once(|| {
         // OR with any earlier `enable()` call: `main` may have forced it on
@@ -53,6 +57,7 @@ pub fn enable() {
     ENABLED.store(true, Ordering::Relaxed);
 }
 
+/// Add one measured phase duration to the accumulators.
 pub fn add(phase: Phase, d: std::time::Duration) {
     NANOS[phase as usize].fetch_add(d.as_nanos() as u64, Ordering::Relaxed);
 }

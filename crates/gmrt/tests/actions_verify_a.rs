@@ -47,7 +47,7 @@ fn call(w: &mut World, name: &str, args: &[Value]) -> Result<Value, gmvm::error:
 #[test]
 fn set_alarm_takes_steps_then_the_slot() {
     let mut w = world();
-    let before = w
+    let _before = w
         .get(w.self_id)
         .unwrap()
         .alarm(3)
@@ -80,7 +80,11 @@ fn set_alarm_rounds_the_steps_to_the_nearest_even_integer() {
 fn set_alarm_rounds_the_slot_and_rejects_negative_slots() {
     let mut w = world();
     call(&mut w, "action_set_alarm", &[real(30.0), real(2.6)]).expect("the action runs");
-    assert_eq!(w.get_ref(w.self_id).unwrap().alarm(3), Some(30), "2.6 rounds to slot 3");
+    assert_eq!(
+        w.get_ref(w.self_id).unwrap().alarm(3),
+        Some(30),
+        "2.6 rounds to slot 3"
+    );
 
     let before = w.get_ref(w.self_id).unwrap().alarm(0);
     call(&mut w, "action_set_alarm", &[real(20.0), real(-0.6)]).expect("the action runs");
@@ -98,7 +102,12 @@ fn set_alarm_rounds_the_slot_and_rejects_negative_slots() {
 #[test]
 fn sprite_set_sets_the_index_the_subimage_and_the_speed() {
     let mut w = world();
-    call(&mut w, "action_sprite_set", &[real(7.0), real(3.0), real(0.5)]).expect("the action runs");
+    call(
+        &mut w,
+        "action_sprite_set",
+        &[real(7.0), real(3.0), real(0.5)],
+    )
+    .expect("the action runs");
     let inst = w.get_ref(w.self_id).unwrap();
     assert_eq!(inst.sprite_index, 7, "the sprite index");
     assert_eq!(inst.image_index, 3.0, "starts on subimage 3");
@@ -113,11 +122,18 @@ fn sprite_set_refuses_a_missing_sprite_but_still_sets_the_subimage() {
     let mut w = world();
     let missing = w.sprites.keys().next_back().copied().unwrap_or(-1) + 1;
     w.get(w.self_id).unwrap().sprite_index = 7;
-    call(&mut w, "action_sprite_set", &[real(missing as f64), real(3.0), real(0.5)])
-        .expect("the action runs");
+    call(
+        &mut w,
+        "action_sprite_set",
+        &[real(missing as f64), real(3.0), real(0.5)],
+    )
+    .expect("the action runs");
     let inst = w.get_ref(w.self_id).unwrap();
     assert_eq!(inst.sprite_index, 7, "the missing sprite is not assigned");
-    assert_eq!(inst.image_index, 3.0, "the table still writes the sub-image");
+    assert_eq!(
+        inst.image_index, 3.0,
+        "the table still writes the sub-image"
+    );
     assert_eq!(inst.image_speed, 0.5, "and the speed");
 }
 
@@ -133,8 +149,12 @@ fn sprite_set_keeps_the_image_index_for_a_negative_subimage() {
         inst.image_index = 4.0;
         inst.image_speed = 0.0;
     }
-    call(&mut w, "action_sprite_set", &[real(7.0), real(-1.5), real(0.5)])
-        .expect("the action runs");
+    call(
+        &mut w,
+        "action_sprite_set",
+        &[real(7.0), real(-1.5), real(0.5)],
+    )
+    .expect("the action runs");
     let inst = w.get_ref(w.self_id).unwrap();
     assert_eq!(inst.image_index, 4.0, "a negative sub-image is not copied");
     assert_eq!(inst.image_speed, 0.5, "the speed is copied regardless");
@@ -145,8 +165,12 @@ fn sprite_set_keeps_the_image_index_for_a_negative_subimage() {
 #[test]
 fn sprite_set_rounds_the_sprite_index() {
     let mut w = world();
-    call(&mut w, "action_sprite_set", &[real(1.6), real(0.0), real(0.0)])
-        .expect("the action runs");
+    call(
+        &mut w,
+        "action_sprite_set",
+        &[real(1.6), real(0.0), real(0.0)],
+    )
+    .expect("the action runs");
     assert_eq!(
         w.get_ref(w.self_id).unwrap().sprite_index,
         2,
@@ -168,12 +192,20 @@ fn move_to_is_absolute_and_then_relative() {
     w.action_relative = false;
     call(&mut w, "action_move_to", &[real(40.0), real(60.0)]).expect("the action runs");
     let inst = w.get_ref(w.self_id).unwrap();
-    assert_eq!((inst.x, inst.y), (40.0, 60.0), "absolute: exactly the asked position");
+    assert_eq!(
+        (inst.x, inst.y),
+        (40.0, 60.0),
+        "absolute: exactly the asked position"
+    );
 
     w.action_relative = true;
     call(&mut w, "action_move_to", &[real(10.0), real(5.0)]).expect("the action runs");
     let inst = w.get_ref(w.self_id).unwrap();
-    assert_eq!((inst.x, inst.y), (50.0, 65.0), "relative: an offset from it");
+    assert_eq!(
+        (inst.x, inst.y),
+        (50.0, 65.0),
+        "relative: an offset from it"
+    );
 }
 
 /// `action_set_gravity` takes (direction, gravity) and writes exactly those
@@ -256,7 +288,10 @@ fn font_sets_the_face_and_the_alignment() {
     // FUN_00549710 clamps any other alignment value to left. The game's
     // SCOREKEEP records `action_font(3, 4)`, which must not become halign 4.
     call(&mut w, "action_font", &[real(3.0), real(4.0)]).expect("the action runs");
-    assert_eq!(w.draw.state.halign, 0, "4 clamps to left, like FUN_00549710");
+    assert_eq!(
+        w.draw.state.halign, 0,
+        "4 clamps to left, like FUN_00549710"
+    );
 }
 
 /// `action_draw_variable` (FUN_0054ce34) draws its first parameter, an
@@ -276,7 +311,14 @@ fn draw_variable_writes_the_expression_at_the_position() {
     .expect("the action runs");
     let last = w.draw.ops.last().expect("a draw was recorded");
     match last {
-        gmrt::draw::Op::Text { font, text, x, y, halign, .. } => {
+        gmrt::draw::Op::Text {
+            font,
+            text,
+            x,
+            y,
+            halign,
+            ..
+        } => {
             assert_eq!(text, "7.5", "the value, not a coordinate");
             assert_eq!((*x, *y), (10.0, 20.0), "at the asked position");
             assert_eq!((*font, *halign), (4, 1), "in the current draw state");

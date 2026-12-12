@@ -10,31 +10,27 @@ fn find_stat_button_spawner() {
     let (game, _stream) = mkboot::load(&exe).expect("fixture present (G1: no vacuous skips)");
     let slots: Vec<usize> = (56..=63).collect();
     for (i, s) in game.scripts.iter().enumerate() {
-        if 
-
-let Some(s) = s.as_ref() {
+        if let Some(s) = s.as_ref() {
             for slot in &slots {
                 if s.source.contains(&format!("instance_create(*{},", slot))
-                    || s.source.contains(&format!("
+                    || s.source.contains(&format!(
+                        "
 
-instance_create({},", slot)) {
+instance_create({},",
+                        slot
+                    ))
+                {
                     println!("script {i} {:?} spawns slot {}", s.name, slot);
                 }
             }
         }
     }
-    for (i, o) 
-
-in game.objects.iter().enumerate() {
-        let Some(o) = o.as_ref() 
-
-else { continue };
+    for (i, o) in game.objects.iter().enumerate() {
+        let Some(o) = o.as_ref() else { continue };
         for e in &o.events {
             for a in &e.actions {
                 for slot in &slots {
-                    if a.code.contains(&format!("instance_create(*{},", 
-
-slot))
+                    if a.code.contains(&format!("instance_create(*{},", slot))
                         || a.code.contains(&format!("instance_create({},", slot))
                     {
                         println!(
