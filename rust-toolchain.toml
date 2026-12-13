@@ -1,0 +1,8 @@
+# Pinned toolchain: local dev and CI must resolve identically.
+# Floating stable skewed before (GitHub @stable drifted to 1.100 while
+# local stayed 1.99, changing clippy/rustc behaviour overnight).
+# Bump deliberately: update this file, re-verify locally, push.
+[toolchain]
+channel = "1.99.0"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

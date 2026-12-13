@@ -989,7 +989,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[cfg(not(target_os = "android"))]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     run()
 }
@@ -1014,16 +1014,17 @@ fn asset_exe_path(
     let mut tree_ok = false;
     while let Some(d) = dirs.pop() {
         if let Some(mut listing) = manager.open_dir(&d) {
-            let mut name = [0u8; 512];
-            while let Ok(n) = listing.read(&mut name) {
-                if n == 0 {
-                    break;
+            // ndk 0.9: AssetDir is Iterator<Item=CString>, not Read.
+            for entry_cstr in &mut listing {
+                let entry = entry_cstr.to_string_lossy().into_owned();
+                if entry.is_empty() {
+                    continue;
                 }
-                let entry = String::from_utf8_lossy(&name[..n])
-                    .trim_end_matches('\0')
-                    .to_string();
                 let rel = format!("{}/{}", d.to_string_lossy(), entry);
-                let rel_c = std::ffi::CString::new(rel.as_str()).ok()?;
+                let rel_c = std::ffi::CString::new(rel.as_str()).ok().unwrap_or_default();
+                if rel_c.as_bytes_with_nul().is_empty() {
+                    continue;
+                }
                 if entry.ends_with(".z") || entry == "index.bin" || entry == "records.bin" {
                     if let Some(mut asset) = manager.open(&rel_c) {
                         let mut bytes = Vec::new();

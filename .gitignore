@@ -71,3 +71,14 @@ decompile/MonkeyStoryv400.pe.bin
 /cq
 /freebuff/
 docs/rs.log
+
+# Scratch strays + duplicate fixtures (history purge: x/scratch_tmp.md landed
+# in 8a89d2d via a broad add; root twin.msav duplicates
+# crates/gmrt/tests/fixtures/twin.msav; twin *.o tracked before ignore rules).
+/x
+/scratch_tmp.md
+/twin.msav
+twin/*.o
+twin/src/*.o
+twin/**/*.o.bak
+*.o.bak
