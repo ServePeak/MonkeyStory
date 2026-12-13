@@ -116,10 +116,8 @@ pub struct Save {
     pub room_count: u32,
     /// The current room's instances: object slot, x, y, and user variables.
     pub instances: Vec<SavedInstance>,
-    /// Globals by name, in the port's extension after the original trailing
-    /// dwords. The numeric `globals` list above cannot name a variable that is
-    /// not a resource slot; this one can. Empty saves omit the extension, so
-    /// the twin's byte comparison still holds.
+    /// Globals by name. In v2 files these are the primary global store;
+    /// in legacy port files they come from the trailing extension.
     pub named_globals: Vec<(String, f64, String)>,
     /// Built-in fields, parallel to `instances`. Empty for hand-built saves.
     pub instance_state: Vec<InstanceState>,
@@ -127,6 +125,32 @@ pub struct Save {
     pub string_globals: Vec<usize>,
     /// `(instance index, var index)` pairs whose value is an empty string.
     pub string_vars: Vec<(usize, usize)>,
+    /// The global bool-flag array (`DAT_006d2a6c`): scope flags for
+    /// var ids ≥ 100000. Empty for legacy files (the old writer omitted it).
+    pub bool_flags: Vec<bool>,
+}
+
+impl Default for Save {
+    fn default() -> Self {
+        Save {
+            game_id: 0,
+            room: 0,
+            transition: 0,
+            score: 0.0,
+            lives: 0.0,
+            health: 0.0,
+            frame: 0,
+            globals: Vec::new(),
+            trailing: [777, 888],
+            room_count: 0,
+            instances: Vec::new(),
+            named_globals: Vec::new(),
+            instance_state: Vec::new(),
+            string_globals: Vec::new(),
+            string_vars: Vec::new(),
+            bool_flags: Vec::new(),
+        }
+    }
 }
 
 /// Serialise a save to bytes (the exact bytes `write` puts on disk).
@@ -151,108 +175,540 @@ pub fn write(path: &Path, save: &Save) -> std::io::Result<()> {
     write_bytes(path, &out)
 }
 
+// ---------------------------------------------------------------------
+// Save format v2 (written) + runner/legacy readers.
+//
+// v2 layout (`MSV2`, LE): magic, version=2, game_id u32, room i32,
+// transition i32, score f64, lives f64, health f64, frame u64,
+// draw bool u32, flag count + bool dwords, globals block
+// (700, 0x1b8, count, per: id u32 + f64 + kind u32[0] + "" + subcount 0),
+// rooms=1, occupied bool, instance count, per instance:
+//   object u32, x f64, y f64, has_state u32, [state record], var count,
+//   per var: name str + tagged value (kind 0+f64 | kindsign 1+str)
+// trailing 777/888, extension count u32, per extension:
+//   id u32, byte-length u32, bytes (1 = named globals:
+//   count, per: name str + tagged value).
+// Deterministic. Loading any older format converts on next save.
+// ---------------------------------------------------------------------
+
+const V2_MAGIC: u32 = 0x3256_534D; // "MSV2"
+const V2_VERSION: u32 = 2;
+
+fn put_u32(out: &mut Vec<u8>, v: u32) {
+    out.extend_from_slice(&v.to_le_bytes());
+}
+fn put_i32(out: &mut Vec<u8>, v: i32) {
+    out.extend_from_slice(&v.to_le_bytes());
+}
+fn put_f64(out: &mut Vec<u8>, v: f64) {
+    out.extend_from_slice(&v.to_le_bytes());
+}
+fn put_bool(out: &mut Vec<u8>, b: bool) {
+    put_u32(out, u32::from(b));
+}
+fn put_tagged(out: &mut Vec<u8>, value: f64, text: &str, is_string: bool) {
+    if is_string {
+        put_u32(out, 1);
+        put_str(out, text);
+    } else {
+        put_u32(out, 0);
+        put_f64(out, value);
+    }
+}
+
 fn encode_into(out: &mut Vec<u8>, save: &Save) {
-    out.extend_from_slice(&MAGIC.to_le_bytes());
-    // Field 2: the game's registration id as a dword — the runner's
-    // own header, not a serial string (subsystem-io.md row 2).
-    out.extend_from_slice(&save.game_id.to_le_bytes());
-    out.extend_from_slice(&save.room.to_le_bytes());
-    out.extend_from_slice(&save.transition.to_le_bytes());
-    // Score and lives are dwords in the runner's writer; health is a double.
-    out.extend_from_slice(&(save.score as i32).to_le_bytes());
-    out.extend_from_slice(&(save.lives as i32).to_le_bytes());
-    out.extend_from_slice(&save.health.to_le_bytes());
-    out.extend_from_slice(&0u32.to_le_bytes()); // the dword the runner writes, uninterpreted
-    out.extend_from_slice(&(save.frame as u32).to_le_bytes());
-    // The draw flag as a dword (FUN_004814a8's bool primitive, 4 bytes).
-    out.extend_from_slice(&1u32.to_le_bytes());
-    // The globals block (FUN_00525b44's layout): the magic 0x1b8, then
-    // the count and per-global (id dword, value double). The runner's
-    // reader FUN_00525ba4 takes them back in the same order.
-    out.extend_from_slice(&700u32.to_le_bytes()); // FUN_00525b44's magic
-    out.extend_from_slice(&0x1b8u32.to_le_bytes());
-    out.extend_from_slice(&(save.globals.len() as u32).to_le_bytes());
+    put_u32(out, V2_MAGIC);
+    put_u32(out, V2_VERSION);
+    put_u32(out, save.game_id);
+    put_i32(out, save.room);
+    put_i32(out, save.transition);
+    put_f64(out, save.score);
+    put_f64(out, save.lives);
+    put_f64(out, save.health);
+    out.extend_from_slice(&save.frame.to_le_bytes());
+    put_bool(out, true);
+    put_u32(out, save.bool_flags.len() as u32);
+    for b in &save.bool_flags {
+        put_bool(out, *b);
+    }
+    put_u32(out, 700);
+    put_u32(out, 0x1b8);
+    put_u32(out, save.globals.len() as u32);
     for (id, value) in &save.globals {
-        out.extend_from_slice(&id.to_le_bytes());
-        out.extend_from_slice(&value.to_le_bytes());
+        put_u32(out, *id);
+        put_f64(out, *value);
+        put_u32(out, 0); // kind word (shape parity with runner records)
+        put_str(out, "");
+        put_u32(out, 0); // sublists
     }
-    out.extend_from_slice(&save.room_count.to_le_bytes());
-    out.extend_from_slice(&(save.instances.len() as u32).to_le_bytes());
-    for (object, x, y, vars) in &save.instances {
-        out.extend_from_slice(&(*object as u32).to_le_bytes());
-        out.extend_from_slice(&x.to_le_bytes());
-        out.extend_from_slice(&y.to_le_bytes());
-        out.extend_from_slice(&(vars.len() as u32).to_le_bytes());
-        for (name, value, text) in vars {
-            put_str(out, name);
-            out.extend_from_slice(&value.to_le_bytes());
-            put_str(out, text);
-        }
-    }
-    // The trailing dwords (FUN_004e5c9a/0058f4b8).
-    out.extend_from_slice(&save.trailing[0].to_le_bytes());
-    out.extend_from_slice(&save.trailing[1].to_le_bytes());
-    // Port extension: named globals after the original file's end. The
-    // original reader stops at the trailing dwords, so this is invisible to
-    // it; this reader uses it to restore `global.hprand` and friends.
-    if !save.named_globals.is_empty() {
-        out.extend_from_slice(&NAMED_GLOBALS_MAGIC.to_le_bytes());
-        out.extend_from_slice(&(save.named_globals.len() as u32).to_le_bytes());
-        for (name, value, text) in &save.named_globals {
-            put_str(out, name);
-            out.extend_from_slice(&value.to_le_bytes());
-            put_str(out, text);
-        }
-    }
-    if !save.instance_state.is_empty() {
-        out.extend_from_slice(&INSTANCE_STATE_MAGIC.to_le_bytes());
-        out.extend_from_slice(&(save.instance_state.len() as u32).to_le_bytes());
-        for s in &save.instance_state {
-            out.extend_from_slice(&s.sprite_index.to_le_bytes());
+    put_u32(out, 1); // room count
+    put_bool(out, true); // occupied
+    put_u32(out, save.instances.len() as u32);
+    for (idx, (object, x, y, vars)) in save.instances.iter().enumerate() {
+        put_u32(out, *object as u32);
+        put_f64(out, *x);
+        put_f64(out, *y);
+        let state = save.instance_state.get(idx);
+        put_bool(out, state.is_some());
+        if let Some(s) = state {
+            put_i32(out, s.sprite_index);
             for v in [
-                s.image_index,
-                s.image_speed,
-                s.image_xscale,
-                s.image_yscale,
-                s.angle,
-                s.depth,
-                s.xstart,
-                s.ystart,
-                s.xprevious,
-                s.yprevious,
-                s.hspeed,
-                s.vspeed,
-                s.last_direction,
-                s.gravity,
-                s.gravity_direction,
-                s.friction,
+                s.image_index, s.image_speed, s.image_xscale, s.image_yscale,
+                s.angle, s.depth, s.xstart, s.ystart, s.xprevious, s.yprevious,
+                s.hspeed, s.vspeed, s.last_direction, s.gravity,
+                s.gravity_direction, s.friction,
             ] {
-                out.extend_from_slice(&v.to_le_bytes());
+                put_f64(out, v);
             }
             for flag in [s.visible, s.solid, s.persistent] {
-                out.extend_from_slice(&(flag as u32).to_le_bytes());
+                put_bool(out, flag);
             }
             for alarm in s.alarms {
-                out.extend_from_slice(&alarm.to_le_bytes());
+                put_i32(out, alarm);
+            }
+        }
+        put_u32(out, vars.len() as u32);
+        for (vi, (name, value, text)) in vars.iter().enumerate() {
+            let is_str = !text.is_empty() || save.string_vars.contains(&(idx, vi));
+            put_str(out, name);
+            put_tagged(out, *value, text, is_str);
+        }
+    }
+    put_u32(out, save.trailing[0]);
+    put_u32(out, save.trailing[1]);
+    // Extension section (only named globals today).
+    if save.named_globals.is_empty() {
+        put_u32(out, 0);
+    } else {
+        let mut ext = Vec::new();
+        put_u32(&mut ext, save.named_globals.len() as u32);
+        for (ni, (name, value, text)) in save.named_globals.iter().enumerate() {
+            let is_str = !text.is_empty() || save.string_globals.contains(&ni);
+            put_str(&mut ext, name);
+            put_tagged(&mut ext, *value, text, is_str);
+        }
+        put_u32(out, 1); // one extension
+        put_u32(out, 1); // id 1 = named globals
+        put_u32(out, ext.len() as u32);
+        out.extend_from_slice(&ext);
+    }
+}
+
+struct Cursor<'a> {
+    bytes: &'a [u8],
+    at: usize,
+}
+impl<'a> Cursor<'a> {
+    fn u32(&mut self) -> Option<u32> {
+        let v = self.bytes.get(self.at..self.at + 4)?;
+        self.at += 4;
+        Some(u32::from_le_bytes([v[0], v[1], v[2], v[3]]))
+    }
+    fn i32(&mut self) -> Option<i32> {
+        self.u32().map(|v| v as i32)
+    }
+    fn f64(&mut self) -> Option<f64> {
+        let v = self.bytes.get(self.at..self.at + 8)?;
+        self.at += 8;
+        Some(f64::from_le_bytes(v.try_into().ok()?))
+    }
+    fn u64(&mut self) -> Option<u64> {
+        let v = self.bytes.get(self.at..self.at + 8)?;
+        self.at += 8;
+        Some(u64::from_le_bytes(v.try_into().ok()?))
+    }
+    fn boolean(&mut self) -> Option<bool> {
+        self.u32().map(|v| v != 0)
+    }
+    fn string(&mut self) -> Option<String> {
+        let n = self.u32()? as usize;
+        let v = self.bytes.get(self.at..self.at + n)?;
+        self.at += n;
+        Some(String::from_utf8_lossy(v).into_owned())
+    }
+    fn peek(&self) -> Option<u32> {
+        let v = self.bytes.get(self.at..self.at + 4)?;
+        Some(u32::from_le_bytes([v[0], v[1], v[2], v[3]]))
+    }
+}
+
+/// v2 tagged value: kind 0 = f64 payload, kind 1 = string payload.
+fn read_v2_value(c: &mut Cursor) -> Option<(f64, String, bool)> {
+    match c.u32()? {
+        0 => Some((c.f64()?, String::new(), false)),
+        1 => Some((0.0, c.string()?, true)),
+        _ => None,
+    }
+}
+
+/// Runner tagged value (`FUN_004a8bc4`): kind, double, string (all present).
+fn read_runner_value(c: &mut Cursor) -> Option<(f64, String, bool)> {
+    let kind = c.u32()?;
+    let num = c.f64()?;
+    let text = c.string()?;
+    Some((num, text, kind != 0))
+}
+
+fn read_var_list(c: &mut Cursor, runner: bool) -> Option<Vec<(String, f64, String)>> {
+    // FUN_004a8c44 shape: 0x1b8, count, per: id, value, subcount(+subs).
+    // Runner sublists (2D arrays) are skipped structurally; the port has
+    // no array variables, and counts are validated by consumption.
+    if c.u32()? != 0x1b8 {
+        return None;
+    }
+    let count = c.u32()? as usize;
+    let mut vars = Vec::new();
+    for _ in 0..count.min(1_000_000) {
+        let id = c.u32()?;
+        let (num, text, _is_str) = if runner {
+            read_runner_value(c)?
+        } else {
+            read_v2_value(c)?
+        };
+        let subs = c.u32()?;
+        for _ in 0..subs.min(1_000_000) {
+            let inner = c.u32()? as usize;
+            for _ in 0..inner.min(1_000_000) {
+                if runner {
+                    read_runner_value(c)?;
+                } else {
+                    read_v2_value(c)?;
+                }
+            }
+        }
+        vars.push((id.to_string(), num, text));
+    }
+    Some(vars)
+}
+
+/// One runner instance record (`FUN_004ab990` field order), decoded.
+type RunnerInstance = (usize, f64, f64, Vec<(String, f64, String)>, InstanceState);
+
+/// One runner instance record (`FUN_004ab990` field order).
+fn read_runner_instance(
+    c: &mut Cursor,
+) -> Option<RunnerInstance> {
+    let _b4 = c.u32()?;
+    let sprite_index = c.i32()?;
+    let mut img = [0.0f64; 6];
+    for v in &mut img {
+        *v = c.f64()?;
+    }
+    let _blend = c.i32()?;
+    let _mask = c.i32()?;
+    let mut block = [0.0f64; 14];
+    for v in &mut block {
+        *v = c.f64()?;
+    }
+    let _b8 = c.i32()?;
+    let _c0 = c.i32()?;
+    let _bc = c.i32()?;
+    let _c4 = c.i32()?;
+    let visible = c.boolean()?;
+    let solid = c.boolean()?;
+    let persistent = c.boolean()?;
+    let _cc = c.u32()?;
+    let mut alarms = [0i32; crate::instance::ALARM_COUNT];
+    for a in &mut alarms {
+        *a = c.i32()?;
+    }
+    let _d108 = c.boolean()?;
+    let _d109 = c.boolean()?;
+    let _path_idx = c.i32()?;
+    for _ in 0..5 {
+        c.f64()?;
+    }
+    let _endaction = c.i32()?;
+    c.f64()?;
+    c.f64()?;
+    let _timeline_index = c.i32()?;
+    c.f64()?;
+    c.f64()?;
+    let _tl_running = c.boolean()?;
+    let _tl_loop = c.boolean()?;
+    let _name = c.string()?;
+    let vars = read_var_list(c, true)?;
+    // block: depth,x,y,xstart,ystart,xprevious,yprevious,direction,
+    // speed,friction,gravity_direction,gravity,hspeed,vspeed
+    let state = InstanceState {
+        sprite_index,
+        image_index: img[0],
+        image_speed: img[1],
+        image_xscale: img[2],
+        image_yscale: img[3],
+        angle: img[4],
+        depth: block[0],
+        xstart: block[3],
+        ystart: block[4],
+        xprevious: block[5],
+        yprevious: block[6],
+        hspeed: block[12],
+        vspeed: block[13],
+        last_direction: block[7],
+        gravity: block[11],
+        gravity_direction: block[10],
+        friction: block[9],
+        visible,
+        solid,
+        persistent,
+        alarms,
+    };
+    // Object identity is not stored in the record (the runner rebuilds
+    // from list position); carry the sprite slot as a placeholder the
+    // loader replaces by construction-order matching. x/y are block[1..3].
+    Some((sprite_index.max(0) as usize, block[1], block[2], vars, state))
+}
+
+fn decode_runner(bytes: &[u8]) -> Option<Save> {
+    let mut c = Cursor { bytes, at: 0 };
+    if c.u32()? != MAGIC {
+        return None;
+    }
+    let mut save = Save {
+        game_id: c.u32()?,
+        room: c.i32()?,
+        transition: c.i32()?,
+        score: c.i32()? as f64,
+        lives: c.i32()? as f64,
+        health: c.f64()?,
+        frame: 0,
+        ..Save::default()
+    };
+    let _unk = c.u32()?;
+    save.frame = c.u32()? as u64;
+    let _draw = c.boolean()?;
+    if c.u32()? != 700 {
+        return None;
+    }
+    // globals list (tagged values + sublists preserved as numeric pairs)
+    if c.u32()? != 0x1b8 {
+        return None;
+    }
+    let ng = c.u32()? as usize;
+    for _ in 0..ng.min(1_000_000) {
+        let id = c.u32()?;
+        let (num, _text, _is_str) = read_runner_value(&mut c)?;
+        save.globals.push((id, num));
+        let subs = c.u32()?;
+        for _ in 0..subs.min(1_000_000) {
+            let inner = c.u32()? as usize;
+            for _ in 0..inner.min(1_000_000) {
+                read_runner_value(&mut c)?;
             }
         }
     }
-    // The runner's Value tag is absent from the original layout (an empty
-    // string is indistinguishable from a real there). Record just the empty
-    // strings in a trailing extension; older saves without it keep their old
-    // behaviour, and a non-empty string is already typed by its text.
-    if !save.string_globals.is_empty() || !save.string_vars.is_empty() {
-        out.extend_from_slice(&VALUE_TYPES_MAGIC.to_le_bytes());
-        out.extend_from_slice(&(save.string_globals.len() as u32).to_le_bytes());
-        for &i in &save.string_globals {
-            out.extend_from_slice(&(i as u32).to_le_bytes());
+    let nflags = c.u32()? as usize;
+    for _ in 0..nflags.min(1_000_000) {
+        save.bool_flags.push(c.boolean()?);
+    }
+    let rooms = c.u32()?;
+    save.room_count = rooms;
+    let mut instances = Vec::new();
+    let mut states = Vec::new();
+    for _room in 0..rooms.min(1_000_000) {
+        let occupied = c.boolean()?;
+        if !occupied {
+            continue;
         }
-        out.extend_from_slice(&(save.string_vars.len() as u32).to_le_bytes());
-        for &(i, j) in &save.string_vars {
-            out.extend_from_slice(&(i as u32).to_le_bytes());
-            out.extend_from_slice(&(j as u32).to_le_bytes());
+        if c.u32()? != MAGIC {
+            return None;
+        }
+        let _name = c.string()?;
+        let _f0c = c.i32()?;
+        let _f10 = c.i32()?;
+        let _f8 = c.i32()?;
+        let _b14 = c.boolean()?;
+        let _f18 = c.i32()?;
+        let _b1c = c.boolean()?;
+        let _creation = c.string()?;
+        let nbg = c.u32()? as usize;
+        for _ in 0..nbg.min(64) {
+            c.boolean()?;
+            c.boolean()?;
+            c.i32()?;
+            c.f64()?;
+            c.f64()?;
+            c.boolean()?;
+            c.boolean()?;
+            c.f64()?;
+            c.f64()?;
+            c.f64()?;
+            c.f64()?;
+            c.i32()?;
+            c.f64()?;
+        }
+        let _tvis = c.boolean()?;
+        let ntile = c.u32()? as usize;
+        for _ in 0..ntile.min(64) {
+            c.boolean()?;
+            for _ in 0..7 {
+                c.i32()?;
+            }
+            c.f64()?;
+            for _ in 0..5 {
+                c.i32()?;
+            }
+        }
+        // instance list 1 (live) + list 2 (appended: creation order kept)
+        for _list in 0..2 {
+            let n = c.u32()? as usize;
+            for _ in 0..n.min(1_000_000) {
+                let (obj, x, y, vars, state) = read_runner_instance(&mut c)?;
+                instances.push((obj, x, y, vars));
+                states.push(state);
+            }
+        }
+        // placed tiles list (0x60-byte records, FUN_004aea0c +0x88):
+        // dbl,dbl, 5xdword, dbl, dword, dbl, dbl, dword, dbl, bool
+        let ntiles = c.u32()? as usize;
+        for _ in 0..ntiles.min(1_000_000) {
+            c.f64()?;
+            c.f64()?;
+            for _ in 0..5 {
+                c.i32()?;
+            }
+            c.f64()?;
+            c.i32()?;
+            c.f64()?;
+            c.f64()?;
+            c.i32()?;
+            c.f64()?;
+            c.boolean()?;
         }
     }
+    save.trailing = [c.u32()?, c.u32()?];
+    save.instances = instances;
+    save.instance_state = states;
+    Some(save)
+}
+
+fn decode_v2(bytes: &[u8]) -> Option<Save> {
+    let mut c = Cursor { bytes, at: 0 };
+    if c.u32()? != V2_MAGIC || c.u32()? != V2_VERSION {
+        return None;
+    }
+    let mut save = Save {
+        game_id: c.u32()?,
+        room: c.i32()?,
+        transition: c.i32()?,
+        score: c.f64()?,
+        lives: c.f64()?,
+        health: c.f64()?,
+        frame: c.u64()?,
+        ..Save::default()
+    };
+    let _draw = c.boolean()?;
+    let nflags = c.u32()? as usize;
+    for _ in 0..nflags.min(1_000_000) {
+        save.bool_flags.push(c.boolean()?);
+    }
+    if c.u32()? != 700 || c.u32()? != 0x1b8 {
+        return None;
+    }
+    let ng = c.u32()? as usize;
+    for _ in 0..ng.min(1_000_000) {
+        let id = c.u32()?;
+        let value = c.f64()?;
+        let _kind = c.u32()?;
+        let _text = c.string()?;
+        let _subs = c.u32()?;
+        save.globals.push((id, value));
+    }
+    save.room_count = c.u32()?;
+    let _occupied = c.boolean()?;
+    let ninst = c.u32()? as usize;
+    for idx in 0..ninst.min(1_000_000) {
+        let object = c.u32()? as usize;
+        let x = c.f64()?;
+        let y = c.f64()?;
+        let has_state = c.boolean()?;
+        if has_state {
+            let sprite_index = c.i32()?;
+            let mut vals = [0.0f64; 16];
+            for v in &mut vals {
+                *v = c.f64()?;
+            }
+            let visible = c.boolean()?;
+            let solid = c.boolean()?;
+            let persistent = c.boolean()?;
+            let mut alarms = [0i32; crate::instance::ALARM_COUNT];
+            for a in &mut alarms {
+                *a = c.i32()?;
+            }
+            save.instance_state.push(InstanceState {
+                sprite_index,
+                image_index: vals[0],
+                image_speed: vals[1],
+                image_xscale: vals[2],
+                image_yscale: vals[3],
+                angle: vals[4],
+                depth: vals[5],
+                xstart: vals[6],
+                ystart: vals[7],
+                xprevious: vals[8],
+                yprevious: vals[9],
+                hspeed: vals[10],
+                vspeed: vals[11],
+                last_direction: vals[12],
+                gravity: vals[13],
+                gravity_direction: vals[14],
+                friction: vals[15],
+                visible,
+                solid,
+                persistent,
+                alarms,
+            });
+        }
+        let nv = c.u32()? as usize;
+        let mut vars = Vec::new();
+        for vi in 0..nv.min(1_000_000) {
+            let name = c.string()?;
+            let (num, text, is_str) = read_v2_value(&mut c)?;
+            if is_str && text.is_empty() {
+                save.string_vars.push((idx, vi));
+            }
+            vars.push((name, num, text));
+        }
+        save.instances.push((object, x, y, vars));
+    }
+    save.trailing = [c.u32()?, c.u32()?];
+    // extensions
+    let next = c.u32()?;
+    if next == 1 {
+        let ext_id = c.u32()?;
+        let ext_len = c.u32()? as usize;
+        let ext_end = c.at + ext_len;
+        if ext_id == 1 {
+            let count = c.u32()? as usize;
+            for ni in 0..count.min(1_000_000) {
+                let name = c.string()?;
+                let (num, text, is_str) = read_v2_value(&mut c)?;
+                if is_str && text.is_empty() {
+                    save.string_globals.push(ni);
+                }
+                save.named_globals.push((name, num, text));
+            }
+        }
+        c.at = ext_end;
+    }
+    let _ = c.peek();
+    Some(save)
+}
+
+fn decode(bytes: &[u8]) -> Option<Save> {
+    if bytes.len() >= 4 {
+        let m = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+        if m == V2_MAGIC {
+            return decode_v2(bytes);
+        }
+        if m == MAGIC {
+            if let Some(s) = decode_runner(bytes) {
+                return Some(s);
+            }
+            return decode_legacy(bytes);
+        }
+    }
+    None
 }
 
 /// Persist `bytes` at `path`. Native: a real file. Wasm: an in-memory
@@ -357,7 +813,7 @@ fn read_var_triples(
     triples
 }
 
-fn decode(bytes: &[u8]) -> Option<Save> {
+fn decode_legacy(bytes: &[u8]) -> Option<Save> {
     let mut at = 0;
     let u32_at = |at: &mut usize| -> Option<u32> {
         let v = bytes.get(*at..*at + 4)?;
@@ -544,6 +1000,7 @@ fn decode(bytes: &[u8]) -> Option<Save> {
         instance_state,
         string_globals,
         string_vars,
+        bool_flags: Vec::new(),
     })
 }
 
@@ -573,6 +1030,7 @@ mod bytes_tests {
             instance_state: Vec::new(),
             string_globals: Vec::new(),
             string_vars: Vec::new(),
+            bool_flags: Vec::new(),
         }
     }
 

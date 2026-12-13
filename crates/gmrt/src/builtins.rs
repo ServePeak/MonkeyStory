@@ -605,6 +605,7 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
                     .map(|(i, _)| i)
                     .collect(),
                 string_vars,
+                bool_flags: Vec::new(),
                 instance_state,
             };
             Ok(Value::Real(if crate::save::write(&path, &save).is_ok() {

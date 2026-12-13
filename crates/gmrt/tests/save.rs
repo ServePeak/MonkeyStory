@@ -79,13 +79,11 @@ fn a_save_restores_the_stats_and_the_room() {
     assert_eq!(world.clock, 77, "the frame counter");
     assert_eq!(world.room_change, Some(0), "and the room it was saved in");
 
-    // The file itself carries the runner's magic, so a save is recognisable.
+    // The file carries the v2 magic: the writer no longer emits the
+    // runner's format (the reader still accepts it — see
+    // `msav_runner_format.rs`).
     let bytes = std::fs::read(&path).expect("readable");
-    assert_eq!(
-        u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]),
-        gmrt::save::MAGIC,
-        "the MSAV magic"
-    );
+    assert_eq!(&bytes[..4], b"MSV2", "the v2 save magic");
 }
 
 /// Kills: a loader that restores only score/lives/health and the room index.
