@@ -46,6 +46,7 @@ const ctx = canvas.getContext('2d');
 const msg = document.getElementById('msg');
 const err = document.getElementById('err');
 let wasm = null, booted = false;
+window.MONKEYSTORY_GOOGLE_CLIENT_ID = '755447036134-8cnc7a82koptjutguo9l0qn91b5k8l6o.apps.googleusercontent.com';
 
 // ---- IndexedDB save mirror (Review Focus 5: cleared store boots to title)
 const IDB_NAME = 'monkeystory-saves', IDB_STORE = 'files';
@@ -89,7 +90,11 @@ async function boot() {
   let pack;
   try {
     const resp = await fetch('gamedata.pack');
-    if (!resp.ok || !resp.body) throw new Error('gamedata.pack fetch ' + resp.status);
+    if (!resp.ok || !resp.body) {
+      throw new Error(resp.status === 404
+        ? 'gamedata.pack is not deployed with this page (the hosted build ships the shell only). Serve the folder from ./web/build.sh locally, which packs your own gamedata tree next to index.html.'
+        : 'gamedata.pack fetch ' + resp.status);
+    }
     const total = +resp.headers.get('Content-Length') || 0;
     const reader = resp.body.getReader();
     const chunks = []; let got = 0;
@@ -101,7 +106,7 @@ async function boot() {
     }
     pack = concatBytes(chunks);
   } catch (e) {
-    err.textContent = 'Could not load gamedata.pack: ' + e.message + '\nServe this folder over http(s) (see README).';
+    err.textContent = 'Could not load gamedata.pack: ' + e.message;
     msg.textContent = '';
     return;
   }
