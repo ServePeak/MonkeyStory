@@ -1,13 +1,16 @@
 name: pages
 
 # Builds the web shell and deploys it to GitHub Pages.
-# NOTE: gamedata.pack is NOT built here — it is packed locally from the
-# user's own gamedata tree (./web/build.sh) and gitignored, because the
-# game data is never committed to this repo. The deployed site loads
-# the shell immediately and shows its "Could not load gamedata.pack"
-# message until a pack is supplied next to index.html; build it with
-# ./web/build.sh and add it to the Pages artifact to serve a playable
-# site (see web/README.md).
+# gamedata.pack is packed locally from the user's own gamedata tree
+# (./web/build.sh) and gitignored — game data is never committed to
+# this repo — so the pack is supplied out-of-band: uploaded by the
+# maintainer to the draft release `pages-data`, from where the
+# "Fetch gamedata.pack" step below downloads it when present. Without
+# it the deployed page shows an honest "pack not deployed" message
+# instead of hanging (see web/index.html boot()). Refresh the pack:
+#   ./web/build.sh && gh release upload pages-data web/gamedata.pack --clobber -R ServePeak/MonkeyStory
+# To make the site shell-only again, delete the draft release; every
+# deploy then falls back to the message above.
 
 on:
   push:
@@ -38,7 +41,7 @@ jobs:
           curl -sL "https://github.com/rustwasm/wasm-bindgen/releases/download/${VER}/wasm-bindgen-${VER}-x86_64-unknown-linux-musl.tar.gz" \
             | tar xz -C /tmp
           echo "/tmp/wasm-bindgen-${VER}-x86_64-unknown-linux-musl" >> "$GITHUB_PATH"
-      - name: Build web shell (no gamedata.pack — see header note)
+      - name: Build web shell
         run: |
           cargo build --locked -p monkeystory-web --target wasm32-unknown-unknown --release
           mkdir -p site
@@ -46,6 +49,15 @@ jobs:
             --out-dir site \
             target/wasm32-unknown-unknown/release/monkeystory_web.wasm
           cp web/index.html site/
+      - name: Fetch gamedata.pack (draft release pages-data, optional)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release download pages-data -R "$GITHUB_REPOSITORY" -p gamedata.pack -D site 2>/dev/null; then
+            echo "gamedata.pack supplied from draft release pages-data"
+          else
+            echo "no gamedata.pack draft release asset — deploying shell only (page explains)"
+          fi
           ls -la site
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
