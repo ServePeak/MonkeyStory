@@ -7,12 +7,14 @@
 //! Verified finding: the buttons write their OWN instance's vars (the
 //! GM self-binding) — the stat display reads the button's state.
 
+mod common;
+
 use gmdata::fixtures::executable;
 
 #[test]
 fn stat_button_formulas_from_records() {
     let exe = executable().expect("fixture present (G1: no vacuous skips)");
-    let (game, _stream) = mkboot::load(&exe).expect("fixture present (G1: no vacuous skips)");
+    let game = common::game();
     // The MPUp object's record: the game's own formula, as DnD actions.
     let mpup_slot = game
         .objects

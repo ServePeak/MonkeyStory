@@ -43,14 +43,14 @@ fn put_value(out: &mut Vec<u8>, kind: u32, num: f64, text: &str) {
 fn put_runner_instance(out: &mut Vec<u8>) {
     put_bool(out, true); // +0x04 byte
     put_i32(out, 12); // sprite_index +0x08
-    // image six: index, speed, xscale, yscale, angle, alpha
+                      // image six: index, speed, xscale, yscale, angle, alpha
     for v in [0.5f64, 0.25, 1.0, 2.0, 90.0, 0.75] {
         put_f64(out, v);
     }
     put_i32(out, 0x4030_2010); // +0x40 (image_blend slot)
     put_i32(out, -1); // mask_index +0x44
-    // fourteen: depth, x, y, xstart, ystart, xprevious, yprevious,
-    // direction, speed, friction, gravity_direction, gravity, hspeed, vspeed
+                      // fourteen: depth, x, y, xstart, ystart, xprevious, yprevious,
+                      // direction, speed, friction, gravity_direction, gravity, hspeed, vspeed
     for v in [
         -3.0f64, 111.0, 222.0, 100.0, 200.0, 110.0, 220.0, 270.0, 4.5, 0.1, 270.0, 0.3, 1.5, -2.5,
     ] {
@@ -82,7 +82,7 @@ fn put_runner_instance(out: &mut Vec<u8>) {
     put_bool(out, false); // +0x168 timeline_running
     put_bool(out, true); // +0x169 timeline_loop
     put_str(out, ""); // +0x16c name
-    // user vars: 0x1b8, count 2, (id, value, sublists=0)x2
+                      // user vars: 0x1b8, count 2, (id, value, sublists=0)x2
     put_u32(out, 0x1b8);
     put_u32(out, 2);
     put_u32(out, 10010);
@@ -106,14 +106,14 @@ fn runner_save_bytes() -> Vec<u8> {
     put_i32(&mut out, 0); // uninterpreted
     put_u32(&mut out, 1048576); // frame dword
     put_bool(&mut out, true); // draw flag
-    // globals block (FUN_00525b44)
+                              // globals block (FUN_00525b44)
     put_u32(&mut out, 700);
     put_u32(&mut out, 0x1b8);
     put_u32(&mut out, 1); // one global
     put_u32(&mut out, 100042);
     put_value(&mut out, 0, 2.5, "");
     put_u32(&mut out, 0); // sublists
-    // bool-flag array
+                          // bool-flag array
     put_u32(&mut out, 3);
     for b in [true, false, true] {
         put_bool(&mut out, b);
@@ -121,7 +121,7 @@ fn runner_save_bytes() -> Vec<u8> {
     // rooms (FUN_004e5b10 row 12)
     put_u32(&mut out, 1);
     put_bool(&mut out, true); // occupied
-    // room dump (FUN_004aea0c)
+                              // room dump (FUN_004aea0c)
     put_u32(&mut out, 0x21c);
     put_str(&mut out, "Monkey Cage");
     put_i32(&mut out, 640);
@@ -225,8 +225,7 @@ fn twin_fixture_still_loads() {
 fn legacy_port_file_still_loads() {
     // packaging/level40.sav was written by the pre-v2 port writer
     // (untagged globals, flat instances, LGSM/MSIN/MSVT extensions).
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../packaging/level40.sav");
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packaging/level40.sav");
     let save = read(&path)
         .expect("readable")
         .expect("legacy file parses as a save");

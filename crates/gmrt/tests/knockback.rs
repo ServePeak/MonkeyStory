@@ -13,6 +13,8 @@
 //! of the player's x), or treating 40 as an absolute coordinate (it would
 //! teleport the Monkey to x=40 rather than move him 40 pixels).
 
+mod common;
+
 use gmrt::frame::{frame, Input};
 use gmrt::render::Recording;
 use gmvm::value::Value;
@@ -20,7 +22,7 @@ use gmvm::value::Value;
 #[test]
 fn a_nub_contact_hurts_and_knocks_the_monkey_back_forty_pixels() {
     let path = gmdata::fixtures::executable().expect("G1: set MONKEYSTORY_EXE");
-    let (game, _stream) = mkboot::load(std::path::Path::new(&path)).expect("game data");
+    let game = common::game();
     let cage = game
         .rooms
         .iter()

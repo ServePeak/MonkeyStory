@@ -38,9 +38,23 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.99.0
         with:
           targets: "${{ matrix.target }}"
-      - name: Build release binary
+      - name: Fetch embedded game-data pack (standalone builds)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # Every shipped binary embeds gamedata.pack (mkboot build.rs
+          # reads MONKEYSTORY_PACK); the pack lives on the internal
+          # pages-data prerelease, never in git. Fail loud if missing:
+          # a shell-only artifact must never ship again.
+          mkdir -p target
+          gh release download pages-data -R "$GITHUB_REPOSITORY" -p gamedata.pack -D target
+          test -s target/gamedata.pack
+          echo "MONKEYSTORY_PACK=$PWD/target/gamedata.pack" >> "$GITHUB_ENV"
+          ls -la target/gamedata.pack
+      - name: Build release binary (embeds game data)
         run: cargo build --release --locked -p monkeystory --target ${{ matrix.target }}
-      - name: Assemble app bundle (no game data)
+      - name: Assemble standalone app bundle (game data embedded)
         run: |
           APP="dist/MonkeyStory-macOS-${{ matrix.arch }}.app"
           mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
@@ -49,9 +63,7 @@ jobs:
           cp packaging/MonkeyStory.icns "$APP/Contents/Resources/MonkeyStory.icns"
           printf 'APPL????' > "$APP/Contents/PkgInfo"
           codesign --force --deep --sign - "$APP"
-          echo "Bundle built without game data. Add your own MonkeyStoryv400.exe"
-          echo "to Contents/Resources/gamedata/ (or ./gamedata next to the bundle), then:"
-          echo "  packaging/build_app.sh <path-to-exe>   # full local packaging"
+          echo "Standalone bundle: game data is embedded in the binary." 
       - name: Zip the .app bundle (artifact transport would strip it)
         run: (command -v ditto >/dev/null && ditto -c -k --keepParent "dist/MonkeyStory-macOS-${{ matrix.arch }}.app" "dist/MonkeyStory-macOS-${{ matrix.arch }}.zip") || (cd dist && zip -qr "MonkeyStory-macOS-${{ matrix.arch }}.zip" "MonkeyStory-macOS-${{ matrix.arch }}.app")
       - uses: actions/upload-artifact@v4
@@ -67,9 +79,23 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.99.0
         with:
           targets: aarch64-apple-ios
-      - name: Build iOS executable (full Xcode on the runner provides iphoneos SDK)
+      - name: Fetch embedded game-data pack (standalone builds)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # Every shipped binary embeds gamedata.pack (mkboot build.rs
+          # reads MONKEYSTORY_PACK); the pack lives on the internal
+          # pages-data prerelease, never in git. Fail loud if missing:
+          # a shell-only artifact must never ship again.
+          mkdir -p target
+          gh release download pages-data -R "$GITHUB_REPOSITORY" -p gamedata.pack -D target
+          test -s target/gamedata.pack
+          echo "MONKEYSTORY_PACK=$PWD/target/gamedata.pack" >> "$GITHUB_ENV"
+          ls -la target/gamedata.pack
+      - name: Build standalone iOS executable (embeds game data)
         run: cargo build --release --locked -p monkeystory-mobile --bin monkeystory-mobile --target aarch64-apple-ios
-      - name: Assemble .app bundle (unsigned, no game data)
+      - name: Assemble standalone .app bundle (unsigned)
         run: |
           APP="dist/MonkeyStory.app"
           mkdir -p "$APP"
@@ -78,7 +104,7 @@ jobs:
           plutil -create xml1 "$APP/Info.plist"
           plutil -insert CFBundleName -string MonkeyStory "$APP/Info.plist"
           plutil -insert CFBundleDisplayName -string "Monkey Story" "$APP/Info.plist"
-          plutil -insert CFBundleIdentifier -string org.monkeystory.port "$APP/Info.plist"
+          plutil -insert CFBundleIdentifier -string com.servepeak.monkeystory "$APP/Info.plist"
           plutil -insert CFBundleVersion -string 1 "$APP/Info.plist"
           plutil -insert CFBundleShortVersionString -string "4.0 (port)" "$APP/Info.plist"
           plutil -insert CFBundleExecutable -string MonkeyStory "$APP/Info.plist"
@@ -94,9 +120,8 @@ jobs:
           plutil -insert UISupportedInterfaceOrientations:1 -string UIInterfaceOrientationLandscapeLeft "$APP/Info.plist"
           plutil -insert UISupportedInterfaceOrientations:2 -string UIInterfaceOrientationLandscapeRight "$APP/Info.plist"
           codesign --force --sign - "$APP/MonkeyStory" || true
-          echo "Unsigned shell bundle, no game data: the port reads the user's own"
-          echo "MonkeyStoryv400.exe. Re-sign with your identity and bundle the data"
-          echo "file with the .app before installing on a device."
+          echo "Standalone unsigned bundle: game data embedded. Re-sign with"
+          echo "your identity before installing on a device."
       - name: Zip the .app bundle (artifact transport would strip it)
         run: (command -v ditto >/dev/null && ditto -c -k --keepParent dist/MonkeyStory.app dist/MonkeyStory-iOS.zip) || (cd dist && zip -qr MonkeyStory-iOS.zip MonkeyStory.app)
       - uses: actions/upload-artifact@v4
@@ -119,13 +144,27 @@ jobs:
       - uses: android-actions/setup-android@v3
         with:
           packages: platform-tools build-tools;34.0.0 platforms;android-34
-      - name: Build release shell for aarch64-linux-android
+      - name: Fetch embedded game-data pack (standalone builds)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # Every shipped binary embeds gamedata.pack (mkboot build.rs
+          # reads MONKEYSTORY_PACK); the pack lives on the internal
+          # pages-data prerelease, never in git. Fail loud if missing:
+          # a shell-only artifact must never ship again.
+          mkdir -p target
+          gh release download pages-data -R "$GITHUB_REPOSITORY" -p gamedata.pack -D target
+          test -s target/gamedata.pack
+          echo "MONKEYSTORY_PACK=$PWD/target/gamedata.pack" >> "$GITHUB_ENV"
+          ls -la target/gamedata.pack
+      - name: Build standalone shell for aarch64-linux-android (embeds game data)
         env:
           ANDROID_NDK_HOME: "${{ steps.ndk.outputs.ndk-path }}"
           CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER: ${{ steps.ndk.outputs.ndk-path }}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android30-clang
           CARGO_TARGET_AARCH64_LINUX_ANDROID_AR: ${{ steps.ndk.outputs.ndk-path }}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar
         run: cargo build --release --locked --lib -p monkeystory-mobile --target aarch64-linux-android
-      - name: Package debug-signed APK (no game data)
+      - name: Package standalone debug-signed APK (game data embedded)
         run: |
           set -euo pipefail
           SDK="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
@@ -147,8 +186,7 @@ jobs:
           "$BT/apksigner" sign --ks "$KS" --ks-pass pass:monkeypass \
             --key-pass pass:monkeypass --out dist/MonkeyStory-android-arm64.apk "$WORK/aligned.apk"
           "$BT/apksigner" verify dist/MonkeyStory-android-arm64.apk
-          echo "APK built without game data (assets/MonkeyStoryv400.exe is your"
-          echo "own file; see android/build-apk.sh for the full local packaging)."
+          echo "Standalone APK: game data embedded in the native library."
       - uses: actions/upload-artifact@v4
         with:
           name: MonkeyStory-android-arm64
@@ -169,7 +207,21 @@ jobs:
           curl -sL "https://github.com/rustwasm/wasm-bindgen/releases/download/${VER}/wasm-bindgen-${VER}-x86_64-unknown-linux-musl.tar.gz" \
             | tar xz -C /tmp
           echo "/tmp/wasm-bindgen-${VER}-x86_64-unknown-linux-musl" >> "$GITHUB_PATH"
-      - name: Build web shell (no gamedata.pack)
+      - name: Fetch embedded game-data pack (standalone builds)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # Every shipped binary embeds gamedata.pack (mkboot build.rs
+          # reads MONKEYSTORY_PACK); the pack lives on the internal
+          # pages-data prerelease, never in git. Fail loud if missing:
+          # a shell-only artifact must never ship again.
+          mkdir -p target
+          gh release download pages-data -R "$GITHUB_REPOSITORY" -p gamedata.pack -D target
+          test -s target/gamedata.pack
+          echo "MONKEYSTORY_PACK=$PWD/target/gamedata.pack" >> "$GITHUB_ENV"
+          ls -la target/gamedata.pack
+      - name: Build standalone web shell (ships gamedata.pack)
         run: |
           cargo build --locked -p monkeystory-web --target wasm32-unknown-unknown --release
           mkdir -p dist-web
@@ -177,11 +229,11 @@ jobs:
             --out-dir dist-web \
             target/wasm32-unknown-unknown/release/monkeystory_web.wasm
           cp web/index.html dist-web/
-          echo "No gamedata.pack in this artifact: it is packed from your local"
-          echo "./gamedata tree (web/build.sh). The wasm/js here need it to boot."
-      - name: Zip the web build into one download
+          cp target/gamedata.pack dist-web/
+          ls -la dist-web
+      - name: Zip the standalone web build into one download
         run: |
-          cd dist-web && zip -q ../MonkeyStory-web.zip index.html monkeystory_web.js monkeystory_web_bg.wasm && cd ..
+          cd dist-web && zip -q ../MonkeyStory-web.zip index.html monkeystory_web.js monkeystory_web_bg.wasm gamedata.pack && cd ..
       - uses: actions/upload-artifact@v4
         with:
           name: MonkeyStory-web
@@ -199,20 +251,69 @@ jobs:
           $rc = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\rc.exe" -ErrorAction SilentlyContinue | Sort-Object FullName | Select-Object -Last 1
           if ($rc) { "WINDRES=$($rc.FullName)" >> $env:GITHUB_ENV; "rc: $($rc.FullName)" }
           else { "rc.exe not found; build.rs will warn and build without an exe icon" }
-      - name: Build release binary
+      - name: Fetch embedded game-data pack (standalone builds)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          New-Item -ItemType Directory -Force target | Out-Null
+          gh release download pages-data -R $env:GITHUB_REPOSITORY -p gamedata.pack -D target
+          if (-not (Test-Path target/gamedata.pack)) { throw "gamedata.pack fetch failed" }
+          "MONKEYSTORY_PACK=$pwd/target/gamedata.pack" >> $env:GITHUB_ENV
+          Get-Item target/gamedata.pack
+      - name: Build standalone release binary (embeds game data)
         run: cargo build --release --locked -p monkeystory
-      - name: Package exe (no game data)
+      - name: Package standalone exe (game data embedded)
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist/MonkeyStory-windows | Out-Null
           Copy-Item target/release/monkeystory.exe dist/MonkeyStory-windows/
-          $notes = @(
-            "MonkeyStory (Windows, x86_64) - shell only, no game data bundled.",
-            "Put your own MonkeyStoryv400.exe next to monkeystory.exe (or in a gamedata folder beside it), or pass its path as the first argument:",
-            "  monkeystory.exe C:\path\to\MonkeyStoryv400.exe"
-          )
-          Set-Content -Path dist/MonkeyStory-windows/HOW-TO-RUN.txt -Value $notes
+          Compress-Archive -Path dist/MonkeyStory-windows/monkeystory.exe -DestinationPath dist/MonkeyStory-windows-x86_64.zip -Force
       - uses: actions/upload-artifact@v4
         with:
           name: MonkeyStory-windows-x86_64
-          path: dist/MonkeyStory-windows
+          path: dist/MonkeyStory-windows-x86_64.zip
+
+  # On a tag push, attach every platform zip to the GitHub release for
+  # that tag. The release itself is created by `gh release create` in the
+  # tag job below (notes come from the annotated tag message), then
+  # `gh release upload --clobber` replaces the assets from the current
+  # tag's build — the v0.2.0 incident (release assets frozen from an
+  # earlier build while CI rebuilt the new commit) was this job missing.
+  release-assets:
+    name: Release assets (${{ github.ref_name }})
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [macos, ios, android, web, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download all platform artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+      - name: Normalise asset names
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          # macOS artifacts are .app zips already named per-arch dirs; iOS
+          # and web/windows ship single zips under their artifact dirs.
+          cp release-assets/MonkeyStory-macOS-apple-silicon/MonkeyStory-macOS-apple-silicon.zip dist/MonkeyStory-macOS-apple-silicon.zip
+          cp release-assets/MonkeyStory-macOS-intel/MonkeyStory-macOS-intel.zip dist/MonkeyStory-macOS-intel.zip
+          cp release-assets/MonkeyStory-iOS/MonkeyStory-iOS.zip dist/MonkeyStory-iOS.zip
+          cp release-assets/MonkeyStory-web/MonkeyStory-web.zip dist/MonkeyStory-web.zip
+          cp release-assets/MonkeyStory-windows-x86_64/MonkeyStory-windows-x86_64.zip dist/MonkeyStory-windows-x86_64.zip
+          cp release-assets/MonkeyStory-android-arm64/MonkeyStory-android-arm64.apk dist/MonkeyStory-android-arm64.apk
+          ls -la dist
+      - name: Create or update the release, uploading this tag's assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="${{ github.ref_name }}"
+          if gh release view "$TAG" -R "${{ github.repository }}" >/dev/null 2>&1; then
+            echo "release $TAG exists; uploading with --clobber"
+          else
+            gh release create "$TAG" -R "${{ github.repository }}" --verify-tag --title "MonkeyStory $TAG" --notes "See the annotated tag message. Standalone builds: game data embedded, no companion files needed."
+          fi
+          gh release upload "$TAG" dist/* -R "${{ github.repository }}" --clobber

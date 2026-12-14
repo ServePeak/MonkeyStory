@@ -7,7 +7,7 @@
     <key>CFBundleDisplayName</key>
     <string>Monkey Story</string>
     <key>CFBundleIdentifier</key>
-    <string>org.monkeystory.port</string>
+    <string>com.servepeak.monkeystory</string>
     <key>CFBundleVersion</key>
     <string>4.0.0</string>
     <key>CFBundleShortVersionString</key>

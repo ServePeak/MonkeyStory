@@ -6,15 +6,11 @@
 //! fire in a later map — the teleporters, the monsters, the shops — are
 //! exercised too. Any behaviour the runtime cannot do shows up here by name.
 
+mod common;
+
 use gmdata::fixtures::executable;
 use gmrt::frame::{frame, Input};
 use gmrt::render::Recording;
-
-fn load() -> Option<(mkboot::Game, gmdata::stream::Stream)> {
-    let path = executable()?;
-    let (game, stream) = mkboot::load(std::path::Path::new(&path)).ok()?;
-    Some((game, stream))
-}
 
 /// A rotating script: walk each way, then press the keys the game binds.
 fn script(frame: usize) -> Input {
@@ -54,7 +50,7 @@ fn frames_per_room() -> usize {
 
 #[test]
 fn every_room_runs_the_scripted_input() {
-    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
+    let game = common::game();
     let frames = frames_per_room();
     let mut failures: Vec<(String, String)> = Vec::new();
     let mut rooms = 0;
@@ -101,7 +97,7 @@ fn every_room_runs_the_scripted_input() {
 /// code and instance construction runs, independent of input.
 #[test]
 fn every_room_starts() {
-    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
+    let game = common::game();
     let mut failures: Vec<String> = Vec::new();
     let mut rooms = 0;
     for (slot, room) in game.rooms.iter().enumerate() {
@@ -143,7 +139,7 @@ fn every_room_starts() {
 /// would reach, in a few seconds.
 #[test]
 fn every_room_runs_every_bound_key() {
-    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
+    let game = common::game();
     // The bound (family, key) pairs, from the objects' own event lists.
     let mut bound: std::collections::BTreeSet<(u32, i32)> = Default::default();
     for o in game.objects.iter().flatten() {
@@ -202,7 +198,7 @@ fn every_room_runs_every_bound_key() {
 /// assumed: the data has to keep it true.
 #[test]
 fn no_room_draws_through_more_than_one_view() {
-    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
+    let game = common::game();
     let mut multi: Vec<String> = Vec::new();
     let mut enabled = 0;
     for (slot, room) in game.rooms.iter().enumerate() {
@@ -236,7 +232,7 @@ fn no_room_draws_through_more_than_one_view() {
 /// name has a space — which the runtime resolves by name.
 #[test]
 fn every_code_body_the_game_carries_parses() {
-    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
+    let game = common::game();
     let room = game.rooms.iter().flatten().next().expect("a room");
     let mut world = mkboot::booted_world(&game, room).expect("a world");
     let mut bodies = 0;

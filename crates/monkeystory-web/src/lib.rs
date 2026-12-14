@@ -8,7 +8,7 @@
 //!
 //! Asset delivery: the page fetches `gamedata.pack` (one archive of the
 //! extracted tree) and hands the bytes to `init`; `parse_pack` turns them
-//! into the reader `mkboot::tree::load_tree_from` consumes.
+//! into the reader `mkboot::tree::load_tree_from` consumes (parser: `mkboot::pack`).
 //!
 //! Present: the renderer's canvas is BGRA; `present_rgba` swizzles to
 //! RGBA (the order `putImageData` wants) into a reusable buffer the page
@@ -20,39 +20,9 @@
 
 pub mod keys;
 
-use std::collections::HashMap;
-use std::sync::Arc;
-
-const PACK_MAGIC: &[u8; 4] = b"PKM1";
-
-pub fn parse_pack(bytes: &[u8]) -> Result<HashMap<String, Arc<[u8]>>, String> {
-    let mut at = 0usize;
-    let take = |at: &mut usize, n: usize| -> Result<&[u8], String> {
-        let end = at.checked_add(n).ok_or("pack overflow")?;
-        let s = bytes.get(*at..end).ok_or("pack truncated")?;
-        *at = end;
-        Ok(s)
-    };
-    if take(&mut at, 4)? != PACK_MAGIC.as_slice() {
-        return Err("gamedata.pack: bad magic".into());
-    }
-    let u32_at = |at: &mut usize| -> Result<u32, String> {
-        Ok(u32::from_le_bytes(take(at, 4)?.try_into().unwrap()))
-    };
-    let u16_at = |at: &mut usize| -> Result<u16, String> {
-        Ok(u16::from_le_bytes(take(at, 2)?.try_into().unwrap()))
-    };
-    let count = u32_at(&mut at)? as usize;
-    let mut map = HashMap::with_capacity(count);
-    for _ in 0..count {
-        let name_len = u16_at(&mut at)? as usize;
-        let name = String::from_utf8_lossy(take(&mut at, name_len)?).into_owned();
-        let len = u32_at(&mut at)? as usize;
-        let data: Arc<[u8]> = take(&mut at, len)?.to_vec().into();
-        map.insert(name, data);
-    }
-    Ok(map)
-}
+/// Re-exported for the shell and its tests; the one parser lives in
+/// `mkboot::pack` (shared with the standalone native/mobile embeds).
+pub use mkboot::pack::parse_pack;
 
 #[cfg(target_arch = "wasm32")]
 pub mod audio;
@@ -774,13 +744,32 @@ mod shell {
     }
 
     /// First user gesture: resume the AudioContext (autoplay policy).
+    /// The live backend sits in `scene.world.audio` while a scene is
+    /// active (`app.audio` only holds it transiently during handovers),
+    /// so unlock both — unlocking only `app.audio` was a silent no-op.
     #[wasm_bindgen]
     pub fn unlock_audio() {
         with_app(|app| {
             if let Some(backend) = app.audio.as_mut() {
                 backend.unlock();
             }
+            if let Some(scene) = app.scene.as_mut() {
+                scene.world.audio.unlock();
+            }
         });
+    }
+
+    /// Audio backend snapshot for smoke probes (web/README).
+    #[wasm_bindgen]
+    pub fn audio_debug_state() -> String {
+        with_app(|app| match app.scene.as_ref() {
+            Some(scene) => scene.world.audio.debug_state(),
+            None => match app.audio.as_ref() {
+                Some(backend) => backend.debug_state(),
+                None => "no backend".to_string(),
+            },
+        })
+        .unwrap_or_else(|| "no app".to_string())
     }
 
     /// Snapshot the in-memory save files for the page to mirror into
@@ -827,12 +816,55 @@ mod shell {
         }
         gmrt::save::mem_restore(files);
     }
+
+    /// Names of the save slots currently held (the game's own file names).
+    #[wasm_bindgen]
+    pub fn save_slots() -> Vec<String> {
+        gmrt::save::mem_snapshot()
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect()
+    }
+
+    /// Pack one (slot, bytes) pair in `restore_save_bytes` encoding, so
+    /// the page can import a file/code/cloud save without reimplementing
+    /// the framing.
+    #[wasm_bindgen]
+    pub fn pack_for_restore(slot: &str, bytes: &[u8]) -> Vec<u8> {
+        let mut out = Vec::with_capacity(slot.len() + bytes.len() + 8);
+        out.extend_from_slice(&(slot.len() as u32).to_le_bytes());
+        out.extend_from_slice(slot.as_bytes());
+        out.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+        out.extend_from_slice(bytes);
+        out
+    }
+
+    /// Transfer-code text for raw save bytes (empty when not a save).
+    #[wasm_bindgen]
+    pub fn bytes_to_code(bytes: &[u8]) -> String {
+        if !gmrt::save::looks_like_save(bytes) {
+            return String::new();
+        }
+        gmrt::save::export_code(bytes).unwrap_or_default()
+    }
+
+    /// Save bytes decoded from a transfer code (empty when invalid).
+    #[wasm_bindgen]
+    pub fn code_to_bytes(text: &str) -> Vec<u8> {
+        gmrt::save::import_code(text).unwrap_or_default()
+    }
+
+    /// Whether these bytes are a save `game_load` would accept.
+    #[wasm_bindgen]
+    pub fn bytes_are_save(bytes: &[u8]) -> bool {
+        gmrt::save::looks_like_save(bytes)
+    }
 }
 
 #[cfg(target_arch = "wasm32")]
 pub use shell::{
-    frame, init, on_key, on_mouse, on_wheel, present_rgba, restore_save_bytes, take_save_bytes,
-    unlock_audio,
+    bytes_are_save, bytes_to_code, code_to_bytes, frame, init, on_key, on_mouse, on_wheel,
+    pack_for_restore, present_rgba, restore_save_bytes, save_slots, take_save_bytes, unlock_audio,
 };
 
 #[cfg(test)]
@@ -840,15 +872,12 @@ mod pack_tests {
     use super::*;
 
     fn pack(entries: &[(&str, &[u8])]) -> Vec<u8> {
-        let mut out = PACK_MAGIC.to_vec();
-        out.extend_from_slice(&(entries.len() as u32).to_le_bytes());
-        for (name, data) in entries {
-            out.extend_from_slice(&(name.len() as u16).to_le_bytes());
-            out.extend_from_slice(name.as_bytes());
-            out.extend_from_slice(&(data.len() as u32).to_le_bytes());
-            out.extend_from_slice(data);
-        }
-        out
+        mkboot::pack::write_pack(
+            entries
+                .iter()
+                .map(|(n, d)| (n.to_string(), d.to_vec()))
+                .collect(),
+        )
     }
 
     /// Kills: the pack reader drifting from the pack writer (the page's

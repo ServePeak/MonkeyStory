@@ -1,10 +1,11 @@
 //! The runner's globals survive a room change: lives, score and health
 //! belong to the game, not the room. This pins the room-change handover;
 //! losing them re-opened the game's own anticheat gates every warp.
+mod common;
+
 #[test]
 fn globals_persist_across_a_room_change() {
-    let path = std::env::var("MONKEYSTORY_EXE").expect("fixture present (G1: no vacuous skips)");
-    let (game, _s) = mkboot::load(std::path::Path::new(&path)).unwrap();
+    let game = common::game();
     // Boot into the title, where the game's own Game Start sets lives = 1.
     let title = game.rooms[1].as_ref().unwrap();
     let mut world = mkboot::world(&game, title).unwrap();

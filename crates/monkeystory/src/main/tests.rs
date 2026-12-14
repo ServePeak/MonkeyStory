@@ -1,6 +1,6 @@
 use super::{
-    display_caption, is_new_press, present_buffer, restart_scene, room_ref, window_options,
-    window_title, Scene,
+    display_caption, displayed_title, is_new_press, present_buffer, restart_scene, room_ref,
+    window_options, window_title, CloudControl, Scene,
 };
 
 /// Kills: letting a newly created room window show its own uninitialised
@@ -262,6 +262,36 @@ fn a_held_key_does_not_get_a_second_press_edge() {
     assert!(
         is_new_press(&[39], 27),
         "another held key does not mask Escape"
+    );
+}
+
+/// Kills: a second F9/F10 press silently spawning a competing worker and
+/// the progress feedback living only on stderr (invisible in the GUI
+/// exe). The retry must cancel the running job, and the window title
+/// must carry the cloud status.
+#[test]
+fn cloud_retry_cancels_the_running_job_and_title_shows_status() {
+    let control = CloudControl::default();
+    assert!(!control.is_busy());
+    let (first_cancel, first_gen) = control.begin("cloud: uploading…");
+    assert!(control.is_busy());
+    // Retry while busy: old job's flag fires, new job becomes the owner.
+    let (second_cancel, second_gen) = control.begin("cloud: downloading…");
+    assert!(first_cancel.load(std::sync::atomic::Ordering::Relaxed));
+    assert!(!second_cancel.load(std::sync::atomic::Ordering::Relaxed));
+    assert_ne!(first_gen, second_gen);
+    // The superseded worker finishing late must not clear busy state.
+    control.finish(first_gen, "cloud: cancelled");
+    assert!(control.is_busy());
+    control.finish(second_gen, "cloud: done");
+    assert!(!control.is_busy());
+    assert_eq!(
+        displayed_title("Monkey Cage", "cloud: uploading…"),
+        "MonkeyStory - Monkey Cage — cloud: uploading…"
+    );
+    assert_eq!(
+        displayed_title("Monkey Cage", ""),
+        "MonkeyStory - Monkey Cage"
     );
 }
 /// Kills: taking the message host from the *new* room (which is always the

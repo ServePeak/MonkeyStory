@@ -1,0 +1,79 @@
+name: pages
+
+# Builds the web shell and deploys it to GitHub Pages.
+# gamedata.pack is packed locally from the user's own gamedata tree
+# (./web/build.sh) and gitignored — game data is never committed to
+# this repo — so the pack is supplied out-of-band: uploaded by the
+# maintainer to the prerelease `pages-data`, from where the
+# "Fetch gamedata.pack" step below downloads it when present. Without
+# it the deployed page shows an honest "pack not deployed" message
+# instead of hanging (see web/index.html boot()). Refresh the pack:
+#   ./web/build.sh && gh release upload pages-data web/gamedata.pack --clobber -R ServePeak/MonkeyStory
+# To make the site shell-only again, delete the pages-data prerelease; every
+# deploy then falls back to the message above.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build web shell (WASM)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.99.0
+        with:
+          targets: wasm32-unknown-unknown
+      - name: Install wasm-bindgen CLI (matching Cargo.lock)
+        run: |
+          VER=$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p' | head -1)
+          curl -sL "https://github.com/rustwasm/wasm-bindgen/releases/download/${VER}/wasm-bindgen-${VER}-x86_64-unknown-linux-musl.tar.gz" \
+            | tar xz -C /tmp
+          echo "/tmp/wasm-bindgen-${VER}-x86_64-unknown-linux-musl" >> "$GITHUB_PATH"
+      - name: Build web shell
+        run: |
+          cargo build --locked -p monkeystory-web --target wasm32-unknown-unknown --release
+          mkdir -p site
+          wasm-bindgen --target web --no-typescript \
+            --out-dir site \
+            target/wasm32-unknown-unknown/release/monkeystory_web.wasm
+          cp web/index.html site/
+      - name: Fetch gamedata.pack (pages-data prerelease, optional)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The pack lives on the published prerelease tagged pages-data
+          # (drafts are invisible to the workflow token: list-by-token
+          # returns no drafts and by-tag 404s — verified in run logs).
+          if gh release download pages-data -R "$GITHUB_REPOSITORY" -p gamedata.pack -D site; then
+            echo "gamedata.pack supplied from prerelease pages-data ($(stat -c%s site/gamedata.pack) bytes)"
+          else
+            echo "no gamedata.pack on prerelease pages-data — deploying shell only (page explains)"
+          fi
+          ls -la site
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

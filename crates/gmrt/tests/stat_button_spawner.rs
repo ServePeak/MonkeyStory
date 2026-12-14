@@ -2,12 +2,14 @@
 //! Search the game's own GML — every script's source and every
 //! object's action code — for `instance_create(..., 57)`.
 
+mod common;
+
 use gmdata::fixtures::executable;
 
 #[test]
 fn find_stat_button_spawner() {
     let exe = executable().expect("fixture present (G1: no vacuous skips)");
-    let (game, _stream) = mkboot::load(&exe).expect("fixture present (G1: no vacuous skips)");
+    let game = common::game();
     let slots: Vec<usize> = (56..=63).collect();
     for (i, s) in game.scripts.iter().enumerate() {
         if let Some(s) = s.as_ref() {

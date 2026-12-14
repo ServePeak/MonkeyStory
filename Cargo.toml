@@ -5,3 +5,14 @@ members = ["crates/gmdata", "crates/mkdata", "crates/gmvm", "crates/gmrt", "crat
 [workspace.package]
 edition = "2021"
 license = "GPL-2.0-or-later"
+
+# Tests run the real simulation (frame stepping, collisions) at
+# opt-level 0 by default, which is several times slower than the
+# shipped build and dominated the local gate on loaded machines.
+# Optimise tests without release LTO/PIE costs: near-release codegen,
+# no debuginfo (backtraces keep file:line via the release split above
+# is unnecessary locally). HunterStory releases at opt-level 3; tests
+# use 2 as the compile-time/runtime balance (feature/test-speed).
+[profile.test]
+opt-level = 2
+debug = false

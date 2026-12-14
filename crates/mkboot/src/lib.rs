@@ -32,6 +32,7 @@ pub const FONTS: usize = 5;
 pub const OBJECTS: usize = 7;
 pub const ROOMS: usize = 8;
 
+pub mod pack;
 pub mod tree;
 
 /// Every section the port needs, indexed by slot.
@@ -406,6 +407,54 @@ pub fn load_game(path: &std::path::Path) -> Result<Game, Box<dyn std::error::Err
     drop(bytes);
     let payload = unshuffle(&preamble, payload)?;
     Ok(game_from_payload(&payload)?)
+}
+
+/// Boot the game, preferring data in this precedence order:
+///
+/// 1. `explicit` — a path the user named (first CLI argument, env var):
+///    a gamedata tree directory, a `.pack` file, or the original exe.
+/// 2. The pack embedded at build time (`pack::load_embedded`) — every
+///    release binary carries it, so a shipped build always boots with
+///    no companion files. Local dev builds without `MONKEYSTORY_PACK`
+///    skip this step.
+/// 3. `searched` — candidate paths beside the executable (dev trees).
+///
+/// This is the shells' whole load path (`load_path` remains for probes).
+pub fn boot_game(
+    explicit: Option<&std::path::Path>,
+    searched: &[std::path::PathBuf],
+) -> Result<Game, Box<dyn std::error::Error>> {
+    if let Some(path) = explicit {
+        return load_any(path);
+    }
+    if pack::has_embedded() {
+        return pack::load_embedded();
+    }
+    let mut last_err: Option<Box<dyn std::error::Error>> = None;
+    for path in searched {
+        match load_any(path) {
+            Ok(game) => return Ok(game),
+            Err(e) => last_err = Some(e),
+        }
+    }
+    Err(last_err.unwrap_or_else(|| {
+        "no game data: this build embeds none (set MONKEYSTORY_PACK at build time)          and no gamedata path was given"
+            .into()
+    }))
+}
+
+/// Load whichever form a path names: a `PKM1` pack file, an extracted
+/// gamedata tree directory (`tree::load_tree`) when `index.bin` is
+/// present, else the original executable (`load_game`).
+pub fn load_any(path: &std::path::Path) -> Result<Game, Box<dyn std::error::Error>> {
+    if path.is_file() {
+        if let Ok(bytes) = std::fs::read(path) {
+            if bytes.starts_with(crate::pack::MAGIC.as_slice()) {
+                return crate::pack::load_pack_bytes(&bytes);
+            }
+        }
+    }
+    load_path(path)
 }
 
 /// Load whichever form a path names: an extracted gamedata tree directory

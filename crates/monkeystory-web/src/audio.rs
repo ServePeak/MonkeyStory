@@ -76,6 +76,31 @@ impl WebAudioBackend {
         backend
     }
 
+    /// Diagnostic snapshot for the page/smoke probes (no behaviour).
+    pub fn debug_state(&self) -> String {
+        let ctx = if self.ctx.is_some() {
+            "created"
+        } else {
+            "none"
+        };
+        let (el, paused, cur, dur, src_len) = match &self.music_element {
+            Some(e) => (
+                true,
+                e.paused(),
+                e.current_time(),
+                e.duration(),
+                e.src().len(),
+            ),
+            None => (false, false, 0.0, 0.0, 0),
+        };
+        format!(
+            "ctx={ctx} unlocked={} music={:?} element={el} paused={paused} cur={cur:.2} dur={dur:.2} src_len={src_len} voices={}",
+            self.unlocked,
+            self.music_name,
+            self.voices.values().map(|v| v.len()).sum::<usize>()
+        )
+    }
+
     fn ensure_ctx(&mut self) -> Option<web_sys::AudioContext> {
         if self.ctx.is_none() {
             match web_sys::AudioContext::new() {
@@ -157,6 +182,7 @@ impl WebAudioBackend {
         });
         let Some(el) = el else { return false };
         let parts = js_sys::Array::new();
+        parts.push(&js_sys::Uint8Array::from(&bytes[..]));
         let blob = Blob::new_with_u8_array_sequence(&parts);
         let blob = match blob {
             Ok(b) => b,
@@ -202,6 +228,10 @@ fn take_pending(name: &str) -> Option<AudioBuffer> {
 impl Backend for WebAudioBackend {
     fn unlock(&mut self) {
         WebAudioBackend::unlock(self);
+    }
+
+    fn debug_state(&self) -> String {
+        WebAudioBackend::debug_state(self)
     }
 
     fn play_music(&mut self, name: &str, path: &str, looping: bool) -> bool {

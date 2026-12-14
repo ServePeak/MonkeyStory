@@ -2,12 +2,14 @@
 //! actions of the title room's clickable objects, from the game's
 //! own records.
 
+mod common;
+
 use gmdata::fixtures::executable;
 
 #[test]
 fn title_button_actions() {
     let exe = executable().expect("fixture present (G1: no vacuous skips)");
-    let (game, _stream) = mkboot::load(&exe).expect("fixture present (G1: no vacuous skips)");
+    let game = common::game();
     // The title room's clickable objects: Button (21), Load (94),
     // Creditsbutton (210), Quitgammm (641).
     for slot in [21usize, 94, 210, 641] {

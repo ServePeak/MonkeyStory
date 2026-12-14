@@ -46,6 +46,10 @@ pub trait Backend: std::fmt::Debug {
     /// Resume after a user gesture (browser autoplay policy). Only the
     /// web backend overrides this; native backends are always live.
     fn unlock(&mut self) {}
+    /// One-line diagnostic snapshot for smoke probes (empty by default).
+    fn debug_state(&self) -> String {
+        String::new()
+    }
 }
 
 /// One playing instance. `rodio::Sink` is one in the real backend; tests use

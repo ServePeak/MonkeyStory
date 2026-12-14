@@ -29,18 +29,22 @@ loudly without the game's executable.
 
 ## Building and running
 
-```
-cargo run --release -p monkeystory -- /path/to/MonkeyStoryv400.exe
-```
-
-The runtime reads the user's own `MonkeyStoryv400.exe`; nothing else is needed.
-
-On macOS, `packaging/build_app.sh` builds the binary and bundles it as
-`packaging/MonkeyStory.app`, with the game's executable copied into
-`Contents/Resources/gamedata/` where the binary's own search order finds it:
+Release binaries are **standalone**: the extracted game data
+(`gamedata.pack`, 43 MB) is embedded at build time — no original exe,
+no companion files. Local dev builds point `MONKEYSTORY_PACK` at a pack
+(`./web/build.sh` packs `./gamedata`):
 
 ```
-packaging/build_app.sh [path-to-MonkeyStoryv400.exe]
+MONKEYSTORY_PACK=$PWD/web/gamedata.pack cargo run --release -p monkeystory
+# or, explicitly, any data source: tree dir, .pack file, or the original exe:
+cargo run --release -p monkeystory -- ./gamedata
+```
+
+On macOS, `packaging/build_app.sh` builds the embedded binary and
+bundles it as `packaging/MonkeyStory.app`:
+
+```
+packaging/build_app.sh
 open packaging/MonkeyStory.app
 ```
 
@@ -57,8 +61,7 @@ export ANDROID_NDK_HOME=$HOME/Library/Android/sdk/ndk/30.0.16248370   # macOS
 HOST_TAG=$(uname -s | sed 's/Darwin/darwin-x86_64/; s/Linux/linux-x86_64/')
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/$HOST_TAG/bin/aarch64-linux-android24-clang"
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_AR="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/$HOST_TAG/bin/llvm-ar"
-cargo build --release --target aarch64-linux-android -p monkeystory-mobile
-MONKEYSTORY_EXE=/path/to/MonkeyStoryv400.exe android/build-apk.sh
+android/build-apk.sh   # embeds the pack itself (see crates/mkboot/build.rs)
 adb install -r android/monkey.apk
 ```
 
@@ -66,8 +69,8 @@ The linker comes from the environment rather than a checked-in path, so the
 repository builds on any host with an NDK; `.cargo/config.toml` carries only
 the target's page-size flag.
 
-The game's executable ships inside the APK as an asset; the shell reads it
-from its own install directory. Verified installed and running on a device.
+The game data is embedded in the APK's native library; nothing else ships.
+Verified installed and running on a device.
 
 ### iOS
 

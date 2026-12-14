@@ -9,13 +9,15 @@
 //!
 //! Kills: applying the relative flag to a qualified `Monkey.x/y` argument.
 
+mod common;
+
 use gmrt::frame::{frame, Input};
 use gmrt::render::Recording;
 
 #[test]
 fn clicking_the_pet_icon_spawns_the_pet_on_the_monkey() {
     let path = gmdata::fixtures::executable().expect("G1: set MONKEYSTORY_EXE");
-    let (game, _stream) = mkboot::load(std::path::Path::new(&path)).expect("game data");
+    let game = common::game();
     let cage = game
         .rooms
         .iter()

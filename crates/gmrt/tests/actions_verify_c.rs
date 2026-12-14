@@ -15,6 +15,8 @@
 //! (actions.rs `question_and_caption_write_what_the_runner_writes`),
 //! `action_if_score` (dnd_ops.rs `the_if_score_op_table_matches_the_runner`).
 
+mod common;
+
 use gmdata::fixtures::executable;
 use gmrt::draw::Op;
 use gmrt::world::World;
@@ -26,7 +28,7 @@ fn real(n: f64) -> Value {
 
 fn world() -> World {
     let path = executable().expect("MONKEYSTORY_EXE must be set (G1: no vacuous skips)");
-    let (game, _stream) = mkboot::load(std::path::Path::new(&path)).expect("the game loads");
+    let game = common::game();
     let index = game.room_order[0] as usize;
     let room = game.rooms[index].as_ref().expect("the title").clone();
     let mut w = mkboot::world(&game, &room).expect("the world builds");

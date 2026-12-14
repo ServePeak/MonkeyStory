@@ -583,7 +583,7 @@ fn vk_code(key: PhysicalKey) -> Option<u32> {
 struct App {
     game: Option<mkboot::Game>,
     assets: Option<Assets>,
-    exe: std::path::PathBuf,
+    exe: Option<std::path::PathBuf>,
     scene: Option<Scene>,
     window: Option<Arc<Window>>,
     surface: Option<softbuffer::Surface<Arc<Window>, Arc<Window>>>,
@@ -603,7 +603,7 @@ struct App {
 }
 
 impl App {
-    fn new(exe: std::path::PathBuf) -> Self {
+    fn new(exe: Option<std::path::PathBuf>) -> Self {
         Self {
             game: None,
             assets: None,
@@ -654,7 +654,7 @@ impl App {
         if self.game.is_none() {
             // E4: the container is released record by record as it decodes,
             // so its raw payloads never sit beside the decoded game.
-            match mkboot::load_path(&self.exe) {
+            match mkboot::boot_game(self.exe.as_deref(), &[]) {
                 Ok(game) => {
                     let textures: gmgfx::texture::SpriteTable = mkboot::textures(&game).into();
                     let backgrounds: gmgfx::texture::BackgroundTable =
@@ -949,10 +949,17 @@ impl ApplicationHandler for App {
     }
 }
 
-/// Find the game exe next to the shell, like the desktop's own search.
+/// An explicit data override, if the environment names one
+/// (`MONKEYSTORY_EXE` in dev). `None` means: use the embedded pack —
+/// every release build carries it, so no companion file is needed.
+pub fn explicit_data_path() -> Option<std::path::PathBuf> {
+    std::env::var_os("MONKEYSTORY_EXE").map(std::path::PathBuf::from)
+}
+
+/// Beside-the-exe candidates for dev builds without an embedded pack.
 pub fn exe_path() -> std::path::PathBuf {
-    if let Ok(exe) = std::env::var("MONKEYSTORY_EXE") {
-        return std::path::PathBuf::from(exe);
+    if let Some(p) = explicit_data_path() {
+        return p;
     }
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
@@ -964,9 +971,6 @@ pub fn exe_path() -> std::path::PathBuf {
                 "assets/MonkeyStoryv400.exe",
             ] {
                 let p = dir.join(candidate);
-                // A directory counts only when it is an actual tree
-                // (index.bin, possibly one level mis-nested); never let an
-                // empty folder shadow the exe.
                 if p.is_file()
                     || (p.is_dir()
                         && (p.join("index.bin").is_file()
@@ -984,7 +988,7 @@ pub fn exe_path() -> std::path::PathBuf {
 /// entry point; on iOS from the app's main.
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let event_loop = EventLoop::new()?;
-    let mut app = App::new(exe_path());
+    let mut app = App::new(explicit_data_path());
     event_loop.run_app(&mut app)?;
     Ok(())
 }
@@ -1021,7 +1025,9 @@ fn asset_exe_path(
                     continue;
                 }
                 let rel = format!("{}/{}", d.to_string_lossy(), entry);
-                let rel_c = std::ffi::CString::new(rel.as_str()).ok().unwrap_or_default();
+                let rel_c = std::ffi::CString::new(rel.as_str())
+                    .ok()
+                    .unwrap_or_default();
                 if rel_c.as_bytes_with_nul().is_empty() {
                     continue;
                 }
@@ -1065,7 +1071,15 @@ fn asset_exe_path(
 #[unsafe(no_mangle)]
 fn android_main(app: winit::platform::android::activity::AndroidApp) {
     use winit::platform::android::EventLoopBuilderExtAndroid;
-    let exe = asset_exe_path(&app).unwrap_or_else(exe_path);
+    // Embedded pack first (release builds); the APK-asset extraction
+    // below is only the dev fallback when this binary carries no pack.
+    let exe = if mkboot::pack::has_embedded() {
+        None
+    } else {
+        asset_exe_path(&app)
+            .map(Some)
+            .unwrap_or_else(|| Some(exe_path()))
+    };
     let event_loop = EventLoop::builder()
         .with_android_app(app)
         .build()
