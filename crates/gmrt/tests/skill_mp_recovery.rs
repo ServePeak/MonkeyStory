@@ -11,6 +11,8 @@
 //! Kills: treating a resource-reference argument as a relative offset in
 //! `action_move_to`.
 
+mod common;
+
 use gmrt::frame::{frame, Input};
 use gmrt::render::Recording;
 
@@ -30,7 +32,7 @@ fn find(world: &gmrt::world::World, name: &str) -> Option<i32> {
 #[test]
 fn the_mp_recovery_preview_stays_on_its_panel() {
     let path = gmdata::fixtures::executable().expect("G1: set MONKEYSTORY_EXE");
-    let (game, _stream) = mkboot::load(std::path::Path::new(&path)).expect("game data");
+    let game = common::game();
     let cage = game
         .rooms
         .iter()

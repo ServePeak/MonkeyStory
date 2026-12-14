@@ -1,15 +1,11 @@
 //! Task 8: a headless scene from the real room data.
 
+mod common;
+
 use gmdata::fixtures::executable;
 use gmrt::frame::{frame, Input};
 use gmrt::render::Recording;
 use gmrt::world::World;
-
-fn load() -> Option<(mkboot::Game, gmdata::stream::Stream)> {
-    let path = executable()?;
-    let (game, stream) = mkboot::load(std::path::Path::new(&path)).ok()?;
-    Some((game, stream))
-}
 
 fn world_from(game: &mkboot::Game, room: &gmdata::room::Room) -> World {
     mkboot::world(game, room).expect("a world")
@@ -17,7 +13,7 @@ fn world_from(game: &mkboot::Game, room: &gmdata::room::Room) -> World {
 
 #[test]
 fn monkey_cage_builds_a_world_and_runs_ten_frames_deterministically() {
-    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
+    let game = common::game();
     let room = game
         .rooms
         .iter()
@@ -85,7 +81,7 @@ fn monkey_cage_builds_a_world_and_runs_ten_frames_deterministically() {
 /// Play button enters the cage. Then holding right walks the player.
 #[test]
 fn the_title_flow_reaches_the_cage_and_the_player_walks() {
-    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
+    let game = common::game();
     let first = game.room_order[0] as usize;
     let mut world = enter(&game, first).expect("the title room starts");
     assert_eq!(room_name(&game, first), "Monkey Story");
@@ -163,7 +159,7 @@ fn room_name(game: &mkboot::Game, slot: usize) -> &str {
 /// as its `name`.
 #[test]
 fn typing_a_name_reaches_the_creation_room() {
-    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
+    let game = common::game();
     let slot = mkboot::room_slot(&game, "Inputname").expect("the creation room");
     let mut world = enter(&game, slot).expect("creation starts");
     let mut r = Recording::default();
@@ -210,7 +206,7 @@ fn typing_a_name_reaches_the_creation_room() {
 /// is the game's own persistent keeper (depth -10, no sprite).
 #[test]
 fn persistent_instances_cross_rooms() {
-    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
+    let game = common::game();
     let cage = game
         .rooms
         .iter()
@@ -274,7 +270,7 @@ fn persistent_instances_cross_rooms() {
 /// `start_with`.
 #[test]
 fn a_carried_persistent_instance_does_not_rerun_its_create_event() {
-    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
+    let game = common::game();
     let cage = game
         .rooms
         .iter()
@@ -321,7 +317,7 @@ fn a_carried_persistent_instance_does_not_rerun_its_create_event() {
 /// name rather than a silent zero.
 #[test]
 fn a_play_session_runs_clean() {
-    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
+    let game = common::game();
     let first = game.room_order[0] as usize;
     let mut world = enter(&game, first).expect("the title room starts");
     let mut r = Recording::default();

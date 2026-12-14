@@ -18,9 +18,117 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
 mod debug_hud;
+mod drive;
 mod keys;
 mod messages;
 mod sweep;
+
+/// Single-owner control for in-game cloud jobs. Closing the browser tab
+/// is invisible to the loopback listener, so a worker can sit in the
+/// sign-in wait for its full deadline; a retry press must cancel that
+/// wait (the worker polls the flag every 10 ms) and own the next job
+/// instead of racing a second worker (field report: click after
+/// closing the tab looked lost for up to 3 minutes). `generation`
+/// stops a superseded worker from clearing the new owner's busy state.
+#[derive(Default)]
+struct CloudControl {
+    state: parking_lot::Mutex<(u64, Option<std::sync::Arc<std::sync::atomic::AtomicBool>>)>,
+    status: parking_lot::Mutex<String>,
+}
+
+impl CloudControl {
+    /// Start a job: cancel any running one, take ownership, publish the
+    /// status. Returns this job's cancel flag and generation.
+    fn begin(&self, status: &str) -> (std::sync::Arc<std::sync::atomic::AtomicBool>, u64) {
+        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let mut state = self.state.lock();
+        if let Some(prev) = &state.1 {
+            prev.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        state.0 += 1;
+        state.1 = Some(std::sync::Arc::clone(&cancel));
+        let generation = state.0;
+        drop(state);
+        *self.status.lock() = status.to_string();
+        (cancel, generation)
+    }
+
+    /// Clear busy state only if `generation` still owns it (a cancelled
+    /// worker finishing late must not unbusy its replacement).
+    fn finish(&self, generation: u64, status: &str) {
+        let mut state = self.state.lock();
+        if state.0 == generation {
+            state.1 = None;
+            *self.status.lock() = status.to_string();
+        }
+    }
+
+    fn is_busy(&self) -> bool {
+        self.state.lock().1.is_some()
+    }
+
+    fn status(&self) -> String {
+        self.status.lock().clone()
+    }
+}
+
+/// The window title the player actually sees, with any cloud status
+/// appended. Feedback only on stderr is invisible in the GUI exe, which
+/// is how a retry press read as a lost click.
+fn displayed_title(caption: &str, cloud_status: &str) -> String {
+    let base = window_title(caption);
+    if cloud_status.is_empty() {
+        base
+    } else {
+        format!("{base} — {cloud_status}")
+    }
+}
+
+/// Run a Drive cloud op off the frame loop (sign-in can wait on the
+/// browser; the game must not freeze for it). A press while a job is
+/// running cancels that job and starts fresh. Errors are reported
+/// here only — a failed cloud op never takes the game down.
+fn spawn_cloud(control: &std::sync::Arc<CloudControl>, up: bool) {
+    let verb = if up { "uploading" } else { "downloading" };
+    let (cancel, generation) = control.begin(&format!("cloud: {verb}… (press again to cancel)"));
+    let control = std::sync::Arc::clone(control);
+    std::thread::spawn(move || {
+        let result = (|| -> Result<String, Box<dyn std::error::Error>> {
+            let dir = gmrt::world::persistent_data_dir();
+            if up {
+                let slot = gmrt::save::newest_slot(&dir)
+                    .ok_or_else(|| format!("no save in {} to upload", dir.display()))?;
+                let bytes = gmrt::save::read_bytes_at(&dir.join(&slot))?
+                    .ok_or_else(|| format!("no save in slot {slot:?}"))?;
+                let id = drive::upload_cancellable(&bytes, &cancel)?;
+                Ok(format!(
+                    "cloud: uploaded slot {slot} ({} bytes) as {id}",
+                    bytes.len()
+                ))
+            } else {
+                let Some(bytes) = drive::download_cancellable(&cancel)? else {
+                    return Ok("cloud: no cloud save found — upload one first".to_string());
+                };
+                if gmrt::save::from_bytes(&bytes).is_none() {
+                    return Err("the cloud file is not a valid save".into());
+                }
+                let slot =
+                    gmrt::save::newest_slot(&dir).unwrap_or_else(|| "cloud.msav".to_string());
+                gmrt::save::write_bytes_at(&dir.join(&slot), &bytes)?;
+                Ok(format!(
+                    "cloud: downloaded {} bytes -> slot {slot}",
+                    bytes.len()
+                ))
+            }
+        })();
+        let message = match result {
+            Ok(msg) => msg,
+            Err(e) => format!("cloud: {e}"),
+        };
+        eprintln!("{message}");
+        control.finish(generation, &message);
+    });
+}
 
 use gmgfx::renderer::{FrameRenderer, ViewRect};
 use gmrt::frame::{frame_with_background, FrameBackground, Input};
@@ -1446,6 +1554,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut scripted_clicks: Vec<(u32, f64, f64)> = Vec::new();
     let mut scripted_holds: Vec<(u32, u32, u32)> = Vec::new();
     let mut load_save: Option<String> = None;
+    let mut export_save: Option<(String, String)> = None;
+    let mut import_save: Option<(String, String)> = None;
+    let mut cloud_op: Option<String> = None;
     let mut frames_dir: Option<String> = None;
     let mut frames_every: u32 = 1;
     let mut keymap = false;
@@ -1515,6 +1626,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 x.parse::<f64>().map_err(|e| format!("--click x: {e}"))?,
                 y.parse::<f64>().map_err(|e| format!("--click y: {e}"))?,
             ));
+        } else if let Some(rest) = arg.strip_prefix("--export-save=") {
+            // --export-save=<slot>:<path>: copy a save slot out of the
+            // data directory to a portable file and exit (see
+            // docs/save-transfer.md). A .msavx path gets a transfer code.
+            let (slot, out) = rest
+                .split_once(':')
+                .ok_or_else(|| format!("--export-save={rest}: expected slot:path"))?;
+            export_save = Some((slot.to_string(), out.to_string()));
+        } else if let Some(rest) = arg.strip_prefix("--import-save=") {
+            // --import-save=<path>:<slot>: read a portable file (raw save
+            // bytes or a transfer code) into a slot and exit.
+            let (src, slot) = rest
+                .split_once(':')
+                .ok_or_else(|| format!("--import-save={rest}: expected path:slot"))?;
+            import_save = Some((src.to_string(), slot.to_string()));
+        } else if arg == "--cloud-upload" || arg == "--cloud-download" {
+            cloud_op = Some(arg.to_string());
         } else if let Some(rest) = arg.strip_prefix("--load=") {
             // Drive a save scenario through the real binary: boot the title,
             // issue the game's own `game_load`, and let the loop's room-change
@@ -1547,6 +1675,75 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some(p) => std::path::PathBuf::from(p),
         None => exe_path(),
     };
+    if let Some((slot, out)) = &export_save {
+        let dir = gmrt::world::persistent_data_dir();
+        let src = dir.join(slot);
+        let bytes = gmrt::save::read_bytes_at(&src)?
+            .ok_or_else(|| format!("no save at {} (slot {slot:?})", src.display()))?;
+        let out_path = std::path::Path::new(out);
+        if out_path.extension().is_some_and(|e| e == "msavx") {
+            let code = gmrt::save::export_code(&bytes)
+                .ok_or_else(|| format!("cannot export {} bytes", bytes.len()))?;
+            std::fs::write(out_path, format!("{code}\n"))?;
+        } else {
+            std::fs::write(out_path, &bytes)?;
+        }
+        println!(
+            "exported {slot} ({} bytes) -> {}",
+            bytes.len(),
+            out_path.display()
+        );
+        return Ok(());
+    }
+    if let Some((src, slot)) = &import_save {
+        let raw = std::fs::read(src)?;
+        let bytes = match gmrt::save::from_bytes(&raw) {
+            Some(_) => raw,
+            None => {
+                let text = String::from_utf8_lossy(&raw);
+                gmrt::save::import_code(&text)
+                    .ok_or_else(|| format!("{src} is neither a save file nor a transfer code"))?
+            }
+        };
+        if gmrt::save::from_bytes(&bytes).is_none() {
+            return Err(format!("{src} does not contain a valid save").into());
+        }
+        let dir = gmrt::world::persistent_data_dir();
+        let dst = dir.join(slot);
+        gmrt::save::write_bytes_at(&dst, &bytes)?;
+        println!(
+            "imported {} ({} bytes) -> slot {slot}",
+            std::path::Path::new(src).display(),
+            bytes.len()
+        );
+        return Ok(());
+    }
+    if let Some(op) = &cloud_op {
+        let dir = gmrt::world::persistent_data_dir();
+        if op == "--cloud-upload" {
+            let slot = gmrt::save::newest_slot(&dir)
+                .ok_or_else(|| format!("no save in {} to upload", dir.display()))?;
+            let bytes = gmrt::save::read_bytes_at(&dir.join(&slot))?
+                .ok_or_else(|| format!("no save in slot {slot:?}"))?;
+            let id = drive::upload(&bytes)?;
+            println!(
+                "cloud: uploaded slot {slot} ({} bytes) as {id}",
+                bytes.len()
+            );
+        } else {
+            let Some(bytes) = drive::download()? else {
+                eprintln!("cloud: no cloud save found — upload one first");
+                return Ok(());
+            };
+            if gmrt::save::from_bytes(&bytes).is_none() {
+                return Err("the cloud file is not a valid save".into());
+            }
+            let slot = gmrt::save::newest_slot(&dir).unwrap_or_else(|| "cloud.msav".to_string());
+            gmrt::save::write_bytes_at(&dir.join(&slot), &bytes)?;
+            println!("cloud: downloaded {} bytes -> slot {slot}", bytes.len());
+        }
+        return Ok(());
+    }
     let room_arg = positional.get(1).cloned().unwrap_or_default();
     // `--script=FILE`: a JSON trace of scripted input, one object per line or
     // a single array. Entries: {"frame":N,"click":[x,y]}, {"frame":N,"key":
@@ -1843,6 +2040,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // even an identical frame is re-presented once a second, so a lost
     // draw can never blank the window for longer than that.
     let mut last_present_instant = Instant::now();
+    // In-game cloud jobs (F9/F10): one owner at a time, retry cancels.
+    // The status rides in the window title — stderr is invisible in the
+    // GUI exe, which made a retry press after closing the sign-in tab
+    // read as a lost click (the running wait only ended at its deadline).
+    let cloud = std::sync::Arc::new(CloudControl::default());
+    let mut shown_cloud_status = String::new();
     loop {
         {
             let window = window.lock();
@@ -2259,6 +2462,31 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             } else if frames_run == *to {
                 input.released.push(*key);
+            }
+        }
+
+        // F9/F10: cloud up/down for the newest slot (docs/save-transfer.md).
+        // Host keys, not game keys: consumed here and stripped before the
+        // frame runs, and executed off-thread so a sign-in wait cannot
+        // freeze simulation. A press while a job runs cancels it and
+        // starts fresh (tab-close is otherwise invisible for 180 s).
+        if input.pressed.contains(&120) {
+            input.pressed.retain(|k| *k != 120);
+            spawn_cloud(&cloud, true);
+        } else if input.pressed.contains(&121) {
+            input.pressed.retain(|k| *k != 121);
+            spawn_cloud(&cloud, false);
+        }
+        // Publish cloud status in the title the same frame the press
+        // lands (and when the worker finishes), so feedback is visible
+        // even while the present skip below leaves the canvas alone.
+        {
+            let status = cloud.status();
+            if status != shown_cloud_status {
+                shown_cloud_status = status;
+                if let Some(win) = window.lock().as_mut() {
+                    win.set_title(&displayed_title(&scene.caption, &shown_cloud_status));
+                }
             }
         }
 

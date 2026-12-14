@@ -13,13 +13,15 @@
 //! alternate visible/hidden every frame as `Stats` recreates what the previous
 //! frame's buttons killed.
 
+mod common;
+
 use gmrt::frame::{frame, Input};
 use gmrt::render::Recording;
 
 #[test]
 fn stat_buttons_do_not_flash_when_ability_points_are_zero() {
     let path = gmdata::fixtures::executable().expect("G1: set MONKEYSTORY_EXE");
-    let (game, _stream) = mkboot::load(std::path::Path::new(&path)).expect("game data");
+    let game = common::game();
     let cage = game
         .rooms
         .iter()
@@ -96,7 +98,7 @@ fn stat_buttons_do_not_flash_when_ability_points_are_zero() {
 #[test]
 fn the_stat_numbers_are_on_the_window_on_its_first_frame() {
     let path = gmdata::fixtures::executable().expect("G1: set MONKEYSTORY_EXE");
-    let (game, _stream) = mkboot::load(std::path::Path::new(&path)).expect("game data");
+    let game = common::game();
     let cage = game
         .rooms
         .iter()
@@ -164,7 +166,7 @@ fn the_stat_numbers_are_on_the_window_on_its_first_frame() {
 #[test]
 fn dragging_the_stats_handle_moves_the_window() {
     let path = gmdata::fixtures::executable().expect("G1: set MONKEYSTORY_EXE");
-    let (game, _stream) = mkboot::load(std::path::Path::new(&path)).expect("game data");
+    let game = common::game();
     let cage = game
         .rooms
         .iter()
@@ -236,7 +238,7 @@ fn dragging_the_stats_handle_moves_the_window() {
 #[test]
 fn the_stats_window_opens_where_the_mouse_is() {
     let path = gmdata::fixtures::executable().expect("G1: set MONKEYSTORY_EXE");
-    let (game, _stream) = mkboot::load(std::path::Path::new(&path)).expect("game data");
+    let game = common::game();
     let cage = game
         .rooms
         .iter()

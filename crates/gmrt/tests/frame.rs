@@ -1,5 +1,7 @@
 //! Tasks 5 and 6: the frame loop and alarms.
 
+mod common;
+
 use gmdata::object::{Action, Event, Object};
 use gmrt::frame::{advance_animation, frame, Input};
 use gmrt::instance::Instance;
@@ -912,7 +914,7 @@ fn the_first_instance_id_is_100001() {
 fn room_instances_start_with_xprevious_at_their_spawn_positions() {
     let path =
         gmdata::fixtures::executable().expect("MONKEYSTORY_EXE must be set (G1: no vacuous skips)");
-    let (game, _stream) = mkboot::load(std::path::Path::new(&path)).expect("the game loads");
+    let game = common::game();
     let cage = game
         .rooms
         .iter()

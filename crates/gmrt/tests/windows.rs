@@ -10,6 +10,8 @@
 //! Kills: a depth-only sort that puts `Stats`' -12 labels after `Skilltable`'s
 //! -10 panel, which is the reported "windows glitch through each other".
 
+mod common;
+
 use gmrt::draw::Op;
 use gmrt::frame::{frame, Input};
 use gmrt::render::Recording;
@@ -17,7 +19,7 @@ use gmrt::render::Recording;
 #[test]
 fn a_new_window_draws_above_the_whole_older_window() {
     let path = gmdata::fixtures::executable().expect("G1: set MONKEYSTORY_EXE");
-    let (game, _stream) = mkboot::load(std::path::Path::new(&path)).expect("game data");
+    let game = common::game();
     let cage = game
         .rooms
         .iter()
@@ -136,7 +138,7 @@ fn a_new_window_draws_above_the_whole_older_window() {
 #[test]
 fn escape_closes_the_newest_window_not_the_game() {
     let path = gmdata::fixtures::executable().expect("G1: set MONKEYSTORY_EXE");
-    let (game, _stream) = mkboot::load(std::path::Path::new(&path)).expect("game data");
+    let game = common::game();
     let cage = game
         .rooms
         .iter()
@@ -255,7 +257,7 @@ fn escape_closes_the_newest_window_not_the_game() {
 #[test]
 fn escape_closes_the_most_recently_opened_of_menu_and_window() {
     let path = gmdata::fixtures::executable().expect("G1: set MONKEYSTORY_EXE");
-    let (game, _stream) = mkboot::load(std::path::Path::new(&path)).expect("game data");
+    let game = common::game();
     let cage = game
         .rooms
         .iter()

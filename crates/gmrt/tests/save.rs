@@ -6,15 +6,10 @@
 //! checks that what is written comes back, and that a save made in one world
 //! restores the next.
 
-use gmdata::fixtures::executable;
+mod common;
+
 use gmrt::world::World;
 use gmvm::value::Value;
-
-fn load_game_data() -> Option<(mkboot::Game, gmdata::stream::Stream)> {
-    let path = executable()?;
-    let (game, stream) = mkboot::load(std::path::Path::new(&path)).ok()?;
-    Some((game, stream))
-}
 
 fn cage_world(game: &mkboot::Game) -> World {
     let room = game
@@ -31,7 +26,7 @@ fn cage_world(game: &mkboot::Game) -> World {
 
 #[test]
 fn a_save_restores_the_stats_and_the_room() {
-    let (game, _stream) = load_game_data().expect("fixture present (G1: no vacuous skips)");
+    let game = common::game();
     let dir = std::env::temp_dir().join("monkeystory-save-test");
     let _ = std::fs::create_dir_all(&dir);
     let mut world = cage_world(&game);
@@ -91,7 +86,7 @@ fn a_save_restores_the_stats_and_the_room() {
 /// instance/global dumps, so a load that ignores them looks like a new game.
 #[test]
 fn a_load_restores_the_player_and_the_globals_after_the_room_is_rebuilt() {
-    let (game, _stream) = load_game_data().expect("fixture present (G1: no vacuous skips)");
+    let game = common::game();
     let dir = std::env::temp_dir().join("monkeystory-save-test-instances");
     let _ = std::fs::create_dir_all(&dir);
     let mut saved_world = cage_world(&game);
@@ -173,7 +168,7 @@ fn a_load_restores_the_player_and_the_globals_after_the_room_is_rebuilt() {
 
 #[test]
 fn a_save_for_another_game_is_rejected() {
-    let (game, _stream) = load_game_data().expect("fixture present (G1: no vacuous skips)");
+    let game = common::game();
     let dir = std::env::temp_dir().join("monkeystory-save-test-game-id");
     let _ = std::fs::create_dir_all(&dir);
     let mut world = cage_world(&game);
@@ -196,7 +191,7 @@ fn a_save_for_another_game_is_rejected() {
 
 #[test]
 fn an_empty_save_name_answers_zero_without_aborting_the_event() {
-    let (game, _stream) = load_game_data().expect("fixture present (G1: no vacuous skips)");
+    let game = common::game();
     let dir = std::env::temp_dir().join("monkeystory-save-test-empty");
     let _ = std::fs::create_dir_all(&dir);
     let mut world = cage_world(&game);
@@ -208,7 +203,7 @@ fn an_empty_save_name_answers_zero_without_aborting_the_event() {
 
 #[test]
 fn loading_a_file_that_is_not_there_answers_zero() {
-    let (game, _stream) = load_game_data().expect("fixture present (G1: no vacuous skips)");
+    let game = common::game();
     let dir = std::env::temp_dir().join("monkeystory-save-test-missing");
     let _ = std::fs::create_dir_all(&dir);
     let mut world = cage_world(&game);
@@ -225,7 +220,7 @@ fn loading_a_file_that_is_not_there_answers_zero() {
 
 #[test]
 fn the_load_object_checks_the_file_before_loading_it() {
-    let (game, _stream) = load_game_data().expect("fixture present (G1: no vacuous skips)");
+    let game = common::game();
     // Object 94 ("Load") runs `if file_exists(<name>) { game_load(<name>) }`.
     let loader = game
         .objects
@@ -271,7 +266,7 @@ fn the_load_object_checks_the_file_before_loading_it() {
 /// path. `game_load` now answers 0 and leaves the game where it was.
 #[test]
 fn a_save_naming_a_room_that_does_not_exist_is_rejected() {
-    let (game, _stream) = load_game_data().expect("fixture present (G1: no vacuous skips)");
+    let game = common::game();
     let dir = std::env::temp_dir().join("monkeystory-save-test-bad-room");
     let _ = std::fs::create_dir_all(&dir);
     let mut world = cage_world(&game);
@@ -298,7 +293,7 @@ fn a_save_naming_a_room_that_does_not_exist_is_rejected() {
 /// makes a loaded playthrough unsavable again.
 #[test]
 fn loading_carries_the_filename_into_the_cursor_object() {
-    let (game, _stream) = load_game_data().expect("fixture present (G1: no vacuous skips)");
+    let game = common::game();
     let dir = std::env::temp_dir().join("monkeystory-save-test-cursor-name");
     let _ = std::fs::create_dir_all(&dir);
     let mut world = cage_world(&game);
@@ -338,7 +333,7 @@ fn loading_carries_the_filename_into_the_cursor_object() {
 /// a state or abort the event with a panic.
 #[test]
 fn a_corrupt_save_file_answers_zero() {
-    let (game, _stream) = load_game_data().expect("fixture present (G1: no vacuous skips)");
+    let game = common::game();
     let dir = std::env::temp_dir().join("monkeystory-save-corrupt");
     let _ = std::fs::create_dir_all(&dir);
     let path = dir.join("broken.msav");
@@ -356,7 +351,7 @@ fn a_corrupt_save_file_answers_zero() {
 /// reset the sprite/animation and clear every alarm, dropping timed chains.
 #[test]
 fn loading_restores_motion_sprite_and_alarms() {
-    let (game, _stream) = load_game_data().expect("fixture present (G1: no vacuous skips)");
+    let game = common::game();
     let dir = std::env::temp_dir().join("monkeystory-save-builtin-state");
     let _ = std::fs::create_dir_all(&dir);
     let mut world = cage_world(&game);
@@ -406,7 +401,7 @@ fn loading_restores_motion_sprite_and_alarms() {
 /// `vars.clear()`, so it has to travel with the dump itself.
 #[test]
 fn loading_carries_the_filename_across_the_room_handover() {
-    let (game, _stream) = load_game_data().expect("fixture present (G1: no vacuous skips)");
+    let game = common::game();
     let dir = std::env::temp_dir().join("monkeystory-save-test-handover");
     let _ = std::fs::create_dir_all(&dir);
     let mut world = cage_world(&game);
@@ -459,7 +454,7 @@ fn loading_carries_the_filename_across_the_room_handover() {
 /// Inputname object's `amount`/`txt` empty strings into reals after a load.
 #[test]
 fn empty_string_vars_survive_a_save_load() {
-    let (game, _stream) = load_game_data().expect("fixture present (G1: no vacuous skips)");
+    let game = common::game();
     let dir = std::env::temp_dir().join("monkeystory-empty-string-test");
     let _ = std::fs::create_dir_all(&dir);
     let mut world = cage_world(&game);
@@ -509,7 +504,7 @@ fn empty_string_vars_survive_a_save_load() {
 /// warped, loading a save the runner never would.
 #[test]
 fn a_room_change_after_a_load_drops_the_load() {
-    let (game, _stream) = load_game_data().expect("fixture present (G1: no vacuous skips)");
+    let game = common::game();
     let dir = std::env::temp_dir().join("monkeystory-save-test-warp-wins");
     let _ = std::fs::create_dir_all(&dir);
     let mut world = cage_world(&game);

@@ -1,12 +1,14 @@
 //! The title screen's own buttons: their object slots and their
 //! recorded positions in the boot room — the input the flow needs.
 
+mod common;
+
 use gmdata::fixtures::executable;
 
 #[test]
 fn title_screen_buttons() {
     let exe = executable().expect("fixture present (G1: no vacuous skips)");
-    let (game, _stream) = mkboot::load(&exe).expect("fixture present (G1: no vacuous skips)");
+    let game = common::game();
     // The boot room = the room order's first entry.
     let slot = *game.room_order.first().expect("room order") as usize;
     let room = game

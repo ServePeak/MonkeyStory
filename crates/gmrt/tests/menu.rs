@@ -11,13 +11,15 @@
 //! Kills: a mouse hit test that stops at the sprite rectangle, and hard-coded
 //! screen coordinates that ignore `view_xview[0]`/`view_yview[0]`.
 
+mod common;
+
 use gmrt::frame::{frame, Input};
 use gmrt::render::Recording;
 use gmvm::value::Value;
 
 fn start() -> (gmrt::world::World, Recording) {
     let path = gmdata::fixtures::executable().expect("G1: set MONKEYSTORY_EXE");
-    let (game, _stream) = mkboot::load(std::path::Path::new(&path)).expect("game data");
+    let game = common::game();
     let cage = game
         .rooms
         .iter()

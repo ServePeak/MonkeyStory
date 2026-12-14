@@ -12,13 +12,15 @@
 //! `left/top` from the pixel index. Either one leaves `teleshaper`'s plate
 //! unreachable even though the data and the Key Press event are correct.
 
+mod common;
+
 use gmrt::frame::{frame, Input};
 use gmrt::render::Recording;
 
 #[test]
 fn standing_on_the_teleporter_plate_and_pressing_up_changes_room() {
     let path = gmdata::fixtures::executable().expect("G1: set MONKEYSTORY_EXE");
-    let (game, _stream) = mkboot::load(std::path::Path::new(&path)).expect("game data");
+    let game = common::game();
     let cage = game
         .rooms
         .iter()
@@ -81,7 +83,7 @@ fn standing_on_the_teleporter_plate_and_pressing_up_changes_room() {
 #[test]
 fn the_portal_enters_the_next_room_not_the_same_one() {
     let path = gmdata::fixtures::executable().expect("G1: set MONKEYSTORY_EXE");
-    let (game, _stream) = mkboot::load(std::path::Path::new(&path)).expect("game data");
+    let game = common::game();
     let cage = game
         .rooms
         .iter()
@@ -177,7 +179,7 @@ fn the_portal_enters_the_next_room_not_the_same_one() {
 #[test]
 fn the_key_that_entered_the_portal_is_not_held_after_the_room_change() {
     let path = gmdata::fixtures::executable().expect("G1: set MONKEYSTORY_EXE");
-    let (game, _stream) = mkboot::load(std::path::Path::new(&path)).expect("game data");
+    let game = common::game();
     let cage = game
         .rooms
         .iter()
@@ -260,7 +262,7 @@ fn the_key_that_entered_the_portal_is_not_held_after_the_room_change() {
 #[test]
 fn a_carried_player_does_not_duplicate_the_rooms_own_monkey() {
     let path = gmdata::fixtures::executable().expect("G1: set MONKEYSTORY_EXE");
-    let (game, _stream) = mkboot::load(std::path::Path::new(&path)).expect("game data");
+    let game = common::game();
     let cage = game
         .rooms
         .iter()

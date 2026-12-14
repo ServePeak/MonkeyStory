@@ -10,11 +10,36 @@
   canvas { image-rendering: pixelated; cursor: none; background: #000; max-width: 100%; max-height: 100%; }
   #status { position: fixed; bottom: 12px; left: 50%; transform: translateX(-50%); background: rgba(0,0,0,.7); padding: 6px 12px; border-radius: 6px; }
   #err { color: #f88; white-space: pre-wrap; }
+  #toolbar { position: fixed; top: 12px; right: 12px; display: flex; gap: 6px; align-items: center; }
+  #toolbar button, #code-dialog button { background: rgba(30,30,48,.9); color: #ddd; border: 1px solid #555; border-radius: 6px; padding: 6px 10px; cursor: pointer; font: inherit; }
+  #toolbar button:disabled { opacity: .45; cursor: default; }
+  #code-dialog { background: #181828; color: #ddd; border: 1px solid #555; border-radius: 10px; max-width: 92vw; }
+  #code-dialog textarea { width: 100%; background: #101018; color: #ddd; border: 1px solid #555; border-radius: 6px; font-family: ui-monospace, monospace; }
+  #cloud-state { color: #9a9; font-size: 12px; }
 </style>
 </head>
 <body>
 <div id="stage"><canvas id="game" width="640" height="480"></canvas></div>
 <div id="status"><span id="msg">Loading…</span> <span id="err"></span></div>
+<div id="toolbar">
+  <button id="btn-export" title="Download the save slot as a file">Export save</button>
+  <button id="btn-code" title="Copy a transfer code, or paste one to import">Transfer code</button>
+  <button id="btn-import" title="Load a save file from disk">Import save</button>
+  <button id="btn-cloud-save" title="Upload the save to your Google Drive app folder">Cloud ☁↑</button>
+  <button id="btn-cloud-load" title="Download the cloud save from Google Drive">☁↓ Cloud</button>
+  <span id="cloud-state" title="Google sign-in state"></span>
+  <input id="file-picker" type="file" accept=".msav,.msavx,application/octet-stream" hidden>
+</div>
+<dialog id="code-dialog">
+  <p>Transfer code — copy it anywhere, paste it on any device to import. Anyone with this code has your save.</p>
+  <textarea id="code-text" rows="6" cols="48" spellcheck="false"></textarea>
+  <div>
+    <button id="code-copy">Copy code</button>
+    <button id="code-import">Import pasted code</button>
+    <button id="code-close">Close</button>
+  </div>
+  <p id="code-status" role="status"></p>
+</dialog>
 <script type="module">
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
@@ -149,5 +174,172 @@ addEventListener('pointerup', (e) => { if (!booted) return; const [x,y,inside] =
 canvas.addEventListener('pointerleave', (e) => { if (!booted) return; const [x,y] = surfacePos(e); wasm.on_mouse(x, y, -1, false, false); });
 addEventListener('wheel', (e) => { if (booted) wasm.on_wheel(e.deltaY); }, { passive: true });
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
+// ---- save export / import / transfer code / cloud (Google Drive appDataFolder)
+const SLOT_KEY = 'monkeystory-slot';
+function saveSlots() {
+  try { return wasm.save_slots(); } catch { return []; }
+}
+function currentSlot() {
+  const slots = saveSlots();
+  const pref = localStorage.getItem(SLOT_KEY);
+  if (pref && slots.includes(pref)) return pref;
+  return slots[0] || 'save.msav';
+}
+function download(name, bytes, type) {
+  const url = URL.createObjectURL(new Blob([bytes], { type: type || 'application/octet-stream' }));
+  const a = document.createElement('a');
+  a.href = url; a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+function slotBytes(slot) {
+  const all = wasm.take_save_bytes();
+  // Encoding mirrors take_save_bytes: be32/LE name-len, name, LE data-len, data.
+  let at = 0;
+  const dv = new DataView(all.buffer, all.byteOffset, all.byteLength);
+  while (at < all.length) {
+    const nl = dv.getUint32(at, true); at += 4;
+    const name = new TextDecoder().decode(all.subarray(at, at + nl)); at += nl;
+    const dl = dv.getUint32(at, true); at += 4;
+    const data = all.subarray(at, at + dl); at += dl;
+    if (name === slot) return new Uint8Array(data);
+  }
+  return null;
+}
+document.getElementById('btn-export').addEventListener('click', () => {
+  if (!booted) return;
+  const slot = currentSlot();
+  const bytes = slotBytes(slot);
+  if (!bytes) { err.textContent = 'No save in slot ' + slot + ' yet — save in game first.'; return; }
+  download(slot, bytes);
+});
+document.getElementById('btn-code').addEventListener('click', () => {
+  if (!booted) return;
+  const slot = currentSlot();
+  const bytes = slotBytes(slot);
+  const status = document.getElementById('code-status');
+  const text = document.getElementById('code-text');
+  status.textContent = '';
+  text.value = bytes ? wasm.bytes_to_code(bytes) : '';
+  if (!bytes) status.textContent = 'No save in slot ' + slot + ' yet. Paste a code below to import one.';
+  document.getElementById('code-dialog').showModal();
+});
+document.getElementById('code-copy').addEventListener('click', async () => {
+  const text = document.getElementById('code-text');
+  text.select();
+  try { await navigator.clipboard.writeText(text.value); document.getElementById('code-status').textContent = 'Copied.'; }
+  catch { document.execCommand('copy'); }
+});
+document.getElementById('code-import').addEventListener('click', async () => {
+  const status = document.getElementById('code-status');
+  const text = document.getElementById('code-text').value;
+  const bytes = wasm.code_to_bytes(text); // null when invalid/corrupted
+  if (!bytes || !bytes.length) { status.textContent = 'That code is not valid (corrupted or truncated?).'; return; }
+  const slot = currentSlot();
+  wasm.restore_save_bytes(wasm.pack_for_restore(slot, bytes));
+  localStorage.setItem(SLOT_KEY, slot);
+  await mirrorSaves();
+  status.textContent = 'Imported into slot ' + slot + '.';
+});
+document.getElementById('code-close').addEventListener('click', () => document.getElementById('code-dialog').close());
+document.getElementById('btn-import').addEventListener('click', () => document.getElementById('file-picker').click());
+document.getElementById('file-picker').addEventListener('change', async (e) => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file || !booted) return;
+  const buf = new Uint8Array(await file.arrayBuffer());
+  let bytes = buf;
+  if (/|[.][Mm][Ss][Aa][Vv][Xx]$/.test(file.name) || file.type.startsWith('text')) {
+    const decoded = wasm.code_to_bytes(new TextDecoder().decode(buf));
+    if (decoded && decoded.length) bytes = decoded;
+  }
+  if (!wasm.bytes_are_save(bytes)) { err.textContent = file.name + ' is not a MonkeyStory save.'; return; }
+  const slot = currentSlot();
+  wasm.restore_save_bytes(wasm.pack_for_restore(slot, bytes));
+  localStorage.setItem(SLOT_KEY, slot);
+  await mirrorSaves();
+  err.textContent = '';
+  msg.textContent = 'Imported ' + file.name + ' into slot ' + slot + '.';
+});
+
+// Google Drive appDataFolder cloud saves (GIS token flow). The client id
+// is embedded by build.sh from GOOGLE_CLIENT_ID; without it the cloud
+// buttons stay disabled — everything local still works.
+const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
+const DRIVE_CLIENT_ID = window.MONKEYSTORY_GOOGLE_CLIENT_ID || '';
+let driveToken = null, driveReady = null;
+const cloudState = document.getElementById('cloud-state');
+function driveSignIn() {
+  if (!DRIVE_CLIENT_ID) { cloudState.textContent = 'cloud: set GOOGLE_CLIENT_ID at build'; return Promise.reject(new Error('no client id')); }
+  if (driveToken) return Promise.resolve(driveToken);
+  if (!driveReady) {
+    driveReady = new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = 'https://accounts.google.com/gsi/client';
+      s.onload = () => {
+        const c = window.google.accounts.oauth2.initTokenClient({
+          client_id: DRIVE_CLIENT_ID, scope: DRIVE_SCOPE,
+          callback: (r) => r.access_token ? resolve(r.access_token) : reject(new Error(r.error || 'sign-in failed')),
+        });
+        c.requestAccessToken({ prompt: 'select_account' });
+      };
+      s.onerror = () => reject(new Error('could not load Google sign-in'));
+      document.head.appendChild(s);
+    });
+  }
+  return driveReady.then((t) => { driveToken = t; cloudState.textContent = 'cloud: signed in'; return t; });
+}
+async function driveFetch(path, opts) {
+  const token = await driveSignIn();
+  const r = await fetch(path, { ...(opts || {}), headers: { Authorization: 'Bearer ' + token, ...((opts && opts.headers) || {}) } });
+  if (!r.ok) throw new Error(path + ' -> ' + r.status);
+  return r;
+}
+async function driveFindSave() {
+  const list = await (await driveFetch('https://www.googleapis.com/drive/v3/files?' + new URLSearchParams({
+    spaces: 'appDataFolder', fields: 'files(id,name,modifiedTime)', q: "name = 'monkeystory.sav' and trashed = false",
+  }))).json();
+  return (list.files && list.files[0]) || null;
+}
+document.getElementById('btn-cloud-save').addEventListener('click', async () => {
+  if (!booted) return;
+  try {
+    const slot = currentSlot();
+    const bytes = slotBytes(slot);
+    if (!bytes) { err.textContent = 'No save in slot ' + slot + ' yet.'; return; }
+    const meta = { name: 'monkeystory.sav', parents: ['appDataFolder'] };
+    const form = new FormData();
+    form.append('metadata', new Blob([JSON.stringify(meta)], { type: 'application/json' }));
+    form.append('file', new Blob([bytes], { type: 'application/octet-stream' }));
+    const existing = await driveFindSave();
+    const url = existing
+      ? 'https://www.googleapis.com/upload/drive/v3/files/' + existing.id + '?uploadType=media'
+      : 'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart';
+    const r = await (await driveFetch(url, { method: existing ? 'PATCH' : 'POST', body: existing ? bytes : form })).json().catch(() => ({}));
+    cloudState.textContent = 'cloud: saved ' + new Date().toLocaleTimeString();
+    msg.textContent = 'Cloud save uploaded.';
+  } catch (e) { err.textContent = 'Cloud save failed: ' + e.message; }
+});
+document.getElementById('btn-cloud-load').addEventListener('click', async () => {
+  if (!booted) return;
+  try {
+    const found = await driveFindSave();
+    if (!found) { err.textContent = 'No cloud save found yet.'; return; }
+    const r = await driveFetch('https://www.googleapis.com/drive/v3/files/' + found.id + '?alt=media');
+    const bytes = new Uint8Array(await r.arrayBuffer());
+    if (!wasm.bytes_are_save(bytes)) { err.textContent = 'The cloud file is not a valid save.'; return; }
+    const slot = currentSlot();
+    wasm.restore_save_bytes(wasm.pack_for_restore(slot, bytes));
+    localStorage.setItem(SLOT_KEY, slot);
+    await mirrorSaves();
+    cloudState.textContent = 'cloud: loaded ' + new Date(found.modifiedTime).toLocaleString();
+    msg.textContent = 'Cloud save downloaded into slot ' + slot + '.';
+  } catch (e) { err.textContent = 'Cloud load failed: ' + e.message; }
+});
+if (!DRIVE_CLIENT_ID) {
+  document.getElementById('btn-cloud-save').disabled = true;
+  document.getElementById('btn-cloud-load').disabled = true;
+  cloudState.textContent = 'cloud: not configured';
+}
 
 boot();

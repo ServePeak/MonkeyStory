@@ -9,15 +9,11 @@
 //! (`mkdata --action-params`) and the behaviour from the decompiled handlers
 //! named in each test.
 
+mod common;
+
 use gmdata::fixtures::executable;
 use gmrt::world::World;
 use gmvm::value::Value;
-
-fn load() -> Option<(mkboot::Game, gmdata::stream::Stream)> {
-    let path = executable()?;
-    let (game, stream) = mkboot::load(std::path::Path::new(&path)).ok()?;
-    Some((game, stream))
-}
 
 fn enter(game: &mkboot::Game, index: usize) -> World {
     let room = game.rooms[index].as_ref().expect("a room");
@@ -36,7 +32,7 @@ fn real(n: f64) -> Value {
 
 #[test]
 fn the_room_order_is_a_permutation_and_next_room_follows_it() {
-    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
+    let game = common::game();
     // The order is not the room table: position 0 is the title (room 1) and
     // position 1 is the cage (room 0), so `room + 1` would be wrong.
     assert_eq!(game.room_order[0], 1, "the title is the first room");
@@ -62,7 +58,7 @@ fn the_room_order_is_a_permutation_and_next_room_follows_it() {
 
 #[test]
 fn a_room_warp_past_the_last_room_ends_the_game() {
-    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
+    let game = common::game();
     let last = *game.room_order.last().unwrap() as usize;
     let mut world = enter(&game, last);
     // `action_if_next_room` (0x0054bc80) is false in the last room.
@@ -81,7 +77,7 @@ fn a_room_warp_past_the_last_room_ends_the_game() {
 
 #[test]
 fn move_start_returns_to_the_rooms_position() {
-    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
+    let game = common::game();
     let cage = game
         .rooms
         .iter()
@@ -114,7 +110,7 @@ fn move_start_returns_to_the_rooms_position() {
 
 #[test]
 fn change_object_carries_the_state() {
-    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
+    let game = common::game();
     let cage = game
         .rooms
         .iter()
@@ -162,7 +158,7 @@ fn change_object_carries_the_state() {
 
 #[test]
 fn change_object_into_a_missing_object_is_an_error() {
-    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
+    let game = common::game();
     let mut world = enter(&game, game.room_order[0] as usize);
     let id = world.live().next().unwrap().id;
     world.self_id = id;
@@ -177,7 +173,7 @@ fn change_object_into_a_missing_object_is_an_error() {
 
 #[test]
 fn create_object_into_a_missing_object_is_an_error() {
-    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
+    let game = common::game();
     let mut world = enter(&game, game.room_order[0] as usize);
     let id = world.live().next().unwrap().id;
     world.self_id = id;
@@ -194,7 +190,7 @@ fn create_object_into_a_missing_object_is_an_error() {
 
 #[test]
 fn create_object_motion_sets_position_speed_and_direction() {
-    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
+    let game = common::game();
     let mut world = enter(&game, game.room_order[0] as usize);
     let id = world.live().next().unwrap().id;
     world.self_id = id;
@@ -245,7 +241,7 @@ fn create_object_motion_sets_position_speed_and_direction() {
 
 #[test]
 fn move_contact_stops_at_a_solid() {
-    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
+    let game = common::game();
     let cage = game
         .rooms
         .iter()
@@ -315,7 +311,7 @@ fn move_contact_stops_at_a_solid() {
 #[test]
 fn move_contact_direction_ninety_moves_up_toward_a_solid() {
     let path = executable().expect("the real exe is present (G1: no vacuous skips)");
-    let (game, _stream) = mkboot::load(std::path::Path::new(&path)).expect("the game loads");
+    let game = common::game();
     let mut world = enter(&game, game.room_order[0] as usize);
     let me = world.live().next().expect("the room has instances").id;
     world.self_id = me;
@@ -389,7 +385,7 @@ fn move_contact_direction_ninety_moves_up_toward_a_solid() {
 /// in-contact caller slid out of a solid by up to `maximum` pixels.
 #[test]
 fn move_contact_does_not_move_when_already_in_contact() {
-    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
+    let game = common::game();
     let mut world = enter(&game, game.room_order[0] as usize);
     let me = world.live().next().expect("the room has instances").id;
     world.self_id = me;
@@ -459,7 +455,7 @@ fn move_contact_does_not_move_when_already_in_contact() {
 
 #[test]
 fn if_sound_follows_the_backend() {
-    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
+    let game = common::game();
     let mut world = enter(&game, game.room_order[0] as usize);
     // Sound 6 is what object 65 asks about.
     let name = world.sound_name(6).expect("sound 6 exists");
@@ -474,7 +470,7 @@ fn if_sound_follows_the_backend() {
 
 #[test]
 fn question_and_caption_write_what_the_runner_writes() {
-    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
+    let game = common::game();
     let mut world = enter(&game, game.room_order[0] as usize);
     let answer = call(
         &mut world,
@@ -526,7 +522,7 @@ fn question_and_caption_write_what_the_runner_writes() {
 /// builtin, and this drives the runtime's own dispatcher for the last of those.
 #[test]
 fn the_whole_behaviour_surface_is_implemented() {
-    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
+    let game = common::game();
     let scripts: std::collections::BTreeSet<String> = game
         .scripts
         .iter()
@@ -680,7 +676,7 @@ fn calls_in(source: &str) -> Vec<String> {
 /// input tests.
 #[test]
 fn a_teleporter_goes_to_the_next_room_in_the_order() {
-    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
+    let game = common::game();
     let room = game
         .rooms
         .iter()
@@ -740,7 +736,7 @@ fn a_teleporter_goes_to_the_next_room_in_the_order() {
 /// sound by index. This asserts the *outcome*, which "no errors" cannot.
 #[test]
 fn the_potion_key_heals_and_spends_the_potion() {
-    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
+    let game = common::game();
     let cage = game
         .rooms
         .iter()

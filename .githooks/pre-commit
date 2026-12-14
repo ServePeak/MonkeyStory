@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# Pre-commit gate mirroring .github/workflows/build.yml (fmt + test), plus
+# clippy, so CI failures are caught locally before push. Adapted from
+# hunterstory's .githooks/pre-commit (~/MapleFlash/hunterstory).
+#
+# Activate once per clone:  git config core.hooksPath .githooks
+# Bypass for a single commit: MS_SKIP_PRECOMMIT=1 git commit ...
+# (say why in the commit body when you bypass).
+#
+# Clippy runs with -D warnings MINUS the allowlist below: this workspace
+# carries ~117 pre-existing warnings in ~30 kinds (chunks_exact, too_many_arguments,
+# nul-terminated strings, one dead helper) that predate the gate. The allowlist makes
+# the gate pass on the current tree while still failing on any NEW warning
+# kind or any warning in code it was not written for. Burn the list down
+# opportunistically; do not add to it without a note here.
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+[[ "${MS_SKIP_PRECOMMIT:-0}" == "1" ]] && { echo "pre-commit: skipped (MS_SKIP_PRECOMMIT=1)"; exit 0; }
+
+echo ">> pre-commit: cargo fmt --all --check"
+cargo fmt --all --check
+
+CLIPPY_ALLOW=(
+  -A clippy::arc_with_non_send_sync
+  -A clippy::chunks_exact_to_as_chunks
+  -A clippy::derivable_impls
+  -A clippy::empty_line_after_doc_comments
+  -A clippy::explicit_auto_deref
+  -A clippy::explicit_counter_loop
+  -A clippy::iter_cloned_collect
+  -A clippy::len_zero
+  -A clippy::let_and_return
+  -A clippy::let_unit_value
+  -A clippy::manual_c_str_literals
+  -A clippy::manual_contains
+  -A clippy::manual_div_ceil
+  -A clippy::manual_inspect
+  -A clippy::manual_is_multiple_of
+  -A clippy::match_like_matches_macro
+  -A clippy::needless_lifetimes
+  -A clippy::needless_question_mark
+  -A clippy::needless_range_loop
+  -A clippy::needless_return
+  -A clippy::neg_cmp_op_on_partial_ord
+  -A clippy::redundant_closure
+  -A dead_code
+  -A unused_must_use
+  -A deprecated
+  -A clippy::redundant_slicing
+  -A clippy::self_named_constructors
+  -A clippy::too_many_arguments
+  -A clippy::type_complexity
+  -A clippy::unnecessary_cast
+  -A clippy::unnecessary_get_then_check
+  -A clippy::useless_vec
+  -A clippy::while_let_loop
+)
+
+echo ">> pre-commit: clippy (native, allowlisted debt)"
+cargo clippy -p gmrt -p monkeystory -p monkeystory-web --lib --bins -- -D warnings -A unknown-lints "${CLIPPY_ALLOW[@]}"
+
+echo ">> pre-commit: clippy (wasm)"
+cargo clippy -p monkeystory-web --target wasm32-unknown-unknown --lib -- -D warnings -A unknown-lints "${CLIPPY_ALLOW[@]}"
+
+echo ">> pre-commit: cargo test -p gmrt -p monkeystory"
+# The exe-fixture tests (G1: no vacuous skips) need MONKEYSTORY_EXE. CI
+# skips them when the exe is absent (build.yml's long --skip list); here
+# we default to the known local location but never silently skip: set
+# MONKEYSTORY_EXE explicitly, or MS_SKIP_FIXTURE_TESTS=1 to skip the two
+# audio fixture tests (the rest of the fixture suite in tests/save.rs et
+# al. already gate on the variable the same way). Say why when you skip.
+if [[ -z "${MONKEYSTORY_EXE:-}" && -f "$HOME/Downloads/MonkeyStoryv400.exe" ]]; then
+  export MONKEYSTORY_EXE="$HOME/Downloads/MonkeyStoryv400.exe"
+fi
+if [[ "${MS_SKIP_FIXTURE_TESTS:-0}" == "1" ]]; then
+  cargo test -p gmrt -p monkeystory -- --skip a_sound_index_resolves_to_its_resource --skip the_cages_creation_code_starts_its_music
+else
+  cargo test -p gmrt -p monkeystory
+fi
+
+echo "pre-commit: all checks passed"

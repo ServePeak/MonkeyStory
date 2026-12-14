@@ -302,7 +302,7 @@ pub struct MaskData {
 /// cleanup tools may empty, so a save the player made could be gone before they
 /// next opened the game. The game's own `game_save`/`game_load` name files
 /// relative to this directory.
-fn persistent_data_dir() -> std::path::PathBuf {
+pub fn persistent_data_dir() -> std::path::PathBuf {
     // Wasm has no env/temp dir (`env::temp_dir` panics there): saves live
     // in the in-memory map the web shell mirrors to IndexedDB, so a plain
     // relative root is fine — the fs calls are redirected by `save.rs`.

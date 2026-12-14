@@ -2,15 +2,13 @@
 //! the game's button events. Uses the same loading path the binary
 //! does (mkboot::load/world), the frame loop driven directly.
 
+mod common;
+
 use gmrt::frame::{frame, Input};
 
 #[test]
 fn scripted_click_fires_button_events() {
-    let exe = gmdata::fixtures::executable().expect("fixture present (G1: no vacuous skips)");
-    let (game, _stream) = match mkboot::load(&exe) {
-        Ok(v) => v,
-        Err(_) => return, // no exe: the test proves nothing
-    };
+    let game = common::game();
     let slot = mkboot::room_slot(&game, "Monkey Story").expect("the boot room");
     let room = game.rooms[slot].as_ref().expect("a live slot");
     let mut world = mkboot::world(&game, room).expect("a world");

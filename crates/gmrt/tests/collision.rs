@@ -1,5 +1,7 @@
 //! Task 7: collision.
 
+mod common;
+
 use gmdata::object::{Action, Event};
 use gmrt::collision::{bbox, phase};
 use gmrt::world::{MaskData, ObjectDef, SpriteInfo, World};
@@ -920,7 +922,7 @@ fn an_enemy_spawned_inside_a_solid_keeps_its_spawn_coordinates() {
 fn the_real_object_table_uses_the_enemy_base_class() {
     use gmrt::collision_table::CollisionClass;
     let path = gmdata::fixtures::executable().expect("G1: set MONKEYSTORY_EXE");
-    let (game, _stream) = mkboot::load(std::path::Path::new(&path)).expect("the game");
+    let game = common::game();
     let slot = game
         .rooms
         .iter()
@@ -1047,7 +1049,7 @@ fn a_masked_box_is_offset_by_the_sprite_origin() {
 #[test]
 fn the_real_town_rope_reaches_its_platform() {
     let path = gmdata::fixtures::executable().expect("G1: set MONKEYSTORY_EXE");
-    let (game, _stream) = mkboot::load(std::path::Path::new(&path)).expect("the game");
+    let game = common::game();
     let slot = game
         .rooms
         .iter()

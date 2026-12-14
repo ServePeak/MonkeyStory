@@ -1021,7 +1021,9 @@ fn asset_exe_path(
                     continue;
                 }
                 let rel = format!("{}/{}", d.to_string_lossy(), entry);
-                let rel_c = std::ffi::CString::new(rel.as_str()).ok().unwrap_or_default();
+                let rel_c = std::ffi::CString::new(rel.as_str())
+                    .ok()
+                    .unwrap_or_default();
                 if rel_c.as_bytes_with_nul().is_empty() {
                     continue;
                 }

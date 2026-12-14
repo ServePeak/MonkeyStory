@@ -3,12 +3,14 @@
 //! name the stat-button objects; the caller is the stat screen's
 //! opener — the game-flow test's entry point.
 
+mod common;
+
 use gmdata::fixtures::executable;
 
 #[test]
 fn who_spawns_the_stat_buttons() {
     let exe = executable().expect("fixture present (G1: no vacuous skips)");
-    let (game, _stream) = mkboot::load(&exe).expect("fixture present (G1: no vacuous skips)");
+    let game = common::game();
     // The stat buttons' object slots, by name.
     let names = [
         "MPUp", "HP Up", "attkup", "defup", "magicup", "accup", "mdefup", "avoidup",

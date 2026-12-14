@@ -24,17 +24,13 @@
 //! sound, the mana charge and the cooldown. It uses the real starting pool
 //! (30/30) so SCOREKEEP's `if MP > MAXMP` clamp cannot hide a missing charge.
 
+mod common;
+
 use gmdata::fixtures::executable;
 use gmrt::frame::{frame, Input};
 use gmrt::render::Recording;
 use gmrt::world::World;
 use gmvm::value::Value;
-
-fn load() -> Option<(mkboot::Game, gmdata::stream::Stream)> {
-    let path = executable()?;
-    let (game, stream) = mkboot::load(std::path::Path::new(&path)).ok()?;
-    Some((game, stream))
-}
 
 fn slot_of(game: &mkboot::Game, name: &str) -> usize {
     *game
@@ -56,7 +52,7 @@ fn value(world: &World, id: i32, name: &str) -> f64 {
 
 #[test]
 fn the_attack_key_swings_and_starts_its_cooldown() {
-    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
+    let game = common::game();
     let cage = game
         .rooms
         .iter()
@@ -166,7 +162,7 @@ fn the_attack_key_swings_and_starts_its_cooldown() {
 
 #[test]
 fn the_jump_key_only_jumps_from_the_ground() {
-    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
+    let game = common::game();
     let cage = game
         .rooms
         .iter()
@@ -250,7 +246,7 @@ fn the_jump_key_only_jumps_from_the_ground() {
 /// a ledge and then stand on it.
 #[test]
 fn a_ledge_opens_for_a_jumping_player_and_closes_behind_him() {
-    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
+    let game = common::game();
     let cage = game
         .rooms
         .iter()
@@ -325,7 +321,7 @@ fn a_ledge_opens_for_a_jumping_player_and_closes_behind_him() {
 /// right, so a monster with it wanders both ways.
 #[test]
 fn the_direction_pad_picks_a_marked_direction() {
-    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
+    let game = common::game();
     let cage = game
         .rooms
         .iter()
@@ -454,7 +450,7 @@ fn the_dice_chance_is_one_in_the_parameter() {
 /// its 82 uses, which is how the score accumulates at all.
 #[test]
 fn a_monsters_damage_reaches_the_players_health() {
-    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
+    let game = common::game();
     let cage = game
         .rooms
         .iter()
@@ -540,7 +536,7 @@ fn a_monsters_damage_reaches_the_players_health() {
 /// "precise" (the back-out branch) and the second is "against all".
 #[test]
 fn a_bounce_reverses_the_axis_that_hit() {
-    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
+    let game = common::game();
     let cage = game
         .rooms
         .iter()
@@ -618,7 +614,7 @@ fn a_thrown_banana_kills_a_nub_and_scores() {
     // The full combat loop through the runtime: the player swings, the
     // banana flies, the NUB's own collision handler kills it, and the
     // game's own death chain scores.
-    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
+    let game = common::game();
     let cage = game
         .rooms
         .iter()
@@ -728,7 +724,7 @@ fn a_thrown_banana_kills_a_nub_and_scores() {
 /// overlapping instance made solid and non-solid.
 #[test]
 fn a_bounce_against_solid_only_ignores_a_non_solid_instance() {
-    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
+    let game = common::game();
     let cage = game
         .rooms
         .iter()
@@ -818,7 +814,7 @@ fn a_bounce_against_solid_only_ignores_a_non_solid_instance() {
 /// Kills: `x + hspeed.signum()` probes in `action_bounce`.
 #[test]
 fn a_bounce_probes_the_full_motion_vector() {
-    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
+    let game = common::game();
     let cage = game
         .rooms
         .iter()
@@ -892,7 +888,7 @@ fn a_bounce_probes_the_full_motion_vector() {
 /// restores the previous position or turns a stationary instance.
 #[test]
 fn a_precise_bounce_restores_the_previous_position_and_reverses_the_heading() {
-    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
+    let game = common::game();
     let cage = game
         .rooms
         .iter()
@@ -964,7 +960,7 @@ fn a_precise_bounce_restores_the_previous_position_and_reverses_the_heading() {
 /// polarity. The second half proves the buff suppresses the same contact.
 #[test]
 fn a_monsters_contact_step_damages_a_vulnerable_player_once() {
-    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
+    let game = common::game();
     let cage = game
         .rooms
         .iter()
@@ -1040,7 +1036,7 @@ fn a_monsters_contact_step_damages_a_vulnerable_player_once() {
 /// the monster walking left while still facing right.
 #[test]
 fn a_monster_that_reverses_at_a_block_faces_its_new_direction() {
-    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
+    let game = common::game();
     let cage = game
         .rooms
         .iter()
@@ -1098,7 +1094,7 @@ fn a_monster_that_reverses_at_a_block_faces_its_new_direction() {
 /// sign of hspeed at the end of the frame. This test pins that deviation.
 #[test]
 fn a_monster_that_bounces_off_the_left_wall_turns_to_face_right() {
-    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
+    let game = common::game();
     let cage = game
         .rooms
         .iter()
@@ -1153,7 +1149,7 @@ fn a_monster_that_bounces_off_the_left_wall_turns_to_face_right() {
 /// direction they spawned in.
 #[test]
 fn every_directional_sprite_pair_is_indexed_not_only_walk_names() {
-    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
+    let game = common::game();
     let cage = game
         .rooms
         .iter()
@@ -1176,7 +1172,7 @@ fn every_directional_sprite_pair_is_indexed_not_only_walk_names() {
 /// preserve the authored y, yprevious and ystart of every enemy.
 #[test]
 fn enemies_keep_their_authored_coordinates_on_room_entry() {
-    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
+    let game = common::game();
     let cage = game
         .rooms
         .iter()
@@ -1207,7 +1203,7 @@ fn enemies_keep_their_authored_coordinates_on_room_entry() {
 /// the enemy sink into the platform. Opposite sprites must agree in size.
 #[test]
 fn duplicate_directional_sprite_names_do_not_cross_pair_different_masks() {
-    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
+    let game = common::game();
     let room = game
         .rooms
         .iter()
@@ -1245,7 +1241,7 @@ fn duplicate_directional_sprite_names_do_not_cross_pair_different_masks() {
 /// own `action_sprite_set` events name both sides and must build the pair.
 #[test]
 fn an_npc_with_irregular_direction_names_still_gets_a_facing_pair() {
-    let (game, _stream) = load().expect("fixture present (G1: no vacuous skips)");
+    let game = common::game();
     let city = game
         .rooms
         .iter()

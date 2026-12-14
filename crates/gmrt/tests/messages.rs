@@ -6,6 +6,8 @@
 //! same way. `AutoHost` is the player-less host and `ScriptedHost` drives a
 //! branch, which is how the two answers to a question are both checked.
 
+mod common;
+
 use gmrt::message::{Answer, AutoHost, Message, MessageHost, ScriptedHost, Style};
 use gmrt::world::World;
 use gmvm::value::Value;
@@ -143,7 +145,7 @@ fn the_message_style_is_the_games_own() {
 #[test]
 fn the_load_objects_prompt_reaches_the_host() {
     let path = gmdata::fixtures::executable().expect("fixture present (G1: no vacuous skips)");
-    let (game, _stream) = mkboot::load(std::path::Path::new(&path)).expect("the game");
+    let game = common::game();
     let room = game
         .rooms
         .iter()
@@ -235,7 +237,7 @@ fn clicking_an_npc_opens_its_chat() {
     use gmrt::render::Recording;
 
     let path = gmdata::fixtures::executable().expect("fixture present (G1: no vacuous skips)");
-    let (game, _stream) = mkboot::load(std::path::Path::new(&path)).expect("the game");
+    let game = common::game();
     let slot = game
         .rooms
         .iter()

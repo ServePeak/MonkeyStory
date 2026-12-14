@@ -78,7 +78,7 @@ jobs:
           plutil -create xml1 "$APP/Info.plist"
           plutil -insert CFBundleName -string MonkeyStory "$APP/Info.plist"
           plutil -insert CFBundleDisplayName -string "Monkey Story" "$APP/Info.plist"
-          plutil -insert CFBundleIdentifier -string org.monkeystory.port "$APP/Info.plist"
+          plutil -insert CFBundleIdentifier -string com.servepeak.monkeystory "$APP/Info.plist"
           plutil -insert CFBundleVersion -string 1 "$APP/Info.plist"
           plutil -insert CFBundleShortVersionString -string "4.0 (port)" "$APP/Info.plist"
           plutil -insert CFBundleExecutable -string MonkeyStory "$APP/Info.plist"

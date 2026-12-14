@@ -23,3 +23,5 @@ gmsnd = { path = "../gmsnd" }
 mkboot = { path = "../mkboot" }
 minifb = "0.28"
 parking_lot = "0.12"
+ureq = { version = "3.6", features = ["rustls"] }
+sha2 = "0.10"

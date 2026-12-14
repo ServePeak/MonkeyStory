@@ -8,6 +8,8 @@
 //!
 //! Kills: an `action_set_health` that only writes `world.health`.
 
+mod common;
+
 use gmrt::frame::{frame, Input};
 use gmrt::render::Recording;
 use gmvm::host::{Host, Who};
@@ -16,7 +18,7 @@ use gmvm::value::Value;
 #[test]
 fn health_reaching_zero_dispatches_no_more_health() {
     let path = gmdata::fixtures::executable().expect("G1: set MONKEYSTORY_EXE");
-    let (game, _stream) = mkboot::load(std::path::Path::new(&path)).expect("game data");
+    let game = common::game();
     let cage = game
         .rooms
         .iter()
@@ -60,7 +62,7 @@ fn health_reaching_zero_dispatches_no_more_health() {
 #[test]
 fn a_bare_health_write_to_zero_dispatches_no_more_health() {
     let path = gmdata::fixtures::executable().expect("G1: set MONKEYSTORY_EXE");
-    let (game, _stream) = mkboot::load(std::path::Path::new(&path)).expect("game data");
+    let game = common::game();
     let cage = game
         .rooms
         .iter()
@@ -104,7 +106,7 @@ fn a_bare_health_write_to_zero_dispatches_no_more_health() {
 #[test]
 fn a_bare_lives_write_to_zero_dispatches_no_more_lives() {
     let path = gmdata::fixtures::executable().expect("G1: set MONKEYSTORY_EXE");
-    let (game, _stream) = mkboot::load(std::path::Path::new(&path)).expect("game data");
+    let game = common::game();
     let cage = game
         .rooms
         .iter()

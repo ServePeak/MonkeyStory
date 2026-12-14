@@ -1,5 +1,7 @@
 //! Task 5: the five sound builtins through the seam.
 
+mod common;
+
 use gmrt::world::World;
 use gmvm::host::Host;
 use gmvm::value::Value;
@@ -138,8 +140,7 @@ fn sound_loop_reports_zero_when_the_backend_refuses() {
 /// or every one of the game's 46 sounds stays silent.
 #[test]
 fn a_sound_index_resolves_to_its_resource() {
-    let path = std::env::var("MONKEYSTORY_EXE").expect("fixture present (G1: no vacuous skips)");
-    let (game, _stream) = mkboot::load(std::path::Path::new(&path)).expect("the game");
+    let game = common::game();
     let room = game
         .rooms
         .iter()
@@ -199,8 +200,7 @@ fn a_sound_index_resolves_to_its_resource() {
 /// stand-in.
 #[test]
 fn the_cages_creation_code_starts_its_music() {
-    let path = std::env::var("MONKEYSTORY_EXE").expect("fixture present (G1: no vacuous skips)");
-    let (game, _stream) = mkboot::load(std::path::Path::new(&path)).expect("the game");
+    let game = common::game();
     let room = game
         .rooms
         .iter()

@@ -827,12 +827,55 @@ mod shell {
         }
         gmrt::save::mem_restore(files);
     }
+
+    /// Names of the save slots currently held (the game's own file names).
+    #[wasm_bindgen]
+    pub fn save_slots() -> Vec<String> {
+        gmrt::save::mem_snapshot()
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect()
+    }
+
+    /// Pack one (slot, bytes) pair in `restore_save_bytes` encoding, so
+    /// the page can import a file/code/cloud save without reimplementing
+    /// the framing.
+    #[wasm_bindgen]
+    pub fn pack_for_restore(slot: &str, bytes: &[u8]) -> Vec<u8> {
+        let mut out = Vec::with_capacity(slot.len() + bytes.len() + 8);
+        out.extend_from_slice(&(slot.len() as u32).to_le_bytes());
+        out.extend_from_slice(slot.as_bytes());
+        out.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+        out.extend_from_slice(bytes);
+        out
+    }
+
+    /// Transfer-code text for raw save bytes (empty when not a save).
+    #[wasm_bindgen]
+    pub fn bytes_to_code(bytes: &[u8]) -> String {
+        if !gmrt::save::looks_like_save(bytes) {
+            return String::new();
+        }
+        gmrt::save::export_code(bytes).unwrap_or_default()
+    }
+
+    /// Save bytes decoded from a transfer code (empty when invalid).
+    #[wasm_bindgen]
+    pub fn code_to_bytes(text: &str) -> Vec<u8> {
+        gmrt::save::import_code(text).unwrap_or_default()
+    }
+
+    /// Whether these bytes are a save `game_load` would accept.
+    #[wasm_bindgen]
+    pub fn bytes_are_save(bytes: &[u8]) -> bool {
+        gmrt::save::looks_like_save(bytes)
+    }
 }
 
 #[cfg(target_arch = "wasm32")]
 pub use shell::{
-    frame, init, on_key, on_mouse, on_wheel, present_rgba, restore_save_bytes, take_save_bytes,
-    unlock_audio,
+    bytes_are_save, bytes_to_code, code_to_bytes, frame, init, on_key, on_mouse, on_wheel,
+    pack_for_restore, present_rgba, restore_save_bytes, save_slots, take_save_bytes, unlock_audio,
 };
 
 #[cfg(test)]

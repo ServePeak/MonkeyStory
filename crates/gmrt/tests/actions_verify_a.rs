@@ -6,15 +6,12 @@
 //! `combat.rs`, for `action_if_object` in `actions_exact.rs` and for
 //! `action_create_object`/`action_kill_object` in `events.rs`.
 
+mod common;
+
 use gmdata::fixtures::executable;
 use gmrt::builtins;
 use gmrt::world::World;
 use gmvm::value::Value;
-
-fn load() -> (mkboot::Game, gmdata::stream::Stream) {
-    let path = executable().expect("MONKEYSTORY_EXE must be set (G1: no vacuous skips)");
-    mkboot::load(std::path::Path::new(&path)).expect("the game loads")
-}
 
 fn enter(game: &mkboot::Game, index: usize) -> World {
     let room = game.rooms[index].as_ref().expect("a room");
@@ -25,7 +22,7 @@ fn enter(game: &mkboot::Game, index: usize) -> World {
 
 /// The title room's live instance as `self`, per `dnd_ops.rs`.
 fn world() -> World {
-    let (game, _stream) = load();
+    let game = common::game();
     let mut w = enter(&game, game.room_order[0] as usize);
     let me = w.live().next().expect("the title has instances").id;
     w.self_id = me;

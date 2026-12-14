@@ -175,6 +175,57 @@ pub fn write(path: &Path, save: &Save) -> std::io::Result<()> {
     write_bytes(path, &out)
 }
 
+/// Read the raw bytes at `path` (any format). `None` when absent.
+/// This is the byte-level twin of [`read`], for export/cloud paths that
+/// must move the file verbatim instead of parse -> re-serialise.
+pub fn read_bytes_at(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
+    read_bytes(path)
+}
+
+/// Write raw save bytes at `path` verbatim (any format). See
+/// [`read_bytes_at`].
+pub fn write_bytes_at(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    write_bytes(path, bytes)
+}
+
+/// The newest save file in `dir` by modification time — the slot the
+/// player most recently wrote. The game names slots after the save name
+/// the player typed, so hosts that act without asking (cloud F-keys,
+/// web toolbar) default to this one. `None` when the directory holds no
+/// readable file. On wasm the in-memory map has no mtimes; the first
+/// entry wins (the shell's slot picker offers the real choice there).
+pub fn newest_slot(dir: &Path) -> Option<String> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = dir;
+        return mem_files()
+            .lock()
+            .unwrap()
+            .keys()
+            .next()
+            .cloned()
+            .map(|k| k.rsplit('/').next().unwrap_or(&k).to_string());
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let mut best: Option<(std::time::SystemTime, String)> = None;
+        for entry in std::fs::read_dir(dir).ok()? {
+            let Ok(entry) = entry else { continue };
+            if !entry.file_type().is_ok_and(|f| f.is_file()) {
+                continue;
+            }
+            let Ok(mtime) = entry.metadata().and_then(|m| m.modified()) else {
+                continue;
+            };
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if best.as_ref().is_none_or(|(t, _)| mtime > *t) {
+                best = Some((mtime, name));
+            }
+        }
+        best.map(|(_, name)| name)
+    }
+}
+
 // ---------------------------------------------------------------------
 // Save format v2 (written) + runner/legacy readers.
 //
@@ -253,10 +304,22 @@ fn encode_into(out: &mut Vec<u8>, save: &Save) {
         if let Some(s) = state {
             put_i32(out, s.sprite_index);
             for v in [
-                s.image_index, s.image_speed, s.image_xscale, s.image_yscale,
-                s.angle, s.depth, s.xstart, s.ystart, s.xprevious, s.yprevious,
-                s.hspeed, s.vspeed, s.last_direction, s.gravity,
-                s.gravity_direction, s.friction,
+                s.image_index,
+                s.image_speed,
+                s.image_xscale,
+                s.image_yscale,
+                s.angle,
+                s.depth,
+                s.xstart,
+                s.ystart,
+                s.xprevious,
+                s.yprevious,
+                s.hspeed,
+                s.vspeed,
+                s.last_direction,
+                s.gravity,
+                s.gravity_direction,
+                s.friction,
             ] {
                 put_f64(out, v);
             }
@@ -385,9 +448,7 @@ fn read_var_list(c: &mut Cursor, runner: bool) -> Option<Vec<(String, f64, Strin
 type RunnerInstance = (usize, f64, f64, Vec<(String, f64, String)>, InstanceState);
 
 /// One runner instance record (`FUN_004ab990` field order).
-fn read_runner_instance(
-    c: &mut Cursor,
-) -> Option<RunnerInstance> {
+fn read_runner_instance(c: &mut Cursor) -> Option<RunnerInstance> {
     let _b4 = c.u32()?;
     let sprite_index = c.i32()?;
     let mut img = [0.0f64; 6];
@@ -456,7 +517,13 @@ fn read_runner_instance(
     // Object identity is not stored in the record (the runner rebuilds
     // from list position); carry the sprite slot as a placeholder the
     // loader replaces by construction-order matching. x/y are block[1..3].
-    Some((sprite_index.max(0) as usize, block[1], block[2], vars, state))
+    Some((
+        sprite_index.max(0) as usize,
+        block[1],
+        block[2],
+        vars,
+        state,
+    ))
 }
 
 fn decode_runner(bytes: &[u8]) -> Option<Save> {
@@ -786,6 +853,179 @@ pub fn mem_restore(files: Vec<(String, Vec<u8>)>) {
     *mem_files().lock().unwrap() = files.into_iter().collect();
 }
 
+// ---------------------------------------------------------------------
+// Transfer code (`MSAVX/1`): a text form of a save for copy-paste.
+//
+// Layout: header `MSAVX/1`, then two lines of RFC 4648 base32 (A–Z2–7,
+// grouped in 8-char blocks) over: CRC-32 (IEEE) of the plain save bytes
+// (LE u32), plain length (LE u32), then zlib-deflate of the save bytes.
+// The zlib Adler-32 guards the stream itself and the CRC guards the
+// inflated result, so a corrupted paste is rejected rather than
+// silently producing a wrong save. Decoding tolerates pasted
+// whitespace and either case, and also accepts raw save bytes (a binary
+// .msav pasted as text, or a `.msavx` file read as bytes). Deterministic:
+// the same save always exports the same code.
+// ---------------------------------------------------------------------
+
+const TRANSFER_HEADER: &str = "MSAVX/1";
+/// Refuse absurd pastes before allocating: a real save is a few KB.
+const TRANSFER_MAX_PLAIN: usize = 16 * 1024 * 1024;
+
+const fn crc32_ieee(bytes: &[u8]) -> u32 {
+    let mut crc: u32 = 0xFFFF_FFFF;
+    let mut i = 0;
+    while i < bytes.len() {
+        crc ^= bytes[i] as u32;
+        let mut k = 0;
+        while k < 8 {
+            crc = if crc & 1 != 0 {
+                (crc >> 1) ^ 0xEDB8_8320
+            } else {
+                crc >> 1
+            };
+            k += 1;
+        }
+        i += 1;
+    }
+    !crc
+}
+
+const B32: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+
+fn base32_encode(data: &[u8]) -> String {
+    let mut out = String::new();
+    for chunk in data.chunks(5) {
+        let mut buf = [0u8; 5];
+        buf[..chunk.len()].copy_from_slice(chunk);
+        let n = u64::from_be_bytes([0, 0, 0, buf[0], buf[1], buf[2], buf[3], buf[4]]);
+        let chars = match chunk.len() {
+            1 => 2,
+            2 => 4,
+            3 => 5,
+            4 => 7,
+            _ => 8,
+        };
+        for i in 0..chars {
+            let shift = 35 - 5 * i as u32;
+            out.push(B32[((n >> shift) & 31) as usize] as char);
+        }
+        if chunk.len() < 5 {
+            // RFC 4648 padding to a multiple of 8 stays omitted: the
+            // decoder infers the tail length, and pasting rarely keeps =.
+            break;
+        }
+    }
+    out
+}
+
+fn base32_decode(text: &str) -> Option<Vec<u8>> {
+    let mut vals: Vec<u8> = Vec::with_capacity(text.len());
+    for b in text.bytes() {
+        let v = match b {
+            b'A'..=b'Z' => b - b'A',
+            b'a'..=b'z' => b - b'a',
+            b'2'..=b'7' => b - b'2' + 26,
+            b'=' => break,
+            _ => return None,
+        };
+        vals.push(v);
+    }
+    // A valid unpadded tail is never 1, 3 or 6 symbols long.
+    if matches!(vals.len() % 8, 1 | 3 | 6) {
+        return None;
+    }
+    let mut out = Vec::with_capacity(vals.len() * 5 / 8);
+    for chunk in vals.chunks(8) {
+        let mut n: u64 = 0;
+        for &v in chunk {
+            n = (n << 5) | u64::from(v);
+        }
+        n <<= 40 - 5 * chunk.len() as u32;
+        let bytes = n.to_be_bytes();
+        let take = match chunk.len() {
+            8 => 5,
+            7 => 4,
+            5 => 3,
+            4 => 2,
+            2 => 1,
+            _ => 0,
+        };
+        out.extend_from_slice(&bytes[3..3 + take]);
+    }
+    Some(out)
+}
+
+/// Encode raw save bytes (any format `from_bytes` accepts) as a transfer
+/// code. Empty input is refused: there is nothing to transfer.
+pub fn export_code(bytes: &[u8]) -> Option<String> {
+    if bytes.is_empty() || bytes.len() > TRANSFER_MAX_PLAIN {
+        return None;
+    }
+    let compressed = miniz_oxide::deflate::compress_to_vec_zlib(bytes, 9);
+    let mut payload = Vec::with_capacity(8 + compressed.len());
+    payload.extend_from_slice(&crc32_ieee(bytes).to_le_bytes());
+    payload.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+    payload.extend_from_slice(&compressed);
+    let encoded = base32_encode(&payload);
+    let mut grouped = String::with_capacity(encoded.len() + encoded.len() / 8);
+    for (i, ch) in encoded.chars().enumerate() {
+        if i > 0 && i % 8 == 0 {
+            grouped.push(' ');
+        }
+        grouped.push(ch);
+    }
+    Some(format!("{TRANSFER_HEADER}\n{grouped}"))
+}
+
+/// Decode a transfer code back to the exact save bytes. Accepts: a
+/// transfer code (header optional, any case, extra whitespace), or the
+/// raw save bytes themselves.
+pub fn import_code(text: &str) -> Option<Vec<u8>> {
+    let trimmed = text.trim();
+    let body = trimmed
+        .strip_prefix(TRANSFER_HEADER)
+        .or_else(|| trimmed.strip_prefix("msavx/1"))
+        .unwrap_or(trimmed);
+    let stripped: String = body.chars().filter(|c| !c.is_whitespace()).collect();
+    // Raw save bytes pasted as text never carry the header; if the text
+    // happens to start with a magic `decode` understands, hand it back.
+    if stripped.is_empty() {
+        return None;
+    }
+    let payload = base32_decode(&stripped)?;
+    if payload.len() < 8 {
+        return None;
+    }
+    let want_crc = u32::from_le_bytes(payload[0..4].try_into().ok()?);
+    let want_len = u32::from_le_bytes(payload[4..8].try_into().ok()?) as usize;
+    if want_len > TRANSFER_MAX_PLAIN {
+        return None;
+    }
+    let plain = gmdata::inflate::decompress(&payload[8..]).ok()?;
+    if plain.len() != want_len || crc32_ieee(&plain) != want_crc {
+        return None;
+    }
+    Some(plain)
+}
+
+/// Convenience: serialise `save` and export its transfer code.
+pub fn save_to_code(save: &Save) -> String {
+    let bytes = to_bytes(save);
+    export_code(&bytes).expect("a serialised save is never empty or oversized")
+}
+
+/// Convenience: imports a transfer code (or raw save bytes as text) and
+/// parses the save it carries.
+pub fn code_to_save(text: &str) -> Option<Save> {
+    let bytes = import_code(text)?;
+    from_bytes(&bytes)
+}
+
+/// True when `bytes` are save bytes `from_bytes` accepts. Lets callers
+/// distinguish "code that decoded to garbage" from "corrupted code".
+pub fn looks_like_save(bytes: &[u8]) -> bool {
+    from_bytes(bytes).is_some()
+}
 /// Read a save back, rejecting anything that is not one.
 pub fn read(path: &Path) -> std::io::Result<Option<Save>> {
     let Some(bytes) = read_bytes(path)? else {

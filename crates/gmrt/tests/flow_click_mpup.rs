@@ -4,6 +4,8 @@
 //! This test clicks the button, follows the room change, and reports
 //! what room 19 contains (the next link in the menu chain).
 
+mod common;
+
 use gmrt::frame::{frame, Input};
 use gmrt::render::Recording;
 use gmvm::value::Value;
@@ -49,7 +51,7 @@ fn click_button_load_save_and_reach_stat_screen() {
     }
 
     let exe = gmdata::fixtures::executable().expect("fixture present (G1: no vacuous skips)");
-    let (game, _stream) = mkboot::load(&exe).expect("fixture present (G1: no vacuous skips)");
+    let game = common::game();
     let slot = *game.room_order.first().expect("room order") as usize;
     let boot_room = game
         .rooms
@@ -409,7 +411,7 @@ fn click_button_load_save_and_reach_stat_screen() {
 #[test]
 fn click_button_and_follow_room_change() {
     let exe = gmdata::fixtures::executable().expect("fixture present (G1: no vacuous skips)");
-    let (game, _stream) = mkboot::load(&exe).expect("fixture present (G1: no vacuous skips)");
+    let game = common::game();
     let slot = *game.room_order.first().expect("room order") as usize;
     let room = game
         .rooms
