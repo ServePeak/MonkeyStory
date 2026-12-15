@@ -418,12 +418,12 @@ function syncPromptInput() {
     if (!promptOpenJs) {
       promptInput.value = '';
       try { wasm.set_prompt_text(''); } catch {}
-    }
-    // Dismissing the soft keyboard blurs the input while the prompt
-    // stays open; refocus every tick until it holds again. (Programmatic
-    // focus outside a gesture may not re-raise the IME on iOS — the
-    // canvas-tap handler below covers that case.)
-    if (document.activeElement !== promptInput) {
+      // The one programmatic focus: the prompt just opened, usually
+      // inside the opening tap's transient activation. Never refocus
+      // per-tick — an outside tap blurs the input (mousedown on a
+      // non-focusable canvas) and refocusing next frame, still inside
+      // that activation, re-popped the IME for every outside tap.
+      // A dismissed keyboard comes back via edit-field taps below.
       promptInput.focus({ preventScroll: true });
     }
   } else if (promptOpenJs) {
