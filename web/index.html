@@ -30,6 +30,7 @@
   <button id="btn-cloud-load" title="Download the cloud save from Google Drive">☁↓ Cloud</button>
   <span id="cloud-state" title="Google sign-in state"></span>
   <input id="file-picker" type="file" accept=".msav,.msavx,application/octet-stream" hidden>
+  <input id="prompt-input" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Text entry" style="position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0.01;">
 </div>
 <dialog id="code-dialog">
   <p>Transfer code — copy it anywhere, paste it on any device to import. Anyone with this code has your save.</p>
@@ -313,6 +314,7 @@ function tick(now) {
   // Settings (0.3.1): mirror wasm's panel state (the in-game menu
   // entry opens it from inside the sim) so input routing follows.
   try { settingsOpenJs = wasm.settings_is_open(); } catch {}
+  syncPromptInput();
   requestAnimationFrame(tick);
 }
 
@@ -356,6 +358,10 @@ function trapKey(e) {
   return false;
 }
 addEventListener('keydown', (e) => {
+  // The hidden prompt input owns the keyboard while focused: its
+  // `input` events carry the text and Enter submits, so forwarding
+  // physical keys here too would double-type every character.
+  if (document.activeElement === promptInput) return;
   if (e.code === 'Escape' && settingsPanelOpen()) {
     settingsOpenJs = false;
     try { wasm.settings_close(); } catch {}
@@ -368,6 +374,7 @@ addEventListener('keydown', (e) => {
   }
 }, true);
 addEventListener('keyup', (e) => {
+  if (document.activeElement === promptInput) return;
   if (booted && !quitDialog.open && !settingsPanelOpen()) {
     wasm.on_key(e.code, false);
     if (trapKey(e)) e.preventDefault();
@@ -394,6 +401,43 @@ canvas.addEventListener('pointerup', (e) => { if (!booted || quitDialog.open) re
 canvas.addEventListener('pointerleave', (e) => { if (!booted || quitDialog.open) return; const [x,y] = surfacePos(e); wasm.on_mouse(x, y, -1, false, false); });
 canvas.addEventListener('wheel', (e) => { if (booted && !quitDialog.open && !settingsPanelOpen()) wasm.on_wheel(e.deltaY); }, { passive: true });
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+// ---- prompt text entry (Load username): a hidden text input is the
+// only way a soft keyboard exists on touch devices, and focusing it is
+// what raises one. wasm mirrors prompt state via prompt_is_open()
+// (polled in tick like settings); the input's value is the source of
+// truth while focused and reports wholesale on every `input` event.
+const promptInput = document.getElementById('prompt-input');
+let promptOpenJs = false;
+function syncPromptInput() {
+  if (!wasm) return;
+  let open = false;
+  try { open = wasm.prompt_is_open(); } catch {}
+  if (open && !promptOpenJs) {
+    promptInput.value = '';
+    try { wasm.set_prompt_text(''); } catch {}
+    promptInput.focus({ preventScroll: true });
+  } else if (!open && promptOpenJs) {
+    if (document.activeElement === promptInput) promptInput.blur();
+  }
+  promptOpenJs = open;
+}
+promptInput.addEventListener('input', () => {
+  try { wasm.set_prompt_text(promptInput.value); } catch {}
+});
+promptInput.addEventListener('keydown', (e) => {
+  if (e.code === 'Enter') {
+    e.preventDefault();
+    try { wasm.submit_prompt(); } catch {}
+  }
+});
+// iOS Safari only raises the keyboard when focus() runs inside a
+// user-gesture handler, so a tap on the canvas while the prompt is up
+// (the edit-field tap) re-focuses here even if the tick poll missed.
+canvas.addEventListener('pointerdown', () => {
+  if (promptOpenJs && document.activeElement !== promptInput) {
+    promptInput.focus({ preventScroll: true });
+  }
+});
 // ---- settings panel glue (0.3.1)
 let settingsOpenJs = false;
 function settingsPanelOpen() { return settingsOpenJs; }

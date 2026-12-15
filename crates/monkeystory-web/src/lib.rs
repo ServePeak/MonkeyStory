@@ -134,6 +134,29 @@ mod shell {
                 s.typed.push_str(text);
             }
         }
+        /// Backspace in the edit field: pop one character from both buffers.
+        fn backspace(&self) {
+            self.typed.lock().pop();
+            self.shared.lock().typed.pop();
+        }
+        /// Replace the edit field outright (the page's hidden prompt
+        /// input owns its value and reports the full string on `input`;
+        /// appending would double-type).
+        fn set_prompt_text(&self, text: &str) {
+            *self.typed.lock() = text.to_string();
+            self.shared.lock().typed = text.to_string();
+        }
+        /// Is an input prompt (get_string/get_integer) currently open?
+        /// The page focuses its hidden text input exactly then, which
+        /// is what raises the soft keyboard on touch devices.
+        fn prompt_open(&self) -> bool {
+            self.shared
+                .lock()
+                .current
+                .as_ref()
+                .map(|m| m.input.is_some())
+                .unwrap_or(false)
+        }
         fn overlay(
             &self,
             canvas: &mut gmgfx::canvas::Canvas,
@@ -940,6 +963,33 @@ mod shell {
         with_app(|app| app.settings.is_open()).unwrap_or(false)
     }
 
+    /// Is an input prompt (get_string/get_integer) open? The page
+    /// polls this each frame and focuses its hidden text input exactly
+    /// then — focusing a text input is what raises the soft keyboard
+    /// on touch devices (there is no other way to type the Load name).
+    #[wasm_bindgen]
+    pub fn prompt_is_open() -> bool {
+        with_app(|app| app.host.prompt_open()).unwrap_or(false)
+    }
+
+    /// Full-value text from the page's prompt input (`input` event):
+    /// replaces the edit field, so deletion/autocorrect/composition
+    /// in the input are reflected exactly once.
+    #[wasm_bindgen]
+    pub fn set_prompt_text(text: &str) {
+        with_app(|app| app.host.set_prompt_text(text));
+    }
+
+    /// Enter in the page's prompt input: submit like the native modal.
+    #[wasm_bindgen]
+    pub fn submit_prompt() {
+        with_app(|app| {
+            if app.host.open() {
+                app.dismiss_dialog();
+            }
+        });
+    }
+
     /// Kept for ABI compatibility: there is no floating affordance
     /// any more, so this is always false.
     #[wasm_bindgen]
@@ -994,6 +1044,12 @@ mod shell {
                 if let Some(c) = typed_char(vk, app.keys.contains(&16)) {
                     app.chars.push(c as u32);
                     app.host.commit_text(&c.to_string());
+                }
+                // Backspace edits the open prompt (the hidden prompt
+                // input path owns its own deletion; this covers keys
+                // arriving while it is not focused).
+                if vk == 8 && app.host.prompt_open() {
+                    app.host.backspace();
                 }
             }
             // Enter submits an open prompt/message, like the native modal.

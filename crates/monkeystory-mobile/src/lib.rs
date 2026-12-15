@@ -166,6 +166,20 @@ impl MobileHost {
         }
     }
 
+    /// Backspace in the edit field: pop one character from both buffers.
+    fn backspace(&self) {
+        self.typed.lock().pop();
+        self.shared.lock().typed.pop();
+    }
+
+    /// Replace the edit field outright (the web hidden input owns its
+    /// value — deletion, autocorrect and composition included — and
+    /// reports the full string; appending would double-type).
+    fn set_prompt_text(&self, text: &str) {
+        *self.typed.lock() = text.to_string();
+        self.shared.lock().typed = text.to_string();
+    }
+
     /// Paint the box over the last frame, just before it is presented:
     /// the shared Load-style painter (background + styled fonts),
     /// so the prompt looks like the game's own, not an invented box.
@@ -1111,6 +1125,15 @@ impl ApplicationHandler for App {
                     self.dismiss_dialog();
                     return;
                 }
+                // Backspace edits the open prompt (soft-keyboard delete
+                // arrives here on Android) instead of feeding the sim.
+                if event.state == ElementState::Pressed
+                    && event.physical_key == PhysicalKey::Code(winit::keyboard::KeyCode::Backspace)
+                    && self.host.open()
+                {
+                    self.host.backspace();
+                    return;
+                }
                 if let Some(code) = vk_code(event.physical_key) {
                     match event.state {
                         ElementState::Pressed => {
@@ -1404,6 +1427,41 @@ mod host_tests {
             host.pending_answer().map(|a| a.text),
             Some("guest".into()),
             "after dismissal the default is used"
+        );
+    }
+
+    /// Kills: prompt text that can only grow. Backspace (physical or
+    /// soft keyboard) must pop the last character from the edit field,
+    /// and a full-value replace (the web hidden input's `input` event,
+    /// which owns deletion/autocorrect) must not append.
+    #[test]
+    fn prompt_text_can_shrink_by_backspace_and_replace() {
+        let mut host = MobileHost::new();
+        let mut prompt = Message::message("Username:");
+        prompt.input = Some(Input::Text);
+        prompt.default = "guest".into();
+        let _ = host.ask(&prompt);
+        host.commit_text("Jose");
+        host.backspace();
+        assert_eq!(
+            host.pending_answer().map(|a| a.text),
+            Some("Jos".into()),
+            "backspace pops one character"
+        );
+        host.set_prompt_text("Ana");
+        assert_eq!(
+            host.pending_answer().map(|a| a.text),
+            Some("Ana".into()),
+            "full-value replace swaps the edit field"
+        );
+        host.backspace();
+        host.backspace();
+        host.backspace();
+        host.backspace();
+        assert_eq!(
+            host.pending_answer().map(|a| a.text),
+            Some("guest".into()),
+            "backspace past empty falls back to the default, never panics"
         );
     }
 }
