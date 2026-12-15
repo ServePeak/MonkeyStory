@@ -164,23 +164,78 @@ fn dispatch_inner(
         eprintln!("event {group}/{kind} on {def} ({id})");
     }
     let result = (|| {
-        for (list, jumps) in lists.iter() {
-            run_actions(world, list.as_slice(), jumps)?;
+        for (li, (list, jumps)) in lists.iter().enumerate() {
+            let r = run_actions_from(world, list.as_slice(), jumps, 0);
+            if r == Err(Error::DialogPending) {
+                if world.pending_dialog.is_none() {
+                    world.pending_dialog = Some(crate::message::PendingDialog {
+                        self_id: id,
+                        other_id: world.other_id,
+                        event: (group, kind as i32),
+                        program: None,
+                        index: 0,
+                        object,
+                        list: li,
+                        action: world.dialog_action_cursor,
+                        is_action_list: true,
+                    });
+                }
+                return Err(Error::DialogPending);
+            }
+            r?;
         }
         Ok(())
     })();
     if let Err(e) = &result {
-        let def = world
-            .objects
-            .get(object)
-            .map(|d| d.name.clone())
-            .unwrap_or_default();
-        eprintln!("event {group}/{kind} on {def} ({id}): {e}");
+        if *e != Error::DialogPending {
+            let def = world
+                .objects
+                .get(object)
+                .map(|d| d.name.clone())
+                .unwrap_or_default();
+            eprintln!("event {group}/{kind} on {def} ({id}): {e}");
+        }
     }
     world.self_id = saved;
     world.current_event = saved_event;
     world.event_depth -= 1;
     result
+}
+
+/// Resume a suspended DnD action list at `action` in list `list` of the
+/// event `(group, kind)` for `object`, then continue with the remaining
+/// lists. The stashed `dialog_answer` is consumed by the re-run action.
+pub fn resume_actions(
+    world: &mut World,
+    object: usize,
+    event: (u32, i32),
+    list: usize,
+    action: usize,
+) -> Result<(), Error> {
+    let (group, kind) = (event.0, event.1.max(0) as u32);
+    let lists = world.action_lists(object, group, kind);
+    for (li, (l, jumps)) in lists.iter().enumerate().skip(list) {
+        let from = if li == list { action } else { 0 };
+        let r = run_actions_from(world, l.as_slice(), jumps, from);
+        if r == Err(Error::DialogPending) {
+            if world.pending_dialog.is_none() {
+                world.pending_dialog = Some(crate::message::PendingDialog {
+                    self_id: world.self_id,
+                    other_id: world.other_id,
+                    event,
+                    program: None,
+                    index: 0,
+                    object,
+                    list: li,
+                    action: world.dialog_action_cursor,
+                    is_action_list: true,
+                });
+            }
+            return Err(Error::DialogPending);
+        }
+        r?;
+    }
+    Ok(())
 }
 
 /// The action-list interpreter.
@@ -190,13 +245,16 @@ fn dispatch_inner(
 /// action whose `bool20` flag is set (`FUN_004b1d8c` reads CAction+0x11), not
 /// necessarily one whose name starts with `action_if`: the question actions
 /// use the same executor.
-fn run_actions(world: &mut World, actions: &[Action], jumps: &[u32]) -> Result<(), Error> {
-    let mut i = 0;
+
+fn run_actions_from(
+    world: &mut World,
+    actions: &[Action],
+    jumps: &[u32],
+    from: usize,
+) -> Result<(), Error> {
+    let mut i = from;
     while i < actions.len() {
-        // A destroy action does NOT end the list. The game's death chains rely
-        // on this: NUB!!!!!'s collision event kills itself and then creates
-        // Nubhit, whose Alarm 9 is what adds the experience. `World::destroy`
-        // keeps the record readable until the frame ends for exactly this.
+        world.dialog_action_cursor = i;
         i = dispatch_one(world, actions, i, jumps)?;
     }
     Ok(())
@@ -213,6 +271,7 @@ fn run_actions_slice(
 ) -> Result<(), Error> {
     let mut i = from;
     while i < to {
+        world.dialog_action_cursor = i;
         i = dispatch_one(world, actions, i, jumps)?;
     }
     Ok(())

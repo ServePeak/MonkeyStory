@@ -716,7 +716,7 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
         // answers yes.
         "action_if_question" => {
             let text = str_arg(args, 0);
-            let answer = world.messages.ask(&crate::message::Message::question(text));
+            let answer = world.ask_dialog(&crate::message::Message::question(text))?;
             world.dialog_closed();
             Ok(Value::Real(if answer.button == 1 { 1.0 } else { 0.0 }))
         }
@@ -945,7 +945,7 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             let text = runner_text_owned(str_arg(args, 0));
             // Two disjoint world fields: no clone of the font names and colours.
             world.messages.set_style(&world.message_style);
-            let answer = world.messages.ask(&crate::message::Message::message(text));
+            let answer = world.ask_dialog(&crate::message::Message::message(text))?;
             Ok(Value::Real(answer.button as f64))
         }
         _ => Err(Error::Message(Box::leak(

@@ -108,9 +108,26 @@ impl MobileHost {
 
     /// A tap or Enter closes the displayed box.
     fn dismiss(&self) {
+        self.typed.lock().clear();
         let mut state = self.shared.lock();
         state.current = None;
         state.typed.clear();
+    }
+    /// The answer the suspended dialog gets on dismissal: typed text
+    /// for prompts (falling back to the game's default), button 1.
+    fn pending_answer(&self) -> Option<Answer> {
+        let state = self.shared.lock();
+        let message = state.current.as_ref()?;
+        let text = if message.input.is_some() {
+            if state.typed.is_empty() {
+                message.default.clone()
+            } else {
+                state.typed.clone()
+            }
+        } else {
+            message.default.clone()
+        };
+        Some(Answer { button: 1, text })
     }
 
     fn commit_text(&self, text: &str) {
@@ -163,25 +180,24 @@ impl MobileHost {
 
 impl MessageHost for MobileHost {
     fn ask(&mut self, message: &Message) -> Answer {
+        // Deferring host: `ask_dialog` calls this only to publish; the
+        // real answer arrives via `pending_answer` on dismissal.
+        let seeded = if message.input.is_some() {
+            std::mem::take(&mut *self.typed.lock())
+        } else {
+            String::new()
+        };
         let mut state = self.shared.lock();
         state.seen.push(message.text.clone());
         state.current = Some(message.clone());
-        let typed = if message.input.is_some() {
-            let mut pending = self.typed.lock();
-            let pending = std::mem::take(&mut *pending);
-            if pending.is_empty() {
-                message.default.clone()
-            } else {
-                pending
-            }
-        } else {
-            message.default.clone()
-        };
-        state.typed = typed.clone();
+        state.typed = seeded;
         Answer {
             button: 0,
-            text: typed,
+            text: message.default.clone(),
         }
+    }
+    fn defers_answers(&self) -> bool {
+        true
     }
 
     fn set_style(&mut self, style: &Style) {
@@ -616,6 +632,19 @@ impl App {
         }
     }
 
+    /// Dismiss the open dialog with its pending answer and resume the
+    /// suspended statement (tap/Enter route here).
+    fn dismiss_dialog(&mut self) {
+        let Some(answer) = self.host.pending_answer() else {
+            self.host.dismiss();
+            return;
+        };
+        self.host.dismiss();
+        if let Some(scene) = self.scene.as_mut() {
+            let _ = scene.world.resume_dialog(answer);
+        }
+    }
+
     /// The window's pixels to the room's surface: the game's own
     /// coordinates the events read.
     /// The fitted stage rect `(x, y, w, h)` in window physical px:
@@ -821,8 +850,21 @@ impl App {
         // so opening/closing a message takes effect immediately.
         scene.world.skip_signature = !self.host.open() && !self.settings.is_open();
         // Settings open: the sim keeps running behind the panel
-        // (cursor follows the touch); the panel paints below.
-        let target = scene.step(&input);
+        // (cursor follows the touch); the panel paints below. A
+        // suspended dialog instead pauses the sim until dismissal
+        // resumes the asking statement (see `dismiss_dialog`); queued
+        // edges are drained so they cannot replay after resume.
+        let target = if scene.world.dialog_pending() {
+            input.pressed.clear();
+            input.released.clear();
+            input.mouse_pressed.clear();
+            input.mouse_released.clear();
+            input.wheel_up = false;
+            input.wheel_down = false;
+            None
+        } else {
+            scene.step(&input)
+        };
         // Read the flags after the frame: events dispatched during it are the
         // ones that requested the restart or quit.
         let restart = scene.world.restart;
@@ -1009,7 +1051,7 @@ impl ApplicationHandler for App {
                     && event.physical_key == PhysicalKey::Code(winit::keyboard::KeyCode::Enter)
                     && self.host.open()
                 {
-                    self.host.dismiss();
+                    self.dismiss_dialog();
                     return;
                 }
                 if let Some(code) = vk_code(event.physical_key) {
@@ -1040,7 +1082,7 @@ impl ApplicationHandler for App {
                 match state {
                     ElementState::Pressed => {
                         if self.host.open() {
-                            self.host.dismiss();
+                            self.dismiss_dialog();
                             return;
                         }
                         if self.mouse.insert(b) {
@@ -1062,7 +1104,7 @@ impl ApplicationHandler for App {
                 match touch.phase {
                     TouchPhase::Started => {
                         if self.host.open() {
-                            self.host.dismiss();
+                            self.dismiss_dialog();
                             return;
                         }
                         if self.mouse.insert(0) {
@@ -1280,18 +1322,32 @@ mod host_tests {
     }
 
     #[test]
-    fn a_prompt_uses_text_committed_since_it_was_asked() {
+    fn a_prompt_defers_until_dismissal_with_typed_or_default_text() {
         let mut host = MobileHost::new();
         let mut prompt = Message::message("Username:");
         prompt.input = Some(Input::Text);
         prompt.default = "guest".into();
         host.commit_text("Jos");
-        let answer = host.ask(&prompt);
-        assert_eq!(answer.text, "Jos", "IME text reaches get_string");
-        assert_eq!(host.shared.lock().typed, "Jos");
+        // Publishing only: the deferred answer arrives on dismissal.
+        let _ = host.ask(&prompt);
+        assert_eq!(
+            host.pending_answer().map(|a| a.text),
+            Some("Jos".into()),
+            "IME text typed before the prompt reaches the edit field"
+        );
+        host.commit_text("e");
+        assert_eq!(
+            host.pending_answer().map(|a| a.text),
+            Some("Jose".into()),
+            "text typed while the prompt is open appends"
+        );
         host.dismiss();
-        let answer = host.ask(&prompt);
-        assert_eq!(answer.text, "guest", "after dismissal the default is used");
+        let _ = host.ask(&prompt);
+        assert_eq!(
+            host.pending_answer().map(|a| a.text),
+            Some("guest".into()),
+            "after dismissal the default is used"
+        );
     }
 }
 

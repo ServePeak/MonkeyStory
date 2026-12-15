@@ -80,9 +80,26 @@ mod shell {
             self.shared.lock().current.is_some()
         }
         fn dismiss(&self) {
+            self.typed.lock().clear();
             let mut s = self.shared.lock();
             s.current = None;
             s.typed.clear();
+        }
+        /// The answer the suspended dialog gets on dismissal: typed text
+        /// for prompts (falling back to the game's default), button 1.
+        fn pending_answer(&self) -> Option<Answer> {
+            let s = self.shared.lock();
+            let message = s.current.as_ref()?;
+            let text = if message.input.is_some() {
+                if s.typed.is_empty() {
+                    message.default.clone()
+                } else {
+                    s.typed.clone()
+                }
+            } else {
+                message.default.clone()
+            };
+            Some(Answer { button: 1, text })
         }
         fn commit_text(&self, text: &str) {
             let mut typed = self.typed.lock();
@@ -128,24 +145,26 @@ mod shell {
 
     impl MessageHost for WebHost {
         fn ask(&mut self, message: &Message) -> Answer {
+            // Deferring host: `ask_dialog` calls this only to publish the
+            // message; the real answer arrives via `pending_answer` on
+            // dismissal and the suspended statement re-runs to consume it.
+            // Text typed before the prompt opened seeds the edit field.
+            let seeded = if message.input.is_some() {
+                std::mem::take(&mut *self.typed.lock())
+            } else {
+                String::new()
+            };
             let mut s = self.shared.lock();
             s.seen.push(message.text.clone());
             s.current = Some(message.clone());
-            let typed = if message.input.is_some() {
-                let pending = std::mem::take(&mut *self.typed.lock());
-                if pending.is_empty() {
-                    message.default.clone()
-                } else {
-                    pending
-                }
-            } else {
-                message.default.clone()
-            };
-            s.typed = typed.clone();
+            s.typed = seeded;
             Answer {
                 button: 0,
-                text: typed,
+                text: message.default.clone(),
             }
+        }
+        fn defers_answers(&self) -> bool {
+            true
         }
         fn set_style(&mut self, style: &Style) {
             self.shared.lock().style = style.clone();
@@ -501,6 +520,20 @@ mod shell {
             self.scene.as_ref().map(|s| s.surface).unwrap_or((640, 480))
         }
 
+        /// Dismiss the open dialog with its pending answer and resume the
+        /// suspended statement. Clicks/Enter route here so the player's
+        /// typed text reaches the game instead of an empty default.
+        fn dismiss_dialog(&mut self) {
+            let Some(answer) = self.host.pending_answer() else {
+                self.host.dismiss();
+                return;
+            };
+            self.host.dismiss();
+            if let Some(scene) = self.scene.as_mut() {
+                let _ = scene.world.resume_dialog(answer);
+            }
+        }
+
         /// One rAF tick: run up to `max_steps` fixed 30 Hz steps (Review
         /// Focus 1: a backgrounded tab resumes without a catch-up spiral),
         /// handle room change/restart/quit, paint the message overlay, and
@@ -525,7 +558,21 @@ mod shell {
                 self.next_step_ms = now_ms + seat;
             }
             let mut steps = 0;
-            while now_ms >= self.next_step_ms && steps < 3 {
+            // A suspended dialog (deferring host) pauses the sim: the box
+            // stays up and typing/clicks collect until dismissal resumes
+            // the asking statement. Re-anchor so no catch-up burst fires,
+            // and drain queued edges so they cannot replay as fresh
+            // presses after resume (held state and typed chars stay).
+            if scene.world.dialog_pending() {
+                self.next_step_ms = now_ms + seat;
+                self.pressed.clear();
+                self.released.clear();
+                self.mouse_pressed.clear();
+                self.mouse_released.clear();
+                self.wheel_up = false;
+                self.wheel_down = false;
+            }
+            while now_ms >= self.next_step_ms && steps < 3 && !scene.world.dialog_pending() {
                 let input = Input {
                     keys: self.keys.iter().copied().collect(),
                     pressed: std::mem::take(&mut self.pressed),
@@ -891,6 +938,10 @@ mod shell {
                     app.host.commit_text(&c.to_string());
                 }
             }
+            // Enter submits an open prompt/message, like the native modal.
+            if down && vk == 13 && app.host.open() {
+                app.dismiss_dialog();
+            }
         });
     }
 
@@ -928,7 +979,7 @@ mod shell {
                 let b = button as u32;
                 if down {
                     if app.host.open() {
-                        app.host.dismiss();
+                        app.dismiss_dialog();
                         return;
                     }
                     if app.mouse.insert(b) {

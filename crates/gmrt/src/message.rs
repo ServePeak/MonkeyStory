@@ -96,11 +96,49 @@ impl Answer {
     }
 }
 
+/// A dialog suspended by a deferring host. The shell pauses the sim while
+/// this is set, paints the message, and on dismissal resumes the stored
+/// continuation with `World::dialog_answer` stashed. Two continuations:
+/// a GML program + statement index (code actions, scripts reached from
+/// them, room creation code) or an event's action list + action index
+/// (DnD dialog actions). `self_id`/`other_id`/`event` re-bind on resume.
+#[derive(Debug, Clone)]
+pub struct PendingDialog {
+    /// The instance that asked; re-bound on resume.
+    pub self_id: i32,
+    pub other_id: i32,
+    /// Event `(group, kind)` the asking code ran in.
+    pub event: (u32, i32),
+    /// GML continuation: parsed program containing the asking statement.
+    pub program: Option<std::rc::Rc<Vec<gmvm::ast::Stmt>>>,
+    /// Statement index within `program` (top level only; dialogs nested in
+    /// blocks/loops re-run their enclosing statement).
+    pub index: usize,
+    /// DnD continuation: object slot whose lists were running.
+    pub object: usize,
+    /// Which list (index into the event's `action_lists`) was running.
+    pub list: usize,
+    /// Action index within that list that asked.
+    pub action: usize,
+    /// True when the continuation is a DnD action list, not a program.
+    pub is_action_list: bool,
+}
+
 /// Whoever shows the game's messages. The runtime waits for `ask` to return, so
 /// an implementation that never answers hangs the game exactly as the runner
 /// would.
 pub trait MessageHost: std::fmt::Debug {
     fn ask(&mut self, message: &Message) -> Answer;
+
+    /// Whether this host answers synchronously. Hosts that cannot block
+    /// (web/mobile: no resumable VM, events on the frame thread) return
+    /// `false`; the world then raises `DialogPending` from `ask_dialog`
+    /// instead of consuming an answer, records the suspended statement,
+    /// and the shell re-runs it with the player's answer on dismissal.
+    /// Synchronous hosts (native modal loop, headless) keep the default.
+    fn defers_answers(&self) -> bool {
+        false
+    }
 
     /// The look the world's `message_background`/`message_size`/font calls
     /// selected. The host owns the drawing, but the style belongs to the

@@ -68,7 +68,7 @@ pub fn paint_box(
                         let tx = (((x - x0) as f64 / bw as f64) * tex.width as f64) as u32;
                         let tx = tx.min(tex.width.saturating_sub(1)) as usize;
                         let at = row + tx * 4;
-                        if at + 4 <= px.len() {
+                        if at + 4 <= px.len() && px[at + 3] != 0 {
                             canvas.set(x as i64, y as i64, [px[at], px[at + 1], px[at + 2], 255]);
                         }
                     }
@@ -265,5 +265,63 @@ mod tests {
         // Box centred: (640-356)/2=142, (480-217)/2=131 (int div).
         assert_eq!(canvas.get(142, 131), BORDER, "corner is the form border");
         assert_eq!(canvas.get(200, 200), GROUND, "fallback ground inside");
+    }
+    /// Kills: painting a background's transparent texels with stored RGB
+    /// forced opaque — background87's junk RGB is bright green
+    /// ([29,230,168]), which bled green corners into every prompt.
+    #[test]
+    fn transparent_texels_keep_the_ground() {
+        use crate::texture::Texture;
+        let mut px = Vec::with_capacity(4 * 4 * 4);
+        for _y in 0..4 {
+            for x in 0..4 {
+                if x < 2 {
+                    px.extend_from_slice(&[29, 230, 168, 0]);
+                } else {
+                    px.extend_from_slice(&[10, 20, 30, 255]);
+                }
+            }
+        }
+        let tex = Texture::raw(4, 4, std::sync::Arc::from(px.into_boxed_slice()));
+        let backgrounds: crate::texture::BackgroundTable =
+            std::collections::BTreeMap::from([(87u32, tex)]).into();
+        let fonts: BTreeMap<i32, Arc<Font>> =
+            BTreeMap::from([(3, Arc::new(font_with("Arial", 10, 0)))]);
+        let style = Style {
+            background: Some(87),
+            width: 356,
+            height: 217,
+            text_font: ("Arial".into(), 10, 0, 0),
+            button_font: ("Arial".into(), 10, 0, 0),
+            alpha: 1.0,
+        };
+        let msg = Message::input("Username:", "", gmrt::message::Input::Text);
+        let mut canvas = Canvas::new(640, 480);
+        paint_box(
+            &mut canvas,
+            &msg,
+            &style,
+            &fonts,
+            Some(&backgrounds),
+            Some(""),
+        );
+        // Box at (142,131) size 356x217: left half samples transparent
+        // texels (ground kept), right half opaque (texture RGB painted).
+        assert_eq!(
+            canvas.get(200, 200),
+            GROUND,
+            "ground kept under transparent texels"
+        );
+        assert_eq!(
+            canvas.get(400, 200),
+            [10, 20, 30, 255],
+            "opaque texel painted"
+        );
+        let green = canvas
+            .pixels
+            .chunks_exact(4)
+            .filter(|p| *p == [29, 230, 168, 255])
+            .count();
+        assert_eq!(green, 0, "no junk green RGB leaked");
     }
 }

@@ -18,4 +18,12 @@ pub enum Error {
     Parse { pos: usize, what: String },
     #[error("division by zero")]
     DivisionByZero,
+    /// Control-flow signal, not a failure: a host that cannot answer a
+    /// dialog synchronously (web/mobile) raised it from `ask` to abort the
+    /// current statement. The runtime stores the statement and re-runs it
+    /// once the player answers. Propagates like an error; callers that do
+    /// not defer dialogs must treat it as "no answer yet", never as a
+    /// script fault.
+    #[error("dialog pending")]
+    DialogPending,
 }

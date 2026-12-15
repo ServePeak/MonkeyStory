@@ -103,7 +103,12 @@ pub(crate) fn draw_box(
                         let tx = ((x as f64 / box_w as f64 * tex.width as f64) as u32)
                             .min(tex.width.saturating_sub(1))
                             as usize;
-                        dst[x * 4..x * 4 + 4].copy_from_slice(&src[tx * 4..tx * 4 + 4]);
+                        let src_px = &src[tx * 4..tx * 4 + 4];
+                        // Transparent texels keep the ground: their stored
+                        // RGB is junk (background87's is bright green).
+                        if src_px[3] != 0 {
+                            dst[x * 4..x * 4 + 4].copy_from_slice(src_px);
+                        }
                     }
                 }
             }

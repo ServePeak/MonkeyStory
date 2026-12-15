@@ -409,6 +409,17 @@ pub struct World {
     /// carries this across the room change and applies it after the room's
     /// Create/Room Start events, so the save wins over the room's defaults.
     pub pending_load: Option<crate::save::Save>,
+    /// A dialog suspended by a deferring host (web/mobile). The statement
+    /// that asked is stored whole (program + index) and re-run with the
+    /// player's answer once dismissed; see `World::ask_dialog`.
+    pub pending_dialog: Option<crate::message::PendingDialog>,
+    /// The player's answer for the suspended dialog, stashed by the shell
+    /// on dismissal and consumed by the re-run statement's builtin.
+    pub dialog_answer: Option<crate::message::Answer>,
+    /// Index of the DnD action currently executing (set by the action
+    /// runner before each `dispatch_one`); read when a dialog suspends
+    /// to record the resume point.
+    pub dialog_action_cursor: usize,
     /// The instance currently bound to `self` (0 when none).
     pub self_id: i32,
     pub other_id: i32,
@@ -660,6 +671,9 @@ impl Default for World {
             skip_pending_signature: None,
             frame_skipped: false,
             pending_load: None,
+            pending_dialog: None,
+            dialog_answer: None,
+            dialog_action_cursor: 0,
             self_id: 0,
             other_id: 0,
             event_depth: 0,

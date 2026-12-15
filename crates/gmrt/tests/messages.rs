@@ -186,6 +186,78 @@ fn the_load_objects_prompt_reaches_the_host() {
     );
 }
 
+/// Kills: a deferring host (web/mobile) answering `get_string` instantly
+/// with the empty default, so Load's `file_exists(load)` failed in the
+/// same statement and the "not a registered ID" box replaced the prompt
+/// before the player could type. The prompt must suspend the alarm: no
+/// branch runs until dismissal, and the typed answer then drives it.
+#[test]
+fn a_deferred_prompt_suspends_until_the_player_answers() {
+    #[derive(Debug, Clone, Default)]
+    struct DeferHost {
+        published: std::sync::Arc<parking_lot::Mutex<Vec<Message>>>,
+    }
+    impl MessageHost for DeferHost {
+        fn ask(&mut self, message: &Message) -> Answer {
+            self.published.lock().push(message.clone());
+            Answer {
+                button: 0,
+                text: String::new(),
+            }
+        }
+        fn defers_answers(&self) -> bool {
+            true
+        }
+    }
+    let _path = gmdata::fixtures::executable().expect("fixture present (G1: no vacuous skips)");
+    let game = common::game();
+    let room = game
+        .rooms
+        .iter()
+        .flatten()
+        .find(|r| r.name == "Monkey Story")
+        .expect("the title room");
+    let mut world = mkboot::world(&game, room).expect("a world");
+    mkboot::start(&mut world, room).expect("the room starts");
+    let host = DeferHost::default();
+    world.messages = Box::new(host.clone());
+    let dir = std::env::temp_dir().join("monkeystory-message-defer-test");
+    let _ = std::fs::create_dir_all(&dir);
+    world.audio_dir = dir;
+    let load_slot = *game.resources.get("Load").expect("the Load object") as usize;
+    let existing = world.live().find(|i| i.object == load_slot).map(|i| i.id);
+    let loader = match existing {
+        Some(id) => id,
+        None => world.create(load_slot),
+    };
+    // The alarm asks the prompt: the statement suspends (DialogPending is
+    // control flow, not a crash), exactly one message is published, and
+    // the error branch has NOT run yet.
+    let result = gmrt::events::dispatch(&mut world, loader, 2, 0);
+    assert_eq!(result, Err(gmvm::error::Error::DialogPending));
+    assert!(world.dialog_pending(), "the prompt is suspended");
+    {
+        let seen = host.published.lock();
+        assert_eq!(seen.len(), 1, "only the prompt, no error box: {seen:?}");
+        assert_eq!(seen[0].text, "Username:");
+    }
+    // The player types a name with no save and submits: the branch now
+    // runs and asks its own (second) dialog, which also suspends.
+    assert!(world.resume_dialog(Answer {
+        button: 1,
+        text: "nosuchuser".into()
+    }));
+    assert!(world.dialog_pending(), "the error box suspends too");
+    {
+        let seen = host.published.lock();
+        assert_eq!(seen.len(), 2, "prompt then error box: {seen:?}");
+        assert_eq!(seen[1].text, "");
+    }
+    // Dismissing the error box finishes the alarm with nothing pending.
+    assert!(world.resume_dialog(Answer::button(1)));
+    assert!(!world.dialog_pending());
+}
+
 /// Kills: keeping `message_background`/`message_size` in the world while the
 /// host draws with its own untouched default. The death panel lost
 /// `background85` and every NPC scroll lost Dialoger; the box was a plain

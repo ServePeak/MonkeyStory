@@ -114,6 +114,8 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             world.quit = false;
             world.room_change = None;
             world.pending_load = None;
+            world.pending_dialog = None;
+            world.dialog_answer = None;
             Ok(Value::Real(0.0))
         }
         "action_end_game" | "game_end" => {
@@ -126,6 +128,8 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             world.restart = false;
             world.room_change = None;
             world.pending_load = None;
+            world.pending_dialog = None;
+            world.dialog_answer = None;
             Ok(Value::Real(0.0))
         }
         // A 3D surface action: nothing to do in a 2D port.
@@ -143,6 +147,8 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             // same event: the warp wins and the dump is dropped.
             world.room_change = Some(target as i32);
             world.pending_load = None;
+            world.pending_dialog = None;
+            world.dialog_answer = None;
             Ok(Value::Real(0.0))
         }
         // `FUN_004e5794` / `FUN_004e571c`: walk the room order. At either end
@@ -170,6 +176,8 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             // of the order it latches the early-return word (-400) instead.
             // Either way a load requested earlier in this event is superseded.
             world.pending_load = None;
+            world.pending_dialog = None;
+            world.dialog_answer = None;
             Ok(Value::Real(0.0))
         }
         "room_goto_previous" | "action_previous_room" => {
@@ -186,6 +194,8 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             }
             // Same overwrite at the other end of the order.
             world.pending_load = None;
+            world.pending_dialog = None;
+            world.dialog_answer = None;
             Ok(Value::Real(0.0))
         }
         // The four readers, all defined on the room order (`FUN_004b0e78`
@@ -731,7 +741,7 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             let text = runner_text_owned(str_arg(args, 0));
             // Two disjoint world fields: no clone of the font names and colours.
             world.messages.set_style(&world.message_style);
-            let answer = world.messages.ask(&crate::message::Message::message(text));
+            let answer = world.ask_dialog(&crate::message::Message::message(text))?;
             world.dialog_closed();
             Ok(Value::Real(answer.button as f64))
         }
@@ -743,9 +753,7 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
                 .collect();
             // Two disjoint world fields: no clone of the font names and colours.
             world.messages.set_style(&world.message_style);
-            let answer = world
-                .messages
-                .ask(&crate::message::Message::extended(text, buttons));
+            let answer = world.ask_dialog(&crate::message::Message::extended(text, buttons))?;
             world.dialog_closed();
             Ok(Value::Real(answer.button as f64))
         }
@@ -753,7 +761,7 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             let text = str_arg(args, 0);
             // Two disjoint world fields: no clone of the font names and colours.
             world.messages.set_style(&world.message_style);
-            let answer = world.messages.ask(&crate::message::Message::question(text));
+            let answer = world.ask_dialog(&crate::message::Message::question(text))?;
             world.dialog_closed();
             // The runner's form returns the button, and GML sees 1 for the first.
             Ok(Value::Real(if answer.button == 1 { 1.0 } else { 0.0 }))
@@ -763,11 +771,11 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             let default = string_default(args, 1);
             // Two disjoint world fields: no clone of the font names and colours.
             world.messages.set_style(&world.message_style);
-            let answer = world.messages.ask(&crate::message::Message::input(
+            let answer = world.ask_dialog(&crate::message::Message::input(
                 prompt,
                 default,
                 crate::message::Input::Text,
-            ));
+            ))?;
             // The runner's `get_string` handler (`FUN_005647f0`) is the one
             // input dialog that calls `FUN_00513eb8` after the form closes;
             // `get_integer`'s (table_00564714) does not.
@@ -779,11 +787,11 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             let default = str_arg(args, 1);
             // Two disjoint world fields: no clone of the font names and colours.
             world.messages.set_style(&world.message_style);
-            let answer = world.messages.ask(&crate::message::Message::input(
+            let answer = world.ask_dialog(&crate::message::Message::input(
                 prompt,
                 default.clone(),
                 crate::message::Input::Number,
-            ));
+            ))?;
             let typed = if answer.text.trim().is_empty() {
                 default
             } else {

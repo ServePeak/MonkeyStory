@@ -35,6 +35,10 @@ pub struct Interp<'h> {
     /// Scripts by name. The runner resolves a name against the script table
     /// before the builtin table, so a script wins over a builtin of that name.
     pub scripts: std::rc::Rc<std::collections::HashMap<String, std::rc::Rc<Vec<Stmt>>>>,
+    /// Index of the top-level statement currently executing (or the one
+    /// that aborted with `DialogPending`). The world layer reads it to
+    /// resume a suspended dialog statement.
+    pub current_stmt: usize,
 }
 
 thread_local! {
@@ -65,12 +69,19 @@ impl<'h> Interp<'h> {
             args_scratch: Vec::new(),
             depth: 0,
             scripts: empty_scripts(),
+            current_stmt: 0,
         }
     }
 
     /// Run a program. `exit` ends it; `return` yields its value.
     pub fn run(&mut self, program: &[Stmt]) -> Result<Value, Error> {
-        for s in program {
+        self.run_from(program, 0)
+    }
+
+    /// Run statements from `from` to the end of `program`.
+    pub fn run_from(&mut self, program: &[Stmt], from: usize) -> Result<Value, Error> {
+        for (idx, s) in program.iter().enumerate().skip(from) {
+            self.current_stmt = idx;
             match self.exec(s)? {
                 Signal::Normal => {}
                 Signal::Exit => break,

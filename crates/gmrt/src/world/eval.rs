@@ -111,8 +111,22 @@ impl World {
             interp.vars.push_frame(gmvm::interp::argument_frame(args));
         }
         let result = interp.run(&program);
+        let stmt = interp.current_stmt;
         let mut scope = std::mem::replace(&mut interp.vars, gmvm::scope::Scope::new());
         self.return_scope(&mut scope);
+        if result == Err(Error::DialogPending) && self.pending_dialog.is_none() {
+            self.pending_dialog = Some(crate::message::PendingDialog {
+                self_id: self.self_id,
+                other_id: self.other_id,
+                event: self.current_event,
+                program: Some(std::rc::Rc::clone(&program)),
+                index: stmt,
+                object: 0,
+                list: 0,
+                action: 0,
+                is_action_list: false,
+            });
+        }
         result
     }
 
@@ -145,7 +159,7 @@ impl World {
     /// In the runner this is the room's `code` string, compiled and run once
     /// when the room is entered.
     pub fn run_code(&mut self, source: &str) -> Result<Value, Error> {
-        let program = gmvm::parser::parse(source)?;
+        let program = std::rc::Rc::new(gmvm::parser::parse(source)?);
         let scripts = self.scripts.clone();
         let saved = self.self_id;
         self.self_id = 0;
@@ -155,8 +169,22 @@ impl World {
             interp.scripts = scripts;
             interp.vars = scope;
             let r = interp.run(&program);
+            let stmt = interp.current_stmt;
             let mut scope = std::mem::replace(&mut interp.vars, gmvm::scope::Scope::new());
             self.return_scope(&mut scope);
+            if r == Err(Error::DialogPending) && self.pending_dialog.is_none() {
+                self.pending_dialog = Some(crate::message::PendingDialog {
+                    self_id: 0,
+                    other_id: self.other_id,
+                    event: self.current_event,
+                    program: Some(std::rc::Rc::clone(&program)),
+                    index: stmt,
+                    object: 0,
+                    list: 0,
+                    action: 0,
+                    is_action_list: false,
+                });
+            }
             r
         };
         self.self_id = saved;
@@ -196,5 +224,82 @@ impl World {
         };
         self.self_id = saved;
         result
+    }
+}
+
+impl World {
+    /// Ask the message host, honouring a deferring host: when the shell
+    /// stashed the player's answer (`dialog_answer`), consume and return
+    /// it without asking again (this is the re-run statement); when the
+    /// host defers, publish the message and abort with `DialogPending`
+    /// (the runner that started this statement records the continuation).
+    /// Synchronous hosts answer directly, exactly as before.
+    pub fn ask_dialog(
+        &mut self,
+        message: &crate::message::Message,
+    ) -> Result<crate::message::Answer, Error> {
+        if let Some(answer) = self.dialog_answer.take() {
+            return Ok(answer);
+        }
+        if self.messages.defers_answers() {
+            let _ = self.messages.ask(message);
+            return Err(Error::DialogPending);
+        }
+        Ok(self.messages.ask(message))
+    }
+
+    /// Resume a suspended dialog after the shell dismissed it with
+    /// `answer`. Re-runs the stored statement or action with the answer
+    /// stashed. Returns `false` when no dialog is pending. A further
+    /// dialog in the same continuation re-suspends.
+    pub fn resume_dialog(&mut self, answer: crate::message::Answer) -> bool {
+        let Some(pending) = self.pending_dialog.take() else {
+            return false;
+        };
+        self.dialog_answer = Some(answer);
+        let saved_self = std::mem::replace(&mut self.self_id, pending.self_id);
+        let saved_other = std::mem::replace(&mut self.other_id, pending.other_id);
+        let saved_event = std::mem::replace(&mut self.current_event, pending.event);
+        if pending.is_action_list {
+            let _ = crate::events::resume_actions(
+                self,
+                pending.object,
+                pending.event,
+                pending.list,
+                pending.action,
+            );
+        } else if let Some(program) = &pending.program {
+            let scripts = self.scripts.clone();
+            let scope = self.take_scope();
+            let mut interp = gmvm::interp::Interp::new(self);
+            interp.scripts = scripts;
+            interp.vars = scope;
+            let result = interp.run_from(program, pending.index);
+            let stmt = interp.current_stmt;
+            let mut scope = std::mem::replace(&mut interp.vars, gmvm::scope::Scope::new());
+            self.return_scope(&mut scope);
+            if result == Err(Error::DialogPending) && self.pending_dialog.is_none() {
+                self.pending_dialog = Some(crate::message::PendingDialog {
+                    self_id: pending.self_id,
+                    other_id: pending.other_id,
+                    event: pending.event,
+                    program: pending.program.clone(),
+                    index: stmt,
+                    object: pending.object,
+                    list: pending.list,
+                    action: pending.action,
+                    is_action_list: false,
+                });
+            }
+        }
+        self.self_id = saved_self;
+        self.other_id = saved_other;
+        self.current_event = saved_event;
+        true
+    }
+
+    /// Whether a dialog is suspended awaiting the player.
+    pub fn dialog_pending(&self) -> bool {
+        self.pending_dialog.is_some()
     }
 }

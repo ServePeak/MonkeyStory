@@ -153,6 +153,7 @@ fn paint_background(canvas: &mut Canvas, panel: Rect, backgrounds: Option<&Backg
         stroke_rect(canvas, panel, BORDER);
         return;
     };
+    fill_rect(canvas, panel, FALLBACK_PANEL);
     // The runner stretches `message_background` to the box size
     // (`draw_box`'s sampling): nearest-neighbour over the panel.
     let px = tex.pixels();
@@ -167,7 +168,7 @@ fn paint_background(canvas: &mut Canvas, panel: Rect, backgrounds: Option<&Backg
             let tx = (((x - x0) as f64 / panel.w.max(1.0)) * tw) as i64;
             let tx = tx.clamp(0, tex.width as i64 - 1);
             let at = row + tx as usize * 4;
-            if at + 4 <= px.len() {
+            if at + 4 <= px.len() && px[at + 3] != 0 {
                 canvas.set(x, y, [px[at], px[at + 1], px[at + 2], 255]);
             }
         }
