@@ -158,22 +158,26 @@ async function mirrorSaves() {
 // state in localStorage (`monkeystory-resolution`, plain id) — never
 // a save slot, so export/transfer/cloud cannot pick it up.
 //
-// Dynamic (default) is the pre-existing physical 1:1 rule at every
-// zoom: CSS = backing / (devicePixelRatio x visualViewport.scale),
-// re-evaluated every frame (zoom changes do not reliably fire
-// resize; Chromium fires none on DSF-only changes — measured).
+// The mode picks a *physical* target size (device pixels); CSS is
+// then physical / (DPR x visualViewport.scale) — the zoom-fix
+// divisor from main, applied underneath every mode so browser zoom
+// and display scaling never change the painted physical size.
 // visualViewport.scale carries Safari-style percent zoom where DPR
 // stays at the display scale; it is 1 for Chromium page zoom
-// (verified DSF 0.3..3), so multiplying is a no-op there. When the
-// window is smaller than that 1:1 size, Dynamic letterbox-fits the
-// window instead of overflowing off-screen (HunterStory's css_fit
-// clamp, kept; its stretch-vs-letterbox input mismatch is not
-// repeated because surfacePos uses the live rect in all modes).
+// (verified DSF 0.3..3), so multiplying is a no-op there.
+// Re-evaluated every frame (zoom changes do not reliably fire
+// resize; Chromium fires none on DSF-only changes — measured).
 //
-// Fixed 1x displays at exactly the backing size in CSS px; 2x at
-// exactly double (HunterStory's css_fit_size semantics: zoom- and
-// DPR-independent). Both clamp to the window (aspect preserved) so
-// a small window shrinks instead of cropping.
+//   1x:      physical = backing x 1
+//   2x:      physical = backing x 2
+//   Dynamic: physical = largest letterbox fit of the backing into
+//            the window's physical box, integer-stepped when the
+//            fit allows >= 1x (crisp pixels), fractional fit below
+//            1x (small window). Always fits; never crops.
+//
+// Fixed modes clamp to the window's physical box (aspect preserved)
+// so a small window shrinks instead of cropping — past the clamp a
+// fixed mode is no longer at its nominal size, by necessity.
 // Centering: translate(-50%,-50%) from left/top 50%; fitCanvas runs
 // at script start so the black loading canvas is centred from
 // first paint.
@@ -207,24 +211,28 @@ function fitCanvas() {
   const dpr = window.devicePixelRatio || 1;
   const vv = window.visualViewport ? window.visualViewport.scale : 1;
   const k = dpr * vv;
-  const factor = resMode === RES_1X ? 1 : resMode === RES_2X ? 2 : 0;
-  // Ideal CSS size. Fixed modes are exact CSS pixels (backing x
-  // factor, zoom/DPR-independent, HunterStory's css_fit_size).
-  // Dynamic is physical 1:1 through the live DPR x vv divisor.
-  let cw, ch;
-  if (factor > 0) {
-    cw = bw * factor; ch = bh * factor;
+  // Window box in physical px (16px page margin, in CSS px before
+  // the DPR x vv conversion): the fit/clamp budget for every mode.
+  const boxW = Math.max(1, window.innerWidth - 16) * k;
+  const boxH = Math.max(1, window.innerHeight - 16) * k;
+  // Physical target size per mode.
+  let pw, ph;
+  if (resMode === RES_DYNAMIC) {
+    const fit = Math.min(boxW / bw, boxH / bh);
+    const step = fit >= 1 ? Math.floor(fit) : fit;
+    pw = Math.max(1, Math.floor(bw * step));
+    ph = Math.max(1, Math.floor(bh * step));
   } else {
-    cw = Math.max(1, Math.round(bw / k)); ch = Math.max(1, Math.round(bh / k));
+    const factor = resMode === RES_1X ? 1 : 2;
+    pw = bw * factor; ph = bh * factor;
+    if (pw > boxW || ph > boxH) {
+      const s = Math.min(boxW / pw, boxH / ph);
+      pw = Math.max(1, Math.floor(pw * s)); ph = Math.max(1, Math.floor(ph * s));
+    }
   }
-  // Clamp to the window box (16px page margin), aspect preserved:
-  // a fixed mode on a small window shrinks instead of cropping,
-  // and Dynamic never overflows off-screen.
-  const maxW = Math.max(1, window.innerWidth - 16), maxH = Math.max(1, window.innerHeight - 16);
-  if (cw > maxW || ch > maxH) {
-    const s = Math.min(maxW / cw, maxH / ch);
-    cw = Math.max(1, Math.floor(cw * s)); ch = Math.max(1, Math.floor(ch * s));
-  }
+  // Physical -> CSS through the live zoom-fix divisor, so the
+  // painted physical size is zoom/DPI-independent in every mode.
+  const cw = Math.max(1, Math.round(pw / k)), ch = Math.max(1, Math.round(ph / k));
   canvas.style.width = cw + 'px';
   canvas.style.height = ch + 'px';
   canvas.style.transform = 'translate(-50%, -50%)';

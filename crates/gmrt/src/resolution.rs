@@ -26,8 +26,10 @@
 //!   sim surface is always the view port (the game is drawn at
 //!   1x into `Canvas`), and only the *presentation* rectangle
 //!   changes. Presentation is computed per shell from live platform
-//!   metrics (web: `backing / (DPR x visualViewport.scale)`; native
-//!   minifb: `Scale::X1/X2` window + scaled mouse) — no cached
+//!   metrics (web: physical target per mode — fixed multiples of the
+//!   backing store, Dynamic the largest window fit — converted to
+//!   CSS through the live `DPR x visualViewport.scale` divisor;
+//!   native minifb: `Scale::X1/X2` window + scaled mouse) — no cached
 //!   scale factor is ever reused across a zoom/DPI change.
 //!
 //! The surface and the game's own coordinates never change with the
@@ -42,8 +44,9 @@ pub const RES_1X: u8 = 0;
 pub const RES_2X: u8 = 1;
 pub const RES_DYNAMIC: u8 = 2;
 
-/// Default mode on a fresh install (Dynamic: today's behaviour — web
-/// physical 1:1 at every zoom, native window at the surface size).
+/// Default mode on a fresh install (Dynamic: fit the window — web
+/// letterbox-fits the browser window; native window at the surface
+/// size, OS/WM resize owned by the user).
 pub const RES_DEFAULT: u8 = RES_DYNAMIC;
 
 /// Normalise any persisted id: valid `0..=2` pass through; anything
@@ -120,8 +123,8 @@ pub fn store_res_scale_at(dir: &Path, id: u8) {
 
 /// Letterbox fit of a `(sw, sh)` stage into a `(cw, ch)` box: returns
 /// `(scale, offset_x, offset_y)` centring the stage. Shared geometry
-/// for every shell that letterboxes (mobile always; web Dynamic when
-/// the window is smaller than the stage would be at 1:1). One
+/// for every shell that letterboxes (mobile always; web Dynamic —
+/// its largest window fit, see `web/index.html` `fitCanvas`). One
 /// implementation so display and input mapping cannot drift apart —
 /// the failure that broke HunterStory's first blit (stretch shader
 /// vs letterbox input math).
