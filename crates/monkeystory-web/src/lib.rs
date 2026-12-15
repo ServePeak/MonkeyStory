@@ -422,6 +422,12 @@ mod shell {
         /// `u64::MAX`. Set instead of `quit` when the quit lands;
         /// `confirm_quit` resolves it (see the exported ABI below).
         quit_pending: bool,
+        /// In-game Settings panel (0.3.1): state/geometry in
+        /// `gmrt::settings`, paint in `gmgfx::settings_paint`. While
+        /// open the sim is suspended (like `quit_pending`) and the
+        /// panel paints over the last frame; clicks arrive via
+        /// `settings_click` and return an action id for the page.
+        settings: gmrt::settings::Settings,
         /// True once at least one real present has filled `rgba` (the
         /// zero-step present skip in `tick` must never skip the first).
         presented_once: bool,
@@ -451,6 +457,7 @@ mod shell {
                 next_step_ms: 0.0,
                 quit: false,
                 quit_pending: false,
+                settings: gmrt::settings::Settings::new(true, "Dynamic"),
                 presented_once: false,
                 rgba: Vec::new(),
             }
@@ -525,6 +532,21 @@ mod shell {
             ) else {
                 return !self.quit;
             };
+            if self.settings.is_open() {
+                // Panel open: sim suspended; paint the panel over the
+                // last frame (host paint, like the message overlay).
+                let font = scene.renderer.fonts.get(&0).map(|f| Arc::clone(f));
+                if let Some(font) = font.as_deref() {
+                    gmgfx::settings_paint::paint_settings(
+                        &mut scene.renderer.canvas,
+                        font,
+                        &self.settings,
+                    );
+                }
+                self.present_rgba();
+                self.presented_once = true;
+                return !self.quit;
+            }
             let speed = room_ref(game, scene.slot).speed.max(1) as f64;
             let seat = 1000.0 / speed;
             if self.next_step_ms == 0.0 {
@@ -587,8 +609,8 @@ mod shell {
                 // Fell behind by more than the cap: re-anchor (Review Focus 1).
                 self.next_step_ms = now_ms + seat;
             }
-            // Message overlay painted into the canvas before present (mobile
-            // parity; never into the recorded draw list).
+            // Message + Settings overlays painted into the canvas before
+            // present (mobile parity; never into the recorded draw list).
             // Zero-step present skip (P142 gate design, landed): a tick
             // that ran no simulation step cannot have changed the canvas,
             // and with no message open the overlay paints nothing, so the
@@ -596,11 +618,23 @@ mod shell {
             // The canvas only changes inside `scene.step` or an open
             // message's overlay, so both gates are exact; after the first
             // real present the stale `rgba` bytes are the correct frame.
+            // The Settings affordance button paints here too (closed
+            // panel): while enabled, idle frames re-present so the
+            // button stays — the presented buffer is host paint over
+            // the sim canvas, fingerprint-excluded by construction
+            // (signature covers sim ops, not this paint).
             let message_open = self.host.open();
             if steps > 0 || message_open || !self.presented_once {
                 let font = scene.renderer.fonts.get(&0).map(|f| Arc::clone(f));
                 self.host
                     .overlay(&mut scene.renderer.canvas, font.as_deref());
+                if let Some(font) = font.as_deref() {
+                    gmgfx::settings_paint::paint_settings(
+                        &mut scene.renderer.canvas,
+                        font,
+                        &self.settings,
+                    );
+                }
                 self.present_rgba();
                 self.presented_once = true;
             }
@@ -702,6 +736,66 @@ mod shell {
                 app.next_step_ms = 0.0;
             }
         });
+    }
+
+    /// Settings panel (0.3.1): open it (sim suspends in `tick`).
+    /// The page calls this when its canvas click lands in the
+    /// affordance rect (geometry from `gmrt::settings::button_rect`,
+    /// mirrored in JS) or via its Settings toolbar button.
+    #[wasm_bindgen]
+    pub fn settings_open() {
+        with_app(|app| app.settings.open());
+    }
+
+    /// Close the panel and resume (re-anchor the step clock).
+    #[wasm_bindgen]
+    pub fn settings_close() {
+        with_app(|app| {
+            app.settings.close();
+            app.next_step_ms = 0.0;
+        });
+    }
+
+    /// Sync the resolution label the panel shows (page owns the mode).
+    #[wasm_bindgen]
+    pub fn settings_set_resolution(label: &str) {
+        with_app(|app| app.settings.res_label = label.to_string());
+    }
+
+    /// Panel click at surface coords → action id the page executes:
+    /// 0 none, 1 cycle-resolution, 2 export-save, 3 import-save,
+    /// 4 export-code, 5 import-code, 6 cloud-upload,
+    /// 7 cloud-download, 8 close. Mirrors `gmrt::settings::SettingsAction`.
+    #[wasm_bindgen]
+    pub fn settings_click(x: f64, y: f64) -> u8 {
+        with_app(|app| {
+            if !app.settings.is_open() {
+                return 0;
+            }
+            let (w, h) = app.surface_size();
+            let action = app.settings.click(x, y, w as f64, h as f64);
+            if !app.settings.is_open() {
+                app.next_step_ms = 0.0;
+            }
+            match action {
+                None => 0,
+                Some(gmrt::settings::SettingsAction::CycleResolution) => 1,
+                Some(gmrt::settings::SettingsAction::ExportSave) => 2,
+                Some(gmrt::settings::SettingsAction::ImportSave) => 3,
+                Some(gmrt::settings::SettingsAction::ExportCode) => 4,
+                Some(gmrt::settings::SettingsAction::ImportCode) => 5,
+                Some(gmrt::settings::SettingsAction::CloudUpload) => 6,
+                Some(gmrt::settings::SettingsAction::CloudDownload) => 7,
+                Some(gmrt::settings::SettingsAction::Close) => 8,
+            }
+        })
+        .unwrap_or(0)
+    }
+
+    /// Is the Settings button visible (enabled, panel closed)?
+    #[wasm_bindgen]
+    pub fn settings_button_visible() -> bool {
+        with_app(|app| app.settings.button_visible()).unwrap_or(false)
     }
 
     /// The RGBA present buffer after `frame` (BGRA canvas swizzled).

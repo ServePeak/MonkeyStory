@@ -209,6 +209,17 @@ function cycleResolution() {
   try { localStorage.setItem(RES_KEY, String(resMode)); } catch {}
   refreshResButton();
   fitCanvas();
+  syncSettingsLabel();
+}
+// Settings panel (0.3.1): the in-canvas button rect mirrors
+// gmrt::settings::button_rect (top-right, 110x24 at 8px inset).
+// The panel itself is painted by wasm (gmgfx::settings_paint);
+// this page only routes clicks and executes actions.
+function settingsButtonRect() {
+  return { x: canvas.width - 110 - 8, y: 8, w: 110, h: 24 };
+}
+function syncSettingsLabel() {
+  try { if (booted) wasm.settings_set_resolution(resLabel()); } catch {}
 }
 refreshResButton();
 document.getElementById('btn-resolution').addEventListener('click', cycleResolution);
@@ -312,14 +323,99 @@ function surfacePos(e) {
     e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom,
   ];
 }
-addEventListener('keydown', (e) => { if (booted && !quitDialog.open) { wasm.on_key(e.code, true); wasm.unlock_audio(); } if (['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space'].includes(e.code)) e.preventDefault(); });
-addEventListener('keyup', (e) => { if (booted && !quitDialog.open) wasm.on_key(e.code, false); });
+// Key trapping (0.3.1, maximum-feasible): while booted and no dialog
+// is open, game-bound keys never reach the browser chrome — capture
+// phase + preventDefault stops Tab focus walks, Space/Arrow scrolling,
+// F-key browser actions, and Alt-menu activation. Modifier chords
+// that include a game key (Ctrl/Alt/Cmd + arrow/letter) are trapped
+// too, so e.g. Ctrl+Arrow can't switch browser spaces from the game.
+// Honest limits (browser/OS-owned, unstoppable from JS): Cmd/Ctrl+Tab
+// tab-switch, Cmd/Ctrl+W close, Cmd/Ctrl+R reload, Cmd+Space Spotlight,
+// Ctrl+Option+Arrow Spaces on macOS Safari (OS-level, never reaches
+// the page) — those stay with the platform, documented in the commit.
+const TRAP_CODES = new Set([
+  'ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space','Tab',
+  'Backspace','Delete','Insert','Home','End','PageUp','PageDown',
+  'F1','F2','F3','F4','F5','F6','F7','F8','F9','F10','F11','F12','F13','F14','F15',
+]);
+function trapKey(e) {
+  if (!booted || quitDialog.open || settingsPanelOpen()) return false;
+  if (TRAP_CODES.has(e.code)) return true;
+  // Modifier chords on a game-bound key: trap so the browser/OS
+  // shortcut doesn't fire instead of the game reading the chord.
+  if ((e.ctrlKey || e.altKey || e.metaKey) && e.code && e.code !== 'ControlLeft' && e.code !== 'ControlRight' && e.code !== 'AltLeft' && e.code !== 'AltRight' && e.code !== 'MetaLeft' && e.code !== 'MetaRight') {
+    // Letters/digits/arrows under modifiers are game input (jump =
+    // Alt, run = Shift, chords read via keyboard_check). Browser-
+    // reserved combos (Ctrl+T/W/R, Cmd+Q...) still belong to the
+    // browser — preventDefault cannot stop them anyway.
+    if (/^(Key|Digit|Numpad|Arrow)/.test(e.code)) return true;
+  }
+  if (e.altKey && (e.code === 'AltLeft' || e.code === 'AltRight')) return true;
+  return false;
+}
+addEventListener('keydown', (e) => {
+  if (e.code === 'Escape' && settingsPanelOpen()) {
+    settingsOpenJs = false;
+    try { wasm.settings_close(); } catch {}
+    e.preventDefault();
+    return;
+  }
+  if (booted && !quitDialog.open && !settingsPanelOpen()) {
+    wasm.on_key(e.code, true); wasm.unlock_audio();
+    if (trapKey(e)) e.preventDefault();
+  }
+}, true);
+addEventListener('keyup', (e) => {
+  if (booted && !quitDialog.open && !settingsPanelOpen()) {
+    wasm.on_key(e.code, false);
+    if (trapKey(e)) e.preventDefault();
+  }
+}, true);
 canvas.addEventListener('pointermove', (e) => { if (!booted || quitDialog.open) return; const [x,y,inside] = surfacePos(e); wasm.on_mouse(x, y, -1, false, inside); });
-canvas.addEventListener('pointerdown', (e) => { if (!booted || quitDialog.open) return; const [x,y,inside] = surfacePos(e); wasm.unlock_audio(); wasm.on_mouse(x, y, e.button, true, inside); });
-canvas.addEventListener('pointerup', (e) => { if (!booted || quitDialog.open) return; const [x,y,inside] = surfacePos(e); wasm.on_mouse(x, y, e.button, false, inside); });
-canvas.addEventListener('pointerleave', (e) => { if (!booted || quitDialog.open) return; const [x,y] = surfacePos(e); wasm.on_mouse(x, y, -1, false, false); });
-canvas.addEventListener('wheel', (e) => { if (booted && !quitDialog.open) wasm.on_wheel(e.deltaY); }, { passive: true });
+canvas.addEventListener('pointerdown', (e) => {
+  if (!booted || quitDialog.open) return;
+  const [x, y, inside] = surfacePos(e);
+  wasm.unlock_audio();
+  // Settings (0.3.1): while the panel is open, clicks belong to it;
+  // while closed, a press inside the in-canvas button opens it
+  // instead of reaching the game.
+  try {
+    if (wasm.settings_button_visible() || settingsPanelOpen()) {
+      const b = settingsButtonRect();
+      const inBtn = x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h;
+      if (!settingsPanelOpen() && inBtn && e.button === 0) {
+        settingsOpenJs = true;
+        wasm.settings_open();
+        return;
+      }
+      if (settingsPanelOpen()) {
+        runSettingsClick(wasm.settings_click(x, y));
+        return;
+      }
+    }
+  } catch {}
+  wasm.on_mouse(x, y, e.button, true, inside);
+});
+canvas.addEventListener('pointerup', (e) => { if (!booted || quitDialog.open || settingsPanelOpen()) return; const [x,y,inside] = surfacePos(e); wasm.on_mouse(x, y, e.button, false, inside); });
+canvas.addEventListener('pointerleave', (e) => { if (!booted || quitDialog.open || settingsPanelOpen()) return; const [x,y] = surfacePos(e); wasm.on_mouse(x, y, -1, false, false); });
+canvas.addEventListener('wheel', (e) => { if (booted && !quitDialog.open && !settingsPanelOpen()) wasm.on_wheel(e.deltaY); }, { passive: true });
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+// ---- settings panel glue (0.3.1)
+let settingsOpenJs = false;
+function settingsPanelOpen() { return settingsOpenJs; }
+function runSettingsClick(id) {
+  // ids mirror gmrt::settings::SettingsAction (see settings_click ABI).
+  if (id === 0) return;
+  if (id === 1) { cycleResolution(); return; } // stays open, new label paints
+  settingsOpenJs = false;
+  const click = (sel) => { const el = document.getElementById(sel); if (el) el.click(); };
+  if (id === 2) click('btn-export');
+  else if (id === 3) click('btn-import');
+  else if (id === 4 || id === 5) click('btn-code');
+  else if (id === 6) click('btn-cloud-save');
+  else if (id === 7) click('btn-cloud-load');
+  else if (id === 8) { try { wasm.settings_close(); } catch {} }
+}
 
 // ---- save export / import / transfer code / cloud (Google Drive appDataFolder)
 const SLOT_KEY = 'monkeystory-slot';

@@ -69,6 +69,8 @@ pub fn vk_from_code(code: &str) -> Option<u32> {
         "F13" => 124,
         "F14" => 125,
         "F15" => 126,
+        "MetaLeft" => 91,
+        "MetaRight" => 92,
         "PageUp" => 33,
         "PageDown" => 34,
         "End" => 35,

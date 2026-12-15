@@ -531,9 +531,26 @@ fn window_scale_for(mode: u8) -> Scale {
 /// mode's scale. Every window the shell builds (initial, room-change
 /// rebuild, F8 rebuild) goes through here so the mode cannot drift
 /// between creation sites.
+/// Creation scale factor of the live window (macOS in-place resize
+/// gate): set here, at the single options funnel every Window::new
+/// site goes through, so boot/rebuild/F8 creations cannot drift.
+/// Default 1 matches the X1/Dynamic windows in-place resize assumes
+/// before any 2x window exists.
+#[cfg(target_os = "macos")]
+static CREATION_FACTOR: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
+
 fn window_options_for(mode: u8) -> WindowOptions {
+    #[cfg(target_os = "macos")]
+    CREATION_FACTOR.store(
+        gmrt::resolution::res_scale_factor(mode).max(1) as usize,
+        std::sync::atomic::Ordering::SeqCst,
+    );
     WindowOptions {
         scale: window_scale_for(mode),
+        // macOS in-place resize needs a resizable window for
+        // setFrame: to take effect (see macos_resize_window_in_place).
+        #[cfg(target_os = "macos")]
+        resize: true,
         ..window_options()
     }
 }
@@ -1099,6 +1116,137 @@ fn metal_view_draw(_win: &Window) -> bool {
     true
 }
 
+/// Resize the existing macOS window in place to a new surface size
+/// (0.3.1): destroying and recreating the `NSWindow` on every surface
+/// change (title 640x480 -> cage 640x550 on Play) read as a full game
+/// restart — new window, `makeKeyAndOrderFront`, focus churn, gray
+/// flash. minifb 0.28 has no `set_size`, but its macOS Metal view is
+/// buffer-size-generic (`drawInMTKView` reallocates the texture when
+/// the buffer outgrows it, and `update_with_buffer` accepts any dims),
+/// and mouse coordinates come from `mouseLocationOutsideOfEventStream`
+/// minus the window origin — so keeping the window and only changing
+/// its content rect + buffer dims is seamless. `ScaleMode::Stretch`
+/// (the default) makes the buffer fill the window exactly.
+///
+/// Two tracked sizes must follow: minifb's `SharedData.width/height`
+/// (what our own `get_size` comparison and `get_mouse_pos` bounds read;
+/// `viewDidEndLiveResize` only updates them on a *user* resize) and
+/// the MTKView bounds (via AppKit resizing the window; the view's
+/// autoresizing mask tracks it). The creation `scale_factor` dividing
+/// mouse coords stays as built — the window content rect is set to
+/// exactly `surface * creation-scale`, so the division stays correct
+/// when the mode (and thus the scale) does not change. A mode change
+/// (F8) still rebuilds, because the scale factor itself changes.
+///
+/// Returns false (caller rebuilds) when the window/view hierarchy is
+/// not the one minifb 0.28 builds, or live-resize is in flight.
+#[cfg(target_os = "macos")]
+fn macos_resize_window_in_place(
+    win: &mut Window,
+    surface: (u32, u32),
+    tracked: (usize, usize),
+) -> bool {
+    use std::ffi::{c_char, c_void};
+
+    #[link(name = "objc")]
+    extern "C" {
+        fn sel_registerName(name: *const c_char) -> *mut c_void;
+        fn objc_msgSend();
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct NSRect {
+        x: f64,
+        y: f64,
+        w: f64,
+        h: f64,
+    }
+    type IdMsg = unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void;
+    type RectMsg = unsafe extern "C" fn(*mut c_void, *mut c_void) -> NSRect;
+    type VoidRectBool = unsafe extern "C" fn(*mut c_void, *mut c_void, NSRect, bool);
+    type RectArgMsg = unsafe extern "C" fn(*mut c_void, *mut c_void, NSRect, bool) -> NSRect;
+    type BoolMsg = unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> i8;
+
+    unsafe {
+        let window = win.get_window_handle();
+        if window.is_null() || metal_view(win).is_null() {
+            return false;
+        }
+        let send_id: IdMsg = std::mem::transmute(objc_msgSend as *const ());
+        let send_rect: RectMsg = std::mem::transmute(objc_msgSend as *const ());
+        let send_set_frame: VoidRectBool = std::mem::transmute(objc_msgSend as *const ());
+        let send_rect_arg: RectArgMsg = std::mem::transmute(objc_msgSend as *const ());
+        let send_bool: BoolMsg = std::mem::transmute(objc_msgSend as *const ());
+        let _ = send_id;
+        let sel = |name: &[u8]| sel_registerName(name.as_ptr() as *const c_char);
+
+        // Bail during a user live-resize: fighting AppKit mid-drag would
+        // fight the user; the next room change retries in place.
+        let live_sel = sel(b"inLiveResize\0");
+        if send_bool(window, sel(b"respondsToSelector:\0"), live_sel) != 0
+            && send_bool(window, live_sel, std::ptr::null_mut()) != 0
+        {
+            return false;
+        }
+        let frame = send_rect(window, sel(b"frame\0"));
+        let content = send_rect_arg(window, sel(b"contentRectForFrameRect:\0"), frame, false);
+        // Wanted frame: content rect of exactly the tracked size,
+        // top-left corner pinned (AppKit origin is bottom-left, so the
+        // origin moves down by the height delta as the window grows
+        // downward from its title bar — the title→cage case).
+        let dh = tracked.1 as f64 - content.h;
+        let want_content = NSRect {
+            x: content.x,
+            y: content.y - dh,
+            w: tracked.0 as f64,
+            h: tracked.1 as f64,
+        };
+        let want_frame = send_rect_arg(
+            window,
+            sel(b"frameRectForContentRect:\0"),
+            want_content,
+            false,
+        );
+        send_set_frame(window, sel(b"setFrame:display:\0"), want_frame, true);
+        // minifb's tracked size (get_size + mouse bounds) only updates
+        // on a user live-resize (`viewDidEndLiveResize`); sync it, or
+        // every following room change rebuilds again and mouse bounds
+        // keep the old surface. The public wrapper hides `shared_data`,
+        // so write through computed offsets: `imp::Window` fields in
+        // declaration order are window_handle(*mut), view_handle(*const),
+        // scale_factor(usize), shared_data — and SharedData is
+        // #[repr(C)] {bg_color u32, scale_mode u32, width u32,
+        // height u32, ...}, identical on the C side. The wrapper is a
+        // single-field tuple struct, so `win`'s address IS imp's.
+        // Guarded by the metal_view != null check above (i.e. this is
+        // really minifb 0.28's macOS Window); if its layout ever
+        // changes, get_size() after this will mismatch and the next
+        // room change falls back to a rebuild — self-healing, not UB
+        // beyond wasted writes to two u32s we own conceptually.
+        let base = win as *mut Window as *mut u8;
+        let width_off = std::mem::size_of::<*mut std::ffi::c_void>()
+            + std::mem::size_of::<*const std::ffi::c_void>()
+            + std::mem::size_of::<usize>()
+            + 2 * std::mem::size_of::<u32>();
+        (base.add(width_off) as *mut u32).write(tracked.0 as u32);
+        (base.add(width_off + std::mem::size_of::<u32>()) as *mut u32).write(tracked.1 as u32);
+        let _ = surface;
+        true
+    }
+}
+
+// Non-macOS stub: in-place resize is a macOS-Metal-view property; other
+// platforms keep the rebuild path in `resize_window`.
+#[cfg(not(target_os = "macos"))]
+fn macos_resize_window_in_place(
+    _win: &mut Window,
+    _surface: (u32, u32),
+    _tracked: (usize, usize),
+) -> bool {
+    false
+}
+
 /// Hide/show the freshly created replacement window on Windows until its
 /// preview buffer is presented (bug 5). minifb creates the window visible, so
 /// without this the new room's window paints its default gray backing for a
@@ -1186,6 +1334,26 @@ fn resize_window(
     // cases the caller still sets the title.
     if current.is_none() || current == Some(wanted_scaled) {
         return Ok(());
+    }
+    // macOS (0.3.1): same-scale surface changes resize in place (see
+    // macos_resize_window_in_place) — no destroy/recreate, no focus
+    // churn, no "restart" read on Play. The creation scale factor is
+    // tracked in CREATION_FACTOR (set at every Window::new below and
+    // at boot); in-place is exact only when it still equals this
+    // mode's factor. A mode change (F8) rebuilds, as before.
+    #[cfg(target_os = "macos")]
+    {
+        use std::sync::atomic::Ordering;
+        if CREATION_FACTOR.load(Ordering::SeqCst) == factor {
+            let mut guard = window.lock();
+            let resized = match guard.as_mut() {
+                Some(win) => macos_resize_window_in_place(win, surface, wanted_scaled),
+                None => false,
+            };
+            if resized {
+                return Ok(());
+            }
+        }
     }
     // Build the replacement BEFORE dropping the old window. minifb's X11
     // backend closes its display connection with the last window; dropping
@@ -1491,9 +1659,16 @@ pub(crate) fn windows_cursor_client_pos(win: &Window) -> Option<(f32, f32)> {
 ///
 /// Fix: on Windows, drive visibility per window handle with `SetCursor`
 /// (null cursor = hidden, IDC_ARROW = shown) — no counter, nothing to leak
-/// across window swaps or the modal's reuse of the same window. Off Windows
-/// this falls through to minifb's API; macOS `set_cursor_visibility` is a
-/// bool, not a counter, and the Linux backends are plain bools too.
+/// across window swaps or the modal's reuse of the same window.
+///
+/// macOS (0.3.1): `[NSCursor hide]`/`unhide` is a counter too (minifb's
+/// `mfb_set_cursor_visibility` calls them directly), so the old "bool, not
+/// a counter" assumption here was wrong — same leak, same symptom (mouse
+/// gone on the title screen after the first rebuild). Fix by tracking the
+/// hide depth in this process: hide increments, show decrements (floored
+/// at 0, never negative), and the AppKit calls are issued to match. Boot
+/// and every rebuild hide once; the poll's single show per outside-excursion
+/// then drains the depth exactly instead of stranding it.
 #[cfg(target_os = "windows")]
 pub(crate) fn set_os_cursor_visible(win: &mut Window, visible: bool) {
     let hwnd = win.get_window_handle();
@@ -1512,7 +1687,34 @@ pub(crate) fn set_os_cursor_visible(win: &mut Window, visible: bool) {
     }
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(target_os = "macos")]
+pub(crate) fn set_os_cursor_visible(win: &mut Window, visible: bool) {
+    use std::sync::atomic::{AtomicI32, Ordering};
+    static HIDE_DEPTH: AtomicI32 = AtomicI32::new(0);
+    if visible {
+        // Drain every outstanding hide: boot + each rebuild hide once,
+        // but the poll shows once per outside-excursion, so a single
+        // decrement would strand the cursor hidden. Absolute semantics:
+        // ending in show always leaves AppKit's counter at zero.
+        loop {
+            let depth = HIDE_DEPTH.load(Ordering::SeqCst);
+            if depth <= 0 {
+                break;
+            }
+            if HIDE_DEPTH
+                .compare_exchange(depth, depth - 1, Ordering::SeqCst, Ordering::SeqCst)
+                .is_ok()
+            {
+                win.set_cursor_visibility(true);
+            }
+        }
+    } else {
+        HIDE_DEPTH.fetch_add(1, Ordering::SeqCst);
+        win.set_cursor_visibility(false);
+    }
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
 pub(crate) fn set_os_cursor_visible(win: &mut Window, visible: bool) {
     win.set_cursor_visibility(visible);
 }
@@ -2016,6 +2218,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let res_dir = gmrt::world::persistent_data_dir();
     let mut res_mode = res_cli.unwrap_or_else(|| gmrt::resolution::load_res_scale_at(&res_dir));
     eprintln!("resolution: {}", gmrt::resolution::res_scale_name(res_mode));
+    // In-game Settings panel (0.3.1): enabled on interactive runs only
+    // (headless/parity runs leave it off so frames stay byte-identical).
+    let mut settings = gmrt::settings::Settings::new(
+        headless.is_none(),
+        gmrt::resolution::res_scale_name(res_mode).to_string(),
+    );
     let window = match headless {
         Some(_) => None,
         None => {
@@ -2605,6 +2813,57 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 res_mode,
             );
         }
+        // Settings panel clicks (0.3.1): the in-canvas button opens it;
+        // while open, clicks route here instead of the game (the press
+        // edge is consumed so the game never sees it). Actions reuse
+        // the F8/F9/F10 paths above; save export/import on native mean
+        // flushing slots via the CLI/web surface (see save-transfer.md).
+        if settings.enabled {
+            use gmrt::settings::SettingsAction;
+            let (sw, sh) = (scene.surface.0 as f64, scene.surface.1 as f64);
+            if settings.is_open() {
+                if input.mouse_pressed.contains(&0) {
+                    input.mouse_pressed.retain(|k| *k != 0);
+                    match settings.click(input.mouse_x, input.mouse_y, sw, sh) {
+                        Some(SettingsAction::CycleResolution) => {
+                            res_mode = gmrt::resolution::res_cycle(res_mode);
+                            gmrt::resolution::store_res_scale_at(&res_dir, res_mode);
+                            settings.res_label =
+                                gmrt::resolution::res_scale_name(res_mode).to_string();
+                            last_presented = None;
+                            let _ = apply_scene_window(
+                                window,
+                                &scene.caption,
+                                scene.surface,
+                                &scene.renderer.canvas,
+                                res_mode,
+                            );
+                        }
+                        Some(SettingsAction::CloudUpload) => spawn_cloud(&cloud, true),
+                        Some(SettingsAction::CloudDownload) => spawn_cloud(&cloud, false),
+                        Some(
+                            SettingsAction::ExportSave
+                            | SettingsAction::ImportSave
+                            | SettingsAction::ExportCode
+                            | SettingsAction::ImportCode,
+                        ) => {
+                            eprintln!("settings: save action via panel (native: use --export-save / web toolbar for files)");
+                        }
+                        _ => {}
+                    }
+                }
+                if input.pressed.contains(&27) {
+                    input.pressed.retain(|k| *k != 27);
+                    settings.close();
+                }
+            } else if input.mouse_pressed.contains(&0) {
+                let b = gmrt::settings::button_rect(sw, sh);
+                if b.contains(input.mouse_x, input.mouse_y) {
+                    input.mouse_pressed.retain(|k| *k != 0);
+                    settings.open();
+                }
+            }
+        }
         // Publish cloud status in the title the same frame the press
         // lands (and when the worker finishes), so feedback is visible
         // even while the present skip below leaves the canvas alone.
@@ -2671,29 +2930,41 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         // skip under --debug would freeze the numbers). Set every frame
         // so toggling the overlay takes effect immediately.
         scene.world.skip_signature = hud.is_none();
-        frame_with_background(
-            &mut scene.world,
-            &mut scene.renderer,
-            &input,
-            (scene.room_width, scene.room_height),
-            Some(background),
-        )?;
-        if scene.world.frame_skipped {
-            // Pass 23: canvas already holds this exact frame (foreground
-            // layers included from the rasterised frame).
-        } else if !scene.world.frame_presented {
-            scene.renderer.canvas.fill_gm_colour(colour);
-        }
-        if !scene.world.frame_skipped {
-            scene.renderer.layers(
-                false,
-                &room.backgrounds,
-                &scene.backgrounds,
+        if settings.is_open() {
+            // Settings open (0.3.1): sim suspended. Keep the last
+            // composed canvas; the panel paints over it below.
+        } else {
+            frame_with_background(
+                &mut scene.world,
+                &mut scene.renderer,
+                &input,
                 (scene.room_width, scene.room_height),
-            );
+                Some(background),
+            )?;
+            if scene.world.frame_skipped {
+                // Pass 23: canvas already holds this exact frame (foreground
+                // layers included from the rasterised frame).
+            } else if !scene.world.frame_presented {
+                scene.renderer.canvas.fill_gm_colour(colour);
+            }
+            if !scene.world.frame_skipped {
+                scene.renderer.layers(
+                    false,
+                    &room.backgrounds,
+                    &scene.backgrounds,
+                    (scene.room_width, scene.room_height),
+                );
+            }
         }
         frames_run += 1;
-
+        // Settings paint (0.3.1): button when closed, panel when open.
+        // Host paint after the sim frame (like the message overlay);
+        // disabled = untouched pixels (parity).
+        if settings.enabled {
+            if let Some(font) = scene.renderer.fonts.get(&0).map(|f| f.clone()) {
+                gmgfx::settings_paint::paint_settings(&mut scene.renderer.canvas, &font, &settings);
+            }
+        }
         // A parity run's frame series: every Nth frame lands in frames_dir
         // as frame_%04d.png, so the differential diff has a per-frame record.
         if let Some(dir) = frames_dir.as_ref() {

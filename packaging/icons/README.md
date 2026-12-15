@@ -21,7 +21,18 @@ Files (all the single 32x32 image, no scaled derivatives):
   `crates/monkeystory/build.rs` (windres).
 - `MonkeyStory.icns` — macOS bundle icon (also copied to
   `packaging/MonkeyStory.icns`, the file the packaging scripts copy into
-  `MonkeyStory.app/Contents/Resources/`): one `icp5` (32x32 PNG) entry.
-- `monkeystory-32.png` — the 32x32 PNG decoded from the RT_ICON pixels.
+  `MonkeyStory.app/Contents/Resources/`): a full iconset (16–512px)
+  built from the same 32×32 art (nearest-neighbour slots; the art
+  itself is unchanged). The original single-`icp5` file rendered as
+  red noise on macOS: its 407 transparent pixels carry RGB
+  `(0,255,0)`, and LaunchServices' upscaling/premultiply of that
+  lone slot zeroes G,B (`iconutil`'s own export of the old file is
+  red noise; the embedded PNG bytes were always correct). Fix:
+  transparent RGB zeroed in every slot + all sizes present, so no
+  slot is ever upscaled from the 32px one. Verified by round-tripping
+  the new `.icns` through `iconutil` and inspecting the pixels.
+- `monkeystory-32.png` — the 32x32 PNG decoded from the RT_ICON pixels
+  (kept verbatim, green-under-transparent and all; only the `.icns`
+  slots zero it).
 - `../../android/res/mipmap-mdpi/ic_launcher.png` (and
   `ic_launcher_round.png`) — the same 32x32 PNG; Android upscales it.

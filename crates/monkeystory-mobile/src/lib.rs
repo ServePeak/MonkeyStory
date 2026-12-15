@@ -599,6 +599,11 @@ struct App {
     mouse_pos: (f64, f64),
     chars: Vec<u32>,
     host: MobileHost,
+    /// In-game Settings panel (0.3.1): shared state in
+    /// `gmrt::settings`, paint in `gmgfx::settings_paint`. While open
+    /// the sim is suspended; taps route through `settings_click`.
+    /// Resolution cycling is a no-op here (mobile always fits).
+    settings: gmrt::settings::Settings,
     next_frame: std::time::Instant,
 }
 
@@ -623,6 +628,7 @@ impl App {
             mouse_pos: (0.0, 0.0),
             chars: Vec::new(),
             host: MobileHost::new(),
+            settings: gmrt::settings::Settings::new(true, "Dynamic"),
             next_frame: std::time::Instant::now(),
         }
     }
@@ -787,7 +793,7 @@ impl App {
         }
         self.next_frame = now + seat;
         // Build the input before the mutable scene borrow.
-        let input = Input {
+        let mut input = Input {
             keys: self.keys.iter().copied().collect(),
             pressed: std::mem::take(&mut self.pressed),
             released: std::mem::take(&mut self.released),
@@ -800,13 +806,46 @@ impl App {
             wheel_up: std::mem::take(&mut self.wheel_up),
             wheel_down: std::mem::take(&mut self.wheel_down),
         };
+        // Settings (0.3.1): taps route to button/panel first; while
+        // open the sim is suspended (message-panel parity). Save/
+        // cloud actions have no mobile surface yet (no file dialogs);
+        // they log and close, resolution is always-fit here.
+        if self.settings.enabled {
+            let (sw, sh) = (scene.surface.0 as f64, scene.surface.1 as f64);
+            if self.settings.is_open() {
+                if input.mouse_pressed.contains(&0) {
+                    input.mouse_pressed.retain(|k| *k != 0);
+                    match self.settings.click(input.mouse_x, input.mouse_y, sw, sh) {
+                        Some(gmrt::settings::SettingsAction::CycleResolution) => {}
+                        Some(a) => {
+                            eprintln!("settings: {a:?} (mobile: no file/cloud surface yet)");
+                        }
+                        _ => {}
+                    }
+                }
+                if input.pressed.contains(&27) {
+                    input.pressed.retain(|k| *k != 27);
+                    self.settings.close();
+                }
+            } else if input.mouse_pressed.contains(&0) {
+                let b = gmrt::settings::button_rect(sw, sh);
+                if b.contains(input.mouse_x, input.mouse_y) {
+                    input.mouse_pressed.retain(|k| *k != 0);
+                    self.settings.open();
+                }
+            }
+        }
         // Pass-23 pre-raster skip, armed only with no message open
         // (mirrors the desktop HUD gate: the overlay is painted into the
         // canvas after `frame()`, outside the signature, so a skip under
         // an open message could freeze stale box pixels). Set every tick
         // so opening/closing a message takes effect immediately.
-        scene.world.skip_signature = !self.host.open();
-        let target = scene.step(&input);
+        scene.world.skip_signature = !self.host.open() && !self.settings.is_open();
+        let target = if self.settings.is_open() {
+            None
+        } else {
+            scene.step(&input)
+        };
         // Read the flags after the frame: events dispatched during it are the
         // ones that requested the restart or quit.
         let restart = scene.world.restart;
@@ -842,6 +881,12 @@ impl App {
         // the font map are disjoint fields.
         let gmgfx::renderer::FrameRenderer { canvas, fonts, .. } = &mut scene.renderer;
         self.host.overlay(canvas, fonts.get(&0).map(|f| &**f));
+        // Settings paint (0.3.1): button when closed, panel when open.
+        if self.settings.enabled {
+            if let Some(font) = fonts.get(&0).map(|f| &**f) {
+                gmgfx::settings_paint::paint_settings(canvas, font, &self.settings);
+            }
+        }
         // Present the canvas (BGRA bytes) as 0RGB u32. The softbuffer
         // surface is the window's physical size; the stage is
         // letterbox-fitted into it (nearest-neighbour) with black

@@ -105,6 +105,13 @@ pub const TABLE: &[(Key, u32)] = &[
     (Key::RightCtrl, 17),
     (Key::LeftAlt, 18),
     (Key::RightAlt, 18),
+    // Cmd (macOS) / Win (Windows): forwarded so modifier chords are
+    // visible to bindings that read them, instead of silently
+    // dropped. VK_LWIN/RWIN. The game binds neither today; trapping
+    // (0.3.1) only needs the chords delivered, which minifb's
+    // keyDown/flagsChanged path already does on macOS.
+    (Key::LeftSuper, 91),
+    (Key::RightSuper, 92),
 ];
 
 /// The GameMaker virtual key code for a window key.
