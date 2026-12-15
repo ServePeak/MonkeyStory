@@ -374,7 +374,9 @@ addEventListener('keydown', (e) => {
   }
 }, true);
 addEventListener('keyup', (e) => {
-  if (document.activeElement === promptInput) return;
+  // Releases always forward, even while the prompt input is focused:
+  // a keyup swallowed here leaves the key stuck held in wasm forever
+  // (the IME-dismiss/retry path), and releases cannot double-type.
   if (booted && !quitDialog.open && !settingsPanelOpen()) {
     wasm.on_key(e.code, false);
     if (trapKey(e)) e.preventDefault();
@@ -412,11 +414,19 @@ function syncPromptInput() {
   if (!wasm) return;
   let open = false;
   try { open = wasm.prompt_is_open(); } catch {}
-  if (open && !promptOpenJs) {
-    promptInput.value = '';
-    try { wasm.set_prompt_text(''); } catch {}
-    promptInput.focus({ preventScroll: true });
-  } else if (!open && promptOpenJs) {
+  if (open) {
+    if (!promptOpenJs) {
+      promptInput.value = '';
+      try { wasm.set_prompt_text(''); } catch {}
+    }
+    // Dismissing the soft keyboard blurs the input while the prompt
+    // stays open; refocus every tick until it holds again. (Programmatic
+    // focus outside a gesture may not re-raise the IME on iOS — the
+    // canvas-tap handler below covers that case.)
+    if (document.activeElement !== promptInput) {
+      promptInput.focus({ preventScroll: true });
+    }
+  } else if (promptOpenJs) {
     if (document.activeElement === promptInput) promptInput.blur();
   }
   promptOpenJs = open;
@@ -430,11 +440,14 @@ promptInput.addEventListener('keydown', (e) => {
     try { wasm.submit_prompt(); } catch {}
   }
 });
-// iOS Safari only raises the keyboard when focus() runs inside a
-// user-gesture handler, so a tap on the canvas while the prompt is up
-// (the edit-field tap) re-focuses here even if the tick poll missed.
+// Re-raising a dismissed soft keyboard: a bare focus() on an
+// already-focused input is a no-op that will not bring the IME back,
+// so tap-to-retry blur+focuses inside the gesture. Taps landing while
+// the prompt is up go to the canvas handler too (dialog_press routes
+// them); focusing first is what matters here.
 canvas.addEventListener('pointerdown', () => {
-  if (promptOpenJs && document.activeElement !== promptInput) {
+  if (promptOpenJs) {
+    promptInput.blur();
     promptInput.focus({ preventScroll: true });
   }
 });
