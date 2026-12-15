@@ -212,11 +212,12 @@ function cycleResolution() {
   syncSettingsLabel();
 }
 // Settings panel (0.3.1): the in-canvas button rect mirrors
-// gmrt::settings::button_rect (top-right, 110x24 at 8px inset).
-// The panel itself is painted by wasm (gmgfx::settings_paint);
-// this page only routes clicks and executes actions.
+// gmrt::settings::button_rect — the title Play button's exact
+// footprint (96x64, top-right at 8px inset). The button/panel
+// themselves are painted by wasm (gmgfx::settings_paint, title
+// sprites 27/171); this page only routes clicks and executes actions.
 function settingsButtonRect() {
-  return { x: canvas.width - 110 - 8, y: 8, w: 110, h: 24 };
+  return { x: canvas.width - 96 - 8, y: 8, w: 96, h: 64 };
 }
 function syncSettingsLabel() {
   try { if (booted) wasm.settings_set_resolution(resLabel()); } catch {}

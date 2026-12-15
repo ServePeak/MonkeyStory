@@ -72,27 +72,42 @@ pub struct Settings {
     pub res_label: String,
 }
 
-pub const PANEL_W: f64 = 320.0;
-pub const PANEL_H: f64 = 300.0;
-pub const ROW_H: f64 = 28.0;
-pub const BUTTON_W: f64 = 110.0;
-pub const BUTTON_H: f64 = 24.0;
+pub const PANEL_W: f64 = 220.0;
+pub const PANEL_H: f64 = 316.0;
+pub const ROW_H: f64 = 36.0;
+/// The title screen's own button size: Play/Load sprite 27/67 are
+/// 96x64 (hover shrinks the box to the blue-bordered art, ~88x56;
+/// the full sprite footprint is the placement unit). Settings uses
+/// the same sprite (see `gmgfx::settings_paint::TITLE_BUTTON_SPRITE`),
+/// so the affordance and every panel button are exactly 96x64.
+pub const BUTTON_W: f64 = 96.0;
+pub const BUTTON_H: f64 = 64.0;
 
 /// The rows shown in the panel, in order. Cloud rows are included
 /// always; shells disable/no-op them when unconfigured (web without
 /// a client id, native offline) exactly as their toolbar buttons do.
+///
+/// Labels are the short forms that fit a title-pattern button
+/// (96x64, the game's font at its native size): the full action
+/// names live in the web toolbar tonight; the panel's buttons
+/// carry the same short words the title screen's do ("Play",
+/// "Load", "Credits" sized). Resolution keeps its value on the
+/// button because cycling is invisible otherwise.
 pub fn rows(res_label: &str) -> Vec<(String, SettingsAction)> {
     vec![
         (
-            format!("Resolution: {res_label}"),
+            // Short value only: "Resolution: Dynamic" is 142px in the
+            // game font and cannot fit a 96px title button; the panel
+            // title carries the full "Resolution: <value>" line.
+            res_label.to_string(),
             SettingsAction::CycleResolution,
         ),
         ("Export save".into(), SettingsAction::ExportSave),
         ("Import save".into(), SettingsAction::ImportSave),
-        ("Transfer code (copy)".into(), SettingsAction::ExportCode),
-        ("Transfer code (paste)".into(), SettingsAction::ImportCode),
-        ("Cloud upload".into(), SettingsAction::CloudUpload),
-        ("Cloud download".into(), SettingsAction::CloudDownload),
+        ("Copy code".into(), SettingsAction::ExportCode),
+        ("Paste code".into(), SettingsAction::ImportCode),
+        ("Cloud up".into(), SettingsAction::CloudUpload),
+        ("Cloud down".into(), SettingsAction::CloudDownload),
         ("Close".into(), SettingsAction::Close),
     ]
 }
@@ -109,11 +124,14 @@ pub fn panel_rect(w: f64, h: f64) -> Rect {
     }
 }
 
-/// Hit rect of panel row `i` (button at the row's right side).
+/// Hit rect of panel row `i`: a full title-pattern button (96x64) in a
+/// two-column grid (rows 0-3 left, 4-7 right), like Play beside Load.
 pub fn row_rect(panel: Rect, i: usize) -> Rect {
+    let col = (i % 2) as f64;
+    let row = (i / 2) as f64;
     Rect {
-        x: panel.x + panel.w - BUTTON_W - 10.0,
-        y: panel.y + 30.0 + i as f64 * ROW_H,
+        x: panel.x + 10.0 + col * (BUTTON_W + 8.0),
+        y: panel.y + 36.0 + row * (BUTTON_H + 6.0),
         w: BUTTON_W,
         h: BUTTON_H,
     }

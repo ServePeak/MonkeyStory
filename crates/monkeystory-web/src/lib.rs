@@ -541,6 +541,7 @@ mod shell {
                         &mut scene.renderer.canvas,
                         font,
                         &self.settings,
+                        Some(&assets.textures),
                     );
                 }
                 self.present_rgba();
@@ -633,6 +634,7 @@ mod shell {
                         &mut scene.renderer.canvas,
                         font,
                         &self.settings,
+                        Some(&assets.textures),
                     );
                 }
                 self.present_rgba();

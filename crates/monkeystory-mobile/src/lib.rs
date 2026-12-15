@@ -879,12 +879,17 @@ impl App {
         // Borrow the font out of the renderer instead of deep-copying its six
         // glyph tables and its atlas once per simulated frame. The canvas and
         // the font map are disjoint fields.
-        let gmgfx::renderer::FrameRenderer { canvas, fonts, .. } = &mut scene.renderer;
+        let gmgfx::renderer::FrameRenderer {
+            canvas,
+            fonts,
+            textures,
+            ..
+        } = &mut scene.renderer;
         self.host.overlay(canvas, fonts.get(&0).map(|f| &**f));
-        // Settings paint (0.3.1): button when closed, panel when open.
+        // Settings paint (0.3.1): title-pattern button/panel.
         if self.settings.enabled {
             if let Some(font) = fonts.get(&0).map(|f| &**f) {
-                gmgfx::settings_paint::paint_settings(canvas, font, &self.settings);
+                gmgfx::settings_paint::paint_settings(canvas, font, &self.settings, Some(textures));
             }
         }
         // Present the canvas (BGRA bytes) as 0RGB u32. The softbuffer

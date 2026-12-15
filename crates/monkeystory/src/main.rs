@@ -2962,7 +2962,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         // disabled = untouched pixels (parity).
         if settings.enabled {
             if let Some(font) = scene.renderer.fonts.get(&0).map(|f| f.clone()) {
-                gmgfx::settings_paint::paint_settings(&mut scene.renderer.canvas, &font, &settings);
+                let textures = std::sync::Arc::clone(&scene.renderer.textures);
+                gmgfx::settings_paint::paint_settings(
+                    &mut scene.renderer.canvas,
+                    &font,
+                    &settings,
+                    Some(&textures),
+                );
             }
         }
         // A parity run's frame series: every Nth frame lands in frames_dir
