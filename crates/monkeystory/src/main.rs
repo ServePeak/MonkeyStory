@@ -3039,7 +3039,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 // The Load prompt's styled fonts: Arial 10 regular.
                 let text_font =
                     gmgfx::settings_paint::pick_font(&scene.renderer.fonts, "Arial", 10, false)
-                        .map(|f| f.clone());
+                        .cloned();
                 if let Some(font) = text_font {
                     let font = std::sync::Arc::new(font);
                     gmgfx::settings_paint::paint_settings(

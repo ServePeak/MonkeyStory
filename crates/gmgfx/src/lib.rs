@@ -4,7 +4,6 @@
 pub mod canvas;
 pub mod clip;
 pub mod draw;
-pub mod message_paint;
 pub mod renderer;
 pub mod settings_paint;
 pub mod text;

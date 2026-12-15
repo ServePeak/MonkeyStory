@@ -96,37 +96,65 @@ mod shell {
                 s.typed.push_str(text);
             }
         }
-        fn overlay(
-            &self,
-            canvas: &mut gmgfx::canvas::Canvas,
-            fonts: &std::collections::BTreeMap<i32, std::sync::Arc<gmdata::font::Font>>,
-            backgrounds: &gmgfx::texture::BackgroundTable,
-        ) {
+        fn overlay(&self, canvas: &mut gmgfx::canvas::Canvas, font: Option<&gmdata::font::Font>) {
+            let Some(font) = font else { return };
             let s = self.shared.lock();
             let Some(message) = s.current.as_ref() else {
                 return;
             };
-            if message.input.is_none() {
-                // Plain message: hint line like before, at the strip.
-            }
-            let typed = if message.input.is_some() {
-                if s.typed.is_empty() {
-                    Some(message.default.as_str())
-                } else {
-                    Some(s.typed.as_str())
+            let (w, h) = (canvas.width, canvas.height);
+            let bw = message_bounds(w, s.style.width, 20);
+            let bh = message_bounds(h, s.style.height, 10);
+            let (x0, y0) = (w.saturating_sub(bw) / 2, h.saturating_sub(bh) / 2);
+            for y in y0..y0 + bh {
+                for x in x0..x0 + bw {
+                    canvas.set(x as i64, y as i64, [24, 24, 48, 255]);
                 }
+            }
+            let white = [255, 255, 255, 255];
+            for x in x0..x0 + bw {
+                canvas.set(x as i64, y0 as i64, white);
+                canvas.set(x as i64, (y0 + bh - 1) as i64, white);
+            }
+            for y in y0..y0 + bh {
+                canvas.set(x0 as i64, y as i64, white);
+                canvas.set((x0 + bw - 1) as i64, y as i64, white);
+            }
+            let mut pen_y = (y0 + 14) as f64;
+            for line in message.text.lines() {
+                gmgfx::text::draw_text(canvas, font, line, (x0 + 12) as f64, pen_y, white);
+                pen_y += gmgfx::text::line_height(font);
+            }
+            if message.input.is_some() {
+                pen_y += 6.0;
+                let value = if s.typed.is_empty() {
+                    &message.default
+                } else {
+                    &s.typed
+                };
+                for x in (x0 + 12)..(x0 + bw.saturating_sub(12)) {
+                    canvas.set(x as i64, pen_y as i64, white);
+                }
+                gmgfx::text::draw_text(canvas, font, value, (x0 + 14) as f64, pen_y + 4.0, white);
+            }
+            let hint = if message.input.is_some() {
+                "type + click to send"
             } else {
-                None
+                "click / Enter to close"
             };
-            gmgfx::message_paint::paint_box(
+            gmgfx::text::draw_text(
                 canvas,
-                message,
-                &s.style,
-                fonts,
-                Some(backgrounds),
-                typed,
+                font,
+                hint,
+                (x0 + 12) as f64,
+                (y0 + bh.saturating_sub(20)) as f64,
+                [200, 200, 200, 255],
             );
         }
+    }
+
+    fn message_bounds(surface: u32, wanted: u32, margin: u32) -> u32 {
+        wanted.max(40).min(surface.saturating_sub(margin)).max(1)
     }
 
     impl MessageHost for WebHost {
@@ -327,8 +355,20 @@ mod shell {
                     Some((save, self.world.rng)),
                 )
             } else {
+                // The runner's restart (`FUN_0053e270(1)` -> `FUN_0053e404`)
+                // fires Room End + Game End, drops every persistent copy,
+                // and boots the title fresh — unlike a plain room change,
+                // which carries persistent instances (Monkey, SCOREKEEP,
+                // draw.bars, ...) into the next room. Carrying them here
+                // drew the cage HUD on the title screen and broke
+                // re-entry (the carried Monkey replaced the room's own).
                 let _ = mkboot::end_room(&mut self.world, first_boot);
-                let carried = self.world.take_persistent();
+                let carried = if first_boot {
+                    let _ = self.world.take_persistent();
+                    Vec::new()
+                } else {
+                    self.world.take_persistent()
+                };
                 let (lives, score, health) =
                     (self.world.lives, self.world.score, self.world.health);
                 let (globals, rng) = (self.world.globals.clone(), self.world.rng);
@@ -596,11 +636,9 @@ mod shell {
             let message_open = self.host.open();
             let settings_open = self.settings.is_open();
             if steps > 0 || message_open || settings_open || !self.presented_once {
-                self.host.overlay(
-                    &mut scene.renderer.canvas,
-                    &scene.renderer.fonts,
-                    &assets.backgrounds,
-                );
+                let font = scene.renderer.fonts.get(&0).map(|f| Arc::clone(f));
+                self.host
+                    .overlay(&mut scene.renderer.canvas, font.as_deref());
                 if settings_open {
                     if let Some(f) =
                         gmgfx::settings_paint::pick_font(&scene.renderer.fonts, "Arial", 10, false)

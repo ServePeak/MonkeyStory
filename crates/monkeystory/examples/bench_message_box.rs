@@ -166,7 +166,7 @@ fn old_draw_box(
             }
         }
     }
-    if let Some(font) = messages::select_font(shared, &style.text_font) {
+    if let Some(font) = messages::select_font(shared, &style.text_font.0) {
         let mut canvas = gmgfx::canvas::Canvas::new(box_w, box_h);
         for (i, px) in panel.iter().enumerate() {
             let at = i * 4;
@@ -232,8 +232,8 @@ fn old_draw_box(
         canvas.pixels[at + 2] = ((*px >> 16) & 0xFF) as u8;
         canvas.pixels[at + 3] = 255;
     }
-    let font = messages::select_font(shared, &style.button_font)
-        .or_else(|| messages::select_font(shared, &style.text_font));
+    let font = messages::select_font(shared, &style.button_font.0)
+        .or_else(|| messages::select_font(shared, &style.text_font.0));
     for ((bx, by, bw, bh), caption) in rects.iter().zip(labels.iter()) {
         for y in *by..(*by + *bh).min(h) {
             for x in *bx..(*bx + *bw).min(w) {

@@ -89,11 +89,11 @@ pub fn paint_settings(
     let panel = panel_rect(w, h);
     paint_background(canvas, panel, backgrounds);
     // Label at the form inset, like the Load prompt's "Username:".
-    let title = format!("Settings"); // panel title, form label position
+    let title = "Settings"; // panel title, form label position
     draw_text_at(
         canvas,
         text_font,
-        &title,
+        title,
         panel.x + TEXT_PAD_X,
         panel.y + TEXT_PAD_Y,
         BLACK,

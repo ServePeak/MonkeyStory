@@ -76,6 +76,7 @@ fn a_room_change_carries_the_random_state() {
         )),
         None,
         None,
+        false,
     )
     .expect("the destination scene");
     assert_eq!(scene.world.rng, 0x1234_5678);
@@ -162,8 +163,16 @@ fn a_restart_fires_game_end_and_keeps_the_draw_state() {
         std::collections::BTreeMap::<u32, gmgfx::texture::Texture>::new().into(),
     );
     let mut audio = None;
-    let scene = restart_scene(&game, &mut old, &textures, &backgrounds, &mut audio, None)
-        .expect("the restarted scene");
+    let scene = restart_scene(
+        &game,
+        &mut old,
+        &textures,
+        &backgrounds,
+        &mut audio,
+        None,
+        false,
+    )
+    .expect("the restarted scene");
     assert!(
         old.live().any(|i| i.object == 1),
         "the restart teardown did not fire Game End (7,3)"
@@ -219,6 +228,7 @@ fn a_room_change_carries_the_draw_state() {
         )),
         Some(from.draw.state.clone()),
         None,
+        false,
     )
     .expect("the destination scene");
     assert_eq!(scene.world.draw.state.colour, 0x0012_3456, "colour");
@@ -387,6 +397,7 @@ fn loading_a_save_does_not_run_the_rooms_creation_code() {
         None,
         &mut audio,
         None,
+        false,
     )
     .expect("the loaded scene");
     assert_eq!(scene.world.current_room, Some(slot as i32));
