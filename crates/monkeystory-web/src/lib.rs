@@ -96,65 +96,37 @@ mod shell {
                 s.typed.push_str(text);
             }
         }
-        fn overlay(&self, canvas: &mut gmgfx::canvas::Canvas, font: Option<&gmdata::font::Font>) {
-            let Some(font) = font else { return };
+        fn overlay(
+            &self,
+            canvas: &mut gmgfx::canvas::Canvas,
+            fonts: &std::collections::BTreeMap<i32, std::sync::Arc<gmdata::font::Font>>,
+            backgrounds: &gmgfx::texture::BackgroundTable,
+        ) {
             let s = self.shared.lock();
             let Some(message) = s.current.as_ref() else {
                 return;
             };
-            let (w, h) = (canvas.width, canvas.height);
-            let bw = message_bounds(w, s.style.width, 20);
-            let bh = message_bounds(h, s.style.height, 10);
-            let (x0, y0) = (w.saturating_sub(bw) / 2, h.saturating_sub(bh) / 2);
-            for y in y0..y0 + bh {
-                for x in x0..x0 + bw {
-                    canvas.set(x as i64, y as i64, [24, 24, 48, 255]);
-                }
+            if message.input.is_none() {
+                // Plain message: hint line like before, at the strip.
             }
-            let white = [255, 255, 255, 255];
-            for x in x0..x0 + bw {
-                canvas.set(x as i64, y0 as i64, white);
-                canvas.set(x as i64, (y0 + bh - 1) as i64, white);
-            }
-            for y in y0..y0 + bh {
-                canvas.set(x0 as i64, y as i64, white);
-                canvas.set((x0 + bw - 1) as i64, y as i64, white);
-            }
-            let mut pen_y = (y0 + 14) as f64;
-            for line in message.text.lines() {
-                gmgfx::text::draw_text(canvas, font, line, (x0 + 12) as f64, pen_y, white);
-                pen_y += gmgfx::text::line_height(font);
-            }
-            if message.input.is_some() {
-                pen_y += 6.0;
-                let value = if s.typed.is_empty() {
-                    &message.default
+            let typed = if message.input.is_some() {
+                if s.typed.is_empty() {
+                    Some(message.default.as_str())
                 } else {
-                    &s.typed
-                };
-                for x in (x0 + 12)..(x0 + bw.saturating_sub(12)) {
-                    canvas.set(x as i64, pen_y as i64, white);
+                    Some(s.typed.as_str())
                 }
-                gmgfx::text::draw_text(canvas, font, value, (x0 + 14) as f64, pen_y + 4.0, white);
-            }
-            let hint = if message.input.is_some() {
-                "type + click to send"
             } else {
-                "click / Enter to close"
+                None
             };
-            gmgfx::text::draw_text(
+            gmgfx::message_paint::paint_box(
                 canvas,
-                font,
-                hint,
-                (x0 + 12) as f64,
-                (y0 + bh.saturating_sub(20)) as f64,
-                [200, 200, 200, 255],
+                message,
+                &s.style,
+                fonts,
+                Some(backgrounds),
+                typed,
             );
         }
-    }
-
-    fn message_bounds(surface: u32, wanted: u32, margin: u32) -> u32 {
-        wanted.max(40).min(surface.saturating_sub(margin)).max(1)
     }
 
     impl MessageHost for WebHost {
@@ -240,6 +212,9 @@ mod shell {
                 world.audio = backend;
             }
             world.messages = Box::new(host.clone());
+            // Settings lives inside the game menu (0.3.1): inject its
+            // entry before Create/Room Start run.
+            world.enable_settings_menu();
             if let Some((save, rng)) = load {
                 world.rng = rng;
                 let save_room = save.room;
@@ -532,22 +507,9 @@ mod shell {
             ) else {
                 return !self.quit;
             };
-            if self.settings.is_open() {
-                // Panel open: sim suspended; paint the panel over the
-                // last frame (host paint, like the message overlay).
-                let font = scene.renderer.fonts.get(&0).map(|f| Arc::clone(f));
-                if let Some(font) = font.as_deref() {
-                    gmgfx::settings_paint::paint_settings(
-                        &mut scene.renderer.canvas,
-                        font,
-                        &self.settings,
-                        Some(&assets.textures),
-                    );
-                }
-                self.present_rgba();
-                self.presented_once = true;
-                return !self.quit;
-            }
+            // Settings open: the sim keeps running behind the panel
+            // (cursor follows the mouse); the panel paints after the
+            // frame below, under the cursor.
             let speed = room_ref(game, scene.slot).speed.max(1) as f64;
             let seat = 1000.0 / speed;
             if self.next_step_ms == 0.0 {
@@ -619,28 +581,88 @@ mod shell {
             // The canvas only changes inside `scene.step` or an open
             // message's overlay, so both gates are exact; after the first
             // real present the stale `rgba` bytes are the correct frame.
-            // The Settings affordance button paints here too (closed
-            // panel): while enabled, idle frames re-present so the
-            // button stays — the presented buffer is host paint over
-            // the sim canvas, fingerprint-excluded by construction
-            // (signature covers sim ops, not this paint).
+            // The Settings panel paints here too (open only): idle
+            // frames re-present while it is open so mouse motion
+            // (cursor) and the panel stay live.
+            if let Some(gmvm::value::Value::Real(n)) = scene.world.globals.get("ms_settings_open") {
+                if *n != 0.0 {
+                    scene
+                        .world
+                        .globals
+                        .insert("ms_settings_open".into(), gmvm::value::Value::Real(0.0));
+                    self.settings.open();
+                }
+            }
             let message_open = self.host.open();
-            if steps > 0 || message_open || !self.presented_once {
-                let font = scene.renderer.fonts.get(&0).map(|f| Arc::clone(f));
-                self.host
-                    .overlay(&mut scene.renderer.canvas, font.as_deref());
-                if let Some(font) = font.as_deref() {
-                    gmgfx::settings_paint::paint_settings(
-                        &mut scene.renderer.canvas,
-                        font,
-                        &self.settings,
-                        Some(&assets.textures),
-                    );
+            let settings_open = self.settings.is_open();
+            if steps > 0 || message_open || settings_open || !self.presented_once {
+                self.host.overlay(
+                    &mut scene.renderer.canvas,
+                    &scene.renderer.fonts,
+                    &assets.backgrounds,
+                );
+                if settings_open {
+                    if let Some(f) =
+                        gmgfx::settings_paint::pick_font(&scene.renderer.fonts, "Arial", 10, false)
+                    {
+                        let font = Arc::new(f.clone());
+                        gmgfx::settings_paint::paint_settings(
+                            &mut scene.renderer.canvas,
+                            &font,
+                            &font,
+                            &self.settings,
+                            Some(&assets.backgrounds),
+                        );
+                        Self::paint_web_cursor(scene, assets);
+                    }
                 }
                 self.present_rgba();
                 self.presented_once = true;
             }
             !self.quit
+        }
+
+        /// Re-blit the game's cursor over the Settings panel (#6).
+        fn paint_web_cursor(scene: &mut Scene, assets: &Assets) {
+            let (sprite, frame, origin, sx, sy) = {
+                let world = &scene.world;
+                let Some(cur) = world.live().find(|i| {
+                    world
+                        .objects
+                        .get(i.object)
+                        .map(|o| o.name == "cursorobject")
+                        .unwrap_or(false)
+                }) else {
+                    return;
+                };
+                let (mut sx, mut sy) = (cur.x, cur.y);
+                if let Some(v) = &scene.renderer.view {
+                    sx = (cur.x - v.x as f64) * v.sx + v.px;
+                    sy = (cur.y - v.y as f64) * v.sy + v.py;
+                }
+                let sprite = if cur.sprite_index >= 0 {
+                    cur.sprite_index
+                } else {
+                    96
+                };
+                let frame = (cur.image_index.round() as i64).max(0) as usize;
+                let origin = scene
+                    .renderer
+                    .origins
+                    .get(&sprite)
+                    .copied()
+                    .unwrap_or((0.0, 0.0));
+                (sprite, frame, origin, sx, sy)
+            };
+            gmgfx::settings_paint::paint_cursor(
+                &mut scene.renderer.canvas,
+                &assets.textures,
+                sprite,
+                frame,
+                origin,
+                sx,
+                sy,
+            );
         }
 
         /// BGRA (canvas) → RGBA (putImageData) into the reusable buffer.
@@ -740,10 +762,11 @@ mod shell {
         });
     }
 
-    /// Settings panel (0.3.1): open it (sim suspends in `tick`).
-    /// The page calls this when its canvas click lands in the
-    /// affordance rect (geometry from `gmrt::settings::button_rect`,
-    /// mirrored in JS) or via its Settings toolbar button.
+    /// Settings panel (0.3.1): open it. The page calls this via its
+    /// Settings toolbar button; in-game, the menu entry opens it
+    /// through the world's `ms_settings_open` signal (`tick` polls
+    /// it). The page syncs its `settingsOpenJs` mirror from
+    /// [`settings_is_open`] each frame.
     #[wasm_bindgen]
     pub fn settings_open() {
         with_app(|app| app.settings.open());
@@ -794,10 +817,20 @@ mod shell {
         .unwrap_or(0)
     }
 
-    /// Is the Settings button visible (enabled, panel closed)?
+    /// Is the Settings panel open? The page mirrors this into its
+    /// `settingsOpenJs` so clicks route to the panel (and keys are
+    /// gated) exactly while wasm has it open — including when the
+    /// in-game menu entry opened it.
+    #[wasm_bindgen]
+    pub fn settings_is_open() -> bool {
+        with_app(|app| app.settings.is_open()).unwrap_or(false)
+    }
+
+    /// Kept for ABI compatibility: there is no floating affordance
+    /// any more, so this is always false.
     #[wasm_bindgen]
     pub fn settings_button_visible() -> bool {
-        with_app(|app| app.settings.button_visible()).unwrap_or(false)
+        false
     }
 
     /// The RGBA present buffer after `frame` (BGRA canvas swizzled).

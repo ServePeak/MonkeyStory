@@ -580,6 +580,10 @@ pub struct World {
     pub restart: bool,
     /// Set by action_end_game / game_end: the window closes.
     pub quit: bool,
+    /// Set by the injected `settingsgg` menu entry's click (see
+    /// `gmrt::settings`): the shell opens the Settings panel. The
+    /// frame loop's caller polls and clears it, like `quit`.
+    pub settings_requested: bool,
     /// The relative flag of the action being run (CAction+0x4c through the
     /// runner's global at 0x0058f93c). Position-taking actions add the caller's
     /// position when it is set.
@@ -714,6 +718,7 @@ impl Default for World {
             draw: crate::draw::DrawList::default(),
             restart: false,
             quit: false,
+            settings_requested: false,
             action_relative: false,
             action_checkbox: false,
             action_param_resource: false,

@@ -229,4 +229,195 @@ impl World {
         });
         hits
     }
+
+    /// Inject the Settings entry into the in-game menu (0.3.1).
+    ///
+    /// The menu is game instances: `Menuchoices`' Create spawns
+    /// `quit` and `Keyconfiggg`, its Room End destroys them. This
+    /// adds a `settingsgg` sibling cloned from `Keyconfiggg`'s
+    /// event tree — same Step pin (`view_xview[0]+559`), same
+    /// state machine (enter/leave/pressed sprites and alarm) —
+    /// differing only in:
+    ///
+    /// - Y offset: one entry slot (26px) above Keyconfiggg's 457.
+    /// - Alarm 0 body: instead of toggling a window object, it
+    ///   runs [`crate::settings::MENU_ENTRY_CODE`], which writes
+    ///   the `ms_settings_open` global; shells poll it and open
+    ///   the Settings panel (`world.settings_requested` mirrors
+    ///   the same edge for Rust-side checks).
+    ///
+    /// Call once per world right after build (the interactive
+    /// shells do, next to `world.messages = ...`), before Create
+    /// events run. Idempotent; a no-op without the template/menu
+    /// objects (test fixtures). Headless/parity runs never call
+    /// it, so their pixels stay byte-identical.
+    pub fn enable_settings_menu(&mut self) {
+        use crate::settings as st;
+        if self.objects.iter().any(|o| o.name == st::MENU_ENTRY_NAME) {
+            return;
+        }
+        let Some(template) = self.objects.get(st::MENU_ENTRY_TEMPLATE).cloned() else {
+            return;
+        };
+        if self.objects.get(st::MENU_PANEL_OBJECT).is_none() {
+            return;
+        }
+        let shift = st::MENU_ENTRY_TEMPLATE_Y - st::MENU_ENTRY_Y; // 26.0
+        let mut events: Vec<gmdata::object::Event> = template.events.as_slice().to_vec();
+        for ev in &mut events {
+            // Alarm 0 (group 2, kind 0 in the file encoding): replace
+            // the toggle body with the shell signal. Keyconfiggg's
+            // body kills/creates object 788 (Configobject); ours
+            // kills the menu panel (639) like `quit` does, then
+            // signals. The signal is a plain code action — the same
+            // shape the game's own `quit` alarm uses for game_save.
+            if ev.group == 2 && ev.kind == 0 {
+                ev.actions.clear();
+                ev.actions.push(kill_action(st::MENU_PANEL_OBJECT as u32));
+                ev.actions.push(code_action(st::MENU_ENTRY_CODE));
+            }
+            for a in &mut ev.actions {
+                for s in &mut a.str_params {
+                    if let Some(rest) = s.strip_prefix("view_yview[0]+") {
+                        if let Ok(n) = rest.parse::<f64>() {
+                            *s = format!("view_yview[0]+{:.0}", n - shift);
+                        }
+                    }
+                }
+            }
+        }
+        let slot = self.objects.len();
+        let mut def = ObjectDef::from_shared_events(
+            st::MENU_ENTRY_NAME.to_string(),
+            &gmdata::object::Object {
+                name: st::MENU_ENTRY_NAME.to_string(),
+                f04: template.sprite as u32,
+                f08: template.solid,
+                f09: template.visible,
+                f0c: template.depth as i32,
+                f10: template.persistent,
+                f14: template.parent as u32,
+                f18: template.mask as u32,
+                events: Vec::new(),
+            },
+            std::sync::Arc::new(events),
+        );
+        def.sprite = st::MENU_ENTRY_SPRITE_NORMAL;
+        self.objects.push(def);
+        self.object_by_name
+            .insert(st::MENU_ENTRY_NAME.to_string(), slot);
+        // Menuchoices: spawn the entry with the menu, destroy it
+        // with the menu (Create (0,0) / Room End (1,0)).
+        if let Some(menu) = self.objects.get_mut(st::MENU_PANEL_OBJECT) {
+            for ev in menu.events.as_mut_slice() {
+                if ev.group == 0 && ev.kind == 0 {
+                    ev.actions.push(create_action(slot as u32));
+                }
+                if ev.group == 1 && ev.kind == 0 {
+                    ev.actions.push(kill_action(slot as u32));
+                }
+            }
+        }
+        // The alarm index is built at world creation; register the
+        // new object's alarm bucket so its Alarm 0 fires.
+        if let Some(bucket) = self.alarm_objects.get_mut(0) {
+            if !bucket.contains(&slot) {
+                bucket.push(slot);
+                bucket.sort_unstable();
+            }
+        }
+        // The resolved action lists are cached per (object, group,
+        // kind); the menu's Create may already be cached from the
+        // boot frames. Drop the cache so the injected create/kill
+        // and the new object's alarms resolve fresh.
+        self.action_lists_cache.borrow_mut().clear();
+        self.has_actions_cache.borrow_mut().clear();
+    }
+}
+
+/// `action_create_object` as `Menuchoices` (0,0) carries it:
+/// object slot in `str_params[0]`, same flags.
+fn create_action(object: u32) -> gmdata::object::Action {
+    gmdata::object::Action {
+        f04: 10,
+        f08: 0,
+        f0c: 0,
+        bool16: true,
+        bool20: false,
+        bool24: true,
+        invert: true,
+        field28: 0,
+        name: "action_create_object".into(),
+        code: String::new(),
+        field36: 0,
+        int_params: vec![10, 0, 0, 0, 0, 0, 0, 0],
+        field72: u32::MAX,
+        relative: false,
+        negate: false,
+        str_params: vec![
+            object.to_string(),
+            "0".into(),
+            "0".into(),
+            "0".into(),
+            "0".into(),
+            "0".into(),
+            "0".into(),
+            "0".into(),
+        ],
+    }
+}
+
+/// `action_kill_object` as the menu events carry it: the object
+/// slot in `field72`.
+fn kill_action(object: u32) -> gmdata::object::Action {
+    gmdata::object::Action {
+        f04: 0,
+        f08: 0,
+        f0c: 0,
+        bool16: false,
+        bool20: false,
+        bool24: true,
+        invert: true,
+        field28: 0,
+        name: "action_kill_object".into(),
+        code: String::new(),
+        field36: 0,
+        int_params: vec![0; 8],
+        field72: object,
+        relative: false,
+        negate: false,
+        str_params: vec!["0".into(); 8],
+    }
+}
+
+/// A plain GML code action (the `quit` alarm's `game_save` shape:
+/// unnamed action carrying its program in `code`).
+fn code_action(source: &str) -> gmdata::object::Action {
+    gmdata::object::Action {
+        f04: 1,
+        f08: 0,
+        f0c: 7,
+        bool16: false,
+        bool20: false,
+        bool24: true,
+        invert: true,
+        field28: 0,
+        name: String::new(),
+        code: source.to_string(),
+        field36: 0,
+        int_params: vec![1, 0, 0, 0, 0, 0, 0, 0],
+        field72: u32::MAX,
+        relative: false,
+        negate: false,
+        str_params: vec![
+            source.to_string(),
+            "0".into(),
+            "0".into(),
+            "0".into(),
+            "0".into(),
+            "0".into(),
+            "0".into(),
+            "0".into(),
+        ],
+    }
 }

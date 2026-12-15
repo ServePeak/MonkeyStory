@@ -208,6 +208,7 @@ impl Scene {
         )>,
         draw: Option<gmrt::draw::State>,
         messages: Option<Box<dyn gmrt::message::MessageHost>>,
+        settings_enabled: bool,
     ) -> Result<Scene, Box<dyn std::error::Error>> {
         Self::enter_with(
             game,
@@ -222,6 +223,7 @@ impl Scene {
             messages,
             None,
             None,
+            settings_enabled,
         )
     }
 
@@ -247,6 +249,7 @@ impl Scene {
         draw: Option<gmrt::draw::State>,
         messages: Option<Box<dyn gmrt::message::MessageHost>>,
         canvas: gmgfx::canvas::Canvas,
+        settings_enabled: bool,
     ) -> Result<Scene, Box<dyn std::error::Error>> {
         Self::enter_with(
             game,
@@ -261,6 +264,7 @@ impl Scene {
             messages,
             None,
             Some(canvas),
+            settings_enabled,
         )
     }
 
@@ -280,6 +284,7 @@ impl Scene {
         draw: Option<gmrt::draw::State>,
         audio: &mut Option<Box<dyn gmrt::audio::Backend>>,
         messages: Option<Box<dyn gmrt::message::MessageHost>>,
+        settings_enabled: bool,
     ) -> Result<Scene, Box<dyn std::error::Error>> {
         Self::enter_with(
             game,
@@ -294,6 +299,7 @@ impl Scene {
             messages,
             Some((save, rng)),
             None,
+            settings_enabled,
         )
     }
 
@@ -310,6 +316,7 @@ impl Scene {
         audio: &mut Option<Box<dyn gmrt::audio::Backend>>,
         messages: Option<Box<dyn gmrt::message::MessageHost>>,
         canvas: gmgfx::canvas::Canvas,
+        settings_enabled: bool,
     ) -> Result<Scene, Box<dyn std::error::Error>> {
         Self::enter_with(
             game,
@@ -324,6 +331,7 @@ impl Scene {
             messages,
             Some((save, rng)),
             Some(canvas),
+            settings_enabled,
         )
     }
 
@@ -350,6 +358,7 @@ impl Scene {
         messages: Option<Box<dyn gmrt::message::MessageHost>>,
         load: Option<(gmrt::save::Save, u32)>,
         canvas: Option<gmgfx::canvas::Canvas>,
+        settings_enabled: bool,
     ) -> Result<Scene, Box<dyn std::error::Error>> {
         let room = game
             .rooms
@@ -376,6 +385,12 @@ impl Scene {
         }
         if let Some(messages) = messages {
             world.messages = messages;
+        }
+        // Settings lives inside the game menu (0.3.1): inject its
+        // entry before any Create/Room Start runs. Interactive runs
+        // only; headless/parity worlds stay byte-identical.
+        if settings_enabled {
+            world.enable_settings_menu();
         }
         if let Some((save, rng)) = load {
             // DAT_00589008 is process-global and the reload path
@@ -585,6 +600,7 @@ fn restart_scene(
     backgrounds: &std::sync::Arc<gmgfx::texture::BackgroundTable>,
     audio: &mut Option<Box<dyn gmrt::audio::Backend>>,
     messages: Option<Box<dyn gmrt::message::MessageHost>>,
+    settings_enabled: bool,
 ) -> Result<Scene, Box<dyn std::error::Error>> {
     let _ = mkboot::end_room(world, true);
     let _ = world.take_persistent();
@@ -605,6 +621,7 @@ fn restart_scene(
         None,
         Some(draw),
         messages,
+        settings_enabled,
     )
 }
 
@@ -787,6 +804,52 @@ fn present_buffer(canvas: &gmgfx::canvas::Canvas, surface: (u32, u32)) -> Vec<u3
     let mut buffer = vec![0u32; (surface.0 * surface.1) as usize];
     gmgfx::canvas::bgra_to_0rgb(&canvas.pixels, &mut buffer, surface.0 as usize);
     buffer
+}
+
+/// Re-blit the game's cursor (`cursorobject`, sprite 96) over the
+/// Settings panel at its screen position, so the cursor stays the
+/// topmost drawn thing while the panel is open (#6). The cursor
+/// instance's Step already moved it to the mouse this frame.
+fn paint_cursor_over_panel(scene: &mut Scene) {
+    let (sprite, frame, origin, sx, sy) = {
+        let world = &scene.world;
+        let Some(cur) = world.live().find(|i| {
+            world
+                .objects
+                .get(i.object)
+                .map(|o| o.name == "cursorobject")
+                .unwrap_or(false)
+        }) else {
+            return;
+        };
+        let (mut sx, mut sy) = (cur.x, cur.y);
+        if let Some(v) = &scene.renderer.view {
+            sx = (cur.x - v.x as f64) * v.sx + v.px;
+            sy = (cur.y - v.y as f64) * v.sy + v.py;
+        }
+        let sprite = if cur.sprite_index >= 0 {
+            cur.sprite_index
+        } else {
+            96
+        };
+        let frame = (cur.image_index.round() as i64).max(0) as usize;
+        let origin = scene
+            .renderer
+            .origins
+            .get(&sprite)
+            .copied()
+            .unwrap_or((0.0, 0.0));
+        (sprite, frame, origin, sx, sy)
+    };
+    gmgfx::settings_paint::paint_cursor(
+        &mut scene.renderer.canvas,
+        &scene.renderer.textures,
+        sprite,
+        frame,
+        origin,
+        sx,
+        sy,
+    );
 }
 
 /// Show or hide the native macOS window while its first buffer is prepared.
@@ -2195,6 +2258,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         None,
         None,
         None,
+        headless.is_none(),
     )?;
     // The first scene built the world and warmed every per-game cache; the
     // runtime now works from the shared texture/sound tables, so Game's own
@@ -2446,6 +2510,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         &mut audio,
                         Some(carried_messages),
                         canvas,
+                        settings.enabled,
                     ) {
                         Ok(next) => Ok(next),
                         Err(e) => {
@@ -2485,6 +2550,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         Some(draw),
                         Some(carried_messages),
                         canvas,
+                        settings.enabled,
                     )
                     .map_err(|e| {
                         scene.renderer.canvas =
@@ -2545,6 +2611,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 &backgrounds,
                 &mut audio,
                 Some(carried_messages),
+                settings.enabled,
             ) {
                 Ok(next) => {
                     scene = next;
@@ -2856,13 +2923,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     input.pressed.retain(|k| *k != 27);
                     settings.close();
                 }
-            } else if input.mouse_pressed.contains(&0) {
-                let b = gmrt::settings::button_rect(sw, sh);
-                if b.contains(input.mouse_x, input.mouse_y) {
-                    input.mouse_pressed.retain(|k| *k != 0);
-                    settings.open();
-                }
             }
+            // No floating affordance any more: the panel opens only
+            // from the in-game menu entry (polled after the frame).
         }
         // Publish cloud status in the title the same frame the press
         // lands (and when the worker finishes), so feedback is visible
@@ -2930,10 +2993,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         // skip under --debug would freeze the numbers). Set every frame
         // so toggling the overlay takes effect immediately.
         scene.world.skip_signature = hud.is_none();
-        if settings.is_open() {
-            // Settings open (0.3.1): sim suspended. Keep the last
-            // composed canvas; the panel paints over it below.
-        } else {
+        {
+            // Settings open (0.3.1): the sim keeps running behind the
+            // panel (cursor follows the mouse, world stays alive);
+            // the panel paints over the frame below, under the cursor.
             frame_with_background(
                 &mut scene.world,
                 &mut scene.renderer,
@@ -2957,18 +3020,39 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         frames_run += 1;
-        // Settings paint (0.3.1): button when closed, panel when open.
-        // Host paint after the sim frame (like the message overlay);
-        // disabled = untouched pixels (parity).
+        // Settings (0.3.1): the in-game menu entry signals through
+        // the `ms_settings_open` global its alarm writes; poll and
+        // clear it here, then paint the Load-style panel under the
+        // cursor. Disabled = untouched pixels (parity).
         if settings.enabled {
-            if let Some(font) = scene.renderer.fonts.get(&0).map(|f| f.clone()) {
-                let textures = std::sync::Arc::clone(&scene.renderer.textures);
-                gmgfx::settings_paint::paint_settings(
-                    &mut scene.renderer.canvas,
-                    &font,
-                    &settings,
-                    Some(&textures),
-                );
+            if let Some(gmvm::value::Value::Real(n)) = scene.world.globals.get("ms_settings_open") {
+                if *n != 0.0 {
+                    scene
+                        .world
+                        .globals
+                        .insert("ms_settings_open".into(), gmvm::value::Value::Real(0.0));
+                    scene.world.settings_requested = true;
+                    settings.open();
+                }
+            }
+            if settings.is_open() {
+                // The Load prompt's styled fonts: Arial 10 regular.
+                let text_font =
+                    gmgfx::settings_paint::pick_font(&scene.renderer.fonts, "Arial", 10, false)
+                        .map(|f| f.clone());
+                if let Some(font) = text_font {
+                    let font = std::sync::Arc::new(font);
+                    gmgfx::settings_paint::paint_settings(
+                        &mut scene.renderer.canvas,
+                        &font,
+                        &font,
+                        &settings,
+                        Some(&scene.backgrounds),
+                    );
+                    // Cursor stays on top (#6): re-blit sprite 96 at
+                    // the cursor object's screen position.
+                    paint_cursor_over_panel(&mut scene);
+                }
             }
         }
         // A parity run's frame series: every Nth frame lands in frames_dir

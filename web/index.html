@@ -211,14 +211,12 @@ function cycleResolution() {
   fitCanvas();
   syncSettingsLabel();
 }
-// Settings panel (0.3.1): the in-canvas button rect mirrors
-// gmrt::settings::button_rect — the title Play button's exact
-// footprint (96x64, top-right at 8px inset). The button/panel
-// themselves are painted by wasm (gmgfx::settings_paint, title
-// sprites 27/171); this page only routes clicks and executes actions.
-function settingsButtonRect() {
-  return { x: canvas.width - 96 - 8, y: 8, w: 96, h: 64 };
-}
+// Settings panel (0.3.1): there is no floating button any more —
+// the panel opens from the in-game menu entry (and the toolbar
+// Settings button) and is painted by wasm as a Load-style window
+// (gmgfx::settings_paint). This page only routes panel clicks and
+// executes actions; `settingsOpenJs` mirrors wasm's open state,
+// synced every frame in tick().
 function syncSettingsLabel() {
   try { if (booted) wasm.settings_set_resolution(resLabel()); } catch {}
 }
@@ -312,6 +310,9 @@ function tick(now) {
     const img = new ImageData(new Uint8ClampedArray(rgba.buffer, rgba.byteOffset, rgba.byteLength), w, h);
     ctx.putImageData(img, 0, 0);
   }
+  // Settings (0.3.1): mirror wasm's panel state (the in-game menu
+  // entry opens it from inside the sim) so input routing follows.
+  try { settingsOpenJs = wasm.settings_is_open(); } catch {}
   requestAnimationFrame(tick);
 }
 
@@ -377,28 +378,20 @@ canvas.addEventListener('pointerdown', (e) => {
   if (!booted || quitDialog.open) return;
   const [x, y, inside] = surfacePos(e);
   wasm.unlock_audio();
-  // Settings (0.3.1): while the panel is open, clicks belong to it;
-  // while closed, a press inside the in-canvas button opens it
-  // instead of reaching the game.
+  // Settings (0.3.1): while the panel is open, clicks belong to it
+  // (the sim keeps running behind it; clicks outside close it via
+  // settings_click). While closed, clicks reach the game — including
+  // the menu entry that opens the panel.
   try {
-    if (wasm.settings_button_visible() || settingsPanelOpen()) {
-      const b = settingsButtonRect();
-      const inBtn = x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h;
-      if (!settingsPanelOpen() && inBtn && e.button === 0) {
-        settingsOpenJs = true;
-        wasm.settings_open();
-        return;
-      }
-      if (settingsPanelOpen()) {
-        runSettingsClick(wasm.settings_click(x, y));
-        return;
-      }
+    if (settingsPanelOpen()) {
+      runSettingsClick(wasm.settings_click(x, y));
+      return;
     }
   } catch {}
   wasm.on_mouse(x, y, e.button, true, inside);
 });
-canvas.addEventListener('pointerup', (e) => { if (!booted || quitDialog.open || settingsPanelOpen()) return; const [x,y,inside] = surfacePos(e); wasm.on_mouse(x, y, e.button, false, inside); });
-canvas.addEventListener('pointerleave', (e) => { if (!booted || quitDialog.open || settingsPanelOpen()) return; const [x,y] = surfacePos(e); wasm.on_mouse(x, y, -1, false, false); });
+canvas.addEventListener('pointerup', (e) => { if (!booted || quitDialog.open) return; const [x,y,inside] = surfacePos(e); wasm.on_mouse(x, y, e.button, false, inside); });
+canvas.addEventListener('pointerleave', (e) => { if (!booted || quitDialog.open) return; const [x,y] = surfacePos(e); wasm.on_mouse(x, y, -1, false, false); });
 canvas.addEventListener('wheel', (e) => { if (booted && !quitDialog.open && !settingsPanelOpen()) wasm.on_wheel(e.deltaY); }, { passive: true });
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 // ---- settings panel glue (0.3.1)

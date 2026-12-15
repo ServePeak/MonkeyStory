@@ -1,20 +1,35 @@
-//! In-game Settings panel (0.3.1): save controls + presentation
-//! resolution, hosted by the shell and painted after the sim frame
-//! exactly like the message boxes (`MessageHost::overlay`).
+//! In-game Settings (0.3.1), living **inside the game's own UI**
+//! (user-directed 2026-12-15):
 //!
-//! Placement (user-directed 2026-12-15): a Settings affordance on the
-//! title screen and in the in-game menu, drawn *inside* the canvas.
-//! Parity: the panel and its button are host paint applied after
-//! `gmrt::frame` produced the frame, never instance ops — with the
-//! panel closed and its button suppressed (headless/parity runs via
-//! `Settings::enabled`), the presented pixels are byte-identical to
-//! the runner's. The button label paints only when the shell opts in.
+//! - Entry is a third entry in the in-game menu, next to `quit` and
+//!   `Keyconfiggg` — *not* a floating button. The menu is game
+//!   instances (`Menubutton` spawns `Menuchoices` + `quit` +
+//!   `Keyconfiggg`); [`inject_menu_entry`] adds a `settingsgg`
+//!   sibling cloned from `Keyconfiggg`'s events (same Step pin, same
+//!   state/hover machine, same alarm), differing only in sprite,
+//!   Y offset, and an alarm body that asks the shell to open the
+//!   panel (`world.settings_requested`).
+//! - The panel is a **Load-prompt window**: background87 stretched
+//!   to the Load box's exact size (356x217, `message_size`), text at
+//!   the form's own 24/16 inset in the game's Arial-10 font record,
+//!   prompt-style buttons (`draw_box`'s look) carrying the actions.
+//!   Painted by `gmgfx::settings_paint` after the frame, like the
+//!   message boxes.
+//! - The sim is **not suspended** while the panel is open: the game
+//!   keeps running behind it (the cursor keeps following the mouse,
+//!   #3), and the panel is painted *under* the cursor — shells
+//!   re-blit the cursor sprite last (#6). Clicks on the panel are
+//!   consumed by the shells; clicks elsewhere fall through to the
+//!   game, and Esc closes (through the same edge the shells already
+//!   strip for messages).
+//! - Title screen: there is no menu there, so the entry is the
+//!   web toolbar / desktop key path only (unchanged); no floating
+//!   button is painted anywhere.
 //!
-//! Shells own the actions (save export/import/cloud, resolution
-//! cycling) — this module owns only geometry, hit-testing and paint,
-//! so web/native/mobile cannot drift apart. A click returns a
-//! [`SettingsAction`]; the shell executes it and (for resolution)
-//! re-renders with the new label.
+//! Parity: with the panel closed nothing is painted and no instance
+//! is added when `Settings::enabled` is false (headless/parity), so
+//! presented pixels stay byte-identical. When enabled, the only
+//! instance added is the menu sibling while the menu is open.
 
 /// What a Settings-panel click asks the shell to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,70 +67,86 @@ impl Rect {
     }
 }
 
-/// Panel row: label + the action its button fires.
-#[derive(Debug, Clone, Copy)]
-pub struct Row {
-    pub label: &'static str,
-    pub action: SettingsAction,
-}
-
 /// Panel state owned by the shell (one per shell App).
 #[derive(Debug, Default)]
 pub struct Settings {
     /// Master opt-in: shells enable on interactive runs; headless and
-    /// parity harnesses leave it off so frames stay byte-identical.
+    /// parity harnesses leave it off so frames stay byte-identical
+    /// and no menu entry is injected.
     pub enabled: bool,
-    /// Panel currently open (sim suspended by the shell, like a message).
+    /// Panel currently open. The sim keeps running behind it.
     pub open: bool,
     /// Current presentation-resolution label ("1x"/"2x"/"Dynamic"),
     /// supplied by the shell from `gmrt::resolution`.
     pub res_label: String,
 }
 
-pub const PANEL_W: f64 = 220.0;
-pub const PANEL_H: f64 = 316.0;
-pub const ROW_H: f64 = 36.0;
-/// The title screen's own button size: Play/Load sprite 27/67 are
-/// 96x64 (hover shrinks the box to the blue-bordered art, ~88x56;
-/// the full sprite footprint is the placement unit). Settings uses
-/// the same sprite (see `gmgfx::settings_paint::TITLE_BUTTON_SPRITE`),
-/// so the affordance and every panel button are exactly 96x64.
-pub const BUTTON_W: f64 = 96.0;
-pub const BUTTON_H: f64 = 64.0;
+/// The Load prompt's box width (`message_size(356, 217)` with
+/// `message_background(background87)` — object `Load`'s style),
+/// height grown to fit the eight action rows: the runner
+/// stretches bg87 to whatever box the style names, so a taller
+/// box is the same prompt, taller.
+pub const PANEL_W: f64 = 356.0;
+pub const PANEL_H: f64 = 300.0;
+/// Background slot the Load prompt paints its scroll panel with.
+pub const PANEL_BACKGROUND: u32 = 87;
+/// The form's own text inset (`FUN_004e2d60` label at (24,16)) —
+/// the same constants the message host draws with.
+pub const TEXT_PAD_X: f64 = 24.0;
+pub const TEXT_PAD_Y: f64 = 16.0;
+/// Height reserved at the panel bottom for the button strip.
+pub const BUTTON_STRIP_H: f64 = 44.0;
+/// One prompt-style button's height (`draw_box` strip buttons).
+pub const BUTTON_H: f64 = 22.0;
 
-/// The rows shown in the panel, in order. Cloud rows are included
-/// always; shells disable/no-op them when unconfigured (web without
-/// a client id, native offline) exactly as their toolbar buttons do.
-///
-/// Labels are the short forms that fit a title-pattern button
-/// (96x64, the game's font at its native size): the full action
-/// names live in the web toolbar tonight; the panel's buttons
-/// carry the same short words the title screen's do ("Play",
-/// "Load", "Credits" sized). Resolution keeps its value on the
-/// button because cycling is invisible otherwise.
+/// The injected menu entry's object name.
+pub const MENU_ENTRY_NAME: &str = "settingsgg";
+/// Object slot the entry clones its events from (`Keyconfiggg`).
+pub const MENU_ENTRY_TEMPLATE: usize = 787;
+/// Menu panel object (`Menuchoices`): destroyed when an entry fires.
+pub const MENU_PANEL_OBJECT: usize = 639;
+/// Sprite the entry draws with: `Keyconfiggg`'s sprite (743) is its
+/// normal frame; the injected Def carries the three state frames
+/// (743/745/744) by name-swap at injection time (see `mkboot`).
+pub const MENU_ENTRY_SPRITE_NORMAL: i32 = 743;
+pub const MENU_ENTRY_SPRITE_HOVER: i32 = 745;
+pub const MENU_ENTRY_SPRITE_PRESSED: i32 = 744;
+/// `Keyconfiggg`'s Step/Draw Y (`view_yview[0]+457`); the Settings
+/// entry sits one entry-slot above it (457-26=431: entries stack at
+/// 26px pitch — quit 483, keyconfig 457).
+pub const MENU_ENTRY_Y: f64 = 431.0;
+pub const MENU_ENTRY_TEMPLATE_Y: f64 = 457.0;
+/// The GML the entry's alarm runs: the shell-visible request the
+/// `quit` entry reaches through `game_end`, written as plain GML so
+/// the entry stays a normal game instance (see `world.settings_requested`).
+pub const MENU_ENTRY_CODE: &str = "global.ms_settings_open = 1;";
+
+/// The actions shown as the panel's prompt buttons, in order. The
+/// resolution button's caption carries its live value; the rest are
+/// the same short words the web toolbar uses (they fit the game's
+/// Arial-10 record at prompt-button width).
 pub fn rows(res_label: &str) -> Vec<(String, SettingsAction)> {
     vec![
         (
-            // Short value only: "Resolution: Dynamic" is 142px in the
-            // game font and cannot fit a 96px title button; the panel
-            // title carries the full "Resolution: <value>" line.
-            res_label.to_string(),
+            format!("Resolution: {res_label}"),
             SettingsAction::CycleResolution,
         ),
         ("Export save".into(), SettingsAction::ExportSave),
         ("Import save".into(), SettingsAction::ImportSave),
         ("Copy code".into(), SettingsAction::ExportCode),
         ("Paste code".into(), SettingsAction::ImportCode),
-        ("Cloud up".into(), SettingsAction::CloudUpload),
-        ("Cloud down".into(), SettingsAction::CloudDownload),
+        ("Upload cloud".into(), SettingsAction::CloudUpload),
+        ("Download cloud".into(), SettingsAction::CloudDownload),
         ("Close".into(), SettingsAction::Close),
     ]
 }
 
-/// Panel rect centred on a `(w, h)` surface.
+/// Panel rect centred on a `(w, h)` surface, clamped like the
+/// message boxes (`message_bounds`: at least 40px, at most the
+/// surface minus a 16px margin).
 pub fn panel_rect(w: f64, h: f64) -> Rect {
-    let pw = PANEL_W.min((w - 16.0).max(1.0));
-    let ph = PANEL_H.min((h - 16.0).max(1.0));
+    let pw = PANEL_W.min((w - 16.0).max(40.0).min(w.max(1.0)));
+    let ph = PANEL_H.min((h - 16.0).max(40.0).min(h.max(1.0)));
     Rect {
         x: (w - pw) / 2.0,
         y: (h - ph) / 2.0,
@@ -124,30 +155,20 @@ pub fn panel_rect(w: f64, h: f64) -> Rect {
     }
 }
 
-/// Hit rect of panel row `i`: a full title-pattern button (96x64) in a
-/// two-column grid (rows 0-3 left, 4-7 right), like Play beside Load.
-pub fn row_rect(panel: Rect, i: usize) -> Rect {
-    let col = (i % 2) as f64;
-    let row = (i / 2) as f64;
+/// One prompt button's rect: a full-width row (panel width minus
+/// the form insets), stacked from the bottom strip upward — the
+/// Load prompt's single OK button is centred in this strip; eight
+/// actions stack eight rows, each caption centred and fully
+/// inside (the longest caption measures 142px in Arial 10).
+pub fn button_rect(panel: Rect, i: usize, count: usize) -> Rect {
+    let w = (panel.w - 2.0 * TEXT_PAD_X).max(24.0);
+    let rows_n = count.max(1) as f64;
+    let total_h = rows_n * BUTTON_H + (rows_n - 1.0) * 6.0;
+    let top = panel.y + panel.h - 12.0 - total_h;
     Rect {
-        x: panel.x + 10.0 + col * (BUTTON_W + 8.0),
-        y: panel.y + 36.0 + row * (BUTTON_H + 6.0),
-        w: BUTTON_W,
-        h: BUTTON_H,
-    }
-}
-
-/// The small Settings button on the title screen / menu area.
-/// Placed top-right, clear of both the title art (centred book) and
-/// the web toolbar zone in canvas coordinates is the shell's concern;
-/// in surface coords top-right is free on the title (640x480) and in
-/// the cage (640x550, HUD bottom).
-pub fn button_rect(w: f64, h: f64) -> Rect {
-    let _ = h;
-    Rect {
-        x: (w - BUTTON_W - 8.0).max(0.0),
-        y: 8.0,
-        w: BUTTON_W,
+        x: panel.x + TEXT_PAD_X,
+        y: top + i as f64 * (BUTTON_H + 6.0),
+        w,
         h: BUTTON_H,
     }
 }
@@ -161,14 +182,16 @@ impl Settings {
         }
     }
 
-    /// Whether the shell should paint the panel (and suspend the sim).
+    /// Whether theshell should paint the panel. The sim is *not*
+    /// suspended while open (see module doc).
     pub fn is_open(&self) -> bool {
         self.enabled && self.open
     }
 
-    /// Whether the shell should paint the affordance button.
+    /// Kept for the web ABI/tests: there is no floating affordance
+    /// any more, so this is always false on the new design.
     pub fn button_visible(&self) -> bool {
-        self.enabled && !self.open
+        false
     }
 
     pub fn open(&mut self) {
@@ -181,17 +204,19 @@ impl Settings {
         self.open = false;
     }
 
-    /// Click at surface coords → action to execute, if any. Clicking
-    /// a row runs its action (and closes, except resolution which
-    /// stays open so the new label is visible); clicking outside the
-    /// panel closes. Only meaningful while open.
+    /// Click at surface coords → action to execute, if any. A click
+    /// on a button runs its action (and closes, except resolution
+    /// which stays open so the new label is visible); a click
+    /// elsewhere on the panel is swallowed; a click outside closes
+    /// and also closes. Only meaningful while open.
     pub fn click(&mut self, px: f64, py: f64, w: f64, h: f64) -> Option<SettingsAction> {
         if !self.is_open() {
             return None;
         }
         let panel = panel_rect(w, h);
-        for (i, (_, action)) in rows(&self.res_label).iter().enumerate() {
-            if row_rect(panel, i).contains(px, py) {
+        let all = rows(&self.res_label);
+        for (i, (_, action)) in all.iter().enumerate() {
+            if button_rect(panel, i, all.len()).contains(px, py) {
                 if *action != SettingsAction::CycleResolution {
                     self.close();
                 }
@@ -214,7 +239,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn disabled_means_invisible_and_unopenable() {
+    fn disabled_means_unopenable() {
         let mut s = Settings::new(false, "Dynamic");
         s.open();
         assert!(!s.is_open());
@@ -223,40 +248,51 @@ mod tests {
     }
 
     #[test]
-    fn button_and_panel_geometry() {
-        let s = Settings::new(true, "1x");
-        assert!(s.button_visible());
-        let b = button_rect(640.0, 480.0);
-        assert!(b.contains(b.x + 1.0, b.y + 1.0));
-        assert!(!b.contains(10.0, 10.0));
+    fn panel_is_the_load_box_width() {
         let p = panel_rect(640.0, 480.0);
+        assert_eq!((p.w, p.h), (356.0, 300.0));
         assert!((p.x - (640.0 - p.w) / 2.0).abs() < 0.01);
         assert!((p.y - (480.0 - p.h) / 2.0).abs() < 0.01);
-        for i in 0..rows("1x").len() {
-            let r = row_rect(p, i);
-            assert!(r.contains(r.x + r.w / 2.0, r.y + r.h / 2.0), "row {i}");
-        }
     }
 
     #[test]
-    fn clicks_map_to_actions() {
+    fn buttons_fit_inside_panel_and_hit_all_actions() {
         let mut s = Settings::new(true, "Dynamic");
         s.open();
         let p = panel_rect(640.0, 480.0);
-        let res = row_rect(p, 0);
+        let all = rows("Dynamic");
+        assert_eq!(all.len(), 8);
+        for (i, (label, _)) in all.iter().enumerate() {
+            let r = button_rect(p, i, all.len());
+            assert!(
+                r.x >= p.x && r.y >= p.y && r.x + r.w <= p.x + p.w && r.y + r.h <= p.y + p.h,
+                "button {i} ({label}) escapes the panel: {r:?} in {p:?}"
+            );
+        }
+        // Resolution stays open; Close closes; outside click closes.
+        let res = button_rect(p, 0, all.len());
         assert_eq!(
             s.click(res.x + 1.0, res.y + 1.0, 640.0, 480.0),
             Some(SettingsAction::CycleResolution)
         );
-        assert!(s.is_open(), "resolution stays open to show the new label");
-        let close_row = row_rect(p, 7);
+        assert!(s.is_open());
+        let close = button_rect(p, 7, all.len());
         assert_eq!(
-            s.click(close_row.x + 1.0, close_row.y + 1.0, 640.0, 480.0),
+            s.click(close.x + 1.0, close.y + 1.0, 640.0, 480.0),
             Some(SettingsAction::Close)
         );
         assert!(!s.is_open());
         s.open();
         assert_eq!(s.click(2.0, 2.0, 640.0, 480.0), Some(SettingsAction::Close));
         assert!(!s.is_open());
+    }
+
+    #[test]
+    fn menu_entry_mirrors_keyconfiggg() {
+        // One entry-slot (26px) above Keyconfiggg's 457, reusing its
+        // three state sprites, requesting through the world flag.
+        assert_eq!(MENU_ENTRY_Y, MENU_ENTRY_TEMPLATE_Y - 26.0);
+        assert_eq!(MENU_ENTRY_TEMPLATE, 787);
+        assert!(MENU_ENTRY_CODE.contains("ms_settings_open"));
     }
 }

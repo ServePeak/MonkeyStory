@@ -130,7 +130,7 @@ pub(crate) fn draw_box(
     // text over the scroll edge and made a typed default look like part of the
     // prompt (`Username:0`). Draw the label at the form's 24/16 inset and, for
     // a prompt, put the value in its own edit control above the buttons.
-    if let Some(font) = select_font(shared, &style.text_font.0) {
+    if let Some(font) = select_font(shared, &style.text_font) {
         let rgba = colour(style.text_font.2);
         let (tx, ty) = text_origin((x0, y0, box_w, box_h));
         let line_h = gmgfx::text::line_height(font);
@@ -182,8 +182,8 @@ pub(crate) fn draw_box(
     // into the same surface as the panel, in box coordinates.
     let labels = button_labels(message);
     let rects = button_rects((x0, y0, box_w, box_h), labels.len() as u32);
-    let font = select_font(shared, &style.button_font.0)
-        .or_else(|| select_font(shared, &style.text_font.0));
+    let font =
+        select_font(shared, &style.button_font).or_else(|| select_font(shared, &style.text_font));
     let ink = colour(style.button_font.2);
     let face = [
         (BUTTON_FACE & 0xFF) as u8,
@@ -243,15 +243,25 @@ fn button_labels(message: &Message) -> Vec<String> {
 
 /// Pick the font the style names, or the first font the game has when the name
 /// is a Windows face that has no glyphs in the data.
-pub(crate) fn select_font<'a>(shared: &'a Shared, wanted: &str) -> Option<&'a gmdata::font::Font> {
-    // Compare against the borrowed name; the old lookup cloned every font's
-    // name `String` once per candidate on each box draw.
-    shared
+pub(crate) fn select_font<'a>(
+    shared: &'a Shared,
+    wanted: &(String, u32, u32, u32),
+) -> Option<&'a gmdata::font::Font> {
+    // The style names a Windows face + size + bold flag; the game's
+    // records are keyed by slot with the face in `face`. Pick by
+    // face+bold, then size — the same rule every shell uses
+    // (`gmgfx::settings_paint::pick_font`), so the Load prompt's
+    // Arial 10 lands on its own record, not an arbitrary first font.
+    // A name match (the record's own `name`) still wins when present.
+    if let Some(f) = shared
         .fonts
         .values()
-        .find(|font| wanted.eq_ignore_ascii_case(&font.name))
-        .or_else(|| shared.fonts.values().next())
-        .map(|font| &**font)
+        .find(|font| wanted.0.eq_ignore_ascii_case(&font.name))
+    {
+        return Some(f);
+    }
+    let bold = wanted.3 != 0;
+    gmgfx::settings_paint::pick_font(&shared.fonts, &wanted.0, wanted.1, bold)
 }
 
 /// GM stores colours as 0x00BBGGRR; the canvas is BGRA.

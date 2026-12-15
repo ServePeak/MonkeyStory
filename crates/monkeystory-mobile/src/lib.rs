@@ -128,66 +128,37 @@ impl MobileHost {
         }
     }
 
-    /// Paint the box over the last frame, just before it is presented.
-    fn overlay(&self, canvas: &mut gmgfx::canvas::Canvas, font: Option<&gmdata::font::Font>) {
-        let Some(font) = font else { return };
+    /// Paint the box over the last frame, just before it is presented:
+    /// the shared Load-style painter (background + styled fonts),
+    /// so the prompt looks like the game's own, not an invented box.
+    fn overlay(
+        &self,
+        canvas: &mut gmgfx::canvas::Canvas,
+        fonts: &std::collections::BTreeMap<i32, std::sync::Arc<gmdata::font::Font>>,
+        backgrounds: &gmgfx::texture::BackgroundTable,
+    ) {
         let state = self.shared.lock();
         let Some(message) = state.current.as_ref() else {
             return;
         };
-        let (w, h) = (canvas.width, canvas.height);
-        let bw = message_bounds(w, state.style.width, 20);
-        let bh = message_bounds(h, state.style.height, 10);
-        let (x0, y0) = (w.saturating_sub(bw) / 2, h.saturating_sub(bh) / 2);
-        for y in y0..y0 + bh {
-            for x in x0..x0 + bw {
-                canvas.set(x as i64, y as i64, [24, 24, 48, 255]);
-            }
-        }
-        let white = [255, 255, 255, 255];
-        for x in x0..x0 + bw {
-            canvas.set(x as i64, y0 as i64, white);
-            canvas.set(x as i64, (y0 + bh - 1) as i64, white);
-        }
-        for y in y0..y0 + bh {
-            canvas.set(x0 as i64, y as i64, white);
-            canvas.set((x0 + bw - 1) as i64, y as i64, white);
-        }
-        let mut pen_y = (y0 + 14) as f64;
-        for line in message.text.lines() {
-            gmgfx::text::draw_text(canvas, font, line, (x0 + 12) as f64, pen_y, white);
-            pen_y += gmgfx::text::line_height(font);
-        }
-        if message.input.is_some() {
-            pen_y += 6.0;
-            let value = if state.typed.is_empty() {
-                &message.default
+        let typed = if message.input.is_some() {
+            if state.typed.is_empty() {
+                Some(message.default.as_str())
             } else {
-                &state.typed
-            };
-            for x in (x0 + 12)..(x0 + bw.saturating_sub(12)) {
-                canvas.set(x as i64, pen_y as i64, white);
+                Some(state.typed.as_str())
             }
-            gmgfx::text::draw_text(canvas, font, value, (x0 + 14) as f64, pen_y + 4.0, white);
-        }
-        let hint = if message.input.is_some() {
-            "type + tap to send"
         } else {
-            "tap / Enter to close"
+            None
         };
-        gmgfx::text::draw_text(
+        gmgfx::message_paint::paint_box(
             canvas,
-            font,
-            hint,
-            (x0 + 12) as f64,
-            (y0 + bh.saturating_sub(20)) as f64,
-            [200, 200, 200, 255],
+            message,
+            &state.style,
+            fonts,
+            Some(backgrounds),
+            typed,
         );
     }
-}
-
-fn message_bounds(surface: u32, wanted: u32, margin: u32) -> u32 {
-    wanted.max(40).min(surface.saturating_sub(margin)).max(1)
 }
 
 impl MessageHost for MobileHost {
@@ -313,6 +284,9 @@ impl Scene {
         // The player-facing host must be in the world before Create/Room Start:
         // the title's Inputname creation code calls `get_string`.
         world.messages = Box::new(host.clone());
+        // Settings lives inside the game menu (0.3.1): inject its
+        // entry before Create/Room Start run.
+        world.enable_settings_menu();
         if let Some((save, rng)) = load {
             // DAT_00589008 is process-global: the save has no RNG field and the
             // runner's reload path never writes the seed, so a load keeps the
@@ -827,13 +801,9 @@ impl App {
                     input.pressed.retain(|k| *k != 27);
                     self.settings.close();
                 }
-            } else if input.mouse_pressed.contains(&0) {
-                let b = gmrt::settings::button_rect(sw, sh);
-                if b.contains(input.mouse_x, input.mouse_y) {
-                    input.mouse_pressed.retain(|k| *k != 0);
-                    self.settings.open();
-                }
             }
+            // No floating affordance: the panel opens only from the
+            // in-game menu entry (polled after the frame).
         }
         // Pass-23 pre-raster skip, armed only with no message open
         // (mirrors the desktop HUD gate: the overlay is painted into the
@@ -841,11 +811,9 @@ impl App {
         // an open message could freeze stale box pixels). Set every tick
         // so opening/closing a message takes effect immediately.
         scene.world.skip_signature = !self.host.open() && !self.settings.is_open();
-        let target = if self.settings.is_open() {
-            None
-        } else {
-            scene.step(&input)
-        };
+        // Settings open: the sim keeps running behind the panel
+        // (cursor follows the touch); the panel paints below.
+        let target = scene.step(&input);
         // Read the flags after the frame: events dispatched during it are the
         // ones that requested the restart or quit.
         let restart = scene.world.restart;
@@ -873,6 +841,45 @@ impl App {
             scene.handover(game, assets, first, true, &mut audio, &self.host);
         }
         self.audio = audio;
+        // Settings (0.3.1): cursor placement for the post-panel
+        // re-blit, computed before the renderer is destructured
+        // below (its fields borrow disjointly, its view does not).
+        let cursor_place = scene
+            .world
+            .live()
+            .find(|i| {
+                scene
+                    .world
+                    .objects
+                    .get(i.object)
+                    .map(|o| o.name == "cursorobject")
+                    .unwrap_or(false)
+            })
+            .map(|i| {
+                let (mut sx, mut sy) = (i.x, i.y);
+                if let Some(v) = &scene.renderer.view {
+                    sx = (i.x - v.x as f64) * v.sx + v.px;
+                    sy = (i.y - v.y as f64) * v.sy + v.py;
+                }
+                let sprite = if i.sprite_index >= 0 {
+                    i.sprite_index
+                } else {
+                    96
+                };
+                let origin = scene
+                    .renderer
+                    .origins
+                    .get(&sprite)
+                    .copied()
+                    .unwrap_or((0.0, 0.0));
+                (
+                    sprite,
+                    (i.image_index.round() as i64).max(0) as usize,
+                    origin,
+                    sx,
+                    sy,
+                )
+            });
         // The message box is painted over the finished frame, never into the
         // draw list the game recorded, so a modal prompt cannot change the
         // scene's draw order.
@@ -885,11 +892,36 @@ impl App {
             textures,
             ..
         } = &mut scene.renderer;
-        self.host.overlay(canvas, fonts.get(&0).map(|f| &**f));
-        // Settings paint (0.3.1): title-pattern button/panel.
+        self.host.overlay(canvas, fonts, &assets.backgrounds);
+        // Settings (0.3.1): poll the menu entry's signal, then paint
+        // the Load-style panel under the cursor.
         if self.settings.enabled {
-            if let Some(font) = fonts.get(&0).map(|f| &**f) {
-                gmgfx::settings_paint::paint_settings(canvas, font, &self.settings, Some(textures));
+            if let Some(gmvm::value::Value::Real(n)) = scene.world.globals.get("ms_settings_open") {
+                if *n != 0.0 {
+                    scene
+                        .world
+                        .globals
+                        .insert("ms_settings_open".into(), gmvm::value::Value::Real(0.0));
+                    self.settings.open();
+                }
+            }
+            if self.settings.is_open() {
+                if let Some(f) = gmgfx::settings_paint::pick_font(fonts, "Arial", 10, false) {
+                    let font = f.clone();
+                    gmgfx::settings_paint::paint_settings(
+                        canvas,
+                        &font,
+                        &font,
+                        &self.settings,
+                        Some(&assets.backgrounds),
+                    );
+                    // Cursor stays on top (#6).
+                    if let Some((sprite, frame, origin, sx, sy)) = cursor_place {
+                        gmgfx::settings_paint::paint_cursor(
+                            canvas, textures, sprite, frame, origin, sx, sy,
+                        );
+                    }
+                }
             }
         }
         // Present the canvas (BGRA bytes) as 0RGB u32. The softbuffer
@@ -1230,7 +1262,9 @@ mod host_tests {
         let seen = host.shared.lock().seen.clone();
         assert_eq!(seen, vec!["hello"]);
         let mut canvas = gmgfx::canvas::Canvas::new(320, 240);
-        host.overlay(&mut canvas, Some(&font()));
+        let fonts: std::collections::BTreeMap<i32, std::sync::Arc<gmdata::font::Font>> =
+            std::collections::BTreeMap::from([(0, std::sync::Arc::new(font()))]);
+        host.overlay(&mut canvas, &fonts, &gmgfx::texture::BackgroundTable::new());
         assert!(canvas.pixels.iter().any(|p| *p != 0), "a box was drawn");
         host.dismiss();
         assert!(!host.open());
