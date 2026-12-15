@@ -662,6 +662,29 @@ mod shell {
         with_app(|app| app.rgba.clone()).unwrap_or_default()
     }
 
+    /// Current presentation resolution mode label ("1x"/"2x"/"Dynamic")
+    /// and its persisted id. The page owns the mode (`localStorage`,
+    /// key `monkeystory-resolution` — shell state, never a save) and
+    /// CSS sizing; Rust only supplies the canonical names/factors via
+    /// `gmrt::resolution`, so web and native cannot drift apart.
+    #[wasm_bindgen]
+    pub fn resolution_name(id: u8) -> String {
+        gmrt::resolution::res_scale_name(id).to_string()
+    }
+
+    /// Exact integer multiplier for a mode id (0 = Dynamic/fit).
+    #[wasm_bindgen]
+    pub fn resolution_factor(id: u8) -> u32 {
+        gmrt::resolution::res_scale_factor(id)
+    }
+
+    /// Normalise an id read from `localStorage` (0..=2 pass through,
+    /// anything else is Dynamic). Same rule as the native sidecar.
+    #[wasm_bindgen]
+    pub fn resolution_normalise(id: u8) -> u8 {
+        gmrt::resolution::normalise_res_scale(id)
+    }
+
     #[wasm_bindgen]
     pub fn on_key(code: &str, down: bool) {
         let Some(vk) = keys::vk_from_code(code) else {
@@ -864,7 +887,8 @@ mod shell {
 #[cfg(target_arch = "wasm32")]
 pub use shell::{
     bytes_are_save, bytes_to_code, code_to_bytes, frame, init, on_key, on_mouse, on_wheel,
-    pack_for_restore, present_rgba, restore_save_bytes, save_slots, take_save_bytes, unlock_audio,
+    pack_for_restore, present_rgba, resolution_factor, resolution_name, resolution_normalise,
+    restore_save_bytes, save_slots, take_save_bytes, unlock_audio,
 };
 
 #[cfg(test)]

@@ -1,6 +1,10 @@
 //! The playable binary: a window over the ported runtime.
 //!
-//! Usage: monkeystory [gamedata-path] [room-name]  (embedded pack when built with MONKEYSTORY_PACK; path = tree dir, .pack file, or exe) [--headless=N] [--load=save-name]
+//! Usage: monkeystory [gamedata-path] [room-name]  (embedded pack when built with MONKEYSTORY_PACK; path = tree dir, .pack file, or exe) [--headless=N] [--load=save-name] [--resolution=1x|2x|dynamic]
+//!
+//! `--resolution` (and F8 in game) cycle the presentation scale:
+//! 1x/Dynamic at the surface size, 2x at double. The sim surface and
+//! mouse coordinates never change; only the painted size does.
 //!
 //! `--load=NAME` issues the game's own `game_load` after boot, so a scenario
 //! save made by `gmrt/examples/scenario_probe.rs` can drive the real front end.
@@ -133,7 +137,7 @@ fn spawn_cloud(control: &std::sync::Arc<CloudControl>, up: bool) {
 use gmgfx::renderer::{FrameRenderer, ViewRect};
 use gmrt::frame::{frame_with_background, FrameBackground, Input};
 use gmrt::world::World;
-use minifb::{Key, MouseButton, MouseMode, Window, WindowOptions};
+use minifb::{Key, MouseButton, MouseMode, Scale, Window, WindowOptions};
 use std::time::{Duration, Instant};
 
 /// Beside-the-exe candidate paths for dev builds without an embedded
@@ -507,6 +511,33 @@ fn window_options() -> WindowOptions {
     }
 }
 
+/// Presentation resolution mode (1x/2x/Dynamic, `gmrt::resolution`):
+/// the minifb integer window scale for a mode. Dynamic and 1x both
+/// create the window at the surface size (minifb `Scale::X1`): there
+/// is no second, divergent "fit" path on native — the user's window
+/// manager / OS display scaling owns the on-screen size, exactly as
+/// in HunterStory after its cleanup. 2x asks minifb for `Scale::X2`;
+/// `get_mouse_pos` then already returns surface coordinates (minifb
+/// divides by its scale factor), so input mapping stays unchanged.
+fn window_scale_for(mode: u8) -> Scale {
+    if gmrt::resolution::res_scale_factor(mode) == 2 {
+        Scale::X2
+    } else {
+        Scale::X1
+    }
+}
+
+/// Window options for a resolution mode: the shared base plus the
+/// mode's scale. Every window the shell builds (initial, room-change
+/// rebuild, F8 rebuild) goes through here so the mode cannot drift
+/// between creation sites.
+fn window_options_for(mode: u8) -> WindowOptions {
+    WindowOptions {
+        scale: window_scale_for(mode),
+        ..window_options()
+    }
+}
+
 /// The title bar names both the game and the map, so the map is visible even
 /// when the window is not focused. The room name comes from the data, not a
 /// hard-coded table.
@@ -713,8 +744,9 @@ fn apply_scene_window(
     caption: &str,
     surface: (u32, u32),
     canvas: &gmgfx::canvas::Canvas,
+    res_mode: u8,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    resize_window(window, caption, surface, canvas)?;
+    resize_window(window, caption, surface, canvas, res_mode)?;
     if let Some(win) = window.lock().as_mut() {
         // Same-size room changes do not rebuild the window, so put the new
         // room's composed canvas into the existing one now. Otherwise the old
@@ -1129,6 +1161,7 @@ fn resize_window(
     title: &str,
     surface: (u32, u32),
     canvas: &gmgfx::canvas::Canvas,
+    res_mode: u8,
 ) -> Result<(), Box<dyn std::error::Error>> {
     // Bug 1: a recreated window lands at the platform default position
     // (CW_USEDEFAULT on Windows), so capture the outgoing window's position
@@ -1143,9 +1176,15 @@ fn resize_window(
         )
     };
     let wanted = (surface.0 as usize, surface.1 as usize);
+    // minifb `get_size` returns the *scaled* window size (surface x
+    // the creation scale factor), so compare against it: the same
+    // surface at a new resolution mode must rebuild, and the same
+    // mode/surface must not.
+    let factor = gmrt::resolution::res_scale_factor(res_mode).max(1) as usize;
+    let wanted_scaled = (wanted.0 * factor, wanted.1 * factor);
     // No window is a headless run; the same size needs no rebuild. In both
     // cases the caller still sets the title.
-    if current.is_none() || current == Some(wanted) {
+    if current.is_none() || current == Some(wanted_scaled) {
         return Ok(());
     }
     // Build the replacement BEFORE dropping the old window. minifb's X11
@@ -1155,7 +1194,12 @@ fn resize_window(
     // the reliable one). If creation still fails, keep the old window rather
     // than aborting the game: the next frame's buffer may be a different size,
     // and minifb scales it, but the player keeps playing.
-    let mut win = match Window::new(&window_title(title), wanted.0, wanted.1, window_options()) {
+    let mut win = match Window::new(
+        &window_title(title),
+        wanted.0,
+        wanted.1,
+        window_options_for(res_mode),
+    ) {
         Ok(win) => Box::new(win),
         Err(e) => {
             eprintln!("could not resize the window to {wanted:?}: {e}; keeping the old one");
@@ -1596,6 +1640,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut debug = false;
     let mut logstats = false;
     let mut sweep: Option<u32> = None;
+    let mut res_cli: Option<u8> = None;
     let mut positional: Vec<String> = Vec::new();
     for arg in std::env::args().skip(1) {
         if let Some(rest) = arg.strip_prefix("--headless=") {
@@ -1690,6 +1735,16 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 .parse::<u32>()
                 .map_err(|e| format!("--frames-every={rest}: {e}"))?
                 .max(1);
+        } else if let Some(rest) = arg.strip_prefix("--resolution=") {
+            // Presentation scale for this run: 1x / 2x / dynamic
+            // (ids 0/1/2 also accepted). Overrides the persisted
+            // mode for the session; F8 still cycles from here.
+            res_cli = Some(match rest.trim().to_ascii_lowercase().as_str() {
+                "1x" | "1" | "0" => gmrt::resolution::RES_1X,
+                "2x" | "2" => gmrt::resolution::RES_2X,
+                "dynamic" => gmrt::resolution::RES_DYNAMIC,
+                _ => return Err(format!("--resolution={rest}: expected 1x, 2x or dynamic").into()),
+            });
         } else if arg == "--keymap" {
             keymap = true;
         } else if arg == "--debug" {
@@ -1956,7 +2011,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         game.objects.len(),
         game.sprites.len()
     );
-
+    // Presentation resolution (shell state, never in a save): the
+    // persisted sidecar unless `--resolution` overrides this run.
+    let res_dir = gmrt::world::persistent_data_dir();
+    let mut res_mode = res_cli.unwrap_or_else(|| gmrt::resolution::load_res_scale_at(&res_dir));
+    eprintln!("resolution: {}", gmrt::resolution::res_scale_name(res_mode));
     let window = match headless {
         Some(_) => None,
         None => {
@@ -1964,7 +2023,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 &window_title(&scene.caption),
                 scene.surface.0 as usize,
                 scene.surface.1 as usize,
-                window_options(),
+                window_options_for(res_mode),
             )?);
             // 30 game steps per second, one presented frame each: see the
             // note on `metal_view_on_demand`.
@@ -2250,6 +2309,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             &scene.caption,
                             scene.surface,
                             &scene.renderer.canvas,
+                            res_mode,
                         )?;
                         // Bug 5 (AOT warm-up) for the room just entered.
                         preload_room_textures(&game, slot, &textures, &backgrounds);
@@ -2294,6 +2354,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         &scene.caption,
                         scene.surface,
                         &scene.renderer.canvas,
+                        res_mode,
                     )?;
                     // Bug 5 (AOT warm-up) for the room just entered.
                     preload_room_textures(&game, slot, &textures, &backgrounds);
@@ -2522,6 +2583,27 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         } else if input.pressed.contains(&121) {
             input.pressed.retain(|k| *k != 121);
             spawn_cloud(&cloud, false);
+        }
+        // F8: cycle presentation resolution 1x -> 2x -> Dynamic.
+        // Host key like F9/F10 (stripped before the frame runs).
+        // minifb has no runtime rescale, so rebuild the window at the
+        // new scale through the same room-change path, and persist
+        // the choice in the shell sidecar (never in a game save).
+        // Clearing `last_presented` forces the resized window's
+        // canvas through next frame even on an idle title screen.
+        if input.pressed.contains(&119) {
+            input.pressed.retain(|k| *k != 119);
+            res_mode = gmrt::resolution::res_cycle(res_mode);
+            gmrt::resolution::store_res_scale_at(&res_dir, res_mode);
+            eprintln!("resolution: {}", gmrt::resolution::res_scale_name(res_mode));
+            last_presented = None;
+            let _ = apply_scene_window(
+                window,
+                &scene.caption,
+                scene.surface,
+                &scene.renderer.canvas,
+                res_mode,
+            );
         }
         // Publish cloud status in the title the same frame the press
         // lands (and when the worker finishes), so feedback is visible

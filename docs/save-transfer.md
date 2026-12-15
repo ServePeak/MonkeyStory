@@ -110,6 +110,16 @@ error.
   appear in the window title (stderr is invisible in the GUI build).
 - Web: the toolbar's *Cloud ↑ / ↓ Cloud* buttons.
 
+**Presentation resolution (shell state, not a save):** **F8** on
+native (or `--resolution=1x|2x|dynamic` on the CLI) and the web
+toolbar's *Resolution* button cycle 1x → 2x → Dynamic. The choice
+persists outside the game save (native sidecar
+`monkeystory-resolution.txt` in the persistent data dir; web
+`localStorage` key `monkeystory-resolution`), so it never enters
+an MSAV/transfer-code/cloud payload. Only the painted size
+changes — the sim surface and mouse coordinates are untouched;
+mobile always letterbox-fits the screen.
+
 **Auth flows.** Web: Google Identity Services token client
 (`drive.appdata` scope, popup). Native: installed-app flow — PKCE
 (S256) with a loopback redirect on `127.0.0.1` (Google's desktop

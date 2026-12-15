@@ -3220,3 +3220,57 @@ no serde_json (hand-rolled MSAV binary; 600-instance save 44.71 µs write /
 998.2 ms, records inflate 27.6 ms, blobs read-compressed 154.1 ms;
 read+inflate (1,204.2 ms serial / 108.4 ms rayon) is a lazy leg that does
 not run at tree boot — parallel-decode ceiling unchanged (DEFERRED).
+
+## Multi-resolution pass — 1x/2x/Dynamic presentation (2026-12-14, `feature/multi-resolution`)
+
+Adapted from HunterStory's resolution modes (session `01a25bf0` final
+tree), mistakes corrected — see the `optimization-rejected.md` §1 row
+for the full list (save-stored pref, removed 4x, Retina
+logical/physical conflation, stretch-vs-letterbox mismatch).
+
+Shipped:
+- `gmrt::resolution`: ids 0=1x/1=2x/2=Dynamic, `res_scale_factor`,
+  `res_cycle`, lenient parse, sidecar persistence
+  (`monkeystory-resolution.txt` in the persistent data dir), shared
+  `letterbox_fit`/`letterbox_to_stage`. 5 unit tests.
+- Native (minifb): `Scale::X1` for 1x/Dynamic, `Scale::X2` for 2x via
+  one `window_options_for` at every creation site; `get_size` compared
+  scaled; F8 cycles + persists; `--resolution=1x|2x|dynamic` CLI
+  override. `get_mouse_pos` already returns surface coords at any
+  minifb scale (source-verified), so input mapping is unchanged.
+- Web: `localStorage` mode + toolbar cycle button. The mode picks a
+  *physical* target (device px); CSS = physical / (DPR ×
+  visualViewport.scale) live every frame — main's zoom-fix divisor
+  underneath every mode, so zoom/DPI never change the painted
+  physical size. 1x = backing ×1, 2x = backing ×2 (both clamped to
+  the window's physical box, aspect preserved). Dynamic = largest
+  letterbox fit of the backing into the window's physical box,
+  integer-stepped when fit ≥ 1x, fractional fit below 1x; always
+  fits, never crops. `surfacePos` via live rect in all modes.
+- Mobile: always letterbox-fits; one `stage_rect` drives both the
+  nearest-neighbour present (black bars) and input mapping.
+Evidence: `cargo check` workspace + wasm clean; `gmrt` lib resolution
+tests 5/5; gmrt+web suites green. Sim byte-parity: headless
+`--frames-dir` dumps for `--resolution=1x|2x|dynamic` are
+byte-identical (90/90 frames, mode never reaches the sim). Web
+geometry verified in-browser per mode (`/tmp/res-dynamic-fit-sweep2.js`,
+WebKit DPR/vv overrides incl. Safari-style splits, centre 0.00
+throughout the 1365×768 runs): painted physical size is
+mode-determined and zoom/DPI-independent in every mode — 1x holds
+physical 640×480 (clamped to the window box at DPR 0.5 / vv 0.3–0.5:
+501×376, 300×225); 2x holds physical 1280×960 where the window
+allows (clamped likewise, e.g. 1002×752 CSS at DPR 1 in a 1365×768
+window); Dynamic picks the largest integer step that fits
+(1x at DPR 1, 2x at DPR 1.5–2, 4x at DPR 3 in the 1365×768 window;
+proper fractional fits 501×376 at DPR 0.5 and 300×225 at vv 0.3) and
+never overflows. Mouse rect-mapping returns identical surface
+coords in all modes (centre 320,240; quarters 160,120 / 480,360).
+Correction (2026-12-15): the first web Dynamic shipped main's 1:1
+physical rule (`backing/(DPR×vv)`) mislabelled as a resolution
+mode — size then followed display scaling/zoom (equal to 1x at
+DPR 1, 2x at DPR 0.5) instead of fitting the window. Fixed to the
+fit semantics above; native Dynamic (surface-sized window,
+`Scale::X1`, WM-resized by the user) is unchanged and was always
+documented as such.
+No perf claim: painted-rect change only; native rebuilds only on
+F8/room change; web fit is O(1) arithmetic per tick.
