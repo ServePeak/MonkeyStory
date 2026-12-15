@@ -84,15 +84,44 @@ pub(crate) fn draw_box(
     // 1.4 MB of transient allocation per keystroke of a prompt.
     let canvas = &mut scratch.canvas;
     canvas.resize(box_w, box_h);
-    canvas.fill_gm_colour(0x00F0_F0F0);
-    // The panel the game asked for, scaled to its own size when it named a
-    // background it has. A `Canvas` is BGRA and so is the texture, so the
-    // bytes are copied straight into the surface.
-    if let Some(slot) = style.background {
-        if let Some(tex) = shared.backgrounds.get(&(slot as u32)) {
+    // With a background the game named, the box is that image over the
+    // frame: seed the surface from the frame rect so transparent texels
+    // keep the pixels beneath (background87's stored RGB under alpha 0
+    // is junk). Only the no-background fallback gets invented ground.
+    let tex = style.background.and_then(|slot| {
+        shared
+            .backgrounds
+            .get(&(slot as u32))
+            .filter(|t| t.width > 0 && t.height > 0)
+    });
+    let border = [
+        (BORDER & 0xFF) as u8,
+        ((BORDER >> 8) & 0xFF) as u8,
+        ((BORDER >> 16) & 0xFF) as u8,
+        255,
+    ];
+    match tex {
+        Some(tex) => {
+            let copy_w = box_w.min(w.saturating_sub(x0)) as usize;
+            for y in 0..box_h as usize {
+                let src_y = y0 as usize + y;
+                if src_y >= h as usize {
+                    break;
+                }
+                let row = src_y * w as usize + x0 as usize;
+                let src = &buffer[row..row + copy_w];
+                let dst =
+                    &mut canvas.pixels[y * box_w as usize * 4..y * box_w as usize * 4 + copy_w * 4];
+                for (d, s) in dst.chunks_exact_mut(4).zip(src.iter()) {
+                    d[0] = (*s & 0xFF) as u8;
+                    d[1] = ((*s >> 8) & 0xFF) as u8;
+                    d[2] = ((*s >> 16) & 0xFF) as u8;
+                    d[3] = 255;
+                }
+            }
             let stride = tex.width as usize * 4;
             let px = tex.pixels();
-            if tex.width > 0 && tex.height > 0 && px.len() >= tex.height as usize * stride {
+            if px.len() >= tex.height as usize * stride {
                 let row_bytes = box_w as usize * 4;
                 for y in 0..box_h as usize {
                     let ty = ((y as f64 / box_h as f64 * tex.height as f64) as u32)
@@ -104,8 +133,6 @@ pub(crate) fn draw_box(
                             .min(tex.width.saturating_sub(1))
                             as usize;
                         let src_px = &src[tx * 4..tx * 4 + 4];
-                        // Transparent texels keep the ground: their stored
-                        // RGB is junk (background87's is bright green).
                         if src_px[3] != 0 {
                             dst[x * 4..x * 4 + 4].copy_from_slice(src_px);
                         }
@@ -113,20 +140,17 @@ pub(crate) fn draw_box(
                 }
             }
         }
-    }
-    // A border so the box reads against any map.
-    let border = [
-        (BORDER & 0xFF) as u8,
-        ((BORDER >> 8) & 0xFF) as u8,
-        ((BORDER >> 16) & 0xFF) as u8,
-        255,
-    ];
-    for y in 0..box_h {
-        for x in 0..box_w {
-            let edge = x < 2 || y < 2 || x + 2 >= box_w || y + 2 >= box_h;
-            if edge {
-                let at = ((y * box_w + x) * 4) as usize;
-                canvas.pixels[at..at + 4].copy_from_slice(&border);
+        None => {
+            canvas.fill_gm_colour(0x00F0_F0F0);
+            // A border so the fallback box reads against any map.
+            for y in 0..box_h {
+                for x in 0..box_w {
+                    let edge = x < 2 || y < 2 || x + 2 >= box_w || y + 2 >= box_h;
+                    if edge {
+                        let at = ((y * box_w + x) * 4) as usize;
+                        canvas.pixels[at..at + 4].copy_from_slice(&border);
+                    }
+                }
             }
         }
     }

@@ -114,8 +114,11 @@ impl MobileHost {
         state.typed.clear();
     }
     /// The answer the suspended dialog gets on dismissal: typed text
-    /// for prompts (falling back to the game's default), button 1.
+    /// for prompts (falling back to the game's default), `button`.
     fn pending_answer(&self) -> Option<Answer> {
+        self.answer_for_button(1)
+    }
+    fn answer_for_button(&self, button: i32) -> Option<Answer> {
         let state = self.shared.lock();
         let message = state.current.as_ref()?;
         let text = if message.input.is_some() {
@@ -127,7 +130,25 @@ impl MobileHost {
         } else {
             message.default.clone()
         };
-        Some(Answer { button: 1, text })
+        Some(Answer { button, text })
+    }
+    /// Answer if a click at surface `(x, y)` dismisses the open dialog
+    /// (prompt: buttons only; plain message: anywhere). `None` = focus.
+    fn click_answer(&self, x: f64, y: f64, surface_w: u32, surface_h: u32) -> Option<Answer> {
+        let state = self.shared.lock();
+        let message = state.current.as_ref()?;
+        let button =
+            gmgfx::message_paint::click_button(message, &state.style, surface_w, surface_h, x, y)?;
+        let text = if message.input.is_some() {
+            if state.typed.is_empty() {
+                message.default.clone()
+            } else {
+                state.typed.clone()
+            }
+        } else {
+            message.default.clone()
+        };
+        Some(Answer { button, text })
     }
 
     fn commit_text(&self, text: &str) {
@@ -603,6 +624,11 @@ struct App {
     /// the sim is suspended; taps route through `settings_click`.
     /// Resolution cycling is a no-op here (mobile always fits).
     settings: gmrt::settings::Settings,
+    /// Opening-press gate for the suspended dialog (mirrors the native
+    /// modal): presses are ignored until the click that opened the box
+    /// has been released. Re-armed on the closed→open transition in tick.
+    dialog_gate: gmgfx::message_paint::ClickGate,
+    dialog_was_open: bool,
     next_frame: std::time::Instant,
 }
 
@@ -628,21 +654,44 @@ impl App {
             chars: Vec::new(),
             host: MobileHost::new(),
             settings: gmrt::settings::Settings::new(true, "Dynamic"),
+            dialog_gate: gmgfx::message_paint::ClickGate::new(false),
+            dialog_was_open: false,
             next_frame: std::time::Instant::now(),
         }
     }
 
-    /// Dismiss the open dialog with its pending answer and resume the
-    /// suspended statement (tap/Enter route here).
+    /// Dismiss the open dialog with `answer` and resume the suspended
+    /// statement (Enter/button taps route here).
     fn dismiss_dialog(&mut self) {
         let Some(answer) = self.host.pending_answer() else {
             self.host.dismiss();
             return;
         };
+        self.dismiss_with(answer);
+    }
+
+    fn dismiss_with(&mut self, answer: Answer) {
         self.host.dismiss();
         if let Some(scene) = self.scene.as_mut() {
             let _ = scene.world.resume_dialog(answer);
         }
+    }
+
+    /// Pointer press while a dialog is open: gated, then routed by the
+    /// shared click rule (prompt buttons submit; anything else is
+    /// focus). Returns true when the press was consumed by the dialog.
+    fn dialog_press(&mut self, x: f64, y: f64) -> bool {
+        if !self.host.open() {
+            return false;
+        }
+        if !self.dialog_gate.accepts_press() {
+            return true;
+        }
+        let (sw, sh) = self.scene.as_ref().map(|s| s.surface).unwrap_or((640, 480));
+        if let Some(answer) = self.host.click_answer(x, y, sw, sh) {
+            self.dismiss_with(answer);
+        }
+        true
     }
 
     /// The window's pixels to the room's surface: the game's own
@@ -865,6 +914,14 @@ impl App {
         } else {
             scene.step(&input)
         };
+        // Arm the opening-press gate on the closed→open transition: if
+        // the press that opened this box is still held, it must not
+        // answer the dialog it just opened.
+        let open_now = self.host.open();
+        if open_now && !self.dialog_was_open {
+            self.dialog_gate = gmgfx::message_paint::ClickGate::new(!self.mouse.is_empty());
+        }
+        self.dialog_was_open = open_now;
         // Read the flags after the frame: events dispatched during it are the
         // ones that requested the restart or quit.
         let restart = scene.world.restart;
@@ -1081,8 +1138,7 @@ impl ApplicationHandler for App {
                 };
                 match state {
                     ElementState::Pressed => {
-                        if self.host.open() {
-                            self.dismiss_dialog();
+                        if self.dialog_press(self.mouse_pos.0, self.mouse_pos.1) {
                             return;
                         }
                         if self.mouse.insert(b) {
@@ -1090,6 +1146,7 @@ impl ApplicationHandler for App {
                         }
                     }
                     ElementState::Released => {
+                        self.dialog_gate.release();
                         if self.mouse.remove(&b) {
                             self.mouse_released.push(b);
                         }
@@ -1103,8 +1160,7 @@ impl ApplicationHandler for App {
                 self.mouse_pos = (x, y);
                 match touch.phase {
                     TouchPhase::Started => {
-                        if self.host.open() {
-                            self.dismiss_dialog();
+                        if self.dialog_press(x, y) {
                             return;
                         }
                         if self.mouse.insert(0) {
@@ -1112,6 +1168,7 @@ impl ApplicationHandler for App {
                         }
                     }
                     TouchPhase::Ended | TouchPhase::Cancelled => {
+                        self.dialog_gate.release();
                         if self.mouse.remove(&0) {
                             self.mouse_released.push(0);
                         }

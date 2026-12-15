@@ -147,15 +147,16 @@ pub fn paint_cursor(
 }
 
 fn paint_background(canvas: &mut Canvas, panel: Rect, backgrounds: Option<&BackgroundTable>) {
-    let tex = backgrounds.and_then(|t| t.get(&PANEL_BACKGROUND));
-    let Some(tex) = tex.filter(|t| t.width > 0 && t.height > 0) else {
+    let tex = backgrounds
+        .and_then(|t| t.get(&PANEL_BACKGROUND))
+        .filter(|t| t.width > 0 && t.height > 0);
+    let Some(tex) = tex else {
         fill_rect(canvas, panel, FALLBACK_PANEL);
         stroke_rect(canvas, panel, BORDER);
         return;
     };
-    fill_rect(canvas, panel, FALLBACK_PANEL);
-    // The runner stretches `message_background` to the box size
-    // (`draw_box`'s sampling): nearest-neighbour over the panel.
+    // Like the message box: the named background over the frame, no
+    // invented ground or border — transparent texels keep the game.
     let px = tex.pixels();
     let (tw, th) = (tex.width as f64, tex.height as f64);
     let (x0, y0) = (panel.x as i64, panel.y as i64);
@@ -173,7 +174,6 @@ fn paint_background(canvas: &mut Canvas, panel: Rect, backgrounds: Option<&Backg
             }
         }
     }
-    stroke_rect(canvas, panel, BORDER);
 }
 
 /// One `draw_box` prompt button at `r` with its centred caption.

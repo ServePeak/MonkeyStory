@@ -50,37 +50,45 @@ pub fn paint_box(
     let bh = style.height.max(40).min(h.saturating_sub(10)).max(1);
     let (x0, y0) = (w.saturating_sub(bw) / 2, h.saturating_sub(bh) / 2);
 
-    // Ground, then the panel the game named, stretched to the box.
-    for y in y0..y0 + bh {
-        for x in x0..x0 + bw {
-            canvas.set(x as i64, y as i64, GROUND);
-        }
-    }
-    if let Some(slot) = style.background {
-        if let Some(tex) = backgrounds.and_then(|t| t.get(&(slot as u32))) {
-            if tex.width > 0 && tex.height > 0 {
-                let px = tex.pixels();
-                for y in y0..y0 + bh {
-                    let ty = (((y - y0) as f64 / bh as f64) * tex.height as f64) as u32;
-                    let ty = ty.min(tex.height.saturating_sub(1)) as usize;
-                    let row = ty * tex.width as usize * 4;
-                    for x in x0..x0 + bw {
-                        let tx = (((x - x0) as f64 / bw as f64) * tex.width as f64) as u32;
-                        let tx = tx.min(tex.width.saturating_sub(1)) as usize;
-                        let at = row + tx * 4;
-                        if at + 4 <= px.len() && px[at + 3] != 0 {
-                            canvas.set(x as i64, y as i64, [px[at], px[at + 1], px[at + 2], 255]);
-                        }
+    // With a background the game named, the box is that image over the
+    // frame: transparent texels keep what is beneath (the runner
+    // alpha-blends the same way; background87's surround is transparent
+    // there too, and its stored RGB under alpha 0 is junk). Only the
+    // no-background fallback gets the invented ground and border.
+    let tex = style
+        .background
+        .and_then(|slot| backgrounds.and_then(|t| t.get(&(slot as u32))))
+        .filter(|t| t.width > 0 && t.height > 0);
+    match tex {
+        Some(tex) => {
+            let px = tex.pixels();
+            for y in y0..y0 + bh {
+                let ty = (((y - y0) as f64 / bh as f64) * tex.height as f64) as u32;
+                let ty = ty.min(tex.height.saturating_sub(1)) as usize;
+                let row = ty * tex.width as usize * 4;
+                for x in x0..x0 + bw {
+                    let tx = (((x - x0) as f64 / bw as f64) * tex.width as f64) as u32;
+                    let tx = tx.min(tex.width.saturating_sub(1)) as usize;
+                    let at = row + tx * 4;
+                    if at + 4 <= px.len() && px[at + 3] != 0 {
+                        canvas.set(x as i64, y as i64, [px[at], px[at + 1], px[at + 2], 255]);
                     }
                 }
             }
         }
-    }
-    // Border so the box reads against any map.
-    for y in y0..y0 + bh {
-        for x in x0..x0 + bw {
-            if x < x0 + 2 || y < y0 + 2 || x + 2 >= x0 + bw || y + 2 >= y0 + bh {
-                canvas.set(x as i64, y as i64, BORDER);
+        None => {
+            for y in y0..y0 + bh {
+                for x in x0..x0 + bw {
+                    canvas.set(x as i64, y as i64, GROUND);
+                }
+            }
+            // Border so the fallback box reads against any map.
+            for y in y0..y0 + bh {
+                for x in x0..x0 + bw {
+                    if x < x0 + 2 || y < y0 + 2 || x + 2 >= x0 + bw || y + 2 >= y0 + bh {
+                        canvas.set(x as i64, y as i64, BORDER);
+                    }
+                }
             }
         }
     }
@@ -196,6 +204,72 @@ pub fn button_rects(box_rect: (u32, u32, u32, u32), count: u32) -> Vec<(u32, u32
         .collect()
 }
 
+/// The box rect `paint_box` draws, in surface coords: the style's size
+/// clamped to the surface, centred. Shells hit-test clicks against this
+/// exact rect so the painted OK button and the clickable one agree.
+pub fn box_rect(surface_w: u32, surface_h: u32, style: &Style) -> (u32, u32, u32, u32) {
+    let bw = style.width.max(40).min(surface_w.saturating_sub(20)).max(1);
+    let bh = style
+        .height
+        .max(40)
+        .min(surface_h.saturating_sub(10))
+        .max(1);
+    (
+        surface_w.saturating_sub(bw) / 2,
+        surface_h.saturating_sub(bh) / 2,
+        bw,
+        bh,
+    )
+}
+
+/// Which button a click at surface `(x, y)` picks for `message`, or
+/// `None` when the click must not dismiss: a prompt submits only from
+/// its buttons (clicking the edit field focuses it; submitting the
+/// default there took Load straight to its error box). A plain message
+/// has nothing typed to lose, so any click dismisses (native parity).
+pub fn click_button(
+    message: &Message,
+    style: &Style,
+    surface_w: u32,
+    surface_h: u32,
+    x: f64,
+    y: f64,
+) -> Option<i32> {
+    let rect = box_rect(surface_w, surface_h, style);
+    let labels = button_labels(message);
+    let rects = button_rects(rect, labels.len() as u32);
+    let hit = rects.iter().position(|&(bx, by, bw, bh)| {
+        x >= bx as f64 && x < (bx + bw) as f64 && y >= by as f64 && y < (by + bh) as f64
+    });
+    if message.input.is_some() {
+        hit.map(|i| i as i32 + 1)
+    } else {
+        Some(hit.map(|i| i as i32 + 1).unwrap_or(1))
+    }
+}
+
+/// Ignore pointer presses until the press that opened the dialog has
+/// been released (mirrors the native host's gate): the Load button's
+/// own click, still held when the prompt appears, must not answer the
+/// prompt it just opened.
+#[derive(Debug)]
+pub struct ClickGate {
+    armed: bool,
+}
+
+impl ClickGate {
+    /// `held` is whether any dialog-dismissing button is down right now.
+    pub fn new(held: bool) -> Self {
+        ClickGate { armed: !held }
+    }
+    pub fn accepts_press(&self) -> bool {
+        self.armed
+    }
+    pub fn release(&mut self) {
+        self.armed = true;
+    }
+}
+
 /// Word-wrap in the game's font (mirrors the native host's walk).
 pub fn wrap_text(font: &Font, text: &str, max_width: f64) -> Vec<String> {
     let space = crate::text::text_width(font, " ");
@@ -248,7 +322,7 @@ mod tests {
         }
     }
     #[test]
-    fn box_paints_ground_border_and_buttons() {
+    fn box_without_background_keeps_ground_and_border() {
         let fonts: BTreeMap<i32, Arc<Font>> =
             BTreeMap::from([(3, Arc::new(font_with("Arial", 10, 0)))]);
         let style = Style {
@@ -266,11 +340,14 @@ mod tests {
         assert_eq!(canvas.get(142, 131), BORDER, "corner is the form border");
         assert_eq!(canvas.get(200, 200), GROUND, "fallback ground inside");
     }
-    /// Kills: painting a background's transparent texels with stored RGB
-    /// forced opaque — background87's junk RGB is bright green
-    /// ([29,230,168]), which bled green corners into every prompt.
+    /// Kills: transparent texels showing an invented white ground with a
+    /// black border. With a background the game named, the box is that
+    /// image alpha-composited over the frame: transparent texels keep
+    /// whatever the canvas already held (background87's stored RGB under
+    /// alpha 0 is junk bright green [29,230,168], and its surround is
+    /// genuinely transparent in the runner too).
     #[test]
-    fn transparent_texels_keep_the_ground() {
+    fn transparent_texels_keep_what_is_beneath() {
         use crate::texture::Texture;
         let mut px = Vec::with_capacity(4 * 4 * 4);
         for _y in 0..4 {
@@ -296,7 +373,11 @@ mod tests {
             alpha: 1.0,
         };
         let msg = Message::input("Username:", "", gmrt::message::Input::Text);
+        const BENEATH: [u8; 4] = [200, 0, 200, 255];
         let mut canvas = Canvas::new(640, 480);
+        for p in canvas.pixels.chunks_exact_mut(4) {
+            p.copy_from_slice(&BENEATH);
+        }
         paint_box(
             &mut canvas,
             &msg,
@@ -305,23 +386,114 @@ mod tests {
             Some(&backgrounds),
             Some(""),
         );
-        // Box at (142,131) size 356x217: left half samples transparent
-        // texels (ground kept), right half opaque (texture RGB painted).
+        // Box at (142,131) 356x217: left half samples transparent texels
+        // (canvas beneath kept, no ground, no border), right half opaque.
         assert_eq!(
             canvas.get(200, 200),
-            GROUND,
-            "ground kept under transparent texels"
+            BENEATH,
+            "transparent texels keep the frame beneath"
+        );
+        assert_eq!(
+            canvas.get(142, 131),
+            BENEATH,
+            "no invented border at corner"
         );
         assert_eq!(
             canvas.get(400, 200),
             [10, 20, 30, 255],
             "opaque texel painted"
         );
-        let green = canvas
+        let junk = canvas
             .pixels
             .chunks_exact(4)
-            .filter(|p| *p == [29, 230, 168, 255])
+            .filter(|p| *p == [29, 230, 168, 255] || *p == GROUND)
             .count();
-        assert_eq!(green, 0, "no junk green RGB leaked");
+        assert_eq!(junk, 0, "no junk green and no invented ground");
+    }
+    fn load_style() -> Style {
+        Style {
+            background: Some(87),
+            width: 356,
+            height: 217,
+            text_font: ("Arial".into(), 10, 0, 0),
+            button_font: ("Arial".into(), 10, 0, 0),
+            alpha: 1.0,
+        }
+    }
+    /// Kills: clicking a prompt to focus its edit field submitting the
+    /// default at once (Load went straight to "not a registered ID").
+    /// A prompt submits only from its buttons; a click anywhere else —
+    /// edit field, box body, outside — is focus, not dismissal.
+    #[test]
+    fn prompt_clicks_submit_only_on_buttons() {
+        let style = load_style();
+        let prompt = Message::input("Username:", "", gmrt::message::Input::Text);
+        let (x0, y0, bw, bh) = box_rect(640, 480, &style);
+        let ok = button_rects((x0, y0, bw, bh), 1)[0];
+        let on_ok = (ok.0 + ok.2 / 2) as f64;
+        let on_ok_y = (ok.1 + ok.3 / 2) as f64;
+        assert_eq!(
+            click_button(&prompt, &style, 640, 480, on_ok, on_ok_y),
+            Some(1),
+            "OK button submits the prompt"
+        );
+        // Edit field sits above the button strip, inset 24: clicks there
+        // (and on the label/outside) must not dismiss.
+        assert_eq!(
+            click_button(
+                &prompt,
+                &style,
+                640,
+                480,
+                (x0 + 100) as f64,
+                (y0 + 100) as f64
+            ),
+            None,
+            "clicking the prompt body focuses, never submits"
+        );
+        assert_eq!(
+            click_button(&prompt, &style, 640, 480, 5.0, 5.0),
+            None,
+            "clicking outside a prompt never submits"
+        );
+    }
+    /// Plain messages carry no typed text to lose, so any click dismisses:
+    /// the hit button when on one, else button 1 (native modal parity).
+    #[test]
+    fn plain_message_clicks_dismiss_anywhere() {
+        let style = load_style();
+        let note = Message::message("hello");
+        assert_eq!(
+            click_button(&note, &style, 640, 480, 5.0, 5.0),
+            Some(1),
+            "outside click dismisses a plain message"
+        );
+        let ext = Message::extended("sure?", vec!["Yes".into(), "No".into()]);
+        let (x0, y0, bw, bh) = box_rect(640, 480, &style);
+        let second = button_rects((x0, y0, bw, bh), 2)[1];
+        assert_eq!(
+            click_button(
+                &ext,
+                &style,
+                640,
+                480,
+                (second.0 + 1) as f64,
+                (second.1 + 1) as f64
+            ),
+            Some(2),
+            "second button picks button 2"
+        );
+    }
+    /// Kills: the click that opened a dialog (Load button press still
+    /// held, or its event landing after the box appeared) answering its
+    /// own prompt with the default.
+    #[test]
+    fn click_gate_ignores_the_opening_press() {
+        let mut gate = ClickGate::new(true);
+        assert!(!gate.accepts_press(), "opening press held: not armed");
+        gate.release();
+        assert!(gate.accepts_press(), "release arms the gate");
+        let mut idle = ClickGate::new(false);
+        assert!(idle.accepts_press(), "opened with nothing held: armed");
     }
 }

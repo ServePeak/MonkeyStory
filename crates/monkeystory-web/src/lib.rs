@@ -88,6 +88,9 @@ mod shell {
         /// The answer the suspended dialog gets on dismissal: typed text
         /// for prompts (falling back to the game's default), button 1.
         fn pending_answer(&self) -> Option<Answer> {
+            self.answer_for_button(1)
+        }
+        fn answer_for_button(&self, button: i32) -> Option<Answer> {
             let s = self.shared.lock();
             let message = s.current.as_ref()?;
             let text = if message.input.is_some() {
@@ -99,7 +102,25 @@ mod shell {
             } else {
                 message.default.clone()
             };
-            Some(Answer { button: 1, text })
+            Some(Answer { button, text })
+        }
+        /// Answer if a click at surface `(x, y)` dismisses the open dialog
+        /// (prompt: buttons only; plain message: anywhere). `None` = focus.
+        fn click_answer(&self, x: f64, y: f64, surface_w: u32, surface_h: u32) -> Option<Answer> {
+            let s = self.shared.lock();
+            let message = s.current.as_ref()?;
+            let button =
+                gmgfx::message_paint::click_button(message, &s.style, surface_w, surface_h, x, y)?;
+            let text = if message.input.is_some() {
+                if s.typed.is_empty() {
+                    message.default.clone()
+                } else {
+                    s.typed.clone()
+                }
+            } else {
+                message.default.clone()
+            };
+            Some(Answer { button, text })
         }
         fn commit_text(&self, text: &str) {
             let mut typed = self.typed.lock();
@@ -431,6 +452,12 @@ mod shell {
         /// panel paints over the last frame; clicks arrive via
         /// `settings_click` and return an action id for the page.
         settings: gmrt::settings::Settings,
+        /// Opening-press gate for the suspended dialog (mirrors the
+        /// native modal): presses are ignored until the click that
+        /// opened the box has been released. Re-armed on the
+        /// closed→open transition in tick.
+        dialog_gate: gmgfx::message_paint::ClickGate,
+        dialog_was_open: bool,
         /// True once at least one real present has filled `rgba` (the
         /// zero-step present skip in `tick` must never skip the first).
         presented_once: bool,
@@ -461,6 +488,8 @@ mod shell {
                 quit: false,
                 quit_pending: false,
                 settings: gmrt::settings::Settings::new(true, "Dynamic"),
+                dialog_gate: gmgfx::message_paint::ClickGate::new(false),
+                dialog_was_open: false,
                 presented_once: false,
                 rgba: Vec::new(),
             }
@@ -520,18 +549,39 @@ mod shell {
             self.scene.as_ref().map(|s| s.surface).unwrap_or((640, 480))
         }
 
-        /// Dismiss the open dialog with its pending answer and resume the
-        /// suspended statement. Clicks/Enter route here so the player's
-        /// typed text reaches the game instead of an empty default.
+        /// Dismiss the open dialog with `answer` and resume the
+        /// suspended statement. Enter/button clicks route here so the
+        /// player's typed text reaches the game instead of a default.
         fn dismiss_dialog(&mut self) {
             let Some(answer) = self.host.pending_answer() else {
                 self.host.dismiss();
                 return;
             };
+            self.dismiss_with(answer);
+        }
+
+        fn dismiss_with(&mut self, answer: Answer) {
             self.host.dismiss();
             if let Some(scene) = self.scene.as_mut() {
                 let _ = scene.world.resume_dialog(answer);
             }
+        }
+
+        /// Pointer press while a dialog is open: gated, then routed by
+        /// the shared click rule (prompt buttons submit; anything else
+        /// is focus). Returns true when consumed by the dialog.
+        fn dialog_press(&mut self, x: f64, y: f64) -> bool {
+            if !self.host.open() {
+                return false;
+            }
+            if !self.dialog_gate.accepts_press() {
+                return true;
+            }
+            let (sw, sh) = self.surface_size();
+            if let Some(answer) = self.host.click_answer(x, y, sw, sh) {
+                self.dismiss_with(answer);
+            }
+            true
         }
 
         /// One rAF tick: run up to `max_steps` fixed 30 Hz steps (Review
@@ -624,6 +674,14 @@ mod shell {
                 self.next_step_ms += seat;
                 steps += 1;
             }
+            // Arm the opening-press gate on the closed→open transition:
+            // the press that opened this box, still held, must not
+            // answer the dialog it just opened.
+            let open_now = self.host.open();
+            if open_now && !self.dialog_was_open {
+                self.dialog_gate = gmgfx::message_paint::ClickGate::new(!self.mouse.is_empty());
+            }
+            self.dialog_was_open = open_now;
             if now_ms >= self.next_step_ms {
                 // Fell behind by more than the cap: re-anchor (Review Focus 1).
                 self.next_step_ms = now_ms + seat;
@@ -978,15 +1036,17 @@ mod shell {
             if button >= 0 {
                 let b = button as u32;
                 if down {
-                    if app.host.open() {
-                        app.dismiss_dialog();
+                    if app.dialog_press(app.mouse_pos.0, app.mouse_pos.1) {
                         return;
                     }
                     if app.mouse.insert(b) {
                         app.mouse_pressed.push(b);
                     }
-                } else if app.mouse.remove(&b) {
-                    app.mouse_released.push(b);
+                } else {
+                    app.dialog_gate.release();
+                    if app.mouse.remove(&b) {
+                        app.mouse_released.push(b);
+                    }
                 }
             }
         });
