@@ -128,66 +128,37 @@ impl MobileHost {
         }
     }
 
-    /// Paint the box over the last frame, just before it is presented.
-    fn overlay(&self, canvas: &mut gmgfx::canvas::Canvas, font: Option<&gmdata::font::Font>) {
-        let Some(font) = font else { return };
+    /// Paint the box over the last frame, just before it is presented:
+    /// the shared Load-style painter (background + styled fonts),
+    /// so the prompt looks like the game's own, not an invented box.
+    fn overlay(
+        &self,
+        canvas: &mut gmgfx::canvas::Canvas,
+        fonts: &std::collections::BTreeMap<i32, std::sync::Arc<gmdata::font::Font>>,
+        backgrounds: &gmgfx::texture::BackgroundTable,
+    ) {
         let state = self.shared.lock();
         let Some(message) = state.current.as_ref() else {
             return;
         };
-        let (w, h) = (canvas.width, canvas.height);
-        let bw = message_bounds(w, state.style.width, 20);
-        let bh = message_bounds(h, state.style.height, 10);
-        let (x0, y0) = (w.saturating_sub(bw) / 2, h.saturating_sub(bh) / 2);
-        for y in y0..y0 + bh {
-            for x in x0..x0 + bw {
-                canvas.set(x as i64, y as i64, [24, 24, 48, 255]);
-            }
-        }
-        let white = [255, 255, 255, 255];
-        for x in x0..x0 + bw {
-            canvas.set(x as i64, y0 as i64, white);
-            canvas.set(x as i64, (y0 + bh - 1) as i64, white);
-        }
-        for y in y0..y0 + bh {
-            canvas.set(x0 as i64, y as i64, white);
-            canvas.set((x0 + bw - 1) as i64, y as i64, white);
-        }
-        let mut pen_y = (y0 + 14) as f64;
-        for line in message.text.lines() {
-            gmgfx::text::draw_text(canvas, font, line, (x0 + 12) as f64, pen_y, white);
-            pen_y += gmgfx::text::line_height(font);
-        }
-        if message.input.is_some() {
-            pen_y += 6.0;
-            let value = if state.typed.is_empty() {
-                &message.default
+        let typed = if message.input.is_some() {
+            if state.typed.is_empty() {
+                Some(message.default.as_str())
             } else {
-                &state.typed
-            };
-            for x in (x0 + 12)..(x0 + bw.saturating_sub(12)) {
-                canvas.set(x as i64, pen_y as i64, white);
+                Some(state.typed.as_str())
             }
-            gmgfx::text::draw_text(canvas, font, value, (x0 + 14) as f64, pen_y + 4.0, white);
-        }
-        let hint = if message.input.is_some() {
-            "type + tap to send"
         } else {
-            "tap / Enter to close"
+            None
         };
-        gmgfx::text::draw_text(
+        gmgfx::message_paint::paint_box(
             canvas,
-            font,
-            hint,
-            (x0 + 12) as f64,
-            (y0 + bh.saturating_sub(20)) as f64,
-            [200, 200, 200, 255],
+            message,
+            &state.style,
+            fonts,
+            Some(backgrounds),
+            typed,
         );
     }
-}
-
-fn message_bounds(surface: u32, wanted: u32, margin: u32) -> u32 {
-    wanted.max(40).min(surface.saturating_sub(margin)).max(1)
 }
 
 impl MessageHost for MobileHost {
@@ -930,7 +901,7 @@ impl App {
             textures,
             ..
         } = &mut scene.renderer;
-        self.host.overlay(canvas, fonts.get(&0).map(|f| &**f));
+        self.host.overlay(canvas, fonts, &assets.backgrounds);
         // Settings (0.3.1): poll the menu entry's signal, then paint
         // the Load-style panel under the cursor.
         if self.settings.enabled {
@@ -1300,7 +1271,9 @@ mod host_tests {
         let seen = host.shared.lock().seen.clone();
         assert_eq!(seen, vec!["hello"]);
         let mut canvas = gmgfx::canvas::Canvas::new(320, 240);
-        host.overlay(&mut canvas, Some(&font()));
+        let fonts: std::collections::BTreeMap<i32, std::sync::Arc<gmdata::font::Font>> =
+            std::collections::BTreeMap::from([(0, std::sync::Arc::new(font()))]);
+        host.overlay(&mut canvas, &fonts, &gmgfx::texture::BackgroundTable::new());
         assert!(canvas.pixels.iter().any(|p| *p != 0), "a box was drawn");
         host.dismiss();
         assert!(!host.open());

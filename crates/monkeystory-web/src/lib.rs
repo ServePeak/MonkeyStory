@@ -96,65 +96,34 @@ mod shell {
                 s.typed.push_str(text);
             }
         }
-        fn overlay(&self, canvas: &mut gmgfx::canvas::Canvas, font: Option<&gmdata::font::Font>) {
-            let Some(font) = font else { return };
+        fn overlay(
+            &self,
+            canvas: &mut gmgfx::canvas::Canvas,
+            fonts: &std::collections::BTreeMap<i32, std::sync::Arc<gmdata::font::Font>>,
+            backgrounds: &gmgfx::texture::BackgroundTable,
+        ) {
             let s = self.shared.lock();
             let Some(message) = s.current.as_ref() else {
                 return;
             };
-            let (w, h) = (canvas.width, canvas.height);
-            let bw = message_bounds(w, s.style.width, 20);
-            let bh = message_bounds(h, s.style.height, 10);
-            let (x0, y0) = (w.saturating_sub(bw) / 2, h.saturating_sub(bh) / 2);
-            for y in y0..y0 + bh {
-                for x in x0..x0 + bw {
-                    canvas.set(x as i64, y as i64, [24, 24, 48, 255]);
-                }
-            }
-            let white = [255, 255, 255, 255];
-            for x in x0..x0 + bw {
-                canvas.set(x as i64, y0 as i64, white);
-                canvas.set(x as i64, (y0 + bh - 1) as i64, white);
-            }
-            for y in y0..y0 + bh {
-                canvas.set(x0 as i64, y as i64, white);
-                canvas.set((x0 + bw - 1) as i64, y as i64, white);
-            }
-            let mut pen_y = (y0 + 14) as f64;
-            for line in message.text.lines() {
-                gmgfx::text::draw_text(canvas, font, line, (x0 + 12) as f64, pen_y, white);
-                pen_y += gmgfx::text::line_height(font);
-            }
-            if message.input.is_some() {
-                pen_y += 6.0;
-                let value = if s.typed.is_empty() {
-                    &message.default
+            let typed = if message.input.is_some() {
+                if s.typed.is_empty() {
+                    Some(message.default.as_str())
                 } else {
-                    &s.typed
-                };
-                for x in (x0 + 12)..(x0 + bw.saturating_sub(12)) {
-                    canvas.set(x as i64, pen_y as i64, white);
+                    Some(s.typed.as_str())
                 }
-                gmgfx::text::draw_text(canvas, font, value, (x0 + 14) as f64, pen_y + 4.0, white);
-            }
-            let hint = if message.input.is_some() {
-                "type + click to send"
             } else {
-                "click / Enter to close"
+                None
             };
-            gmgfx::text::draw_text(
+            gmgfx::message_paint::paint_box(
                 canvas,
-                font,
-                hint,
-                (x0 + 12) as f64,
-                (y0 + bh.saturating_sub(20)) as f64,
-                [200, 200, 200, 255],
+                message,
+                &s.style,
+                fonts,
+                Some(backgrounds),
+                typed,
             );
         }
-    }
-
-    fn message_bounds(surface: u32, wanted: u32, margin: u32) -> u32 {
-        wanted.max(40).min(surface.saturating_sub(margin)).max(1)
     }
 
     impl MessageHost for WebHost {
@@ -636,9 +605,11 @@ mod shell {
             let message_open = self.host.open();
             let settings_open = self.settings.is_open();
             if steps > 0 || message_open || settings_open || !self.presented_once {
-                let font = scene.renderer.fonts.get(&0).map(|f| Arc::clone(f));
-                self.host
-                    .overlay(&mut scene.renderer.canvas, font.as_deref());
+                self.host.overlay(
+                    &mut scene.renderer.canvas,
+                    &scene.renderer.fonts,
+                    &assets.backgrounds,
+                );
                 if settings_open {
                     if let Some(f) =
                         gmgfx::settings_paint::pick_font(&scene.renderer.fonts, "Arial", 10, false)
