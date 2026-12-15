@@ -417,6 +417,11 @@ mod shell {
         /// rAF accumulator deadline.
         next_step_ms: f64,
         quit: bool,
+        /// The game asked to quit but the page has not confirmed yet
+        /// (web quit modal): `tick` is suspended, `frame` packs
+        /// `u64::MAX`. Set instead of `quit` when the quit lands;
+        /// `confirm_quit` resolves it (see the exported ABI below).
+        quit_pending: bool,
         /// True once at least one real present has filled `rgba` (the
         /// zero-step present skip in `tick` must never skip the first).
         presented_once: bool,
@@ -445,6 +450,7 @@ mod shell {
                 host: WebHost::new(),
                 next_step_ms: 0.0,
                 quit: false,
+                quit_pending: false,
                 presented_once: false,
                 rgba: Vec::new(),
             }
@@ -509,6 +515,9 @@ mod shell {
         /// handle room change/restart/quit, paint the message overlay, and
         /// refill the RGBA present buffer. Returns false once quit.
         fn tick(&mut self, now_ms: f64) -> bool {
+            if self.quit_pending {
+                return false;
+            }
             let (Some(game), Some(assets), Some(scene)) = (
                 self.game.as_ref(),
                 self.assets.as_ref(),
@@ -547,7 +556,11 @@ mod shell {
                 scene.world.quit = false;
                 let mut audio = self.audio.take();
                 if quit {
-                    self.quit = true;
+                    // Suspend for the page's quit confirmation (web
+                    // modal): the sim state is kept intact so a
+                    // cancelled quit resumes seamlessly; `frame`
+                    // packs MAX and `confirm_quit` resolves it.
+                    self.quit_pending = true;
                 } else if let Some(target) = target {
                     let slot = if target < 0 {
                         scene.slot
@@ -564,7 +577,7 @@ mod shell {
                     scene.handover(game, assets, first, true, &mut audio, &self.host);
                 }
                 self.audio = audio;
-                if self.quit {
+                if self.quit || self.quit_pending {
                     break;
                 }
                 self.next_step_ms += seat;
@@ -643,10 +656,15 @@ mod shell {
     }
 
     /// One rAF tick. Returns the surface `(w, h)` packed as `w<<32|h`, or 0
-    /// when there is nothing to present / the game quit.
+    /// when there is nothing to present / the game quit. Exit encoding:
+    /// a quit the page has not yet confirmed packs as `u64::MAX`
+    /// (suspended — see `confirm_quit`); a confirmed quit returns 0.
     #[wasm_bindgen]
     pub fn frame(now_ms: f64) -> u64 {
         with_app(|app| {
+            if app.quit_pending {
+                return u64::MAX;
+            }
             if !app.tick(now_ms) {
                 return 0;
             }
@@ -654,6 +672,36 @@ mod shell {
             ((w as u64) << 32) | h as u64
         })
         .unwrap_or(0)
+    }
+
+    /// The game asked to quit (in-game Quit button / `game_end`): true
+    /// while the page must confirm with the player before the shell
+    /// closes (web quit modal, 0.3.1). The sim is suspended — `frame`
+    /// returns `u64::MAX` and steps nothing — until `confirm_quit`.
+    #[wasm_bindgen]
+    pub fn quit_pending() -> bool {
+        with_app(|app| app.quit_pending).unwrap_or(false)
+    }
+
+    /// Resolve a pending quit: `true` confirms (the next `frame`
+    /// returns 0 and the page closes); `false` cancels (the sim
+    /// resumes exactly where it suspended — the in-game quit never
+    /// landed). No-op when nothing is pending.
+    #[wasm_bindgen]
+    pub fn confirm_quit(confirm: bool) {
+        with_app(|app| {
+            if !app.quit_pending {
+                return;
+            }
+            app.quit_pending = false;
+            if confirm {
+                app.quit = true;
+            } else {
+                // Cancel: re-anchor the step clock so the suspended
+                // interval does not replay as a catch-up burst.
+                app.next_step_ms = 0.0;
+            }
+        });
     }
 
     /// The RGBA present buffer after `frame` (BGRA canvas swizzled).

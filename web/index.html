@@ -11,9 +11,9 @@
   #status { position: fixed; bottom: 12px; left: 50%; transform: translateX(-50%); background: rgba(0,0,0,.7); padding: 6px 12px; border-radius: 6px; }
   #err { color: #f88; white-space: pre-wrap; }
   #toolbar { position: fixed; top: 12px; right: 12px; display: flex; gap: 6px; align-items: center; }
-  #toolbar button, #code-dialog button { background: rgba(30,30,48,.9); color: #ddd; border: 1px solid #555; border-radius: 6px; padding: 6px 10px; cursor: pointer; font: inherit; }
+  #toolbar button, #code-dialog button, #quit-dialog button { background: rgba(30,30,48,.9); color: #ddd; border: 1px solid #555; border-radius: 6px; padding: 6px 10px; cursor: pointer; font: inherit; }
   #toolbar button:disabled { opacity: .45; cursor: default; }
-  #code-dialog { background: #181828; color: #ddd; border: 1px solid #555; border-radius: 10px; max-width: 92vw; }
+  #code-dialog, #quit-dialog { background: #181828; color: #ddd; border: 1px solid #555; border-radius: 10px; max-width: 92vw; }
   #code-dialog textarea { width: 100%; background: #101018; color: #ddd; border: 1px solid #555; border-radius: 6px; font-family: ui-monospace, monospace; }
   #cloud-state { color: #9a9; font-size: 12px; }
 </style>
@@ -40,6 +40,13 @@
     <button id="code-close">Close</button>
   </div>
   <p id="code-status" role="status"></p>
+</dialog>
+<dialog id="quit-dialog">
+  <p>On web, this will close the page.</p>
+  <div>
+    <button id="quit-yes">Yes</button>
+    <button id="quit-no">No</button>
+  </div>
 </dialog>
 <script type="module">
 const canvas = document.getElementById('game');
@@ -244,11 +251,55 @@ if (window.visualViewport) window.visualViewport.addEventListener('resize', fitC
 // Zoom/DPR changes do not reliably fire `resize` (Chromium fires none
 // on deviceScaleFactor-only changes — measured), so tick() also re-fits
 // whenever the live DPR/vvScale/mode/window differ from the last fit.
+// ---- quit confirmation (0.3.1): the in-game Quit button / game_end
+// suspends the sim in wasm (frame packs MAX, quit_pending) instead
+// of ending the page dead. Yes confirms the close; No resumes
+// exactly where it suspended (the quit never landed).
+const QUIT_PACKED = (1n << 64n) - 1n;
+const quitDialog = document.getElementById('quit-dialog');
+let quitDone = false;
+function openQuitDialog() {
+  if (!quitDialog.open) quitDialog.showModal();
+}
+async function closePageAfterQuit() {
+  quitDone = true;
+  quitDialog.close();
+  await mirrorSaves();
+  // Browsers only close tabs the script opened (window.open) or
+  // aux windows; a tab the player navigated to cannot be closed by
+  // script, whatever the page does. Try, then say so plainly.
+  window.close();
+  msg.textContent = 'You can close this tab now.';
+}
+document.getElementById('quit-yes').addEventListener('click', async () => {
+  wasm.confirm_quit(true);
+  await closePageAfterQuit();
+});
+document.getElementById('quit-no').addEventListener('click', () => {
+  try { wasm.confirm_quit(false); } catch {}
+  quitDialog.close();
+});
+quitDialog.addEventListener('cancel', (e) => {
+  // Esc/backdrop cancel = No: the quit never landed.
+  e.preventDefault();
+  try { wasm.confirm_quit(false); } catch {}
+  quitDialog.close();
+});
 // ---- rAF loop: wasm steps the fixed 30 Hz sim, page presents RGBA
 function tick(now) {
   if (!booted) return;
   const packed = wasm.frame(now);
-  if (packed === 0n) { msg.textContent = 'Game ended. Reload to play again.'; return; }
+  if (packed === QUIT_PACKED) {
+    // Suspended for quit confirmation: keep the last frame on
+    // screen behind the modal; rAF continues so No resumes live.
+    openQuitDialog();
+    requestAnimationFrame(tick);
+    return;
+  }
+  if (packed === 0n) {
+    if (!quitDone) msg.textContent = 'Game ended. Reload to play again.';
+    return;
+  }
   const w = Number(packed >> 32n), h = Number(packed & 0xffffffffn);
   // Re-fit if zoom moved without a resize event (see fitCanvas note).
   const dprNow = window.devicePixelRatio || 1;
@@ -274,13 +325,13 @@ function surfacePos(e) {
     e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom,
   ];
 }
-addEventListener('keydown', (e) => { if (booted) { wasm.on_key(e.code, true); wasm.unlock_audio(); } if (['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space'].includes(e.code)) e.preventDefault(); });
-addEventListener('keyup', (e) => { if (booted) wasm.on_key(e.code, false); });
-canvas.addEventListener('pointermove', (e) => { if (!booted) return; const [x,y,inside] = surfacePos(e); wasm.on_mouse(x, y, -1, false, inside); });
-canvas.addEventListener('pointerdown', (e) => { if (!booted) return; const [x,y,inside] = surfacePos(e); wasm.unlock_audio(); wasm.on_mouse(x, y, e.button, true, inside); });
-addEventListener('pointerup', (e) => { if (!booted) return; const [x,y,inside] = surfacePos(e); wasm.on_mouse(x, y, e.button, false, inside); });
-canvas.addEventListener('pointerleave', (e) => { if (!booted) return; const [x,y] = surfacePos(e); wasm.on_mouse(x, y, -1, false, false); });
-addEventListener('wheel', (e) => { if (booted) wasm.on_wheel(e.deltaY); }, { passive: true });
+addEventListener('keydown', (e) => { if (booted && !quitDialog.open) { wasm.on_key(e.code, true); wasm.unlock_audio(); } if (['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space'].includes(e.code)) e.preventDefault(); });
+addEventListener('keyup', (e) => { if (booted && !quitDialog.open) wasm.on_key(e.code, false); });
+canvas.addEventListener('pointermove', (e) => { if (!booted || quitDialog.open) return; const [x,y,inside] = surfacePos(e); wasm.on_mouse(x, y, -1, false, inside); });
+canvas.addEventListener('pointerdown', (e) => { if (!booted || quitDialog.open) return; const [x,y,inside] = surfacePos(e); wasm.unlock_audio(); wasm.on_mouse(x, y, e.button, true, inside); });
+canvas.addEventListener('pointerup', (e) => { if (!booted || quitDialog.open) return; const [x,y,inside] = surfacePos(e); wasm.on_mouse(x, y, e.button, false, inside); });
+canvas.addEventListener('pointerleave', (e) => { if (!booted || quitDialog.open) return; const [x,y] = surfacePos(e); wasm.on_mouse(x, y, -1, false, false); });
+canvas.addEventListener('wheel', (e) => { if (booted && !quitDialog.open) wasm.on_wheel(e.deltaY); }, { passive: true });
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
 // ---- save export / import / transfer code / cloud (Google Drive appDataFolder)
