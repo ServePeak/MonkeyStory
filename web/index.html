@@ -42,7 +42,7 @@
   <p id="code-status" role="status"></p>
 </dialog>
 <dialog id="quit-dialog">
-  <p>On web, this will close the page.</p>
+  <p>This does nothing on web.</p>
   <div>
     <button id="quit-yes">Yes</button>
     <button id="quit-no">No</button>
@@ -251,53 +251,40 @@ if (window.visualViewport) window.visualViewport.addEventListener('resize', fitC
 // Zoom/DPR changes do not reliably fire `resize` (Chromium fires none
 // on deviceScaleFactor-only changes — measured), so tick() also re-fits
 // whenever the live DPR/vvScale/mode/window differ from the last fit.
-// ---- quit confirmation (0.3.1): the in-game Quit button / game_end
-// suspends the sim in wasm (frame packs MAX, quit_pending) instead
-// of ending the page dead. Yes confirms the close; No resumes
-// exactly where it suspended (the quit never landed).
+// ---- quit notice (0.3.1): the in-game Quit button / game_end
+// suspends the sim in wasm (frame packs MAX, quit_pending) and the
+// page shows a "This does nothing on web." modal instead of ending
+// the page dead. Either button (or Esc/backdrop) dismisses it and
+// resumes exactly where the sim suspended — the quit never lands
+// on web, so there is nothing to close, save, or end.
 const QUIT_PACKED = (1n << 64n) - 1n;
 const quitDialog = document.getElementById('quit-dialog');
-let quitDone = false;
 function openQuitDialog() {
   if (!quitDialog.open) quitDialog.showModal();
 }
-async function closePageAfterQuit() {
-  quitDone = true;
+function dismissQuit() {
+  try { wasm.confirm_quit(false); } catch {}
   quitDialog.close();
-  await mirrorSaves();
-  // Browsers only close tabs the script opened (window.open) or
-  // aux windows; a tab the player navigated to cannot be closed by
-  // script, whatever the page does. Try, then say so plainly.
-  window.close();
-  msg.textContent = 'You can close this tab now.';
 }
-document.getElementById('quit-yes').addEventListener('click', async () => {
-  wasm.confirm_quit(true);
-  await closePageAfterQuit();
-});
-document.getElementById('quit-no').addEventListener('click', () => {
-  try { wasm.confirm_quit(false); } catch {}
-  quitDialog.close();
-});
+document.getElementById('quit-yes').addEventListener('click', dismissQuit);
+document.getElementById('quit-no').addEventListener('click', dismissQuit);
 quitDialog.addEventListener('cancel', (e) => {
-  // Esc/backdrop cancel = No: the quit never landed.
   e.preventDefault();
-  try { wasm.confirm_quit(false); } catch {}
-  quitDialog.close();
+  dismissQuit();
 });
 // ---- rAF loop: wasm steps the fixed 30 Hz sim, page presents RGBA
 function tick(now) {
   if (!booted) return;
   const packed = wasm.frame(now);
   if (packed === QUIT_PACKED) {
-    // Suspended for quit confirmation: keep the last frame on
-    // screen behind the modal; rAF continues so No resumes live.
+    // Suspended for the quit notice: keep the last frame on screen
+    // behind the modal; rAF continues so dismissal resumes live.
     openQuitDialog();
     requestAnimationFrame(tick);
     return;
   }
   if (packed === 0n) {
-    if (!quitDone) msg.textContent = 'Game ended. Reload to play again.';
+    msg.textContent = 'Game ended. Reload to play again.';
     return;
   }
   const w = Number(packed >> 32n), h = Number(packed & 0xffffffffn);
