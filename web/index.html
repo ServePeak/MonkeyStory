@@ -442,11 +442,17 @@ promptInput.addEventListener('keydown', (e) => {
 });
 // Re-raising a dismissed soft keyboard: a bare focus() on an
 // already-focused input is a no-op that will not bring the IME back,
-// so tap-to-retry blur+focuses inside the gesture. Taps landing while
-// the prompt is up go to the canvas handler too (dialog_press routes
-// them); focusing first is what matters here.
-canvas.addEventListener('pointerdown', () => {
-  if (promptOpenJs) {
+// so tap-to-retry blur+focuses inside the gesture — but only for taps
+// in the prompt's edit field. Taps anywhere else (outside the box,
+// on its body, on OK) must leave focus alone: popping the keyboard
+// for them was the bug. The runner's modal form likewise ignores
+// clicks outside its edit control.
+canvas.addEventListener('pointerdown', (e) => {
+  if (!promptOpenJs) return;
+  const [x, y] = surfacePos(e);
+  let inEdit = false;
+  try { inEdit = wasm.prompt_edit_at(x, y); } catch {}
+  if (inEdit) {
     promptInput.blur();
     promptInput.focus({ preventScroll: true });
   }

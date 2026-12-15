@@ -270,6 +270,38 @@ impl ClickGate {
     }
 }
 
+/// The edit-control rect `paint_box` draws, in surface coords (same
+/// constants, so hit-testing and painting cannot drift).
+pub fn edit_rect(box_rect: (u32, u32, u32, u32)) -> (u32, u32, u32, u32) {
+    let (x0, y0, bw, bh) = box_rect;
+    (
+        x0 + TEXT_PAD_X,
+        y0 + bh - BUTTON_STRIP - EDIT_HEIGHT - EDIT_GAP,
+        bw.saturating_sub(TEXT_PAD_X * 2),
+        EDIT_HEIGHT,
+    )
+}
+
+/// Is surface point `(x, y)` inside the open prompt's edit field?
+/// Only edit-field taps mean "type here": the web page uses this to
+/// re-raise its hidden input (and thus the soft keyboard) solely for
+/// those taps — taps elsewhere leave focus and popup alone, as the
+/// runner's modal form ignores clicks outside its edit control.
+pub fn edit_contains(
+    message: &Message,
+    style: &Style,
+    surface_w: u32,
+    surface_h: u32,
+    x: f64,
+    y: f64,
+) -> bool {
+    if message.input.is_none() {
+        return false;
+    }
+    let (ex, ey, ew, eh) = edit_rect(box_rect(surface_w, surface_h, style));
+    x >= ex as f64 && x < (ex + ew) as f64 && y >= ey as f64 && y < (ey + eh) as f64
+}
+
 /// Word-wrap in the game's font (mirrors the native host's walk).
 pub fn wrap_text(font: &Font, text: &str, max_width: f64) -> Vec<String> {
     let space = crate::text::text_width(font, " ");
@@ -495,5 +527,46 @@ mod tests {
         assert!(gate.accepts_press(), "release arms the gate");
         let mut idle = ClickGate::new(false);
         assert!(idle.accepts_press(), "opened with nothing held: armed");
+    }
+    /// Kills: tapping outside the prompt box re-raising the soft
+    /// keyboard (the web page blur+focuses its hidden input on any
+    /// canvas tap while a prompt is open). Only edit-field taps are
+    /// "put me in the text box"; everything else must leave focus —
+    /// and the popup — alone, as the runner's modal form does.
+    #[test]
+    fn edit_contains_only_the_edit_field_of_a_prompt() {
+        let style = load_style();
+        let prompt = Message::input("Username:", "", gmrt::message::Input::Text);
+        let (x0, y0, bw, bh) = box_rect(640, 480, &style);
+        let (ex, ey, ew, _eh) = edit_rect((x0, y0, bw, bh));
+        assert!(
+            edit_contains(&prompt, &style, 640, 480, (ex + 2) as f64, (ey + 2) as f64),
+            "inside the edit field"
+        );
+        assert!(
+            !edit_contains(
+                &prompt,
+                &style,
+                640,
+                480,
+                (ex + ew + 5) as f64,
+                (ey + 2) as f64
+            ),
+            "right of the edit field is outside"
+        );
+        let ok = button_rects((x0, y0, bw, bh), 1)[0];
+        assert!(
+            !edit_contains(&prompt, &style, 640, 480, ok.0 as f64, ok.1 as f64),
+            "the OK button is not the edit field"
+        );
+        assert!(
+            !edit_contains(&prompt, &style, 640, 480, 5.0, 5.0),
+            "outside the box is not the edit field"
+        );
+        let note = Message::message("hello");
+        assert!(
+            !edit_contains(&note, &style, 640, 480, (ex + 2) as f64, (ey + 2) as f64),
+            "a plain message has no edit field"
+        );
     }
 }

@@ -157,6 +157,13 @@ mod shell {
                 .map(|m| m.input.is_some())
                 .unwrap_or(false)
         }
+        fn prompt_edit_at(&self, x: f64, y: f64, surface_w: u32, surface_h: u32) -> bool {
+            let s = self.shared.lock();
+            let Some(message) = s.current.as_ref() else {
+                return false;
+            };
+            gmgfx::message_paint::edit_contains(message, &s.style, surface_w, surface_h, x, y)
+        }
         fn overlay(
             &self,
             canvas: &mut gmgfx::canvas::Canvas,
@@ -970,6 +977,18 @@ mod shell {
     #[wasm_bindgen]
     pub fn prompt_is_open() -> bool {
         with_app(|app| app.host.prompt_open()).unwrap_or(false)
+    }
+
+    /// Is surface point `(x, y)` inside the open prompt's edit field?
+    /// The page re-raises its hidden input (soft keyboard) only for
+    /// edit-field taps; taps elsewhere must not pop the keyboard.
+    #[wasm_bindgen]
+    pub fn prompt_edit_at(x: f64, y: f64) -> bool {
+        with_app(|app| {
+            let (sw, sh) = app.surface_size();
+            app.host.prompt_edit_at(x, y, sw, sh)
+        })
+        .unwrap_or(false)
     }
 
     /// Full-value text from the page's prompt input (`input` event):
