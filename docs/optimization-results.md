@@ -3220,3 +3220,44 @@ no serde_json (hand-rolled MSAV binary; 600-instance save 44.71 µs write /
 998.2 ms, records inflate 27.6 ms, blobs read-compressed 154.1 ms;
 read+inflate (1,204.2 ms serial / 108.4 ms rayon) is a lazy leg that does
 not run at tree boot — parallel-decode ceiling unchanged (DEFERRED).
+
+## Multi-resolution pass — 1x/2x/Dynamic presentation (2026-12-14, `feature/multi-resolution`)
+
+Adapted from HunterStory's resolution modes (session `01a25bf0` final
+tree), mistakes corrected — see the `optimization-rejected.md` §1 row
+for the full list (save-stored pref, removed 4x, Retina
+logical/physical conflation, stretch-vs-letterbox mismatch).
+
+Shipped:
+- `gmrt::resolution`: ids 0=1x/1=2x/2=Dynamic, `res_scale_factor`,
+  `res_cycle`, lenient parse, sidecar persistence
+  (`monkeystory-resolution.txt` in the persistent data dir), shared
+  `letterbox_fit`/`letterbox_to_stage`. 5 unit tests.
+- Native (minifb): `Scale::X1` for 1x/Dynamic, `Scale::X2` for 2x via
+  one `window_options_for` at every creation site; `get_size` compared
+  scaled; F8 cycles + persists; `--resolution=1x|2x|dynamic` CLI
+  override. `get_mouse_pos` already returns surface coords at any
+  minifb scale (source-verified), so input mapping is unchanged.
+- Web: `localStorage` mode + toolbar cycle button; fixed modes are
+  exact CSS px (backing × factor, zoom-independent), Dynamic is
+  `backing / (DPR × visualViewport.scale)` live every frame (the
+  pre-existing exact rule); all window-clamped with aspect
+  preserved; `surfacePos` via live rect in all modes.
+- Mobile: always letterbox-fits; one `stage_rect` drives both the
+  nearest-neighbour present (black bars) and input mapping.
+Evidence: `cargo check` workspace + wasm clean; `gmrt` lib resolution
+tests 5/5; gmrt+web suites green. Sim byte-parity: headless
+`--frames-dir` dumps for `--resolution=1x|2x|dynamic` are
+byte-identical (90/90 frames, mode never reaches the sim). Web
+geometry verified in-browser per mode (`/tmp/res-final-sweep.js`):
+1x holds 640×480 CSS at every DSF 0.5–3 and simulated Safari
+DPR/vv; 2x holds 1280×960 CSS on the large viewport and clamps
+aspect-preserved to the window box on smaller ones (886×665 and
+645×484 measured); Dynamic holds physical 640×480 (±1px integer
+rounding at DSF 1.5/3) at DSF 0.5–3 — Safari visualViewport tracking
+is covered by the pre-existing Dynamic proof from the zoom fit
+(`/tmp/dsf-sweep.js` + `/tmp/vv-sim2.js`, DSF 0.3–3, vv 0.3–1.75,
+centre 0.00), preserved here because Dynamic mode is that exact
+rule; centre 0.00 throughout.
+No perf claim: painted-rect change only; native rebuilds only on
+F8/room change; web fit is O(1) arithmetic per tick.

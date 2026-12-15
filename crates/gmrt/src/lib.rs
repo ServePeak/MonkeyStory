@@ -18,6 +18,7 @@ pub mod instance;
 pub mod message;
 pub mod motion;
 pub mod render;
+pub mod resolution;
 pub mod save;
 pub mod timing;
 pub mod view;

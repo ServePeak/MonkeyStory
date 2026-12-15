@@ -26,6 +26,7 @@
   <button id="btn-code" title="Copy a transfer code, or paste one to import">Transfer code</button>
   <button id="btn-import" title="Load a save file from disk">Import save</button>
   <button id="btn-cloud-save" title="Upload the save to your Google Drive app folder">Cloud ☁↑</button>
+  <button id="btn-resolution" title="Presentation scale: 1x, 2x, or Dynamic (fit). Click to cycle.">Resolution: Dynamic</button>
   <button id="btn-cloud-load" title="Download the cloud save from Google Drive">☁↓ Cloud</button>
   <span id="cloud-state" title="Google sign-in state"></span>
   <input id="file-picker" type="file" accept=".msav,.msavx,application/octet-stream" hidden>
@@ -149,41 +150,92 @@ async function mirrorSaves() {
 }
 
 
-// ---- canvas CSS sizing: physical 1:1 at every zoom and display scale.
-// A game pixel must paint as exactly one device pixel, so CSS size =
-// backing store / devicePixelRatio: physical = css x DPR = backing,
-// identically at 30%/90%/110%/175% browser zoom and at 100%/125%/150%/
-// 200% display scaling (DPR = display scale x zoom, and the display
-// scale cancels — no zoom estimation needed; an estimator over standard
-// scale x zoom pairs misfires whenever DPR decomposes ambiguously,
-// e.g. 1.1 = 110% zoom on 1x or 100% zoom at 110% scaling).
-// visualViewport.scale carries the zoom in browsers where DPR does not
-// move with zoom (Safari page zoom: DPR stays at the display scale and
-// percent zoom lives in vv.scale — the <100% zooms a DPR-only rule
-// misses). It is 1 for plain page zoom in Chromium (verified DSF
-// 0.3..3), so multiplying unconditionally is a no-op there and exact
-// everywhere else. Re-evaluated every frame in tick(): zoom changes do
-// not reliably fire resize (Chromium fires none on DSF-only changes).
-// Centering: translate(-50%,-50%) from left/top 50%; fitCanvas runs at
-// script start so the black loading canvas is centred from first paint.
-let fitDpr = 0, fitVv = 0;
+// ---- canvas CSS sizing: presentation resolution 1x / 2x / Dynamic.
+// The backing store is always the sim surface (the view port, e.g.
+// 640x480 or 640x550); only the CSS display size changes, and input
+// mapping via getBoundingClientRect scales back to surface pixels
+// in every mode, so mouse coordinates never change. Modes are shell
+// state in localStorage (`monkeystory-resolution`, plain id) — never
+// a save slot, so export/transfer/cloud cannot pick it up.
+//
+// Dynamic (default) is the pre-existing physical 1:1 rule at every
+// zoom: CSS = backing / (devicePixelRatio x visualViewport.scale),
+// re-evaluated every frame (zoom changes do not reliably fire
+// resize; Chromium fires none on DSF-only changes — measured).
+// visualViewport.scale carries Safari-style percent zoom where DPR
+// stays at the display scale; it is 1 for Chromium page zoom
+// (verified DSF 0.3..3), so multiplying is a no-op there. When the
+// window is smaller than that 1:1 size, Dynamic letterbox-fits the
+// window instead of overflowing off-screen (HunterStory's css_fit
+// clamp, kept; its stretch-vs-letterbox input mismatch is not
+// repeated because surfacePos uses the live rect in all modes).
+//
+// Fixed 1x displays at exactly the backing size in CSS px; 2x at
+// exactly double (HunterStory's css_fit_size semantics: zoom- and
+// DPR-independent). Both clamp to the window (aspect preserved) so
+// a small window shrinks instead of cropping.
+// Centering: translate(-50%,-50%) from left/top 50%; fitCanvas runs
+// at script start so the black loading canvas is centred from
+// first paint.
+const RES_KEY = 'monkeystory-resolution';
+const RES_1X = 0, RES_2X = 1, RES_DYNAMIC = 2;
+function loadResMode() {
+  try {
+    const v = parseInt(localStorage.getItem(RES_KEY), 10);
+    return (v === RES_1X || v === RES_2X || v === RES_DYNAMIC) ? v : RES_DYNAMIC;
+  } catch { return RES_DYNAMIC; }
+}
+let resMode = loadResMode();
+function resLabel() {
+  return resMode === RES_1X ? '1x' : resMode === RES_2X ? '2x' : 'Dynamic';
+}
+function refreshResButton() {
+  const b = document.getElementById('btn-resolution');
+  if (b) b.textContent = 'Resolution: ' + resLabel();
+}
+function cycleResolution() {
+  resMode = (resMode + 1) % 3;
+  try { localStorage.setItem(RES_KEY, String(resMode)); } catch {}
+  refreshResButton();
+  fitCanvas();
+}
+refreshResButton();
+document.getElementById('btn-resolution').addEventListener('click', cycleResolution);
+let fitDpr = 0, fitVv = 0, fitMode = -1, fitW = 0, fitH = 0;
 function fitCanvas() {
   const bw = canvas.width || 640, bh = canvas.height || 480;
   const dpr = window.devicePixelRatio || 1;
   const vv = window.visualViewport ? window.visualViewport.scale : 1;
   const k = dpr * vv;
-  const cw = Math.max(1, Math.round(bw / k)), ch = Math.max(1, Math.round(bh / k));
+  const factor = resMode === RES_1X ? 1 : resMode === RES_2X ? 2 : 0;
+  // Ideal CSS size. Fixed modes are exact CSS pixels (backing x
+  // factor, zoom/DPR-independent, HunterStory's css_fit_size).
+  // Dynamic is physical 1:1 through the live DPR x vv divisor.
+  let cw, ch;
+  if (factor > 0) {
+    cw = bw * factor; ch = bh * factor;
+  } else {
+    cw = Math.max(1, Math.round(bw / k)); ch = Math.max(1, Math.round(bh / k));
+  }
+  // Clamp to the window box (16px page margin), aspect preserved:
+  // a fixed mode on a small window shrinks instead of cropping,
+  // and Dynamic never overflows off-screen.
+  const maxW = Math.max(1, window.innerWidth - 16), maxH = Math.max(1, window.innerHeight - 16);
+  if (cw > maxW || ch > maxH) {
+    const s = Math.min(maxW / cw, maxH / ch);
+    cw = Math.max(1, Math.floor(cw * s)); ch = Math.max(1, Math.floor(ch * s));
+  }
   canvas.style.width = cw + 'px';
   canvas.style.height = ch + 'px';
   canvas.style.transform = 'translate(-50%, -50%)';
-  fitDpr = dpr; fitVv = vv;
+  fitDpr = dpr; fitVv = vv; fitMode = resMode; fitW = window.innerWidth; fitH = window.innerHeight;
 }
 fitCanvas();
 addEventListener('resize', fitCanvas);
 if (window.visualViewport) window.visualViewport.addEventListener('resize', fitCanvas);
 // Zoom/DPR changes do not reliably fire `resize` (Chromium fires none
 // on deviceScaleFactor-only changes — measured), so tick() also re-fits
-// whenever the live DPR/vvScale differ from the last fit.
+// whenever the live DPR/vvScale/mode/window differ from the last fit.
 // ---- rAF loop: wasm steps the fixed 30 Hz sim, page presents RGBA
 function tick(now) {
   if (!booted) return;
@@ -193,7 +245,7 @@ function tick(now) {
   // Re-fit if zoom moved without a resize event (see fitCanvas note).
   const dprNow = window.devicePixelRatio || 1;
   const vvNow = window.visualViewport ? window.visualViewport.scale : 1;
-  if (canvas.width !== w || canvas.height !== h || dprNow !== fitDpr || vvNow !== fitVv) {
+  if (canvas.width !== w || canvas.height !== h || dprNow !== fitDpr || vvNow !== fitVv || resMode !== fitMode || window.innerWidth !== fitW || window.innerHeight !== fitH) {
     canvas.width = w; canvas.height = h; fitCanvas();
   }
   if (booted && msg.textContent === 'Starting game…') msg.textContent = '';

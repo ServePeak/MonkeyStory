@@ -629,13 +629,36 @@ impl App {
 
     /// The window's pixels to the room's surface: the game's own
     /// coordinates the events read.
-    fn to_surface(&self, x: f64, y: f64) -> (f64, f64) {
+    /// The fitted stage rect `(x, y, w, h)` in window physical px:
+    /// the surface letterbox-fitted into the window. Display and
+    /// input both derive from this one rect, so they cannot drift
+    /// (HunterStory's stretch-shader vs letterbox-input bug).
+    /// Mobile always fits the screen regardless of the persisted
+    /// resolution mode (the mode is read/parsed for a shared data
+    /// dir, never applied by resizing a fullscreen window).
+    fn stage_rect(&self) -> Option<(f64, f64, f64, f64)> {
         let (sw, sh) = self.scene.as_ref().map(|s| s.surface).unwrap_or((640, 480));
-        let (sx, sy) = match self.window.as_ref().map(|w| w.inner_size()) {
-            Some(size) if size.width > 0 && size.height > 0 => (
-                x * sw as f64 / size.width as f64,
-                y * sh as f64 / size.height as f64,
-            ),
+        let size = self.window.as_ref().map(|w| w.inner_size())?;
+        if size.width == 0 || size.height == 0 || sw == 0 || sh == 0 {
+            return None;
+        }
+        let (scale, ox, oy) = gmrt::resolution::letterbox_fit(
+            sw as f64,
+            sh as f64,
+            size.width as f64,
+            size.height as f64,
+        );
+        Some((ox, oy, sw as f64 * scale, sh as f64 * scale))
+    }
+
+    /// The window's pixels to the room's surface: the game's own
+    /// coordinates the events read.
+    fn to_surface(&self, x: f64, y: f64) -> (f64, f64) {
+        let (sw, _sh) = self.scene.as_ref().map(|s| s.surface).unwrap_or((640, 480));
+        let (sx, sy) = match self.stage_rect() {
+            Some((ox, oy, w, h)) if w > 0.0 && h > 0.0 => {
+                gmrt::resolution::letterbox_to_stage(x, y, w / sw as f64, ox, oy)
+            }
             _ => (x, y),
         };
         // Window/surface pixels are still view (port) coordinates. The
@@ -747,6 +770,10 @@ impl App {
         let Some(assets) = self.assets.as_ref() else {
             return;
         };
+        // Fitted stage rect for this tick's present, computed before
+        // the mutable scene borrow below (`stage_rect` reads
+        // `self.scene`/`self.window`, which conflict with it).
+        let stage = self.stage_rect();
         let Some(scene) = self.scene.as_mut() else {
             return;
         };
@@ -815,19 +842,55 @@ impl App {
         // the font map are disjoint fields.
         let gmgfx::renderer::FrameRenderer { canvas, fonts, .. } = &mut scene.renderer;
         self.host.overlay(canvas, fonts.get(&0).map(|f| &**f));
-        // Present the canvas (BGRA bytes) as 0RGB u32.
+        // Present the canvas (BGRA bytes) as 0RGB u32. The softbuffer
+        // surface is the window's physical size; the stage is
+        // letterbox-fitted into it (nearest-neighbour) with black
+        // bars, using the same [`App::stage_rect`] as input mapping,
+        // so what is touched is what is shown. When the fitted rect
+        // is the exact surface (square-ish windows), this is a plain
+        // 1:1 blit with no resampling.
         if let (Some(window), Some(surface)) = (self.window.as_ref(), self.surface.as_mut()) {
-            let (w, h) = (scene.surface.0, scene.surface.1);
-            if w > 0
-                && h > 0
+            let (sw, sh) = (scene.surface.0, scene.surface.1);
+            let win = window.inner_size();
+            if sw > 0
+                && sh > 0
+                && win.width > 0
+                && win.height > 0
                 && surface
-                    .resize(NonZeroU32::new(w).unwrap(), NonZeroU32::new(h).unwrap())
+                    .resize(
+                        NonZeroU32::new(win.width).unwrap(),
+                        NonZeroU32::new(win.height).unwrap(),
+                    )
                     .is_ok()
             {
-                let mut buf = surface.buffer_mut().expect("buffer");
+                let (ox, oy, dw, dh) = stage.unwrap_or((0.0, 0.0, sw as f64, sh as f64));
                 let px = &scene.renderer.canvas.pixels;
+                let mut buf = surface.buffer_mut().expect("buffer");
                 let slice = buf.as_mut();
-                gmgfx::canvas::bgra_to_0rgb(px, slice, w as usize);
+                // Black bars everywhere, then the fitted stage.
+                slice.fill(0);
+                let (dw_i, dh_i) = (dw.round() as i64, dh.round() as i64);
+                let (ox_i, oy_i) = (ox.round() as i64, oy.round() as i64);
+                let (ww, wh) = (win.width as i64, win.height as i64);
+                for dy in 0..dh_i {
+                    let wy = oy_i + dy;
+                    if wy < 0 || wy >= wh {
+                        continue;
+                    }
+                    let sy = (dy * sh as i64 / dh_i.max(1)).min(sh as i64 - 1);
+                    let src_row = &px[(sy as usize) * sw as usize * 4..];
+                    let dst_row = &mut slice[(wy as usize) * win.width as usize..];
+                    for dx in 0..dw_i {
+                        let wx = ox_i + dx;
+                        if wx < 0 || wx >= ww {
+                            continue;
+                        }
+                        let sx = (dx * sw as i64 / dw_i.max(1)).min(sw as i64 - 1);
+                        let s = &src_row[sx as usize * 4..sx as usize * 4 + 4];
+                        let (b, g, r) = (s[0], s[1], s[2]);
+                        dst_row[wx as usize] = ((r as u32) << 16) | ((g as u32) << 8) | b as u32;
+                    }
+                }
                 let _ = buf.present();
             }
             window.request_redraw();
