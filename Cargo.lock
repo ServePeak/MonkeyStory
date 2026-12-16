@@ -1484,6 +1484,7 @@ dependencies = [
  "gmrt",
  "gmsnd",
  "gmvm",
+ "jni 0.22.4",
  "mkboot",
  "ndk 0.9.0",
  "parking_lot",

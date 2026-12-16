@@ -614,6 +614,534 @@ fn vk_code(key: PhysicalKey) -> Option<u32> {
     })
 }
 
+/// A synthetic dialog the mobile shell put up for a save transfer.
+/// Its dismissal completes the transfer (see `App::dismiss_with`)
+/// instead of resuming a game dialog.
+#[derive(Debug, Clone)]
+enum TransferCompletion {
+    /// Plain status message; text is the status line shown.
+    Status(String),
+    /// Text prompt asking for a pasted transfer code.
+    PasteCode,
+}
+
+/// The outcome of a completed transfer, acted on by the tick loop.
+#[derive(Debug, Clone)]
+enum TransferResult {
+    /// Raw save bytes picked through SAF, ready to validate + write.
+    FileImport(Vec<u8>),
+    /// Pasted transfer-code text, ready to decode + write.
+    CodeImport(String),
+}
+
+/// One parsed SAF mailbox result (see `android/TransferBridge.java`
+/// for the wire format this mirrors).
+#[derive(Debug, Clone, PartialEq)]
+struct MailboxResult {
+    kind: String,
+    file_name: String,
+    byte_len: usize,
+    payload: Option<String>,
+}
+
+/// Parse the mailbox `result.txt` header line:
+/// `ok <kind> <filename> <bytes>` — anything else (cancel, error,
+/// garbage) is `None`. The payload is the bridge's side file read by
+/// the caller, never part of the header.
+fn parse_mailbox_result(header: &str, payload: Option<&str>) -> Option<MailboxResult> {
+    let mut fields = header.split_whitespace();
+    if fields.next()? != "ok" {
+        return None;
+    }
+    let kind = fields.next()?.to_string();
+    let file_name = fields.next()?.to_string();
+    let byte_len: usize = fields.next()?.parse().ok()?;
+    Some(MailboxResult {
+        kind,
+        file_name,
+        byte_len,
+        payload: payload.map(str::to_string),
+    })
+}
+
+/// Harvest one finished SAF transfer from the mailbox, if the
+/// bridge activity has written one. Consumes (deletes) the result
+/// files so a stale result is never replayed. Free function over
+/// disjoint fields so `tick` can call it while `scene` is borrowed.
+/// A `pending …` header (pre-written by Rust before launch) means
+/// the bridge has not reported yet and is left in place.
+fn poll_mailbox(mailbox: &Option<std::path::PathBuf>, result: &mut Option<TransferResult>) {
+    let Some(mailbox) = mailbox.clone() else {
+        eprintln!("transfer: mailbox not configured");
+        return;
+    };
+    let header_path = mailbox.join("result.txt");
+    let Ok(header) = std::fs::read_to_string(&header_path) else {
+        return;
+    };
+    let first = header.lines().next().unwrap_or("").to_string();
+    if first.starts_with("pending") {
+        return;
+    }
+    eprintln!(
+        "transfer: mailbox result {first:?} in {}",
+        mailbox.display()
+    );
+    let payload_path = mailbox.join("payload.bin");
+    let payload = std::fs::read(&payload_path).ok();
+    let _ = std::fs::remove_file(&header_path);
+    let _ = std::fs::remove_file(&payload_path);
+    let Some(parsed) = parse_mailbox_result(&first, None) else {
+        eprintln!("transfer: ignoring malformed mailbox result {first:?}");
+        return;
+    };
+    if parsed.kind == "import" {
+        match payload {
+            Some(bytes) => {
+                eprintln!(
+                    "transfer: import payload {} bytes from {}",
+                    bytes.len(),
+                    parsed.file_name
+                );
+                *result = Some(TransferResult::FileImport(bytes));
+            }
+            None => {
+                eprintln!("transfer: import result had no payload.bin");
+                *result = Some(TransferResult::FileImport(Vec::new()));
+            }
+        }
+    }
+    // `export` results need no follow-up here: the bridge already
+    // wrote the bytes to the user's chosen URI; the "Exporting…"
+    // status dialog the action showed is the confirmation.
+}
+
+/// Show a synthetic status dialog and mark it as the pending transfer
+/// completion, so its dismissal routes through `dismiss_with`'s
+/// synthetic branch instead of resuming a game dialog.
+fn show_status(host: &mut MobileHost, pending: &mut Option<TransferCompletion>, text: &str) {
+    host.ask(&Message::message(text.to_string()));
+    *pending = Some(TransferCompletion::Status(text.to_string()));
+}
+
+/// Run one Settings save/cloud action on the mobile shell.
+///
+/// File export/import go through the Android Storage Access Framework
+/// bridge (the user picks the destination/source; no storage
+/// permission is needed or requested — scoped storage grants access
+/// to exactly the chosen URI). Codes go through the clipboard.
+/// Cloud has no mobile sign-in flow yet and says so in a dialog
+/// instead of silently doing nothing.
+fn save_action(
+    host: &mut MobileHost,
+    pending: &mut Option<TransferCompletion>,
+    _mailbox: &Option<std::path::PathBuf>,
+    #[cfg(target_os = "android")] android_app: &Option<
+        winit::platform::android::activity::AndroidApp,
+    >,
+    action: gmrt::settings::SettingsAction,
+) {
+    use gmrt::settings::SettingsAction;
+    match action {
+        SettingsAction::ExportSave => {
+            let dir = gmrt::world::persistent_data_dir();
+            let Some(slot) = gmrt::save::newest_save_slot(&dir) else {
+                show_status(host, pending, "No save yet — save in game first.");
+                return;
+            };
+            match gmrt::save::read_bytes_at(&dir.join(&slot)) {
+                Ok(Some(bytes)) => {
+                    #[cfg(target_os = "android")]
+                    {
+                        if android_export(android_app, _mailbox, &slot, &bytes) {
+                            show_status(host, pending, &format!("Exporting {slot}…"));
+                        } else {
+                            show_status(host, pending, "Export unavailable on this device.");
+                        }
+                    }
+                    #[cfg(not(target_os = "android"))]
+                    {
+                        let _ = bytes;
+                        show_status(
+                            host,
+                            pending,
+                            "File export is Android-only here; use a transfer code.",
+                        );
+                    }
+                }
+                _ => show_status(host, pending, "Could not read the current save."),
+            }
+        }
+        SettingsAction::ImportSave => {
+            #[cfg(target_os = "android")]
+            {
+                if android_import(android_app, _mailbox) {
+                    show_status(host, pending, "Choose a save file…");
+                } else {
+                    show_status(host, pending, "Import unavailable on this device.");
+                }
+            }
+            #[cfg(not(target_os = "android"))]
+            {
+                show_status(
+                    host,
+                    pending,
+                    "File import is Android-only here; paste a transfer code.",
+                );
+            }
+        }
+        SettingsAction::ExportCode => {
+            let dir = gmrt::world::persistent_data_dir();
+            let Some(slot) = gmrt::save::newest_save_slot(&dir) else {
+                show_status(host, pending, "No save yet — save in game first.");
+                return;
+            };
+            match gmrt::save::read_bytes_at(&dir.join(&slot)) {
+                Ok(Some(bytes)) => match gmrt::save::export_code(&bytes) {
+                    Some(code) => {
+                        #[cfg(target_os = "android")]
+                        let copied = android_clipboard_set(android_app, &code);
+                        #[cfg(not(target_os = "android"))]
+                        let copied = false;
+                        #[cfg(not(target_os = "android"))]
+                        let _ = &code;
+                        if copied {
+                            show_status(
+                                host,
+                                pending,
+                                &format!("Transfer code for {slot} copied to the clipboard."),
+                            );
+                        } else {
+                            show_status(
+                                host,
+                                pending,
+                                "Clipboard unavailable; use Export save instead.",
+                            );
+                        }
+                    }
+                    None => show_status(host, pending, "That save cannot be coded."),
+                },
+                _ => show_status(host, pending, "Could not read the current save."),
+            }
+        }
+        SettingsAction::ImportCode => {
+            host.ask(&Message::input(
+                "Paste transfer code:",
+                "",
+                gmrt::message::Input::Text,
+            ));
+            *pending = Some(TransferCompletion::PasteCode);
+        }
+        SettingsAction::CloudUpload | SettingsAction::CloudDownload => {
+            show_status(
+                host,
+                pending,
+                "Cloud saves are not wired on mobile yet — export the save file or a transfer code instead.",
+            );
+        }
+        SettingsAction::CycleResolution | SettingsAction::Close => {}
+    }
+}
+
+/// Act on a completed import: decode codes, validate raw bytes, write
+/// the newest slot (or `imported.msav`), and return the status line.
+fn apply_transfer_result(result: TransferResult) -> String {
+    let bytes = match result {
+        TransferResult::FileImport(bytes) => bytes,
+        TransferResult::CodeImport(text) => match gmrt::save::import_code(&text) {
+            Some(bytes) => bytes,
+            None => return "That code is not valid (corrupted or truncated?).".into(),
+        },
+    };
+    if !gmrt::save::looks_like_save(&bytes) {
+        return "That file is not a MonkeyStory save.".into();
+    }
+    let dir = gmrt::world::persistent_data_dir();
+    let slot = gmrt::save::newest_save_slot(&dir).unwrap_or_else(|| "imported.msav".into());
+    match gmrt::save::write_bytes_at(&dir.join(&slot), &bytes) {
+        Ok(()) => format!("Imported into slot {slot}."),
+        Err(e) => format!("Import failed: {e}"),
+    }
+}
+
+// ---------------------------------------------------------------------
+// Android SAF + clipboard bridge.
+//
+// NativeActivity cannot receive `startActivityForResult` results, so
+// file pickers run in a tiny Java activity (`android/TransferBridge.java`)
+// that copies the picked file's bytes (import) or writes the export
+// bytes (export) through the granted URI, then leaves a mailbox in
+// the app's private cache dir for `poll_mailbox` to consume. No
+// storage permission is involved: SAF grants access to exactly the
+// file the user picked.
+// ---------------------------------------------------------------------
+// Off-Android the call sites in `save_action` are cfg'd out with the
+// real bridge, so no stubs are needed here.
+
+#[cfg(target_os = "android")]
+fn android_export(
+    app: &Option<winit::platform::android::activity::AndroidApp>,
+    mailbox: &Option<std::path::PathBuf>,
+    slot: &str,
+    bytes: &[u8],
+) -> bool {
+    let (Some(app), Some(mailbox)) = (app, mailbox) else {
+        return false;
+    };
+    let _ = std::fs::create_dir_all(mailbox);
+    let payload = mailbox.join("payload.bin");
+    if std::fs::write(&payload, bytes).is_err() {
+        return false;
+    }
+    let result = mailbox.join("result.txt");
+    let _ = std::fs::write(&result, format!("pending export {slot}\n"));
+    android_jni_launch(app, "export", mailbox, slot)
+}
+
+#[cfg(target_os = "android")]
+fn android_import(
+    app: &Option<winit::platform::android::activity::AndroidApp>,
+    mailbox: &Option<std::path::PathBuf>,
+) -> bool {
+    let (Some(app), Some(mailbox)) = (app, mailbox) else {
+        return false;
+    };
+    let _ = std::fs::create_dir_all(mailbox);
+    let result = mailbox.join("result.txt");
+    let _ = std::fs::write(&result, "pending import\n");
+    android_jni_launch(app, "import", mailbox, "")
+}
+
+#[cfg(target_os = "android")]
+fn android_clipboard_set(
+    app: &Option<winit::platform::android::activity::AndroidApp>,
+    text: &str,
+) -> bool {
+    let Some(app) = app else { return false };
+    android_jni_clipboard(app, text)
+}
+
+/// Launch `TransferBridgeActivity` via an explicit Intent, posted to
+/// the UI thread. Returns false if the bridge class is missing (APK
+/// built without the dex) or any JNI call fails — the caller shows an
+/// honest status. The bridge reports back through the mailbox files;
+/// `android_export`/`android_import` pre-wrote a `pending …` header
+/// so a bridge that never runs cannot fake a result.
+#[cfg(target_os = "android")]
+fn android_jni_launch(
+    app: &winit::platform::android::activity::AndroidApp,
+    mode: &str,
+    mailbox: &std::path::Path,
+    slot: &str,
+) -> bool {
+    let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) };
+    let result = vm.attach_current_thread(|env| -> jni::errors::Result<bool> {
+        launch_inner(env, app, mode, mailbox, slot)
+    });
+    match result {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("transfer: launch attach/inner failed: {e:?}");
+            false
+        }
+    }
+}
+
+#[cfg(target_os = "android")]
+fn launch_inner(
+    env: &mut jni::Env,
+    app: &winit::platform::android::activity::AndroidApp,
+    mode: &str,
+    mailbox: &std::path::Path,
+    slot: &str,
+) -> jni::errors::Result<bool> {
+    use jni::objects::{JObject, JString, JValue};
+    // `activity_as_ptr` is the jobject handle value itself; the cast
+    // API wants a reference to the handle slot, not a deref of it.
+    let activity_handle = app.activity_as_ptr() as jni::sys::jobject;
+    let activity = unsafe { env.as_cast_raw::<JObject>(&activity_handle) }?;
+    // ComponentName(context, "com.servepeak.monkeystory.TransferBridgeActivity")
+    let pkg = env.new_string("com.servepeak.monkeystory")?;
+    let cls_name = env.new_string("com.servepeak.monkeystory.TransferBridgeActivity")?;
+    let comp_class = env.find_class(jni::jni_str!("android/content/ComponentName"))?;
+    let comp = env.new_object(
+        &comp_class,
+        jni::jni_sig!("(Ljava/lang/String;Ljava/lang/String;)V"),
+        &[
+            JValue::Object(&JObject::from(pkg)),
+            JValue::Object(&JObject::from(cls_name)),
+        ],
+    )?;
+    // Intent().setComponent(comp).putExtra("mode", ..).putExtra("mailbox", ..).putExtra("slot", ..)
+    let intent_class = env.find_class(jni::jni_str!("android/content/Intent"))?;
+    let intent = env.new_object(&intent_class, jni::jni_sig!("()V"), &[])?;
+    let put_str = |env: &mut jni::Env, target: &JObject, key: &str, val: &str| -> bool {
+        let Ok(k) = env.new_string(key) else {
+            return false;
+        };
+        let Ok(v) = env.new_string(val) else {
+            return false;
+        };
+        env.call_method(
+            target,
+            jni::jni_str!("putExtra"),
+            jni::jni_sig!("(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;"),
+            &[JValue::Object(&k), JValue::Object(&v)],
+        )
+        .is_ok()
+    };
+    env.call_method(
+        &intent,
+        jni::jni_str!("setComponent"),
+        jni::jni_sig!("(Landroid/content/ComponentName;)Landroid/content/Intent;"),
+        &[JValue::Object(&comp)],
+    )?;
+    if !put_str(env, &intent, "mode", mode)
+        || !put_str(env, &intent, "mailbox", &mailbox.to_string_lossy())
+        || !put_str(env, &intent, "slot", slot)
+    {
+        eprintln!("transfer: putExtra failed");
+        return Ok(false);
+    }
+    // Load the bridge through the Activity's classloader and invoke
+    // its static launcher reflectively on the Class object: this
+    // thread was attached by us, so FindClass sees only the system
+    // loader, and jni 0.22's call_static_method takes the class by
+    // name rather than by Class object.
+    let loader = env
+        .call_method(
+            &activity,
+            jni::jni_str!("getClassLoader"),
+            jni::jni_sig!("()Ljava/lang/ClassLoader;"),
+            &[],
+        )?
+        .l()?;
+    let bridge_name = env.new_string("com.servepeak.monkeystory.TransferBridgeActivity")?;
+    let bridge_class = env
+        .call_method(
+            &loader,
+            jni::jni_str!("loadClass"),
+            jni::jni_sig!("(Ljava/lang/String;)Ljava/lang/Class;"),
+            &[JValue::Object(&bridge_name)],
+        )?
+        .l()?;
+    // Parameter types: Activity.class, Intent.class (framework
+    // classes, findable by name).
+    let activity_class = env.find_class(jni::jni_str!("android/app/Activity"))?;
+    let intent_param_class = env.find_class(jni::jni_str!("android/content/Intent"))?;
+    let class_class = env.find_class(jni::jni_str!("java/lang/Class"))?;
+    let param_types = env.new_object_array(
+        2,
+        jni::objects::JClass::from(class_class),
+        jni::objects::JObject::from(activity_class),
+    )?;
+    env.set_object_array_element(
+        &param_types,
+        1,
+        jni::objects::JObject::from(intent_param_class),
+    )?;
+    let method_name = env.new_string("launchFromNative")?;
+    let method = env
+        .call_method(
+            &bridge_class,
+            jni::jni_str!("getMethod"),
+            jni::jni_sig!("(Ljava/lang/String;[Ljava/lang/Class;)Ljava/lang/reflect/Method;"),
+            &[JValue::Object(&method_name), JValue::Object(&param_types)],
+        )?
+        .l()?;
+    // Object[] args = { activity, intent }
+    let object_class = env.find_class(jni::jni_str!("java/lang/Object"))?;
+    let args = env.new_object_array(2, jni::objects::JClass::from(object_class), activity)?;
+    env.set_object_array_element(&args, 1, intent)?;
+    let result = env.call_method(
+        &method,
+        jni::jni_str!("invoke"),
+        jni::jni_sig!("(Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;"),
+        &[
+            JValue::Object(&jni::objects::JObject::default()),
+            JValue::Object(&args),
+        ],
+    );
+    match result {
+        Ok(v) => {
+            let obj = v.l()?;
+            // Boolean -> booleanValue()
+            let b = env
+                .call_method(
+                    &obj,
+                    jni::jni_str!("booleanValue"),
+                    jni::jni_sig!("()Z"),
+                    &[],
+                )?
+                .z()?;
+            Ok(b)
+        }
+        Err(e) => {
+            eprintln!("transfer: launchFromNative invoke failed: {e:?}");
+            Ok(false)
+        }
+    }
+}
+
+/// Copy `text` to the clipboard on the UI thread via `ClipboardManager`.
+#[cfg(target_os = "android")]
+fn android_jni_clipboard(app: &winit::platform::android::activity::AndroidApp, text: &str) -> bool {
+    let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) };
+    vm.attach_current_thread(|env| clipboard_inner(env, app, text))
+        .unwrap_or(false)
+}
+
+#[cfg(target_os = "android")]
+fn clipboard_inner(
+    env: &mut jni::Env,
+    app: &winit::platform::android::activity::AndroidApp,
+    text: &str,
+) -> jni::errors::Result<bool> {
+    let text_j = env.new_string(text)?;
+    // ClipboardManager via the activity's system service. Kept to
+    // framework calls only (no app classes): the bridge activity is
+    // not needed for text.
+    let ctx_class = env.find_class(jni::jni_str!("android/content/Context"))?;
+    let activity_handle = app.activity_as_ptr() as jni::sys::jobject;
+    let activity = unsafe { env.as_cast_raw::<jni::objects::JObject>(&activity_handle) }?;
+    let clip_service = env
+        .get_static_field(
+            &ctx_class,
+            jni::jni_str!("CLIPBOARD_SERVICE"),
+            jni::jni_sig!("Ljava/lang/String;"),
+        )?
+        .l()?;
+    let service = env
+        .call_method(
+            &activity,
+            jni::jni_str!("getSystemService"),
+            jni::jni_sig!("(Ljava/lang/String;)Ljava/lang/Object;"),
+            &[jni::objects::JValue::Object(&clip_service)],
+        )?
+        .l()?;
+    let clip_class = env.find_class(jni::jni_str!("android/content/ClipData"))?;
+    let label = env.new_string("MonkeyStory save")?;
+    let clip = env
+        .call_static_method(
+            &clip_class,
+            jni::jni_str!("newPlainText"),
+            jni::jni_sig!(
+                "(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Landroid/content/ClipData;"
+            ),
+            &[
+                jni::objects::JValue::Object(&label),
+                jni::objects::JValue::Object(&text_j),
+            ],
+        )?
+        .l()?;
+    env.call_method(
+        &service,
+        jni::jni_str!("setPrimaryClip"),
+        jni::jni_sig!("(Landroid/content/ClipData;)V"),
+        &[jni::objects::JValue::Object(&clip)],
+    )?;
+    Ok(true)
+}
 struct App {
     game: Option<mkboot::Game>,
     assets: Option<Assets>,
@@ -1472,6 +2000,62 @@ fn android_main(app: winit::platform::android::activity::AndroidApp) {
     app_state.android_app = Some(app);
     app_state.transfer_mailbox = Some(mailbox);
     event_loop.run_app(&mut app_state).expect("run");
+}
+
+#[cfg(target_os = "android")]
+fn android_app_dirs(
+    app: &winit::platform::android::activity::AndroidApp,
+) -> (Option<std::path::PathBuf>, Option<std::path::PathBuf>) {
+    use jni::objects::{JObject, JString};
+    let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) };
+    let result = vm.attach_current_thread(|env| -> jni::errors::Result<(String, String)> {
+        let activity_handle = app.activity_as_ptr() as jni::sys::jobject;
+        let activity = unsafe { env.as_cast_raw::<JObject>(&activity_handle) }?;
+        let cache_dir = env
+            .call_method(
+                &activity,
+                jni::jni_str!("getCacheDir"),
+                jni::jni_sig!("()Ljava/io/File;"),
+                &[],
+            )?
+            .l()?;
+        let files_dir = env
+            .call_method(
+                &activity,
+                jni::jni_str!("getFilesDir"),
+                jni::jni_sig!("()Ljava/io/File;"),
+                &[],
+            )?
+            .l()?;
+        let abs_path = |env: &mut jni::Env, dir: &JObject| -> jni::errors::Result<String> {
+            let path_obj = env
+                .call_method(
+                    dir,
+                    jni::jni_str!("getAbsolutePath"),
+                    jni::jni_sig!("()Ljava/lang/String;"),
+                    &[],
+                )?
+                .l()?;
+            let path_handle = path_obj.as_raw();
+            let path = unsafe { env.as_cast_raw::<JString>(&path_handle) }?;
+            Ok(path.to_string())
+        };
+        Ok((abs_path(env, &cache_dir)?, abs_path(env, &files_dir)?))
+    });
+    match result {
+        Ok((cache, files)) if !cache.is_empty() && !files.is_empty() => (
+            Some(std::path::PathBuf::from(cache).join("monkeystory-transfer")),
+            Some(std::path::PathBuf::from(files)),
+        ),
+        Ok(_) => {
+            eprintln!("transfer: Context cache/files dir returned no path");
+            (None, None)
+        }
+        Err(e) => {
+            eprintln!("transfer: Context dirs failed: {e:?}");
+            (None, None)
+        }
+    }
 }
 
 #[cfg(test)]
