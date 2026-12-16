@@ -57,6 +57,16 @@ mkdir -p "$WORK/lib/arm64-v8a"
 cp "$SO" "$WORK/lib/arm64-v8a/"
 (cd "$WORK" && zip -q base.apk lib/arm64-v8a/libmonkeystory_mobile.so)
 
+# 2b. The SAF bridge activity (android/src/…/TransferBridgeActivity.java)
+#     compiled to classes.dex. Needs a JDK (javac) + build-tools d8.
+command -v javac >/dev/null 2>&1 || { echo "javac not found — install a JDK for the SAF bridge"; exit 1; }
+[ -x "$BT/d8" ] || { echo "d8 not found at $BT — install the Android build-tools"; exit 1; }
+mkdir -p "$WORK/classes"
+javac -source 8 -target 8 -cp "$JAR" -d "$WORK/classes" \
+    android/src/com/servepeak/monkeystory/TransferBridgeActivity.java
+(cd "$WORK/classes" && "$BT/d8" --min-api 24 --output "$WORK" $(find . -name '*.class'))
+(cd "$WORK" && zip -q base.apk classes.dex)
+
 # 3. Align and sign.
 "$BT/zipalign" -f 4 "$WORK/base.apk" "$WORK/aligned.apk"
 "$BT/apksigner" sign --ks android/debug.keystore --ks-pass pass:monkeypass \

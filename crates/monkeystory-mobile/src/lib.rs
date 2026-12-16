@@ -644,6 +644,19 @@ struct App {
     dialog_gate: gmgfx::message_paint::ClickGate,
     dialog_was_open: bool,
     next_frame: std::time::Instant,
+    /// Mobile save transfer (0.3.1): a synthetic dialog the shell put
+    /// up itself (status/paste-code) whose dismissal completes the
+    /// transfer instead of resuming a game dialog. `None` = the open
+    /// dialog, if any, belongs to the game.
+    transfer_pending: Option<TransferCompletion>,
+    /// The outcome of the last completed transfer, consumed by the
+    /// tick handler that acts on it (import writes the slot, etc.).
+    transfer_result: Option<TransferResult>,
+    /// Android SAF bridge state (null off-Android): the activity
+    /// handle kept from `android_main` plus the mailbox directory.
+    #[cfg(target_os = "android")]
+    android_app: Option<winit::platform::android::activity::AndroidApp>,
+    transfer_mailbox: Option<std::path::PathBuf>,
 }
 
 impl App {
@@ -671,6 +684,11 @@ impl App {
             dialog_gate: gmgfx::message_paint::ClickGate::new(false),
             dialog_was_open: false,
             next_frame: std::time::Instant::now(),
+            transfer_pending: None,
+            transfer_result: None,
+            #[cfg(target_os = "android")]
+            android_app: None,
+            transfer_mailbox: None,
         }
     }
 
@@ -685,10 +703,36 @@ impl App {
     }
 
     fn dismiss_with(&mut self, answer: Answer) {
+        // Capture the typed text BEFORE dismiss clears the host state:
+        // a paste-code completion needs the answer it was dismissed
+        // with.
+        let typed = answer.text.clone();
         self.host.dismiss();
+        // A synthetic transfer dialog completes here instead of
+        // resuming a game dialog that does not exist. The game's own
+        // dialogs have `transfer_pending == None` and resume as before.
+        if self.transfer_pending.is_some() {
+            if matches!(self.transfer_pending, Some(TransferCompletion::PasteCode)) {
+                self.transfer_result = Some(TransferResult::CodeImport(typed));
+            }
+            self.transfer_pending = None;
+            return;
+        }
         if let Some(scene) = self.scene.as_mut() {
             let _ = scene.world.resume_dialog(answer);
         }
+    }
+
+    /// If the open dialog is a synthetic transfer dialog and it has
+    /// been dismissed, consume the completion exactly once. Paste-code
+    /// already stashed its text in `dismiss_with`; this only clears
+    /// the pending marker for status dialogs dismissed by other paths.
+    fn take_completed_transfer(&mut self) -> bool {
+        if self.transfer_pending.is_none() || self.host.open() {
+            return false;
+        }
+        self.transfer_pending = None;
+        true
     }
 
     /// Pointer press while a dialog is open: gated, then routed by the
@@ -882,9 +926,10 @@ impl App {
             wheel_down: std::mem::take(&mut self.wheel_down),
         };
         // Settings (0.3.1): taps route to button/panel first; while
-        // open the sim is suspended (message-panel parity). Save/
-        // cloud actions have no mobile surface yet (no file dialogs);
-        // they log and close, resolution is always-fit here.
+        // open the sim is suspended (message-panel parity). Save
+        // actions run the mobile transfer surface (SAF file pickers,
+        // clipboard codes); cloud has no mobile sign-in yet and says
+        // so instead of silently closing. Resolution is always-fit.
         if self.settings.enabled {
             let (sw, sh) = (scene.surface.0 as f64, scene.surface.1 as f64);
             if self.settings.is_open() {
@@ -892,8 +937,22 @@ impl App {
                     input.mouse_pressed.retain(|k| *k != 0);
                     match self.settings.click(input.mouse_x, input.mouse_y, sw, sh) {
                         Some(gmrt::settings::SettingsAction::CycleResolution) => {}
-                        Some(a) => {
-                            eprintln!("settings: {a:?} (mobile: no file/cloud surface yet)");
+                        Some(
+                            a @ (gmrt::settings::SettingsAction::ExportSave
+                            | gmrt::settings::SettingsAction::ImportSave
+                            | gmrt::settings::SettingsAction::ExportCode
+                            | gmrt::settings::SettingsAction::ImportCode
+                            | gmrt::settings::SettingsAction::CloudUpload
+                            | gmrt::settings::SettingsAction::CloudDownload),
+                        ) => {
+                            save_action(
+                                &mut self.host,
+                                &mut self.transfer_pending,
+                                &self.transfer_mailbox,
+                                #[cfg(target_os = "android")]
+                                &self.android_app,
+                                a,
+                            );
                         }
                         _ => {}
                     }
@@ -905,6 +964,25 @@ impl App {
             }
             // No floating affordance: the panel opens only from the
             // in-game menu entry (polled after the frame).
+        }
+        // Mobile save transfers: harvest a finished SAF result from
+        // the mailbox, then act on any completed transfer (write the
+        // slot for imports). Runs before the frame so a finished
+        // import lands before the next `game_load` reads it. Field
+        // borrows only: `scene` above holds `self.scene` mutably.
+        poll_mailbox(&self.transfer_mailbox, &mut self.transfer_result);
+        // Apply a completed import once no dialog is on screen. Not
+        // gated on `transfer_pending`: the pre-bridge status dialog
+        // ("Choose a save file…") dismisses through `dismiss_with`,
+        // which clears the pending marker — gating on it stranded
+        // the result (verified on device).
+        if !self.host.open() {
+            self.transfer_pending = None;
+            if let Some(result) = self.transfer_result.take() {
+                let message = apply_transfer_result(result);
+                self.host.ask(&Message::message(message));
+                self.transfer_pending = Some(TransferCompletion::Status(String::new()));
+            }
         }
         // Pass-23 pre-raster skip, armed only with no message open
         // (mirrors the desktop HUD gate: the overlay is painted into the
@@ -1109,7 +1187,19 @@ impl ApplicationHandler for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         // Android/iOS call resumed on every return from background. Rebooting
         // there reset the player to the title and discarded all progress.
+        // The window surface must still be rebuilt: backgrounding (the
+        // SAF picker counts — it stops this activity) destroys the
+        // underlying surface, and presenting to the stale handle stays
+        // black forever.
         if self.scene.is_some() {
+            if let Some(window) = self.window.clone() {
+                match softbuffer::Context::new(window.clone())
+                    .and_then(|ctx| softbuffer::Surface::new(&ctx, window))
+                {
+                    Ok(surface) => self.surface = Some(surface),
+                    Err(e) => eprintln!("surface recreate failed: {e}"),
+                }
+            }
             return;
         }
         self.boot(event_loop);
@@ -1356,11 +1446,31 @@ fn android_main(app: winit::platform::android::activity::AndroidApp) {
             .map(Some)
             .unwrap_or_else(|| Some(exe_path()))
     };
+    // SAF transfer mailbox in app-private cache storage (no
+    // permission needed; the bridge activity shares the process).
+    // Do not use std::env::temp_dir() here: on Android it follows the
+    // process environment rather than Context.getCacheDir(), so the
+    // Java bridge and Rust shell can disagree about the directory.
+    let (mailbox, files_dir) = android_app_dirs(&app);
+    let mailbox = mailbox.unwrap_or_else(|| std::env::temp_dir().join("monkeystory-transfer"));
+    // Point HOME at the app files dir before any world/save code runs:
+    // `persistent_data_dir()` derives the slot dir from HOME, and the
+    // app process env has HOME=/ (EACCES on every save/import write).
+    if let Some(files) = &files_dir {
+        std::env::set_var("HOME", files);
+        eprintln!("transfer: HOME {}", files.display());
+    }
+    match std::fs::create_dir_all(&mailbox) {
+        Ok(()) => eprintln!("transfer: mailbox {} ready", mailbox.display()),
+        Err(e) => eprintln!("transfer: mailbox {} create failed: {e}", mailbox.display()),
+    }
     let event_loop = EventLoop::builder()
-        .with_android_app(app)
+        .with_android_app(app.clone())
         .build()
         .expect("event loop");
     let mut app_state = App::new(exe);
+    app_state.android_app = Some(app);
+    app_state.transfer_mailbox = Some(mailbox);
     event_loop.run_app(&mut app_state).expect("run");
 }
 
@@ -1463,6 +1573,99 @@ mod host_tests {
             Some("guest".into()),
             "backspace past empty falls back to the default, never panics"
         );
+    }
+
+    /// Kills: a completed transfer's synthetic message being consumed
+    /// by the game's own dismissal path (which would resume_dialog a
+    /// dialog that does not exist or swallow the real one), and the
+    /// mailbox contract drifting from what the Java bridge writes.
+    #[test]
+    fn transfer_dialog_round_trip_and_mailbox_contract() {
+        let mut host = MobileHost::new();
+        let mut app = App::new(None);
+        app.host = host.clone();
+        assert!(!app.take_completed_transfer(), "nothing pending");
+
+        // Export result shown as a synthetic dialog; dismissal routes
+        // through dismiss_with (the shell's real path) and completes
+        // without touching resume_dialog.
+        host.ask(&Message::message("Exported save.msav"));
+        assert!(host.open(), "synthetic dialog is published");
+        app.transfer_pending = Some(TransferCompletion::Status("Exported save.msav".into()));
+        let answer = host.pending_answer().expect("plain message answers");
+        app.dismiss_with(answer);
+        assert!(!host.open(), "synthetic dialog dismissed");
+        assert!(app.transfer_pending.is_none(), "completion consumed");
+        assert!(app.transfer_result.is_none(), "status carries no payload");
+
+        // Paste-code prompt: the typed answer reaches the result when
+        // the prompt is dismissed through the shell path.
+        host.ask(&Message::input("Paste transfer code:", "", Input::Text));
+        app.transfer_pending = Some(TransferCompletion::PasteCode);
+        host.set_prompt_text("MSAVX/1 demo");
+        let answer = host.pending_answer().expect("prompt answers");
+        app.dismiss_with(answer);
+        match &app.transfer_result {
+            Some(TransferResult::CodeImport(text)) => assert_eq!(text, "MSAVX/1 demo"),
+            other => panic!("expected code import, got {other:?}"),
+        }
+        app.transfer_result = None;
+
+        // A completion left over by a non-button dismissal path is
+        // consumed exactly once by the tick poll.
+        app.transfer_pending = Some(TransferCompletion::Status("x".into()));
+        assert!(app.take_completed_transfer(), "closed dialog completes");
+        assert!(!app.take_completed_transfer(), "not twice");
+
+        // Mailbox contract: header line fields are read back exactly.
+        let parsed = parse_mailbox_result(
+            "ok export save.msav 1234\nextra payload\n",
+            Some("rawbytes"),
+        )
+        .expect("well-formed mailbox result parses");
+        assert_eq!(parsed.kind, "export");
+        assert_eq!(parsed.file_name, "save.msav");
+        assert_eq!(parsed.byte_len, 1234);
+        assert_eq!(parsed.payload.as_deref(), Some("rawbytes"));
+        assert!(parse_mailbox_result("cancel import\n", None).is_none());
+        assert!(parse_mailbox_result("garbage\n", None).is_none());
+    }
+
+    /// Kills: a bridge import result being deleted by the poll before
+    /// its payload is read, and a header-only result disappearing
+    /// without ever reaching the import validator.
+    #[test]
+    fn poll_mailbox_surfaces_import_payload_and_missing_payload() {
+        let dir =
+            std::env::temp_dir().join(format!("monkeystory-mailbox-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("mailbox dir");
+        let mailbox = Some(dir.clone());
+        let mut result = None;
+
+        std::fs::write(dir.join("payload.bin"), b"save-bytes").expect("payload");
+        std::fs::write(dir.join("result.txt"), "ok import testsave.msav 10\n").expect("result");
+        poll_mailbox(&mailbox, &mut result);
+        match result.take() {
+            Some(TransferResult::FileImport(bytes)) => assert_eq!(bytes, b"save-bytes"),
+            other => panic!("expected file import, got {other:?}"),
+        }
+        assert!(!dir.join("result.txt").exists(), "result consumed");
+        assert!(!dir.join("payload.bin").exists(), "payload consumed");
+
+        std::fs::write(dir.join("result.txt"), "ok import testsave.msav 10\n")
+            .expect("header-only result");
+        poll_mailbox(&mailbox, &mut result);
+        match result.take() {
+            Some(TransferResult::FileImport(bytes)) => assert!(bytes.is_empty()),
+            other => panic!("expected explicit empty import, got {other:?}"),
+        }
+        assert!(
+            apply_transfer_result(TransferResult::FileImport(Vec::new()))
+                .contains("not a MonkeyStory save"),
+            "missing payload reaches validation instead of vanishing"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

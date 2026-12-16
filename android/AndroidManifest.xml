@@ -4,7 +4,7 @@
     android:versionCode="1"
     android:versionName="1.0">
     <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
-    <application android:label="Monkey Story" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round" android:hasCode="false">
+    <application android:label="Monkey Story" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round" android:hasCode="true">
         <activity android:name="android.app.NativeActivity"
             android:exported="true"
             android:configChanges="orientation|screenSize|keyboardHidden">
@@ -14,5 +14,11 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- SAF file picker bridge for save export/import. Not exported:
+             only this app's own code launches it (explicit intent). -->
+        <activity android:name=".TransferBridgeActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity="" />
     </application>
 </manifest>

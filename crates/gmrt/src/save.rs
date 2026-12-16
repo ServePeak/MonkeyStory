@@ -226,6 +226,41 @@ pub fn newest_slot(dir: &Path) -> Option<String> {
     }
 }
 
+/// The newest file in `dir` whose bytes actually parse as a save.
+/// The persistent dir also holds extracted game data (music tracks),
+/// so the plain newest-file pick can name an `.mp3` — verified on
+/// Android, where an import overwrote an extracted track. Transfer
+/// surfaces that act without asking use this instead.
+pub fn newest_save_slot(dir: &Path) -> Option<String> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        return newest_slot(dir);
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let mut entries: Vec<(std::time::SystemTime, String)> = Vec::new();
+        for entry in std::fs::read_dir(dir).ok()? {
+            let Ok(entry) = entry else { continue };
+            if !entry.file_type().is_ok_and(|f| f.is_file()) {
+                continue;
+            }
+            let Ok(mtime) = entry.metadata().and_then(|m| m.modified()) else {
+                continue;
+            };
+            entries.push((mtime, entry.file_name().to_string_lossy().into_owned()));
+        }
+        entries.sort_by_key(|e| std::cmp::Reverse(e.0));
+        for (_, name) in entries {
+            if let Ok(Some(bytes)) = read_bytes_at(&dir.join(&name)) {
+                if looks_like_save(&bytes) {
+                    return Some(name);
+                }
+            }
+        }
+        None
+    }
+}
+
 // ---------------------------------------------------------------------
 // Save format v2 (written) + runner/legacy readers.
 //
@@ -1283,5 +1318,22 @@ mod bytes_tests {
         assert_eq!(back.score, save.score);
         assert_eq!(back.instances, save.instances);
         assert_eq!(back.named_globals, save.named_globals);
+    }
+
+    /// Kills: the transfer slot pick naming a non-save file (the
+    /// persistent dir holds extracted music tracks; on Android the
+    /// newest file was HenesysBGM.mp3 and an import overwrote it).
+    #[test]
+    fn newest_save_slot_skips_non_save_files() {
+        let dir = std::env::temp_dir().join(format!("ms-newest-slot-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        std::fs::write(dir.join("rank.msav"), to_bytes(&sample())).expect("save");
+        // Newer junk file must not win over the older real save.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(dir.join("HenesysBGM.mp3"), b"not a save").expect("junk");
+        assert_eq!(newest_slot(&dir).as_deref(), Some("HenesysBGM.mp3"));
+        assert_eq!(newest_save_slot(&dir).as_deref(), Some("rank.msav"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

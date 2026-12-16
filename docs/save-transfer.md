@@ -37,7 +37,13 @@ monkeystory --import-save=<path>:<slot>
 In game, no terminal needed on native: nothing extra — the CLI above
 is the local export. On **web**, the page toolbar offers *Export save*
 (downloads the slot file), *Import save* (file picker; raw or code),
-and *Transfer code* (copy/paste dialog).
+and *Transfer code* (copy/paste dialog). On **Android** the in-game
+Settings panel's Export/Import save use the Storage Access Framework
+(the user picks the file; no storage permission is requested — SAF
+grants access to exactly the chosen file), Copy code puts the
+transfer code on the clipboard, and Paste code opens the game's own
+text prompt. Cloud up/down on mobile still say so in a dialog rather
+than doing nothing silently.
 
 ## Transfer codes (`MSAVX/1`)
 
