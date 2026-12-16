@@ -163,7 +163,7 @@ impl World {
         self.data_file_dirs()
             .iter()
             .map(|dir| dir.join(name))
-            .find(|path| path.is_file())
+            .find(|path| crate::save::file_present(path))
     }
 
     /// No-op, kept only so callers/tests can pin the spawn coordinate.

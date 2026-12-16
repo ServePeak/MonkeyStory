@@ -511,6 +511,7 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
                 return Ok(Value::Real(0.0));
             }
             let path = world.audio_dir.join(&name);
+            #[cfg(not(target_arch = "wasm32"))]
             if let Some(dir) = path.parent() {
                 let _ = std::fs::create_dir_all(dir);
             }

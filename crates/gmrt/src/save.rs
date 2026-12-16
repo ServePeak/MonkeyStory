@@ -888,6 +888,24 @@ pub fn mem_restore(files: Vec<(String, Vec<u8>)>) {
     *mem_files().lock().unwrap() = files.into_iter().collect();
 }
 
+/// Whether `path` names a present save file in this runtime's store:
+/// a real file natively, a mirrored in-memory entry on wasm (where
+/// `Path::is_file` is always false — there is no filesystem — which
+/// is what broke `file_exists` and the Load prompt on web).
+pub fn file_present(path: &Path) -> bool {
+    #[cfg(target_arch = "wasm32")]
+    {
+        mem_files()
+            .lock()
+            .unwrap()
+            .contains_key(path.to_string_lossy().as_ref())
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        path.is_file()
+    }
+}
+
 // ---------------------------------------------------------------------
 // Transfer code (`MSAVX/1`): a text form of a save for copy-paste.
 //
@@ -1334,6 +1352,21 @@ mod bytes_tests {
         std::fs::write(dir.join("HenesysBGM.mp3"), b"not a save").expect("junk");
         assert_eq!(newest_slot(&dir).as_deref(), Some("HenesysBGM.mp3"));
         assert_eq!(newest_save_slot(&dir).as_deref(), Some("rank.msav"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Kills: `find_data_file` gating on `path.is_file()` — always
+    /// false on wasm (no filesystem), so `file_exists` answered 0 for
+    /// every save and the Load object never called `game_load` on
+    /// web, even though `game_save` had written the in-memory map.
+    #[test]
+    fn file_present_matches_the_save_store() {
+        let dir = std::env::temp_dir().join("monkeystory-file-present-test");
+        let _ = std::fs::create_dir_all(&dir);
+        let present = dir.join("here.msav");
+        std::fs::write(&present, b"x").expect("seed file");
+        assert!(super::file_present(&present));
+        assert!(!super::file_present(&dir.join("missing.msav")));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
