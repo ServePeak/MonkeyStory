@@ -745,6 +745,16 @@ mod shell {
                     &scene.renderer.fonts,
                     &assets.backgrounds,
                 );
+                if message_open {
+                    // The sim is suspended behind the box, so the
+                    // cursorinstance never follows the mouse (its Step
+                    // does not run) and the frozen sprite sits wherever
+                    // it was — users read that as a lost cursor. Re-blit
+                    // at the live mouse position over the box, like the
+                    // Settings panel below; the ghost left in the frozen
+                    // frame clears on the first post-dismissal step.
+                    Self::paint_web_cursor_at(scene, assets, self.mouse_pos);
+                }
                 if settings_open {
                     if let Some(f) =
                         gmgfx::settings_paint::pick_font(&scene.renderer.fonts, "Arial", 10, false)
@@ -764,6 +774,52 @@ mod shell {
                 self.presented_once = true;
             }
             !self.quit
+        }
+
+        /// Re-blit the cursor at a live surface position over the
+        /// message overlay. The surface position is room/view space;
+        /// map it through the view inverse the same way instance
+        /// positions map forward in `paint_web_cursor`.
+        fn paint_web_cursor_at(scene: &mut Scene, assets: &Assets, mouse: (f64, f64)) {
+            let (sprite, frame, origin, sx, sy) = {
+                let world = &scene.world;
+                let Some(cur) = world.live().find(|i| {
+                    world
+                        .objects
+                        .get(i.object)
+                        .map(|o| o.name == "cursorobject")
+                        .unwrap_or(false)
+                }) else {
+                    return;
+                };
+                let (mut sx, mut sy) = mouse;
+                if let Some(v) = &scene.renderer.view {
+                    sx = (mouse.0 - v.x as f64) * v.sx + v.px;
+                    sy = (mouse.1 - v.y as f64) * v.sy + v.py;
+                }
+                let sprite = if cur.sprite_index >= 0 {
+                    cur.sprite_index
+                } else {
+                    96
+                };
+                let frame = (cur.image_index.round() as i64).max(0) as usize;
+                let origin = scene
+                    .renderer
+                    .origins
+                    .get(&sprite)
+                    .copied()
+                    .unwrap_or((0.0, 0.0));
+                (sprite, frame, origin, sx, sy)
+            };
+            gmgfx::settings_paint::paint_cursor(
+                &mut scene.renderer.canvas,
+                &assets.textures,
+                sprite,
+                frame,
+                origin,
+                sx,
+                sy,
+            );
         }
 
         /// Re-blit the game's cursor over the Settings panel (#6).

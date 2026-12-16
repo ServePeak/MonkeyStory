@@ -453,6 +453,13 @@ canvas.addEventListener('pointerdown', (e) => {
   let inEdit = false;
   try { inEdit = wasm.prompt_edit_at(x, y); } catch {}
   if (inEdit) {
+    // preventDefault before blur+focus: the browser's default
+    // mousedown action moves focus to <body> (canvas is not
+    // focusable) right after this handler, which blurred the
+    // just-refocused input in the same gesture — the IME flashed
+    // and instantly closed. Suppressing the default keeps the
+    // re-raised focus (and keyboard) alive.
+    e.preventDefault();
     promptInput.blur();
     promptInput.focus({ preventScroll: true });
   }
