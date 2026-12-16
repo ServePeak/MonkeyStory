@@ -24,12 +24,24 @@ pub mod keys;
 /// `mkboot::pack` (shared with the standalone native/mobile embeds).
 pub use mkboot::pack::parse_pack;
 
+/// Prepare suspended-dialog canvas pixels for one present: capture
+/// the stepped frame on first use (or after a size change), else
+/// restore it, erasing whatever the previous suspended tick painted
+/// (overlay + live cursor) so blits cannot accumulate into trails.
+fn frozen_prepare(base: &mut Option<Vec<u8>>, pixels: &mut Vec<u8>) {
+    match base {
+        Some(b) if b.len() == pixels.len() => pixels.copy_from_slice(b),
+        _ => *base = Some(pixels.clone()),
+    }
+}
+
 #[cfg(target_arch = "wasm32")]
 pub mod audio;
 
 #[cfg(target_arch = "wasm32")]
 mod shell {
     use super::audio;
+    use super::frozen_prepare;
     use super::keys;
     use super::parse_pack;
     use gmrt::frame::{frame_with_background, FrameBackground, Input};
@@ -491,6 +503,13 @@ mod shell {
         /// True once at least one real present has filled `rgba` (the
         /// zero-step present skip in `tick` must never skip the first).
         presented_once: bool,
+        /// Pixels of the last stepped frame, captured before the
+        /// first suspended present (dialog/settings open, sim not
+        /// stepping). Every suspended tick restores them before
+        /// repainting overlay + cursor, so repeated blits cannot
+        /// accumulate on the canvas (cursor trail). Dropped on the
+        /// next stepped present; recaptured when the size changes.
+        frozen_base: Option<Vec<u8>>,
         /// Reusable RGBA present buffer.
         rgba: Vec<u8>,
     }
@@ -521,6 +540,7 @@ mod shell {
                 dialog_gate: gmgfx::message_paint::ClickGate::new(false),
                 dialog_was_open: false,
                 presented_once: false,
+                frozen_base: None,
                 rgba: Vec::new(),
             }
         }
@@ -739,7 +759,19 @@ mod shell {
             }
             let message_open = self.host.open();
             let settings_open = self.settings.is_open();
+            if steps > 0 {
+                // A fresh stepped frame supersedes any frozen base.
+                self.frozen_base = None;
+            }
             if steps > 0 || message_open || settings_open || !self.presented_once {
+                if steps == 0 {
+                    // Suspended present: start from the last stepped
+                    // frame, not from last tick's overlay+cursor
+                    // blits — repainting onto those accumulated a
+                    // permanent cursor trail. First suspended tick
+                    // captures the (still pure) stepped frame.
+                    frozen_prepare(&mut self.frozen_base, &mut scene.renderer.canvas.pixels);
+                }
                 self.host.overlay(
                     &mut scene.renderer.canvas,
                     &scene.renderer.fonts,
@@ -747,12 +779,15 @@ mod shell {
                 );
                 if message_open {
                     // The sim is suspended behind the box, so the
-                    // cursorinstance never follows the mouse (its Step
-                    // does not run) and the frozen sprite sits wherever
-                    // it was — users read that as a lost cursor. Re-blit
-                    // at the live mouse position over the box, like the
-                    // Settings panel below; the ghost left in the frozen
-                    // frame clears on the first post-dismissal step.
+                    // cursor instance never follows the mouse (its
+                    // Step does not run) and the sprite baked into
+                    // the frozen frame sits wherever it was — users
+                    // read that as a lost cursor. Re-blit at the live
+                    // mouse position over the box, like the Settings
+                    // panel below. The restore above erases each
+                    // tick's blit, so no trail; the baked sprite at
+                    // the prompt-open spot remains until dismissal
+                    // (nothing underneath it is recoverable).
                     Self::paint_web_cursor_at(scene, assets, self.mouse_pos);
                 }
                 if settings_open {
@@ -1359,5 +1394,39 @@ mod pack_tests {
             0,
             "empty pack is valid"
         );
+    }
+}
+
+#[cfg(test)]
+mod frozen_frame_tests {
+    use super::*;
+
+    /// Kills: suspended-dialog presents repainting the overlay (and
+    /// the live cursor blit) onto the previous tick's canvas, so
+    /// every mouse move left a permanent cursor trail. Restore must
+    /// bring the canvas back to the captured stepped frame every
+    /// tick, and a size change must recapture, never mis-restore.
+    #[test]
+    fn frozen_restore_erases_repeated_blits() {
+        let mut base: Option<Vec<u8>> = None;
+        let mut px = vec![0u8, 10, 20, 255, 30, 40, 50, 255];
+        frozen_prepare(&mut base, &mut px);
+        // Simulate two suspended ticks painting over the frame.
+        for tick in 0..2 {
+            px[0] = 200 + tick;
+            px[4] = 100 + tick;
+            frozen_prepare(&mut base, &mut px);
+            assert_eq!(
+                px,
+                [0, 10, 20, 255, 30, 40, 50, 255],
+                "tick {tick} left a trail"
+            );
+        }
+        // Size change (room change): recapture the new frame whole.
+        let mut px2 = vec![9u8; 4];
+        frozen_prepare(&mut base, &mut px2);
+        px2[0] = 77;
+        frozen_prepare(&mut base, &mut px2);
+        assert_eq!(px2, [9u8; 4]);
     }
 }
