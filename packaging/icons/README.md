@@ -21,16 +21,19 @@ Files (all the single 32x32 image, no scaled derivatives):
   `crates/monkeystory/build.rs` (windres).
 - `MonkeyStory.icns` — macOS bundle icon (also copied to
   `packaging/MonkeyStory.icns`, the file the packaging scripts copy into
-  `MonkeyStory.app/Contents/Resources/`): a full iconset (16–512px)
-  built from the same 32×32 art (nearest-neighbour slots; the art
-  itself is unchanged). The original single-`icp5` file rendered as
-  red noise on macOS: its 407 transparent pixels carry RGB
-  `(0,255,0)`, and LaunchServices' upscaling/premultiply of that
-  lone slot zeroes G,B (`iconutil`'s own export of the old file is
-  red noise; the embedded PNG bytes were always correct). Fix:
-  transparent RGB zeroed in every slot + all sizes present, so no
-  slot is ever upscaled from the 32px one. Verified by round-tripping
-  the new `.icns` through `iconutil` and inspecting the pixels.
+  `MonkeyStory.app/Contents/Resources/`): all ten standard slots
+  (`icp4/icp5/ic11/ic12/ic07/ic13/ic08/ic14/ic09/ic10`, 16–1024px
+  including retina) as PNGs, nearest-neighbour upscaled from the
+  32×32 art with transparent-pixel RGB zeroed. History: the original
+  file was a single legacy raw-ARGB slot whose 407 transparent pixels
+  carry RGB `(0,255,0)`; LaunchServices upscales that lone slot and
+  renders it as red noise on macOS. A later "fixed" file still carried
+  raw-ARGB `ic04`/`ic05` slots alongside PNGs, so small sizes (Dock at
+  small scale, Finder) could still pick the junk. Regenerate with the
+  generator in the commit that introduced this file's current bytes.
+  Caveat on verification: `iconutil -c iconset` *exports* mangled
+  pixels even from a correct icns (it re-encodes), so it proves slot
+  structure only; check the embedded PNGs by decoding them directly.
 - `monkeystory-32.png` — the 32x32 PNG decoded from the RT_ICON pixels
   (kept verbatim, green-under-transparent and all; only the `.icns`
   slots zero it).

@@ -1752,27 +1752,22 @@ pub(crate) fn set_os_cursor_visible(win: &mut Window, visible: bool) {
 
 #[cfg(target_os = "macos")]
 pub(crate) fn set_os_cursor_visible(win: &mut Window, visible: bool) {
-    use std::sync::atomic::{AtomicI32, Ordering};
-    static HIDE_DEPTH: AtomicI32 = AtomicI32::new(0);
+    use std::sync::atomic::{AtomicBool, Ordering};
+    // `[NSCursor hide]`/`unhide` is a process-global counter, and every
+    // window rebuild hides again. The previous depth bookkeeping had to
+    // guess how many hides were outstanding and drained them on show;
+    // a rebuild while the pointer was already outside the client area
+    // left one hide stranded, so the cursor never came back over the
+    // title bar. Track one absolute hidden state instead: the AppKit
+    // counter is kept at exactly 0 or 1 no matter how many rebuilds
+    // happened, and a show is never skipped because a cached "already
+    // visible" flag belonged to the previous window.
+    static HIDDEN: AtomicBool = AtomicBool::new(false);
     if visible {
-        // Drain every outstanding hide: boot + each rebuild hide once,
-        // but the poll shows once per outside-excursion, so a single
-        // decrement would strand the cursor hidden. Absolute semantics:
-        // ending in show always leaves AppKit's counter at zero.
-        loop {
-            let depth = HIDE_DEPTH.load(Ordering::SeqCst);
-            if depth <= 0 {
-                break;
-            }
-            if HIDE_DEPTH
-                .compare_exchange(depth, depth - 1, Ordering::SeqCst, Ordering::SeqCst)
-                .is_ok()
-            {
-                win.set_cursor_visibility(true);
-            }
+        if HIDDEN.swap(false, Ordering::SeqCst) {
+            win.set_cursor_visibility(true);
         }
-    } else {
-        HIDE_DEPTH.fetch_add(1, Ordering::SeqCst);
+    } else if !HIDDEN.swap(true, Ordering::SeqCst) {
         win.set_cursor_visibility(false);
     }
 }
@@ -2337,8 +2332,36 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         shot: std::sync::Arc::new(parking_lot::Mutex::new(message_shot)),
         fonts: std::sync::Arc::new(mkboot::fonts(&game)),
         backgrounds: std::sync::Arc::clone(&backgrounds),
+        textures: std::sync::Arc::clone(&scene.renderer.textures),
+        cursor: std::sync::Arc::new(parking_lot::Mutex::new(cursor_snapshot(&scene))),
         style: std::sync::Arc::new(parking_lot::Mutex::new(gmrt::message::Style::default())),
     };
+
+    // Keep the cursor snapshot the modal composite blits current: the
+    // same sprite/frame/origin `paint_cursor_over_panel` reads.
+    fn cursor_snapshot(scene: &Scene) -> Option<(i32, usize, (f64, f64))> {
+        let world = &scene.world;
+        let cur = world.live().find(|i| {
+            world
+                .objects
+                .get(i.object)
+                .map(|o| o.name == "cursorobject")
+                .unwrap_or(false)
+        })?;
+        let sprite = if cur.sprite_index >= 0 {
+            cur.sprite_index
+        } else {
+            96
+        };
+        let frame = (cur.image_index.round() as i64).max(0) as usize;
+        let origin = scene
+            .renderer
+            .origins
+            .get(&sprite)
+            .copied()
+            .unwrap_or((0.0, 0.0));
+        Some((sprite, frame, origin))
+    }
     scene.world.messages = Box::new(messages::WindowHost::new(shared.clone()));
     if let Some(name) = load_save {
         let answer = gmrt::builtins::call(
@@ -3052,6 +3075,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     // Cursor stays on top (#6): re-blit sprite 96 at
                     // the cursor object's screen position.
                     paint_cursor_over_panel(&mut scene);
+                    *shared.cursor.lock() = cursor_snapshot(&scene);
                 }
             }
         }

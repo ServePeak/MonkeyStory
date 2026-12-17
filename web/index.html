@@ -84,7 +84,10 @@ async function idbPutAll(blobs) {
     const tx = db.transaction(IDB_STORE, 'readwrite');
     const store = tx.objectStore(IDB_STORE);
     store.clear();
-    for (const b of blobs) store.put(b);
+    // Out-of-line-key store: put() without a key throws DataError
+    // (swallowed below), which used to wipe the store on every
+    // mirror and persist nothing — web saves never survived reload.
+    blobs.forEach((b, i) => store.put(b, 'blob' + i));
   } catch { /* private mode etc: saves just don't persist */ }
 }
 function concatBytes(parts) {

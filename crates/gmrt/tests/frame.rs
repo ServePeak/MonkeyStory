@@ -1792,3 +1792,22 @@ fn a_deep_ui_child_sorts_with_its_window_not_against_another_window() {
         at(1)
     );
 }
+
+/// Kills: a deferred dialog resume (web/mobile hosts) runs
+/// `game_load` *between* frames, setting `room_change`; the next
+/// frame cleared it at entry before `warped` could see it,
+/// orphaning the load (Load appeared to do nothing on web/mobile
+/// while desktop, whose host answers synchronously mid-frame,
+/// worked). A warp pending at frame entry must reach the caller
+/// untouched, with no frame run behind it.
+#[test]
+fn a_room_change_set_between_frames_survives_to_the_caller() {
+    let mut w = world_with(vec![]);
+    w.create(0);
+    w.room_change = Some(50);
+    let mut r = Recording::default();
+    gmrt::frame::frame_with_background(&mut w, &mut r, &Input::empty(), (320, 240), None)
+        .unwrap();
+    assert_eq!(w.room_change, Some(50), "the pre-frame warp must reach the caller");
+    assert!(!w.frame_presented, "no frame may run behind a pending warp");
+}

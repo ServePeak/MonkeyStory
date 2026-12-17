@@ -393,6 +393,13 @@ pub struct Shared {
     /// The game's backgrounds, for the panel the game asked for
     /// (`message_background(Dialoger)`).
     pub backgrounds: Arc<gmgfx::texture::BackgroundTable>,
+    /// The game's sprite textures, for the cursor blit over the box: the
+    /// sim is suspended inside `ask`, so cursorobject's Step never moves
+    /// it and the OS pointer is hidden inside the client area.
+    pub textures: Arc<gmgfx::texture::SpriteTable>,
+    /// The cursor to blit: (sprite, frame, origin), refreshed by the main
+    /// loop each frame from the live cursorobject (sprite 96 default).
+    pub cursor: Arc<Mutex<Option<(i32, usize, (f64, f64))>>>,
     /// The panel and the fonts the game set, as `message_background`,
     /// `message_size` and `message_text_font` last left them.
     pub style: Arc<Mutex<gmrt::message::Style>>,
@@ -504,6 +511,10 @@ impl WindowHost {
         // area; show it over the title bar / outside. State-tracked: Windows
         // ShowCursor is a counter and must not be called every poll.
         let mut cursor_visible: Option<bool> = None;
+        // The box as composed, so the cursor blit can be undone each move
+        // (blitting onto the presented buffer in place would trail).
+        let mut pristine: Option<(u32, u32, u32, u32, Vec<u32>)> = None;
+        let mut last_cursor: Option<(f32, f32)> = None;
         loop {
             if !window.is_open() {
                 return Some(Answer::button(0));
@@ -577,6 +588,11 @@ impl WindowHost {
                     let _ = window.update_with_buffer(&buffer, w as usize, h as usize);
                     crate::metal_view_draw(window);
                 }
+                if edited {
+                    // The buffer changed: the saved pristine box is stale.
+                    pristine = None;
+                    last_cursor = None;
+                }
                 if clicked {
                     let (mx, my) = modal_mouse(window, &mut last_mouse, &mut cursor_visible);
                     // The OK control is a real target now; clicking the box
@@ -604,10 +620,95 @@ impl WindowHost {
             if escape {
                 return Some(Answer::button(0));
             }
+            // Cursor over the box: the sim is suspended in `ask`, so
+            // cursorobject never steps and the OS pointer is hidden
+            // inside the client area. Composite the sprite at the live
+            // mouse position over the pristine box, once per move.
+            let (mx, my) = modal_mouse(window, &mut last_mouse, &mut cursor_visible);
+            if last_mouse.is_some() && last_cursor != Some((mx, my)) {
+                last_cursor = Some((mx, my));
+                let mut buffer = self.shared.buffer.lock();
+                if pristine.is_none() {
+                    let (x0u, y0u, bw, bh) = box_rect;
+                    let (cw, ch) = (bw.min(w - x0u), bh.min(h - y0u));
+                    let mut copy = Vec::with_capacity((cw * ch) as usize);
+                    for y in y0u..(y0u + ch) {
+                        let row = (y * w + x0u) as usize;
+                        copy.extend_from_slice(&buffer[row..row + cw as usize]);
+                    }
+                    pristine = Some((x0u, y0u, cw, ch, copy));
+                }
+                if let Some((px0, py0, pw, ph, base)) = &pristine {
+                    for y in 0..*ph {
+                        let row = ((py0 + y) * w + px0) as usize;
+                        let src = (y * pw) as usize;
+                        buffer[row..row + *pw as usize]
+                            .copy_from_slice(&base[src..src + *pw as usize]);
+                    }
+                    let cursor = *self.shared.cursor.lock();
+                    if let Some((sprite, frame, origin)) = cursor {
+                        if let Some(tex) = self
+                            .shared
+                            .textures
+                            .get(&sprite)
+                            .and_then(|frames| frames.get(frame))
+                        {
+                            blit_cursor_0rgb(&mut buffer, w, h, tex, origin, mx, my);
+                        }
+                    }
+                }
+                let _ = window.update_with_buffer(&buffer, w as usize, h as usize);
+                crate::metal_view_draw(window);
+            }
             // The runner's message pump waits for the player; it has no
             // timeout. A death notice that answered itself after 30 seconds
             // respawned the player without the click the game requires.
             std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+}
+
+/// Blit a sprite texture (BGRA with alpha) onto the 0RGB window buffer at
+/// `(mx, my)` minus the sprite origin, alpha-blending like the canvas's
+/// normal draw. The modal loop's cursor composite: the game's cursorobject
+/// cannot step while the sim is suspended in `ask`.
+fn blit_cursor_0rgb(
+    buffer: &mut [u32],
+    w: u32,
+    h: u32,
+    tex: &gmgfx::texture::Texture,
+    origin: (f64, f64),
+    mx: f32,
+    my: f32,
+) {
+    let (tw, th) = (tex.width as i64, tex.height as i64);
+    if tw == 0 || th == 0 {
+        return;
+    }
+    let px = tex.pixels();
+    let x0 = (mx as f64 - origin.0).round() as i64;
+    let y0 = (my as f64 - origin.1).round() as i64;
+    for ty in 0..th {
+        let y = y0 + ty;
+        if y < 0 || y >= h as i64 {
+            continue;
+        }
+        for tx in 0..tw {
+            let x = x0 + tx;
+            if x < 0 || x >= w as i64 {
+                continue;
+            }
+            let at = ((ty * tw + tx) * 4) as usize;
+            let a = px[at + 3] as u32;
+            if a == 0 {
+                continue;
+            }
+            let dst = &mut buffer[(y as u32 * w + x as u32) as usize];
+            let (b, g, r) = (px[at] as u32, px[at + 1] as u32, px[at + 2] as u32);
+            let blend = |src: u32, dst: u32| ((src * a + dst * (255 - a)) / 255) & 0xFF;
+            let out = *dst;
+            let (ob, og, or) = (out & 0xFF, (out >> 8) & 0xFF, (out >> 16) & 0xFF);
+            *dst = blend(b, ob) | (blend(g, og) << 8) | (blend(r, or) << 16);
         }
     }
 }
@@ -789,4 +890,49 @@ mod layout_tests {
         assert!(edit.1 > rect.1 + TEXT_PAD_Y);
         assert!(edit.1 + edit.3 <= rect.1 + rect.3 - BUTTON_STRIP + 1);
     }
+}
+
+#[cfg(test)]
+mod cursor_blit_tests {
+    use super::blit_cursor_0rgb;
+    use gmgfx::texture::Texture;
+    use std::sync::Arc;
+
+    /// Kills: the modal cursor blit drawing at the wrong offset or with
+    /// the alpha ignored. A 2x2 sprite with one opaque red texel and
+    /// three transparent ones, origin (1,1), blitted at (5,5): the
+    /// opaque texel lands at (4,4) and nothing else changes.
+    #[test]
+    fn the_cursor_lands_at_the_mouse_minus_origin() {
+        // BGRA: opaque red at (0,0); the rest transparent.
+        let tex = Texture::raw(
+            2,
+            2,
+            Arc::from([
+                0u8, 0, 255, 255, // (0,0) red, opaque
+                9, 9, 9, 0, // (1,0) transparent
+                9, 9, 9, 0, // (0,1)
+                9, 9, 9, 0, // (1,1)
+            ]),
+        );
+        let mut buf = vec![0x0012_3456u32; 8 * 8];
+        blit_cursor_0rgb(&mut buf, 8, 8, &tex, (1.0, 1.0), 5.0, 5.0);
+        assert_eq!(buf[4 * 8 + 4], 0x00FF_0000, "red at mouse - origin");
+        let changed = buf.iter().filter(|p| **p != 0x0012_3456).count();
+        assert_eq!(changed, 1, "transparent texels never touch the frame");
+    }
+
+    /// Kills: an off-surface blit panicking or wrapping on the clipped edges.
+    #[test]
+    fn the_cursor_clips_at_the_surface_edges() {
+        let tex = Texture::raw(2, 2, Arc::from([255u8, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255]));
+        let mut buf = vec![0u32; 4 * 4];
+        // Origin (0,0) at (-1,-1): only the bottom-right texel lands, at (0,0).
+        blit_cursor_0rgb(&mut buf, 4, 4, &tex, (0.0, 0.0), -1.0, -1.0);
+        assert_eq!(buf[0], 0x0000_00FF, "BGRA blue texel at the clipped corner");
+        // Entirely off-surface (rounds to 4,4 on a 4x4): nothing changes.
+        let before = buf.clone();
+        blit_cursor_0rgb(&mut buf, 4, 4, &tex, (0.0, 0.0), 3.5, 3.5);
+        assert_eq!(buf, before, "an off-surface cursor is a no-op");
+}
 }

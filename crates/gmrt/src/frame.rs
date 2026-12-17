@@ -328,6 +328,14 @@ pub fn frame_with_background(
     room_size: (u32, u32),
     background: Option<FrameBackground<'_>>,
 ) -> Result<(), Error> {
+    // A warp already pending at frame entry (set between frames by a
+    // deferred dialog resume running `game_load`, web/mobile) reaches
+    // the caller untouched: clearing it here orphaned the load.
+    // In-frame warps are unaffected — they are set after this point
+    // and return through the `warped` checks below as before.
+    if world.room_change.is_some() {
+        return Ok(());
+    }
     world.room_change = None;
     world.frame_presented = false;
     world.frame_skipped = false;

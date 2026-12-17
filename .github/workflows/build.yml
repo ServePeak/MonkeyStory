@@ -95,12 +95,22 @@ jobs:
           ls -la target/gamedata.pack
       - name: Build standalone iOS executable (embeds game data)
         run: cargo build --release --locked -p monkeystory-mobile --bin monkeystory-mobile --target aarch64-apple-ios
+      - name: Generate AppIcon (opaque, zeroed transparent RGB)
+        run: |
+          set -euo pipefail
+          # iOS icons must be opaque; the 32px game art has transparent
+          # corners, so composite over the game's panel colour and emit
+          # every size iOS asks for. Built with the repo's generator
+          # (python3 + zlib only, no PIL on the runner).
+          python3 tools/appicon.py packaging/icons/monkeystory-32.png dist/AppIcon
+          ls -la dist/AppIcon
       - name: Assemble standalone .app bundle (unsigned)
         run: |
           APP="dist/MonkeyStory.app"
           mkdir -p "$APP"
           cp target/aarch64-apple-ios/release/monkeystory-mobile "$APP/MonkeyStory"
           chmod +x "$APP/MonkeyStory"
+          cp dist/AppIcon/*.png "$APP/"
           plutil -create xml1 "$APP/Info.plist"
           plutil -insert CFBundleName -string MonkeyStory "$APP/Info.plist"
           plutil -insert CFBundleDisplayName -string "Monkey Story" "$APP/Info.plist"
@@ -109,6 +119,9 @@ jobs:
           plutil -insert CFBundleShortVersionString -string "4.0 (port)" "$APP/Info.plist"
           plutil -insert CFBundleExecutable -string MonkeyStory "$APP/Info.plist"
           plutil -insert CFBundlePackageType -string APPL "$APP/Info.plist"
+          plutil -insert CFBundleIconName -string AppIcon "$APP/Info.plist"
+          plutil -insert CFBundleIcons -json '{"CFBundlePrimaryIcon":{"CFBundleIconName":"AppIcon","CFBundleIconFiles":["AppIcon60x60"]}}' "$APP/Info.plist"
+          plutil -insert CFBundleIcons~ipad -json '{"CFBundlePrimaryIcon":{"CFBundleIconName":"AppIcon","CFBundleIconFiles":["AppIcon60x60","AppIcon76x76"]}}' "$APP/Info.plist"
           plutil -insert MinimumOSVersion -string 13.0 "$APP/Info.plist"
           plutil -insert UIDeviceFamily -array "$APP/Info.plist"
           plutil -insert UIDeviceFamily:0 -integer 1 "$APP/Info.plist"
