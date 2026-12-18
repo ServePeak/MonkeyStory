@@ -665,5 +665,51 @@ if (!DRIVE_CLIENT_ID) {
 
 boot();
 </script>
+<div id="version-tag" style="position:fixed;right:6px;bottom:4px;z-index:9999;pointer-events:none;font:11px/1.35 ui-monospace,Menlo,Consolas,monospace;color:var(--muted,#9aa0a6);opacity:.62;user-select:none;text-align:right;text-shadow:0 1px 2px rgba(0,0,0,.6);">
+  <span id="ver-sha"></span><span id="ver-wasm"></span>
+</div>
+<script>
+(function () {
+  // pages.yml stamps the real short commit into the BUILD_SHA token at
+  // deploy time. An un-replaced token means a local/dev build. The wasm
+  // hash is the ground-truth content the browser actually fetched/cached
+  // and ran, so a stale un-hashed cached wasm stays visible even when the
+  // index.html document itself is fresh.
+  var BUILD_SHA = '__GIT_SHA__';
+  var isDev = /^__GIT/.test(BUILD_SHA);
+  var sha = isDev ? 'dev' : String(BUILD_SHA).slice(0, 7);
+  var shaEl = document.getElementById('ver-sha');
+  var wasmEl = document.getElementById('ver-wasm');
+  var tagEl = document.getElementById('version-tag');
+  if (shaEl) shaEl.textContent = 'v' + sha;
+  if (tagEl) tagEl.title = 'build ' + (isDev ? 'dev (un-stamped local build)' : BUILD_SHA);
+  function toHex(buf) {
+    var bytes = new Uint8Array(buf), out = '';
+    for (var i = 0; i < bytes.length; i++) out += bytes[i].toString(16).padStart(2, '0');
+    return out;
+  }
+  if (!(window.crypto && crypto.subtle && typeof fetch === 'function')) {
+    if (wasmEl) wasmEl.textContent = ' | wasm n/a';
+    return;
+  }
+  if (wasmEl) wasmEl.textContent = ' | ...';
+  // Default cache mode: same URL + caching as the streaming instantiate, so
+  // this reports the bytes the page actually has (old cached or new).
+  fetch('./monkeystory_web_bg.wasm')
+    .then(function (r) {
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.arrayBuffer();
+    })
+    .then(function (buf) { return crypto.subtle.digest('SHA-256', buf); })
+    .then(function (digest) {
+      var full = toHex(digest);
+      if (wasmEl) wasmEl.textContent = ' | wasm ' + full.slice(0, 8);
+      if (tagEl) tagEl.title = 'build ' + (isDev ? 'dev' : BUILD_SHA) + '\nwasm sha256 ' + full;
+    })
+    .catch(function () {
+      if (wasmEl) wasmEl.textContent = ' | wasm unavailable';
+    });
+})();
+</script>
 </body>
 </html>

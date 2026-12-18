@@ -49,6 +49,8 @@ jobs:
             --out-dir site \
             target/wasm32-unknown-unknown/release/monkeystory_web.wasm
           cp web/index.html site/
+          SHA="${GITHUB_SHA::7}"
+          sed -i "s|__GIT_SHA__|${SHA}|g" site/index.html
       - name: Fetch gamedata.pack (pages-data prerelease, optional)
         env:
           GH_TOKEN: ${{ github.token }}
