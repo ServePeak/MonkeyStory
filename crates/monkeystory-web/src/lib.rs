@@ -730,6 +730,13 @@ mod shell {
             let open_now = self.host.open();
             if open_now && !self.dialog_was_open {
                 self.dialog_gate = gmgfx::message_paint::ClickGate::new(!self.mouse.is_empty());
+                // Capture the clean last engine-presented frame BEFORE this
+                // tick paints the overlay/live cursor. The suspended-present
+                // restore below copies it back before every overlay blit, so
+                // the opening transition's cursor positions are never baked
+                // into the frozen base (fast mouse motion while the load box
+                // appeared left permanent "shadow" cursors).
+                self.frozen_base = Some(scene.renderer.canvas.pixels.clone());
             }
             self.dialog_was_open = open_now;
             if now_ms >= self.next_step_ms {
@@ -759,17 +766,22 @@ mod shell {
             }
             let message_open = self.host.open();
             let settings_open = self.settings.is_open();
-            if steps > 0 {
-                // A fresh stepped frame supersedes any frozen base.
+            if steps > 0 && !message_open {
+                // A fresh stepped frame with no message supersedes any
+                // frozen base. While a message is open the opening tick also
+                // steps; keep the clean transition-captured base (clearing it
+                // let the first suspended capture bake the opening
+                // overlay+cursor blits into the frozen frame).
                 self.frozen_base = None;
             }
             if steps > 0 || message_open || settings_open || !self.presented_once {
-                if steps == 0 {
-                    // Suspended present: start from the last stepped
-                    // frame, not from last tick's overlay+cursor
-                    // blits — repainting onto those accumulated a
-                    // permanent cursor trail. First suspended tick
-                    // captures the (still pure) stepped frame.
+                if message_open || steps == 0 {
+                    // Message open (including the opening tick, which still
+                    // ran the step that raised it) or a fully suspended
+                    // present: restore the clean frozen base before painting
+                    // overlay+live cursor, so blits never accumulate into
+                    // trails. frozen_prepare captures the pure frame on first
+                    // use if the transition capture above was unavailable.
                     frozen_prepare(&mut self.frozen_base, &mut scene.renderer.canvas.pixels);
                 }
                 self.host.overlay(

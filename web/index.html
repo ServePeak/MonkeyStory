@@ -436,7 +436,12 @@ function syncPromptInput() {
       // A dismissed keyboard comes back via edit-field taps below.
       promptInput.focus({ preventScroll: true });
     }
-  } else if (promptOpenJs) {
+  } else {
+    // Closed: always release the hidden input's keyboard ownership, not
+    // only on the JS open->close edge. A successful in-game Load rebuilds
+    // the scene (handover) between dismiss and the next poll, which can
+    // skip that edge; a focused-but-closed input kept swallowing game
+    // keydown (held keys dead, no return to idle). keyup still forwards.
     if (document.activeElement === promptInput) promptInput.blur();
   }
   promptOpenJs = open;
