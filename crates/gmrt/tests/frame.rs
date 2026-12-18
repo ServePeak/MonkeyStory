@@ -1806,8 +1806,11 @@ fn a_room_change_set_between_frames_survives_to_the_caller() {
     w.create(0);
     w.room_change = Some(50);
     let mut r = Recording::default();
-    gmrt::frame::frame_with_background(&mut w, &mut r, &Input::empty(), (320, 240), None)
-        .unwrap();
-    assert_eq!(w.room_change, Some(50), "the pre-frame warp must reach the caller");
+    gmrt::frame::frame_with_background(&mut w, &mut r, &Input::empty(), (320, 240), None).unwrap();
+    assert_eq!(
+        w.room_change,
+        Some(50),
+        "the pre-frame warp must reach the caller"
+    );
     assert!(!w.frame_presented, "no frame may run behind a pending warp");
 }

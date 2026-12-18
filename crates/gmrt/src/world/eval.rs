@@ -115,6 +115,12 @@ impl World {
         let mut scope = std::mem::replace(&mut interp.vars, gmvm::scope::Scope::new());
         self.return_scope(&mut scope);
         if result == Err(Error::DialogPending) && self.pending_dialog.is_none() {
+            // Asked from inside a DnD action list? The runner returns into
+            // that list and keeps running its remaining actions once the
+            // dialog closes; carry the list so resume finishes it.
+            let list_continuation = self
+                .dialog_action_list
+                .map(|(object, list)| (object, list, self.dialog_action_cursor));
             self.pending_dialog = Some(crate::message::PendingDialog {
                 self_id: self.self_id,
                 other_id: self.other_id,
@@ -125,6 +131,7 @@ impl World {
                 list: 0,
                 action: 0,
                 is_action_list: false,
+                list_continuation,
             });
         }
         result
@@ -173,6 +180,9 @@ impl World {
             let mut scope = std::mem::replace(&mut interp.vars, gmvm::scope::Scope::new());
             self.return_scope(&mut scope);
             if r == Err(Error::DialogPending) && self.pending_dialog.is_none() {
+                let list_continuation = self
+                    .dialog_action_list
+                    .map(|(object, list)| (object, list, self.dialog_action_cursor));
                 self.pending_dialog = Some(crate::message::PendingDialog {
                     self_id: 0,
                     other_id: self.other_id,
@@ -183,6 +193,7 @@ impl World {
                     list: 0,
                     action: 0,
                     is_action_list: false,
+                    list_continuation,
                 });
             }
             r
@@ -289,7 +300,22 @@ impl World {
                     list: pending.list,
                     action: pending.action,
                     is_action_list: false,
+                    list_continuation: pending.list_continuation,
                 });
+            } else if result.is_ok() {
+                // The runner returns from the code action into the DnD list
+                // that called it and keeps running the rest of the list. The
+                // re-run only executed the GML, so finish the list here; the
+                // Load button's sprite reset and the helper's kill live there.
+                if let Some((object, list, action)) = pending.list_continuation {
+                    let _ = crate::events::resume_actions(
+                        self,
+                        object,
+                        pending.event,
+                        list,
+                        action + 1,
+                    );
+                }
             }
         }
         self.self_id = saved_self;

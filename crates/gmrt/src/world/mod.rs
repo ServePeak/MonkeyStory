@@ -420,6 +420,10 @@ pub struct World {
     /// runner before each `dispatch_one`); read when a dialog suspends
     /// to record the resume point.
     pub dialog_action_cursor: usize,
+    /// The action list `dialog_action_cursor` indexes into: `(object, list)`
+    /// of the event being run, so a dialog that suspends inside a code action
+    /// can be resumed into the rest of that list. `None` outside a list.
+    pub dialog_action_list: Option<(usize, usize)>,
     /// The instance currently bound to `self` (0 when none).
     pub self_id: i32,
     pub other_id: i32,
@@ -674,6 +678,7 @@ impl Default for World {
             pending_dialog: None,
             dialog_answer: None,
             dialog_action_cursor: 0,
+            dialog_action_list: None,
             self_id: 0,
             other_id: 0,
             event_depth: 0,

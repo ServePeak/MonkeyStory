@@ -925,7 +925,13 @@ mod cursor_blit_tests {
     /// Kills: an off-surface blit panicking or wrapping on the clipped edges.
     #[test]
     fn the_cursor_clips_at_the_surface_edges() {
-        let tex = Texture::raw(2, 2, Arc::from([255u8, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255]));
+        let tex = Texture::raw(
+            2,
+            2,
+            Arc::from([
+                255u8, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255,
+            ]),
+        );
         let mut buf = vec![0u32; 4 * 4];
         // Origin (0,0) at (-1,-1): only the bottom-right texel lands, at (0,0).
         blit_cursor_0rgb(&mut buf, 4, 4, &tex, (0.0, 0.0), -1.0, -1.0);
@@ -934,5 +940,5 @@ mod cursor_blit_tests {
         let before = buf.clone();
         blit_cursor_0rgb(&mut buf, 4, 4, &tex, (0.0, 0.0), 3.5, 3.5);
         assert_eq!(buf, before, "an off-surface cursor is a no-op");
-}
+    }
 }

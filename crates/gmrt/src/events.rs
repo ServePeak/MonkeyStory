@@ -165,7 +165,11 @@ fn dispatch_inner(
     }
     let result = (|| {
         for (li, (list, jumps)) in lists.iter().enumerate() {
+            // A dialog suspended from a code action in this list resumes
+            // into the rest of it (see PendingDialog::list_continuation).
+            world.dialog_action_list = Some((object, li));
             let r = run_actions_from(world, list.as_slice(), jumps, 0);
+            world.dialog_action_list = None;
             if r == Err(Error::DialogPending) {
                 if world.pending_dialog.is_none() {
                     world.pending_dialog = Some(crate::message::PendingDialog {
@@ -178,6 +182,7 @@ fn dispatch_inner(
                         list: li,
                         action: world.dialog_action_cursor,
                         is_action_list: true,
+                        list_continuation: None,
                     });
                 }
                 return Err(Error::DialogPending);
@@ -216,7 +221,12 @@ pub fn resume_actions(
     let lists = world.action_lists(object, group, kind);
     for (li, (l, jumps)) in lists.iter().enumerate().skip(list) {
         let from = if li == list { action } else { 0 };
+        // The suspension this resume may hit was caused by a dialog inside a
+        // code action: remember which list the GML belongs to so its tail
+        // (running the rest of the list) is not lost.
+        world.dialog_action_list = Some((object, li));
         let r = run_actions_from(world, l.as_slice(), jumps, from);
+        world.dialog_action_list = None;
         if r == Err(Error::DialogPending) {
             if world.pending_dialog.is_none() {
                 world.pending_dialog = Some(crate::message::PendingDialog {
@@ -229,6 +239,7 @@ pub fn resume_actions(
                     list: li,
                     action: world.dialog_action_cursor,
                     is_action_list: true,
+                    list_continuation: None,
                 });
             }
             return Err(Error::DialogPending);

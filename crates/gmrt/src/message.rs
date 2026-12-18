@@ -122,6 +122,12 @@ pub struct PendingDialog {
     pub action: usize,
     /// True when the continuation is a DnD action list, not a program.
     pub is_action_list: bool,
+    /// When a dialog asked from inside a code action of a DnD list (or a
+    /// script it called), the list to finish after the GML resumes: the
+    /// runner returns into the action list and keeps running its remaining
+    /// actions. Without it the list's tail (the Load button's sprite reset,
+    /// the helper's kill) never ran and the button stayed pressed.
+    pub list_continuation: Option<(usize, usize, usize)>,
 }
 
 /// Whoever shows the game's messages. The runtime waits for `ask` to return, so

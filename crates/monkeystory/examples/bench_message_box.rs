@@ -98,6 +98,8 @@ fn shared() -> Shared {
         shot: Arc::new(Mutex::new(None)),
         fonts: Arc::new(fonts),
         backgrounds: Arc::new(backgrounds),
+        textures: Arc::new(gmgfx::texture::SpriteTable::new()),
+        cursor: Arc::new(Mutex::new(None)),
         style: Arc::new(Mutex::new(Style::default())),
     }
 }

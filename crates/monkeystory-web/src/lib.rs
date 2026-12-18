@@ -28,10 +28,10 @@ pub use mkboot::pack::parse_pack;
 /// the stepped frame on first use (or after a size change), else
 /// restore it, erasing whatever the previous suspended tick painted
 /// (overlay + live cursor) so blits cannot accumulate into trails.
-fn frozen_prepare(base: &mut Option<Vec<u8>>, pixels: &mut Vec<u8>) {
+fn frozen_prepare(base: &mut Option<Vec<u8>>, pixels: &mut [u8]) {
     match base {
         Some(b) if b.len() == pixels.len() => pixels.copy_from_slice(b),
-        _ => *base = Some(pixels.clone()),
+        _ => *base = Some(pixels.to_owned()),
     }
 }
 

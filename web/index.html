@@ -357,7 +357,14 @@ function trapKey(e) {
     // browser — preventDefault cannot stop them anyway.
     if (/^(Key|Digit|Numpad|Arrow)/.test(e.code)) return true;
   }
-  if (e.altKey && (e.code === 'AltLeft' || e.code === 'AltRight')) return true;
+  // Alt itself is the jump key. Trap it on `code` alone: the keydown
+  // that presses Alt carries `altKey: false` in every engine (the
+  // modifier state is only set on later events), so the old
+  // `e.altKey &&` guard never fired for the press itself and the
+  // browser's Alt menu (Windows/Linux Chrome/Firefox) opened over the
+  // game on the one key that matters. Safari/macOS reports the same
+  // code, so this is uniform.
+  if (e.code === 'AltLeft' || e.code === 'AltRight') return true;
   return false;
 }
 addEventListener('keydown', (e) => {
