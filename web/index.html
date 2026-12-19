@@ -43,10 +43,10 @@
   <p id="code-status" role="status"></p>
 </dialog>
 <dialog id="quit-dialog">
-  <p>This does nothing on web.</p>
+  <p>Quit the current session and return to the title screen? The game reloads (the web equivalent of ending the session). Cancel resumes play.</p>
   <div>
-    <button id="quit-yes">Yes</button>
-    <button id="quit-no">No</button>
+    <button id="quit-yes">Quit &amp; reload</button>
+    <button id="quit-no">Cancel</button>
   </div>
 </dialog>
 <script type="module">
@@ -265,26 +265,38 @@ if (window.visualViewport) window.visualViewport.addEventListener('resize', fitC
 // Zoom/DPR changes do not reliably fire `resize` (Chromium fires none
 // on deviceScaleFactor-only changes — measured), so tick() also re-fits
 // whenever the live DPR/vvScale/mode/window differ from the last fit.
-// ---- quit notice (0.3.1): the in-game Quit button / game_end
-// suspends the sim in wasm (frame packs MAX, quit_pending) and the
-// page shows a "This does nothing on web." modal instead of ending
-// the page dead. Either button (or Esc/backdrop) dismisses it and
-// resumes exactly where the sim suspended — the quit never lands
-// on web, so there is nothing to close, save, or end.
+// ---- quit notice (0.3.1): the in-game Quit button / game_end suspends
+// the sim in wasm (frame packs MAX, quit_pending) and the page shows the
+// quit-dialog. "Cancel" / Esc calls confirm_quit(false) and resumes
+// exactly where the sim suspended; "Quit & reload" calls
+// confirm_quit(true), lets app.quit land (next frame packs 0), and the
+// rAF loop reloads to a fresh title — the web equivalent of ending the
+// session, which also discards any half-torn menu/action/music/cursor state.
 const QUIT_PACKED = (1n << 64n) - 1n;
 const quitDialog = document.getElementById('quit-dialog');
 function openQuitDialog() {
   if (!quitDialog.open) quitDialog.showModal();
 }
-function dismissQuit() {
+function cancelQuit() {
+  // No / Esc: the original Quit never lands on web - resume the suspended
+  // sim exactly where game_end paused it (confirm false clears quit_pending
+  // and re-anchors the step clock).
   try { wasm.confirm_quit(false); } catch {}
   quitDialog.close();
 }
-document.getElementById('quit-yes').addEventListener('click', dismissQuit);
-document.getElementById('quit-no').addEventListener('click', dismissQuit);
+function confirmQuit() {
+  // Yes: the original ends the session; the web can't close the tab, so
+  // confirm the quit (app.quit=true -> next frame packs 0) and let the rAF
+  // loop reload to a fresh title, discarding any orphaned menu/action,
+  // stale music device, or cursor state from the half-torn quit resume.
+  try { wasm.confirm_quit(true); } catch {}
+  quitDialog.close();
+}
+document.getElementById('quit-yes').addEventListener('click', confirmQuit);
+document.getElementById('quit-no').addEventListener('click', cancelQuit);
 quitDialog.addEventListener('cancel', (e) => {
   e.preventDefault();
-  dismissQuit();
+  cancelQuit();
 });
 // ---- rAF loop: wasm steps the fixed 30 Hz sim, page presents RGBA
 function tick(now) {
@@ -298,7 +310,13 @@ function tick(now) {
     return;
   }
   if (packed === 0n) {
-    msg.textContent = 'Game ended. Reload to play again.';
+    // A confirmed Quit (quit-yes -> confirm_quit(true) -> app.quit) ends the
+    // session; reload to a fresh title instead of leaving a dead canvas. Init
+    // failures never start rAF, so frame 0 only means an ended game. Saves are
+    // mirrored to IndexedDB and restored on boot, so the reload is the clean
+    // reset the browser refresh already provided.
+    msg.textContent = 'Returning to title…';
+    location.reload();
     return;
   }
   const w = Number(packed >> 32n), h = Number(packed & 0xffffffffn);

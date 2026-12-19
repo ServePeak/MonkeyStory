@@ -391,7 +391,16 @@ mod shell {
                 gmgfx::canvas::Canvas::new(0, 0),
             ));
             let next = if let Some(save) = loaded {
-                *audio = Some(self.world.audio_for_handover());
+                let mut carried_audio = self.world.audio_for_handover();
+                // Title/login (or quit-era) music must not bleed into a loaded
+                // field: game_load is silent by parity (no new cue), but the
+                // single device otherwise carries the stale track + music_name
+                // and the sticky is_playing answer pins it, so the room/keepalive
+                // never re-issues the field BGM. Stop the stale track at the load
+                // boundary; the room's sound_loop / BGM keepalive restarts the
+                // correct field track ("restarts BGM if it stopped", 6f1c4c6).
+                gmrt::audio::Backend::stop_music(&mut *carried_audio);
+                *audio = Some(carried_audio);
                 Scene::enter_with(
                     game,
                     assets,
