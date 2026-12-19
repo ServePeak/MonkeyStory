@@ -151,6 +151,7 @@ async function boot() {
   addEventListener('beforeunload', mirrorSaves);
 }
 let mirroring = false;
+let lastSaveRev = 0;
 async function mirrorSaves() {
   if (!booted || mirroring) return;
   mirroring = true;
@@ -336,6 +337,12 @@ function tick(now) {
   // entry opens it from inside the sim) so input routing follows.
   try { settingsOpenJs = wasm.settings_is_open(); } catch {}
   syncPromptInput();
+  // Mirror a fresh game_save (in-game Quit/autosave) to IndexedDB at once;
+  // save_revision is a cheap monotonic u64 and mirrorSaves serializes only on change.
+  try {
+    const rev = wasm.save_revision();
+    if (rev !== lastSaveRev) { lastSaveRev = rev; mirrorSaves(); }
+  } catch {}
   requestAnimationFrame(tick);
 }
 
@@ -402,13 +409,13 @@ addEventListener('keydown', (e) => {
   }
 }, true);
 addEventListener('keyup', (e) => {
-  // Releases always forward, even while the prompt input is focused:
-  // a keyup swallowed here leaves the key stuck held in wasm forever
-  // (the IME-dismiss/retry path), and releases cannot double-type.
-  if (booted && !quitDialog.open && !settingsPanelOpen()) {
-    wasm.on_key(e.code, false);
-    if (trapKey(e)) e.preventDefault();
-  }
+  // Releases are ALWAYS forwarded, including while the quit/settings modal
+  // or the prompt is open: a swallowed keyup leaves the key stuck in wasm's
+  // held set across the restart -> title -> load handovers (Bug #2). trapKey()
+  // is itself a no-op while a modal is open, so preventDefault stays in play.
+  if (!booted) return;
+  wasm.on_key(e.code, false);
+  if (trapKey(e)) e.preventDefault();
 }, true);
 canvas.addEventListener('pointermove', (e) => { if (!booted || quitDialog.open) return; const [x,y,inside] = surfacePos(e); wasm.on_mouse(x, y, -1, false, inside); });
 canvas.addEventListener('pointerdown', (e) => {
@@ -431,6 +438,13 @@ canvas.addEventListener('pointerup', (e) => { if (!booted || quitDialog.open) re
 canvas.addEventListener('pointerleave', (e) => { if (!booted || quitDialog.open) return; const [x,y] = surfacePos(e); wasm.on_mouse(x, y, -1, false, false); });
 canvas.addEventListener('wheel', (e) => { if (booted && !quitDialog.open && !settingsPanelOpen()) wasm.on_wheel(e.deltaY); }, { passive: true });
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+// A dropped keyup (Alt-Tab, OS chord, Ctrl+click, tab hide) must not leave a
+// key/button stuck held in wasm across a restart/load handover (Bug #2).
+addEventListener('blur', () => { if (booted) { try { wasm.clear_input(); } catch {} } });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && booted) { try { wasm.clear_input(); } catch {} mirrorSaves(); }
+});
+addEventListener('pagehide', mirrorSaves);
 // ---- prompt text entry (Load username): a hidden text input is the
 // only way a soft keyboard exists on touch devices, and focusing it is
 // what raises one. wasm mirrors prompt state via prompt_is_open()

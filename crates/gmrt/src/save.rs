@@ -822,6 +822,7 @@ fn write_bytes(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
             .lock()
             .unwrap()
             .insert(path.to_string_lossy().into_owned(), bytes.to_vec());
+        MEM_REVISION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Ok(())
     }
     #[cfg(not(target_arch = "wasm32"))]
@@ -871,6 +872,17 @@ fn mem_files() -> &'static std::sync::Mutex<std::collections::HashMap<String, Ve
         std::sync::Mutex<std::collections::HashMap<String, Vec<u8>>>,
     > = std::sync::OnceLock::new();
     FILES.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+/// Monotonic count of in-memory save writes (`game_save`); the web shell
+/// polls [`mem_revision`] to mirror into IndexedDB immediately instead of on
+/// the 5 s timer. Native file IO never bumps it.
+#[cfg(target_arch = "wasm32")]
+static MEM_REVISION: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+#[cfg(target_arch = "wasm32")]
+pub fn mem_revision() -> u32 {
+    MEM_REVISION.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Web shell hooks: mirror the in-memory save files in/out of IndexedDB.

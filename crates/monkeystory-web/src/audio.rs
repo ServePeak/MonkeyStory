@@ -287,6 +287,11 @@ impl Backend for WebAudioBackend {
     }
 
     fn stop(&mut self, name: &str) {
+        // The single music device also answers sound_stop(<BGM>) (the Death
+        // room stops its track here): stop the matching music, not just SFX.
+        if self.music_name.as_deref() == Some(name) {
+            self.stop_music();
+        }
         if let Some(voices) = self.voices.remove(name) {
             for v in voices {
                 let _ = v.source.stop();
@@ -305,7 +310,16 @@ impl Backend for WebAudioBackend {
 
     fn is_playing(&self, name: &str) -> bool {
         if self.music_name.as_deref() == Some(name) {
-            return self.unlocked;
+            // Report false for a locked, paused or failed element so the
+            // room's `if sound_isplaying(BGM)=0 sound_loop(BGM)` guard
+            // re-issues the track instead of trusting the sticky unlocked bit.
+            // play() flips paused to false synchronously after a gesture.
+            return self.unlocked
+                && self
+                    .music_element
+                    .as_ref()
+                    .map(|el| !el.paused() && !el.ended())
+                    .unwrap_or(false);
         }
         self.voices
             .get(name)

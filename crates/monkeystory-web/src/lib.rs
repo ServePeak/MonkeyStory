@@ -297,22 +297,28 @@ mod shell {
             if let Some((save, rng)) = load {
                 world.rng = rng;
                 let save_room = save.room;
-                // Start the destination room before applying the save dump,
-                // the runner's order: game_load schedules pending_load +
-                // room_change; the room's Create/creation code/Room Start run;
-                // then apply_pending_load restores the instances "after Room
-                // Start" (World::apply_pending_load; scenario_probe follow_warp:
-                // start_with, restore pending_load, apply). The room creation
-                // code's sound_loop is what switches the single music device
-                // from the carried title/quit track to this field's BGM, so
-                // skipping this start is what left the old track playing.
-                // game_start is suppressed on a load.
-                mkboot::start_with(&mut world, &room, false)?;
+                // The runner's reload state (in-game Quit does game_save +
+                // game_restart to the title; Load then game_loads) rebuilds the
+                // saved room from its own instance list and runs NO Create,
+                // Room Start or room creation code (desktop parity:
+                // loading_a_save_does_not_run_the_rooms_creation_code). Apply
+                // the save dump directly; the full start_with Create/Room Start
+                // pass ran unwanted sound_play/message/alarm side effects before
+                // the dump overwrote the room defaults (e6cc880 over-correction).
                 world.pending_load = Some(save);
                 if !world.apply_pending_load() {
                     return Err(
                         format!("the save names room {save_room}, but {slot} was entered").into(),
                     );
+                }
+                // Web-only audio re-sync: playable-room creation_code is only
+                // BGM sync (sound_loop/sound_stop/sound_isplaying). The native
+                // reload runs none of it, but the web carries a single music
+                // device across the title->load handover, so re-run just that
+                // after the restore to switch the carried title track to this
+                // room's BGM. Audio calls only: no sim/draw state changes.
+                if !room.creation_code.is_empty() {
+                    world.run_code(&room.creation_code)?;
                 }
             } else {
                 if let Some((lives, score, health, globals, rng)) = globals {
@@ -611,6 +617,18 @@ mod shell {
             self.scene.as_ref().map(|s| s.surface).unwrap_or((640, 480))
         }
 
+        /// Drop every held/edge key and mouse button (blur / handover reset).
+        fn clear_input(&mut self) {
+            self.keys.clear();
+            self.pressed.clear();
+            self.released.clear();
+            self.mouse.clear();
+            self.mouse_pressed.clear();
+            self.mouse_released.clear();
+            self.wheel_up = false;
+            self.wheel_down = false;
+        }
+
         /// Dismiss the open dialog with `answer` and resume the
         /// suspended statement. Enter/button clicks route here so the
         /// player's typed text reaches the game instead of a default.
@@ -707,6 +725,7 @@ mod shell {
                 let quit = scene.world.quit;
                 scene.world.restart = false;
                 scene.world.quit = false;
+                let mut handover_happened = false;
                 let mut audio = self.audio.take();
                 if quit {
                     // Suspend for the page's quit confirmation (web
@@ -723,13 +742,34 @@ mod shell {
                     if game.rooms.get(slot).and_then(|r| r.as_ref()).is_none() {
                         // Empty slot: skip (desktop/mobile behaviour).
                     } else {
-                        scene.handover(game, assets, slot, false, &mut audio, &self.host);
+                        if scene.handover(game, assets, slot, false, &mut audio, &self.host) {
+                            handover_happened = true;
+                        }
                     }
                 } else if restart {
                     let first = game.room_order.first().copied().unwrap_or(0) as usize;
-                    scene.handover(game, assets, first, true, &mut audio, &self.host);
+                    if scene.handover(game, assets, first, true, &mut audio, &self.host) {
+                        handover_happened = true;
+                    }
                 }
                 self.audio = audio;
+                if handover_happened {
+                    // The runner clears the key/mouse tables on every room
+                    // entry (reset_input) and requires release+repress; drop
+                    // the web held/edge state too. Otherwise a keyup swallowed
+                    // by a modal/settings/focus loss survives restart -> title
+                    // -> load: the first handover masks it in the title, the
+                    // second sees an empty outgoing table and unmasks it, and
+                    // the stuck key blocks the no-key standing event forever.
+                    self.keys.clear();
+                    self.pressed.clear();
+                    self.released.clear();
+                    self.mouse.clear();
+                    self.mouse_pressed.clear();
+                    self.mouse_released.clear();
+                    self.wheel_up = false;
+                    self.wheel_down = false;
+                }
                 if self.quit || self.quit_pending {
                     break;
                 }
@@ -742,12 +782,24 @@ mod shell {
             let open_now = self.host.open();
             if open_now && !self.dialog_was_open {
                 self.dialog_gate = gmgfx::message_paint::ClickGate::new(!self.mouse.is_empty());
-                // Capture the clean last engine-presented frame BEFORE this
-                // tick paints the overlay/live cursor. The suspended-present
-                // restore below copies it back before every overlay blit, so
-                // the opening transition's cursor positions are never baked
-                // into the frozen base (fast mouse motion while the load box
-                // appeared left permanent "shadow" cursors).
+                // Re-rasterize the last presented frame WITHOUT the trailing
+                // cursorobject ops before capturing the frozen modal base: the
+                // dialog suspends on frame 15 before present, so the canvas still
+                // holds frame 14 with the engine cursor baked at the click spot.
+                // present_without_cursor replays world+overlay minus the cursor
+                // tail (no native/parity draw path changes), so the frozen
+                // background has no baked hand under the live modal cursor.
+                let background = FrameBackground {
+                    colour: scene.colour,
+                    layers: &scene.room.backgrounds,
+                    room: (scene.room_width, scene.room_height),
+                };
+                gmrt::frame::present_without_cursor(
+                    &scene.world,
+                    &mut scene.renderer,
+                    (scene.room_width, scene.room_height),
+                    Some(&background),
+                );
                 self.frozen_base = Some(scene.renderer.canvas.pixels.clone());
             }
             self.dialog_was_open = open_now;
@@ -1280,6 +1332,69 @@ mod shell {
             },
         })
         .unwrap_or_else(|| "no app".to_string())
+    }
+
+    /// Drop all held/edge keys and mouse buttons (page blur / tab hide).
+    #[wasm_bindgen]
+    pub fn clear_input() {
+        with_app(|app| app.clear_input());
+    }
+
+    /// Read-only player/input ground truth for browser E2E: held App keys,
+    /// engine keys, the stale mask, Monkey sprite/anim/sblowr and the
+    /// SCOREKEEP attack-reset alarm.
+    #[wasm_bindgen]
+    pub fn debug_player_state() -> String {
+        with_app(|app| {
+            let app_keys: Vec<u32> = app.keys.iter().copied().collect();
+            let Some(scene) = app.scene.as_ref() else {
+                return format!("app_keys={app_keys:?} no scene");
+            };
+            let w = &scene.world;
+            let mut monkey = None;
+            let mut scorekeep = None;
+            for inst in w.live() {
+                let name = w
+                    .objects
+                    .get(inst.object)
+                    .map(|o| o.name.as_str())
+                    .unwrap_or("");
+                if name == "Monkey" && monkey.is_none() {
+                    monkey = Some(inst);
+                } else if name == "SCOREKEEP" && scorekeep.is_none() {
+                    scorekeep = Some(inst);
+                }
+            }
+            let (sprite, anim, sblowr) = match monkey {
+                Some(m) => {
+                    let num = |k: &str| match m.vars.get(k) {
+                        Some(gmvm::value::Value::Real(n)) => format!("{n}"),
+                        Some(v) => format!("{v:?}"),
+                        None => "absent".to_string(),
+                    };
+                    (m.sprite_index, num("anim"), num("sblowr"))
+                }
+                None => (-1, "absent".to_string(), "absent".to_string()),
+            };
+            let alarm7 = scorekeep
+                .and_then(|s| s.alarm(7))
+                .map(|v| v.to_string())
+                .unwrap_or_else(|| "none".to_string());
+            let input_keys = w.input.keys.clone();
+            let stale: Vec<u32> = w.stale_keys.iter().copied().collect();
+            format!(
+                "app_keys={app_keys:?} input_keys={input_keys:?} stale={stale:?} monkey_sprite={sprite} anim={anim} sblowr={sblowr} scorekeep_alarm7={alarm7}"
+            )
+        })
+        .unwrap_or_else(|| "no app".to_string())
+    }
+
+    /// Monotonic in-memory save-write revision (`game_save` count). The page
+    /// polls it to mirror saves to IndexedDB immediately after an in-game
+    /// Quit/autosave instead of waiting for the 5 s timer.
+    #[wasm_bindgen]
+    pub fn save_revision() -> u32 {
+        gmrt::save::mem_revision()
     }
 
     /// Snapshot the in-memory save files for the page to mirror into

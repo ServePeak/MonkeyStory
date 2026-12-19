@@ -591,6 +591,10 @@ pub struct World {
     pub constants: Shared<HashMap<String, f64>>,
     /// This frame's drawing, in the order the Draw events asked for it.
     pub draw: crate::draw::DrawList,
+    /// Number of trailing `cursorobject` ops in the last presented
+    /// `draw.overlay` (the cursor layer). Deferred web shells re-rasterize the
+    /// frozen modal background without them; never changes normal draw output.
+    pub last_cursor_op_count: usize,
     /// Set by action_restart_game; the frame loop's caller decides what to do.
     pub restart: bool,
     /// Set by action_end_game / game_end: the window closes.
@@ -735,6 +739,7 @@ impl Default for World {
             sound_names: Shared::new(BTreeMap::new()),
             constants: Shared::new(crate::constants::table()),
             draw: crate::draw::DrawList::default(),
+            last_cursor_op_count: 0,
             restart: false,
             quit: false,
             settings_requested: false,

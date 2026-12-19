@@ -842,6 +842,7 @@ pub(crate) fn present(
     world.draw.overlay.append(strip);
     world.draw.overlay.append(menu_ops);
     world.draw.overlay.append(keys);
+    world.last_cursor_op_count = cursor_ops.len();
     world.draw.overlay.append(cursor_ops);
     // The game draws overlays in room coordinates too: their Draw/Step code
     // adds `view_xview`/`view_yview` (or uses `mouse_x`, which is a room
@@ -944,6 +945,38 @@ pub fn draw(
 ) -> Result<(), Error> {
     let plan = dispatch_draw(world)?;
     present(world, renderer, room_size, background, plan)
+}
+
+/// Re-present the last frame's recorded `draw.ops` and `draw.overlay` excluding
+/// the trailing `cursorobject` ops, without running `dispatch_draw` or
+/// `update_views`. Used once on a deferred-dialog closed→open transition so the
+/// web shell's frozen modal background has no baked engine cursor under the
+/// live modal cursor. Native/headless present and parity paths never call it.
+pub fn present_without_cursor(
+    world: &World,
+    renderer: &mut dyn Renderer,
+    room_size: (u32, u32),
+    background: Option<&FrameBackground<'_>>,
+) {
+    let view = world.views.draw_rect().map(|_| &world.views.list[0]);
+    // Clear any pending pass-23 skip signature so background_layers/ops do
+    // not elide this forced clean repaint; end() records the cleared state.
+    renderer.set_pending_signature(None);
+    if let Some(bg) = background {
+        renderer.background_layers(view, bg.colour, bg.layers, bg.room);
+    }
+    renderer.set_view(view);
+    renderer.begin(room_size.0, room_size.1);
+    renderer.ops(&world.draw.ops);
+    renderer.set_view(None);
+    let overlay_len = world
+        .draw
+        .overlay
+        .len()
+        .saturating_sub(world.last_cursor_op_count);
+    renderer.ops(&world.draw.overlay[..overlay_len]);
+    renderer.set_view(view);
+    renderer.end();
 }
 
 fn warped(world: &World) -> bool {
