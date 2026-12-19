@@ -297,6 +297,17 @@ mod shell {
             if let Some((save, rng)) = load {
                 world.rng = rng;
                 let save_room = save.room;
+                // Start the destination room before applying the save dump,
+                // the runner's order: game_load schedules pending_load +
+                // room_change; the room's Create/creation code/Room Start run;
+                // then apply_pending_load restores the instances "after Room
+                // Start" (World::apply_pending_load; scenario_probe follow_warp:
+                // start_with, restore pending_load, apply). The room creation
+                // code's sound_loop is what switches the single music device
+                // from the carried title/quit track to this field's BGM, so
+                // skipping this start is what left the old track playing.
+                // game_start is suppressed on a load.
+                mkboot::start_with(&mut world, &room, false)?;
                 world.pending_load = Some(save);
                 if !world.apply_pending_load() {
                     return Err(
@@ -391,15 +402,7 @@ mod shell {
                 gmgfx::canvas::Canvas::new(0, 0),
             ));
             let next = if let Some(save) = loaded {
-                let mut carried_audio = self.world.audio_for_handover();
-                // Title/login (or quit-era) music must not bleed into a loaded
-                // field: game_load is silent by parity (no new cue), but the
-                // single device otherwise carries the stale track + music_name
-                // and the sticky is_playing answer pins it, so the room/keepalive
-                // never re-issues the field BGM. Stop the stale track at the load
-                // boundary; the room's sound_loop / BGM keepalive restarts the
-                // correct field track ("restarts BGM if it stopped", 6f1c4c6).
-                gmrt::audio::Backend::stop_music(&mut *carried_audio);
+                let carried_audio = self.world.audio_for_handover();
                 *audio = Some(carried_audio);
                 Scene::enter_with(
                     game,
