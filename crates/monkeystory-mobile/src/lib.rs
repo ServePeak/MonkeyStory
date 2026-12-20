@@ -350,6 +350,18 @@ impl Scene {
                     format!("the save names room {save_room}, but {slot} was entered").into(),
                 );
             }
+            // The runner's reload rebuilds the saved room from its dump and
+            // runs none of the room's creation code, but the mobile shell
+            // carries a single music channel across the title -> Load
+            // handover (`audio_for_handover`), so the carried title track
+            // would keep playing into the field. Playable-room creation code
+            // is only BGM sync (sound_loop/sound_stop/sound_isplaying); re-run
+            // just that after the restore to switch the track. Audio calls
+            // only: no sim/draw state changes, and the gmrt silent-load parity
+            // path (`apply_pending_load`) is untouched. Mirrors monkeystory-web.
+            if !room.creation_code.is_empty() {
+                world.run_code(&room.creation_code)?;
+            }
         } else {
             // The room's Create/Room Start events read the game-wide counters and
             // explicit globals, so seed them before either runs — the desktop shell
