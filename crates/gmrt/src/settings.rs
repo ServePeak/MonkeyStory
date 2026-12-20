@@ -212,11 +212,15 @@ impl Settings {
         self.open = false;
     }
 
-    /// Click at surface coords → action to execute, if any. A click
-    /// on a button runs its action (and closes, except resolution
-    /// which stays open so the new label is visible); a click
-    /// elsewhere on the panel is swallowed; a click outside closes
-    /// and also closes. Only meaningful while open.
+    /// Click at surface coords → action to execute, if any. A click on
+    /// a button runs its action; only the Close button dismisses the
+    /// panel. Resolution and the save/code/cloud data actions keep it
+    /// open: resolution so its new label shows; the others so file
+    /// pickers, the code/cloud dialogs, cancel, failure and status leave
+    /// the player in the panel; a successful in-game import leaves for
+    /// the title via the shell's own reload. A click elsewhere on the
+    /// panel is swallowed; a click outside closes. Only meaningful
+    /// while open.
     pub fn click(&mut self, px: f64, py: f64, w: f64, h: f64) -> Option<SettingsAction> {
         if !self.is_open() {
             return None;
@@ -225,7 +229,7 @@ impl Settings {
         let all = rows(&self.res_label);
         for (i, (_, action)) in all.iter().enumerate() {
             if button_rect(panel, i, all.len()).contains(px, py) {
-                if *action != SettingsAction::CycleResolution {
+                if *action == SettingsAction::Close {
                     self.close();
                 }
                 return Some(*action);
@@ -293,6 +297,35 @@ mod tests {
         s.open();
         assert_eq!(s.click(2.0, 2.0, 640.0, 480.0), Some(SettingsAction::Close));
         assert!(!s.is_open());
+    }
+
+    #[test]
+    fn save_and_data_actions_keep_the_panel_open() {
+        let mut s = Settings::new(true, "Dynamic");
+        s.open();
+        let p = panel_rect(640.0, 480.0);
+        let all = rows("Dynamic");
+        // Rows 1..=6 are the save/code/cloud data actions (0 resolution,
+        // 7 Close). Resolution already stays open; Close is the only
+        // button that dismisses.
+        let data_rows = [
+            (1, SettingsAction::ExportSave),
+            (2, SettingsAction::ImportSave),
+            (3, SettingsAction::ExportCode),
+            (4, SettingsAction::ImportCode),
+            (5, SettingsAction::CloudUpload),
+            (6, SettingsAction::CloudDownload),
+        ];
+        for (i, expected) in data_rows {
+            s.open();
+            let r = button_rect(p, i, all.len());
+            let got = s.click(r.x + 1.0, r.y + 1.0, 640.0, 480.0);
+            assert_eq!(got, Some(expected), "row {i} should return {expected:?}");
+            assert!(
+                s.is_open(),
+                "save/data action {expected:?} (row {i}) must keep the Settings panel open"
+            );
+        }
     }
 
     #[test]

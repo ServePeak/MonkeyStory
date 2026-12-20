@@ -101,15 +101,6 @@ pub fn paint_settings(
         panel.y + TEXT_PAD_Y,
         BLACK,
     );
-    let sub_y = panel.y + TEXT_PAD_Y + crate::text::line_height(text_font) + 4.0;
-    draw_text_at(
-        canvas,
-        text_font,
-        &format!("Resolution: {}", settings.res_label),
-        panel.x + TEXT_PAD_X,
-        sub_y,
-        BLACK,
-    );
     // Prompt buttons along the bottom strip, `draw_box`'s look.
     let all = rows(&settings.res_label);
     for (i, (label, _)) in all.iter().enumerate() {

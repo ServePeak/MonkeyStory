@@ -299,6 +299,21 @@ quitDialog.addEventListener('cancel', (e) => {
   e.preventDefault();
   cancelQuit();
 });
+// A successful save import from the in-game Settings panel swaps the
+// active slot under a running world; the clean reset is the same
+// reload-to-title the confirmed Quit flow uses ("the web equivalent of
+// ending the session"). Callers have already mirrored the imported
+// save to IndexedDB, so the fresh boot restores it at the title screen.
+function returnToTitleAfterImport(detail) {
+  msg.textContent = detail ? detail + ' Returning to title…' : 'Imported save — returning to title…';
+  location.reload();
+}
+
+// True only while the in-canvas Settings panel is open (the in-game
+// menu path); toolbar imports at the title screen leave it false.
+function inGameSettingsOpen() {
+  try { return !!wasm.settings_is_open(); } catch { return false; }
+}
 // ---- rAF loop: wasm steps the fixed 30 Hz sim, page presents RGBA
 function tick(now) {
   if (!booted) return;
@@ -397,6 +412,11 @@ addEventListener('keydown', (e) => {
   // `input` events carry the text and Enter submits, so forwarding
   // physical keys here too would double-type every character.
   if (document.activeElement === promptInput) return;
+  // The transfer-code modal owns its keys/Esc while open: never forward
+  // typing to the game or let the Settings Esc handler hijack the top
+  // dialog (native Esc/cancel closes it first). Mirrors quitDialog.
+  const codeDialog = document.getElementById('code-dialog');
+  if (codeDialog.open) return;
   if (e.code === 'Escape' && settingsPanelOpen()) {
     settingsOpenJs = false;
     try { wasm.settings_close(); } catch {}
@@ -518,14 +538,13 @@ function runSettingsClick(id) {
   // ids mirror gmrt::settings::SettingsAction (see settings_click ABI).
   if (id === 0) return;
   if (id === 1) { cycleResolution(); return; } // stays open, new label paints
-  settingsOpenJs = false;
   const click = (sel) => { const el = document.getElementById(sel); if (el) el.click(); };
   if (id === 2) click('btn-export');
   else if (id === 3) click('btn-import');
   else if (id === 4 || id === 5) click('btn-code');
   else if (id === 6) click('btn-cloud-save');
   else if (id === 7) click('btn-cloud-load');
-  else if (id === 8) { try { wasm.settings_close(); } catch {} }
+  else if (id === 8) { settingsOpenJs = false; try { wasm.settings_close(); } catch {} }
 }
 
 // ---- save export / import / transfer code / cloud (Google Drive appDataFolder)
@@ -592,6 +611,10 @@ document.getElementById('code-import').addEventListener('click', async () => {
   wasm.restore_save_bytes(wasm.pack_for_restore(slot, bytes));
   localStorage.setItem(SLOT_KEY, slot);
   await mirrorSaves();
+  if (inGameSettingsOpen()) {
+    returnToTitleAfterImport('Imported transfer code into slot ' + slot + '.');
+    return;
+  }
   status.textContent = 'Imported into slot ' + slot + '.';
 });
 document.getElementById('code-close').addEventListener('click', () => document.getElementById('code-dialog').close());
@@ -612,6 +635,10 @@ document.getElementById('file-picker').addEventListener('change', async (e) => {
   localStorage.setItem(SLOT_KEY, slot);
   await mirrorSaves();
   err.textContent = '';
+  if (inGameSettingsOpen()) {
+    returnToTitleAfterImport('Imported ' + file.name + ' into slot ' + slot + '.');
+    return;
+  }
   msg.textContent = 'Imported ' + file.name + ' into slot ' + slot + '.';
 });
 
@@ -686,6 +713,10 @@ document.getElementById('btn-cloud-load').addEventListener('click', async () => 
     localStorage.setItem(SLOT_KEY, slot);
     await mirrorSaves();
     cloudState.textContent = 'cloud: loaded ' + new Date(found.modifiedTime).toLocaleString();
+    if (inGameSettingsOpen()) {
+      returnToTitleAfterImport('Cloud save downloaded into slot ' + slot + '.');
+      return;
+    }
     msg.textContent = 'Cloud save downloaded into slot ' + slot + '.';
   } catch (e) { err.textContent = 'Cloud load failed: ' + e.message; }
 });
