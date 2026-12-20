@@ -128,6 +128,23 @@ pub const MENU_ENTRY_TEMPLATE_Y: f64 = 457.0;
 /// `quit` entry reaches through `game_end`, written as plain GML so
 /// the entry stays a normal game instance (see `world.settings_requested`).
 pub const MENU_ENTRY_CODE: &str = "global.ms_settings_open = 1;";
+/// Runtime sprite ids for the injected entry's OWN relabeled button art.
+/// The cloned `Keyconfiggg` Draw event draws the native frames 743/745/744;
+/// `enable_settings_menu` rewrites those to these high slots and clones the
+/// matching `SpriteInfo`, while each interactive shell installs relabeled
+/// textures (`gmgfx::settings_paint::install_menu_entry_art`). High past the
+/// v400 sprite table (fewer than 1000 slots) so they never collide with a
+/// real id; the real Key Config button keeps 743/744/745 untouched.
+pub const MENU_ENTRY_ART_NORMAL: i32 = 9001;
+pub const MENU_ENTRY_ART_HOVER: i32 = 9002;
+pub const MENU_ENTRY_ART_PRESSED: i32 = 9003;
+/// `(native Keyconfiggg frame id, injected art id)` for the Draw-event
+/// sprite rewrite, the `SpriteInfo` clones, and texture generation.
+pub const MENU_ENTRY_ART_MAP: &[(i32, i32)] = &[
+    (MENU_ENTRY_SPRITE_NORMAL, MENU_ENTRY_ART_NORMAL),
+    (MENU_ENTRY_SPRITE_HOVER, MENU_ENTRY_ART_HOVER),
+    (MENU_ENTRY_SPRITE_PRESSED, MENU_ENTRY_ART_PRESSED),
+];
 
 /// The actions shown as the panel's prompt buttons, in order. The
 /// resolution button's caption carries its live value; the rest are

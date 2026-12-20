@@ -286,6 +286,27 @@ impl World {
                 }
             }
         }
+        // The cloned Draw event draws the native Key Config button frames
+        // (743/745/744); repoint those sprite ids to the injected entry's own
+        // relabeled art (9001/9002/9003) so Settings never shares the Key
+        // Config pixels. A draw_sprite action's first parameter is a bare
+        // frame id; object ids (create/kill) and coordinate expressions do
+        // not parse as one of these three, so this cannot touch them.
+        for ev in &mut events {
+            for a in &mut ev.actions {
+                let Some(first) = a.str_params.first_mut() else {
+                    continue;
+                };
+                let Ok(id) = first.as_str().parse::<i32>() else {
+                    continue;
+                };
+                for &(native, custom) in st::MENU_ENTRY_ART_MAP {
+                    if id == native {
+                        *first = custom.to_string();
+                    }
+                }
+            }
+        }
         let slot = self.objects.len();
         let mut def = ObjectDef::from_shared_events(
             st::MENU_ENTRY_NAME.to_string(),
@@ -302,7 +323,15 @@ impl World {
             },
             std::sync::Arc::new(events),
         );
-        def.sprite = st::MENU_ENTRY_SPRITE_NORMAL;
+        def.sprite = st::MENU_ENTRY_ART_NORMAL;
+        // Give the custom art ids the same size/origin/masks as the native
+        // frames, so bbox, hit-testing and sub-image wrap match the
+        // Keyconfiggg entry the player clicks.
+        for &(native, custom) in st::MENU_ENTRY_ART_MAP {
+            if let Some(info) = self.sprites.get(&native).cloned() {
+                self.sprites.insert(custom, info);
+            }
+        }
         self.objects.push(def);
         self.object_by_name
             .insert(st::MENU_ENTRY_NAME.to_string(), slot);

@@ -566,9 +566,10 @@ mod shell {
         fn boot(&mut self, files: &HashMap<String, Arc<[u8]>>) -> Result<(), String> {
             let read = |path: &str| files.get(path).map(Arc::clone);
             let mut game = mkboot::tree::load_tree_from(&read).map_err(|e| e.to_string())?;
-            let textures: gmgfx::texture::SpriteTable = mkboot::textures(&game).into();
+            let mut textures: gmgfx::texture::SpriteTable = mkboot::textures(&game).into();
             let backgrounds: gmgfx::texture::BackgroundTable = mkboot::backgrounds(&game).into();
             let fonts = mkboot::fonts(&game);
+            gmgfx::settings_paint::install_menu_entry_art(&mut textures, &fonts);
             let mut audio: Option<Box<dyn gmrt::audio::Backend>> =
                 Some(Box::new(audio::WebAudioBackend::new(&game)));
             self.assets = Some(Assets {

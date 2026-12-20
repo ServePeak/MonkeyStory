@@ -2212,7 +2212,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     // E4: the container is released record by record as it decodes, so the raw
     // payloads never sit beside the decoded game.
     let mut game = game(&explicit_path)?;
-    let textures = std::sync::Arc::new(mkboot::textures(&game).into());
+    let mut textures: gmgfx::texture::SpriteTable = mkboot::textures(&game).into();
+    let menu_fonts = mkboot::fonts(&game);
+    gmgfx::settings_paint::install_menu_entry_art(&mut textures, &menu_fonts);
+    let textures = std::sync::Arc::new(textures);
     let backgrounds = std::sync::Arc::new(mkboot::backgrounds(&game).into());
     let slot = if room_arg.is_empty() {
         game.room_order

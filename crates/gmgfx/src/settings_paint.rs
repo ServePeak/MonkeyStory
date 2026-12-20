@@ -140,6 +140,126 @@ pub fn paint_cursor(
     );
 }
 
+/// Install the injected Settings menu entry's own relabeled button art.
+///
+/// The cloned `Keyconfiggg` Draw event draws the native blue menu buttons
+/// (743 normal / 745 hover / 744 pressed) with "KEY CONFIG" baked into the
+/// pixels; `gmrt` rewrites that Draw event to the custom ids
+/// (`MENU_ENTRY_ART_MAP`). This generates those textures by copying the
+/// native frames, repainting the label interior (the baked caption and the
+/// small left icon are covered by a matched ground), and drawing "SETTINGS"
+/// in the game font; the outer chrome and the normal/hover/pressed colour
+/// states are preserved. Interactive shells call this once after building
+/// their sprite
+/// table + fonts; headless/parity shells never do, so their frames and
+/// fingerprints stay byte-identical. No-op when the native sprites or the
+/// Arial-10 font record are absent.
+pub fn install_menu_entry_art(
+    table: &mut SpriteTable,
+    fonts: &std::collections::BTreeMap<i32, std::sync::Arc<Font>>,
+) {
+    let Some(font) = pick_font(fonts, "Arial", 10, false) else {
+        return;
+    };
+    for &(native, custom) in gmrt::settings::MENU_ENTRY_ART_MAP {
+        let Some(src) = table.get(&native).and_then(|f| f.first()).cloned() else {
+            continue;
+        };
+        let tex = relabel_menu_button(&src, font);
+        table.insert(custom, vec![tex]);
+    }
+}
+
+/// Copy one native 83×27 menu button and repaint its label area as a clean
+/// "SETTINGS" button. The baked "KEY CONFIG" caption and left icon are
+/// removed by filling the interior with the button's own dominant face
+/// blue (a robust median of the non-glyph, non-outline pixels), keeping the
+/// native rounded border, gloss edges and the normal/hover/pressed colour
+/// states while guaranteeing no ghost text or stripe artifacts. The new
+/// caption is centred in the full interior with a small dark shadow.
+fn relabel_menu_button(src: &crate::texture::Texture, font: &Font) -> crate::texture::Texture {
+    let (w, h) = (src.width, src.height);
+    let px = src.pixels();
+    let mut canvas = Canvas {
+        width: w,
+        height: h,
+        pixels: px.to_vec(),
+    };
+
+    // Interior inside the ~3px rounded border / top gloss / bottom strip.
+    let x0 = 4u32;
+    let x1 = w.saturating_sub(4);
+    let y0 = 5u32;
+    let y1 = h.saturating_sub(5);
+
+    // Dominant face/plate colour: median of interior pixels that are neither
+    // the bright glyph/icon/highlight nor the dark navy outline/border.
+    let (mut bv, mut gv, mut rv) = (Vec::new(), Vec::new(), Vec::new());
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let i = ((y * w + x) * 4) as usize;
+            let (b, g, r, a) = (px[i], px[i + 1], px[i + 2], px[i + 3]);
+            if a < 200 {
+                continue;
+            }
+            let bright = r > 165 && g > 165 && b > 165;
+            let dark = r < 90 && g < 90 && b < 110;
+            if !bright && !dark {
+                bv.push(b);
+                gv.push(g);
+                rv.push(r);
+            }
+        }
+    }
+    bv.sort_unstable();
+    gv.sort_unstable();
+    rv.sort_unstable();
+    // BGRA of the v400 menu face blue (~RGB 46,155,232), only a fallback.
+    let (mb, mg, mr) = if bv.is_empty() {
+        (0xE8u8, 0x9Bu8, 0x2Eu8)
+    } else {
+        let n = bv.len();
+        (bv[n / 2], gv[n / 2], rv[n / 2])
+    };
+
+    // Opaque uniform label ground over the whole interior: erases the old
+    // caption, its outline and the icon without touching the outer chrome.
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let i = ((y * w + x) * 4) as usize;
+            canvas.pixels[i] = mb;
+            canvas.pixels[i + 1] = mg;
+            canvas.pixels[i + 2] = mr;
+            canvas.pixels[i + 3] = 255;
+        }
+    }
+
+    // Centred caption with a 1px dark shadow for the native outline feel.
+    let tw = crate::text::text_width(font, "SETTINGS");
+    let th = crate::text::line_height(font);
+    let (ix, iy, iw, ih) = (x0 as f64, y0 as f64, (x1 - x0) as f64, (y1 - y0) as f64);
+    let tx = ix + ((iw - tw) / 2.0).max(0.0);
+    let ty = iy + ((ih - th) / 2.0).max(0.0);
+    crate::text::draw_text(
+        &mut canvas,
+        font,
+        "SETTINGS",
+        tx + 1.0,
+        ty + 1.0,
+        [0x5A, 0x28, 0x14, 255],
+    );
+    crate::text::draw_text(
+        &mut canvas,
+        font,
+        "SETTINGS",
+        tx,
+        ty,
+        [0xFF, 0xFF, 0xFF, 255],
+    );
+
+    crate::texture::Texture::raw(w, h, std::sync::Arc::from(canvas.pixels.into_boxed_slice()))
+}
+
 fn paint_background(canvas: &mut Canvas, panel: Rect, backgrounds: Option<&BackgroundTable>) {
     let tex = backgrounds
         .and_then(|t| t.get(&PANEL_BACKGROUND))

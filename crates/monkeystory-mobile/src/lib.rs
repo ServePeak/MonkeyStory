@@ -1344,10 +1344,11 @@ impl App {
             // so its raw payloads never sit beside the decoded game.
             match mkboot::boot_game(self.exe.as_deref(), &[]) {
                 Ok(game) => {
-                    let textures: gmgfx::texture::SpriteTable = mkboot::textures(&game).into();
+                    let mut textures: gmgfx::texture::SpriteTable = mkboot::textures(&game).into();
                     let backgrounds: gmgfx::texture::BackgroundTable =
                         mkboot::backgrounds(&game).into();
                     let fonts = mkboot::fonts(&game);
+                    gmgfx::settings_paint::install_menu_entry_art(&mut textures, &fonts);
                     self.assets = Some(Assets {
                         textures: std::sync::Arc::new(textures),
                         backgrounds: std::sync::Arc::new(backgrounds),
