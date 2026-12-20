@@ -6,15 +6,17 @@
 //! box overlay — host paint, never sim ops, so a closed panel leaves
 //! frames byte-identical.
 //!
-//! The panel is a **Load-prompt window** (user-directed 2026-12-15):
-//! background87 stretched to the Load box's exact 356x217 (the same
-//! stretch `draw_box` applies to `message_background`), the label
-//! at the form's own 24/16 inset in the game's text font, and
-//! prompt-style buttons along the bottom (`draw_box`'s button look:
-//! light face, dark edge, centred caption). Fonts are picked the
-//! way the message host picks them — by the style's face/size/bold
-//! against the game's font records — so Settings text is the same
-//! text the Load prompt draws, not font slot 0 by habit.
+//! The panel is an **in-game message-style window** (user-directed
+//! 2026-12-15; background corrected 2026-12-20): the generic
+//! Load-save / NPC-chat scroll (`Dialoger`, slot 86) stretched to the
+//! panel rect — the same stretch `draw_box`/`paint_box` apply to
+//! `message_background` — with the label at the form's own 24/16
+//! inset in the game's text font, and prompt-style buttons along the
+//! bottom (`draw_box`'s button look: light face, dark edge, centred
+//! caption). Fonts are picked the way the message host picks them —
+//! by the style's face/size/bold against the game's font records — so
+//! Settings text is the same text the Load/NPC prompt draws, not font
+//! slot 0 by habit.
 //!
 //! The sim keeps running while the panel is open, so the game's
 //! cursor object keeps following the mouse; shells re-blit it
@@ -74,7 +76,8 @@ pub fn pick_font<'a>(
 /// `text_font` is the game's Arial-10 record (slot 3 in the shipped
 /// data; shells pass their styled pick), `button_font` the same
 /// record (the Load prompt sets one face for both). `backgrounds`
-/// supplies background87; `None` fills the form's light ground.
+/// supplies the Dialoger message scroll ([`PANEL_BACKGROUND`]); `None`
+/// fills the form's light ground.
 pub fn paint_settings(
     canvas: &mut Canvas,
     text_font: &Font,

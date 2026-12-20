@@ -9,10 +9,13 @@
 //!   state/hover machine, same alarm), differing only in sprite,
 //!   Y offset, and an alarm body that asks the shell to open the
 //!   panel (`world.settings_requested`).
-//! - The panel is a **Load-prompt window**: background87 stretched
-//!   to the Load box's exact size (356x217, `message_size`), text at
-//!   the form's own 24/16 inset in the game's Arial-10 font record,
-//!   prompt-style buttons (`draw_box`'s look) carrying the actions.
+//! - The panel is an **in-game message-style window**: the same generic
+//!   parchment scroll the in-game Load-save / NPC chat box uses
+//!   (`message_background(Dialoger)`, background slot 86), stretched to
+//!   the panel's taller eight-row box — the same stretch the message
+//!   host applies to whatever box size the game names — with text at
+//!   the form's 24/16 inset in the Arial-10 font and prompt-style
+//!   buttons (`draw_box`'s look) carrying the actions.
 //!   Painted by `gmgfx::settings_paint` after the frame, like the
 //!   message boxes.
 //! - The sim is **not suspended** while the panel is open: the game
@@ -81,15 +84,20 @@ pub struct Settings {
     pub res_label: String,
 }
 
-/// The Load prompt's box width (`message_size(356, 217)` with
-/// `message_background(background87)` — object `Load`'s style),
-/// height grown to fit the eight action rows: the runner
-/// stretches bg87 to whatever box the style names, so a taller
-/// box is the same prompt, taller.
+/// Panel width mirrors the message box (`message_size` width, 356);
+/// the height is grown from the one-line prompt to fit the eight
+/// action rows. The message host stretches the dialog background to
+/// whatever box the game names, so a taller settings box is the same
+/// scroll, taller.
 pub const PANEL_W: f64 = 356.0;
 pub const PANEL_H: f64 = 300.0;
-/// Background slot the Load prompt paints its scroll panel with.
-pub const PANEL_BACKGROUND: u32 = 87;
+/// Generic in-game message / Load-save / NPC-chat scroll the panel
+/// paints: `Dialoger` (resource id 86; NPC dialogue resolves the name
+/// through `message_background`). NOT 87 — that is the login
+/// "unregistered ID" error popup the decompiled login `Load` object
+/// also uses; the in-game Load-save prompt and NPC chat use the
+/// generic message scroll.
+pub const PANEL_BACKGROUND: u32 = 86;
 /// The form's own text inset (`FUN_004e2d60` label at (24,16)) —
 /// the same constants the message host draws with.
 pub const TEXT_PAD_X: f64 = 24.0;
