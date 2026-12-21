@@ -38,6 +38,7 @@ fn rich_save() -> Save {
         string_globals: Vec::new(),
         string_vars: Vec::new(),
         bool_flags: vec![true, false, true],
+        saved_at_ms: 0,
     }
 }
 

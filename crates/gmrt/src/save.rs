@@ -128,6 +128,10 @@ pub struct Save {
     /// The global bool-flag array (`DAT_006d2a6c`): scope flags for
     /// var ids ≥ 100000. Empty for legacy files (the old writer omitted it).
     pub bool_flags: Vec<bool>,
+    /// Unix epoch milliseconds when this save was written (MSV2 extension
+    /// id 2). Zero means unknown/legacy and omits the extension so older
+    /// byte fixtures remain byte-identical.
+    pub saved_at_ms: u64,
 }
 
 impl Default for Save {
@@ -149,8 +153,260 @@ impl Default for Save {
             string_globals: Vec::new(),
             string_vars: Vec::new(),
             bool_flags: Vec::new(),
+            saved_at_ms: 0,
         }
     }
+}
+
+/// Platform-safe wall clock in Unix epoch milliseconds. On wasm32, the
+/// page feeds `Date.now()` through [`set_wall_clock_ms`].
+#[cfg(target_arch = "wasm32")]
+static WALL_CLOCK_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+#[cfg(target_arch = "wasm32")]
+pub fn set_wall_clock_ms(ms: u64) {
+    WALL_CLOCK_MS.store(ms, std::sync::atomic::Ordering::Relaxed);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn set_wall_clock_ms(_ms: u64) {}
+
+pub fn wall_now_ms() -> u64 {
+    #[cfg(target_arch = "wasm32")]
+    {
+        WALL_CLOCK_MS.load(std::sync::atomic::Ordering::Relaxed)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0)
+    }
+}
+
+/// File modification time in Unix epoch milliseconds (0 on wasm or error).
+pub fn file_mtime_ms(path: &Path) -> u64 {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = path;
+        0
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        std::fs::metadata(path)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0)
+    }
+}
+
+/// Summary metadata extracted from a save for slot pickers and compare cards.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SaveSummary {
+    pub name: String,
+    pub level: i64,
+    pub mesos: i64,
+    pub job: String,
+    pub exp: i64,
+    pub room: i32,
+    pub saved_at_ms: u64,
+}
+
+impl SaveSummary {
+    /// Extract display stats from a decoded `Save` matching MonkeyStory's
+    /// `SCOREKEEP` event 8/0 HUD formulas.
+    pub fn from_save(save: &Save, fallback_ms: u64) -> Self {
+        let level = save.lives.round().max(0.0) as i64;
+        let exp = (save.score - 314.0).round().max(0.0) as i64;
+        let mut mesos = 0i64;
+        let mut job = "Monkey".to_string();
+        if let Some((_, _, _, vars)) = save.instances.iter().find(|(obj, _, _, _)| *obj == 0) {
+            let num_var = |key: &str| -> f64 {
+                vars.iter()
+                    .find(|(k, _, _)| k == key)
+                    .map(|(_, v, _)| *v)
+                    .unwrap_or(0.0)
+            };
+            if vars.iter().any(|(k, _, _)| k == "mesos") {
+                mesos = (num_var("mesos") - 0.413).round().max(0.0) as i64;
+            }
+            if num_var("firstjob") == 1.0 {
+                let atk = num_var("atk");
+                let magic = num_var("magic");
+                if atk > magic {
+                    job = "Brigand".to_string();
+                } else if atk > 45.0 && magic > 100.0 {
+                    job = "Hero".to_string();
+                } else if atk < 44.0 && magic > 100.0 {
+                    job = "Artillery".to_string();
+                }
+            }
+        }
+        let name = save
+            .instances
+            .iter()
+            .find(|(obj, _, _, _)| *obj == 125)
+            .and_then(|(_, _, _, vars)| {
+                vars.iter()
+                    .find(|(k, _, _)| k == "name")
+                    .map(|(_, _, t)| t.trim().to_string())
+            })
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "Monkey".to_string());
+        let saved_at_ms = if save.saved_at_ms != 0 {
+            save.saved_at_ms
+        } else {
+            fallback_ms
+        };
+        SaveSummary {
+            name,
+            level,
+            mesos,
+            job,
+            exp,
+            room: save.room,
+            saved_at_ms,
+        }
+    }
+
+    pub fn from_bytes(bytes: &[u8], fallback_ms: u64) -> Option<Self> {
+        let save = from_bytes(bytes)?;
+        Some(Self::from_save(&save, fallback_ms))
+    }
+
+    /// Pure-ASCII one-line summary for MonkeyStory's Arial-10 bitmap font.
+    pub fn short_stats(&self) -> String {
+        format!(
+            "{} - Lv.{} {} - {} mesos",
+            self.name, self.level, self.job, self.mesos
+        )
+    }
+}
+
+/// Human "when" for a save timestamp: relative for recent saves,
+/// absolute UTC date beyond 30 days. `at_ms == 0` renders `"date unknown"`.
+pub fn save_age_text(at_ms: u64, now_ms: u64) -> String {
+    if at_ms == 0 {
+        return "date unknown".to_string();
+    }
+    if now_ms == 0 || at_ms > now_ms {
+        return save_date_text(at_ms);
+    }
+    let secs = (now_ms - at_ms) / 1000;
+    match secs {
+        0..=59 => "just now".to_string(),
+        60..=3599 => format!("{} min ago", secs / 60),
+        3600..=86_399 => format!("{} h ago", secs / 3600),
+        86_400..=2_592_000 => {
+            let d = secs / 86_400;
+            format!("{d} day{} ago", if d == 1 { "" } else { "s" })
+        }
+        _ => save_date_text(at_ms),
+    }
+}
+
+/// Absolute UTC date-time for a save timestamp (`"YYYY-MM-DD HH:MM UTC"`).
+/// Uses Howard Hinnant's civil-from-days algorithm (no external crate).
+pub fn save_date_text(at_ms: u64) -> String {
+    if at_ms == 0 {
+        return "date unknown".to_string();
+    }
+    let total_secs = at_ms / 1000;
+    let days = (total_secs / 86_400) as i64;
+    let sod = total_secs % 86_400;
+    let hour = sod / 3600;
+    let minute = (sod % 3600) / 60;
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = y + i64::from(m <= 2);
+    format!("{year:04}-{m:02}-{d:02} {hour:02}:{minute:02} UTC")
+}
+
+/// Conservative newer-side check for the compare dialog: returns `Some(0)`
+/// (current) or `Some(1)` (incoming) only when both timestamps are known
+/// (`> 0`) and strictly ordered. Undated or tied saves return `None`.
+pub fn latest_side(cur_ms: u64, inc_ms: u64) -> Option<usize> {
+    if cur_ms == 0 || inc_ms == 0 || cur_ms == inc_ms {
+        return None;
+    }
+    Some(if cur_ms > inc_ms { 0 } else { 1 })
+}
+
+/// Parse an RFC 3339 UTC timestamp (e.g. Google Drive `modifiedTime`
+/// `"2026-12-21T06:10:00.123Z"`) into Unix epoch milliseconds. Returns `0`
+/// on malformed input.
+pub fn parse_rfc3339_ms(s: &str) -> u64 {
+    let s = s.trim();
+    if s.len() < 19 {
+        return 0;
+    }
+    let bytes = s.as_bytes();
+    if bytes[4] != b'-'
+        || bytes[7] != b'-'
+        || (bytes[10] != b'T' && bytes[10] != b' ')
+        || bytes[13] != b':'
+        || bytes[16] != b':'
+    {
+        return 0;
+    }
+    let parse_num =
+        |from: usize, to: usize| -> Option<i64> { s.get(from..to)?.parse::<i64>().ok() };
+    let (Some(y), Some(m), Some(d), Some(hh), Some(mm), Some(ss)) = (
+        parse_num(0, 4),
+        parse_num(5, 7),
+        parse_num(8, 10),
+        parse_num(11, 13),
+        parse_num(14, 16),
+        parse_num(17, 19),
+    ) else {
+        return 0;
+    };
+    if !(1..=12).contains(&m)
+        || !(1..=31).contains(&d)
+        || !(0..=23).contains(&hh)
+        || !(0..=59).contains(&mm)
+        || !(0..=60).contains(&ss)
+    {
+        return 0;
+    }
+    let mut ms_frac = 0u64;
+    if bytes.get(19) == Some(&b'.') {
+        let frac: String = s[20..]
+            .chars()
+            .take_while(|c| c.is_ascii_digit())
+            .take(3)
+            .collect();
+        if !frac.is_empty() {
+            let mut padded = frac;
+            while padded.len() < 3 {
+                padded.push('0');
+            }
+            ms_frac = padded.parse::<u64>().unwrap_or(0);
+        }
+    }
+    // Howard Hinnant days-from-civil.
+    let y_adj = y - i64::from(m <= 2);
+    let era = if y_adj >= 0 { y_adj } else { y_adj - 399 } / 400;
+    let yoe = (y_adj - era * 400) as u64;
+    let mp = if m > 2 { m - 3 } else { m + 9 } as u64;
+    let doy = (153 * mp + 2) / 5 + (d as u64) - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe as i64 - 719_468;
+    if days < 0 {
+        return 0;
+    }
+    let secs = (days as u64) * 86_400 + (hh as u64) * 3600 + (mm as u64) * 60 + (ss as u64);
+    secs.saturating_mul(1000).saturating_add(ms_frac)
 }
 
 /// Serialise a save to bytes (the exact bytes `write` puts on disk).
@@ -374,10 +630,11 @@ fn encode_into(out: &mut Vec<u8>, save: &Save) {
     }
     put_u32(out, save.trailing[0]);
     put_u32(out, save.trailing[1]);
-    // Extension section (only named globals today).
-    if save.named_globals.is_empty() {
-        put_u32(out, 0);
-    } else {
+    // Extension section: id 1 = named globals, id 2 = saved_at_ms (u64 LE).
+    // Omit id 2 when zero so older/test saves stay byte-identical.
+    let ext_count = u32::from(!save.named_globals.is_empty()) + u32::from(save.saved_at_ms != 0);
+    put_u32(out, ext_count);
+    if !save.named_globals.is_empty() {
         let mut ext = Vec::new();
         put_u32(&mut ext, save.named_globals.len() as u32);
         for (ni, (name, value, text)) in save.named_globals.iter().enumerate() {
@@ -385,10 +642,14 @@ fn encode_into(out: &mut Vec<u8>, save: &Save) {
             put_str(&mut ext, name);
             put_tagged(&mut ext, *value, text, is_str);
         }
-        put_u32(out, 1); // one extension
         put_u32(out, 1); // id 1 = named globals
         put_u32(out, ext.len() as u32);
         out.extend_from_slice(&ext);
+    }
+    if save.saved_at_ms != 0 {
+        put_u32(out, 2); // id 2 = saved_at_ms
+        put_u32(out, 8);
+        out.extend_from_slice(&save.saved_at_ms.to_le_bytes());
     }
 }
 
@@ -775,11 +1036,14 @@ fn decode_v2(bytes: &[u8]) -> Option<Save> {
     }
     save.trailing = [c.u32()?, c.u32()?];
     // extensions
-    let next = c.u32()?;
-    if next == 1 {
+    let ext_count = c.u32()?;
+    for _ in 0..ext_count.min(64) {
         let ext_id = c.u32()?;
         let ext_len = c.u32()? as usize;
-        let ext_end = c.at + ext_len;
+        let ext_end = c.at.checked_add(ext_len)?;
+        if ext_end > c.bytes.len() {
+            return None;
+        }
         if ext_id == 1 {
             let count = c.u32()? as usize;
             for ni in 0..count.min(1_000_000) {
@@ -790,6 +1054,8 @@ fn decode_v2(bytes: &[u8]) -> Option<Save> {
                 }
                 save.named_globals.push((name, num, text));
             }
+        } else if ext_id == 2 && ext_len >= 8 {
+            save.saved_at_ms = c.u64()?;
         }
         c.at = ext_end;
     }
@@ -1306,6 +1572,7 @@ fn decode_legacy(bytes: &[u8]) -> Option<Save> {
         string_globals,
         string_vars,
         bool_flags: Vec::new(),
+        saved_at_ms: 0,
     })
 }
 
@@ -1336,6 +1603,7 @@ mod bytes_tests {
             string_globals: Vec::new(),
             string_vars: Vec::new(),
             bool_flags: Vec::new(),
+            saved_at_ms: 0,
         }
     }
 
@@ -1348,6 +1616,84 @@ mod bytes_tests {
         assert_eq!(back.score, save.score);
         assert_eq!(back.instances, save.instances);
         assert_eq!(back.named_globals, save.named_globals);
+    }
+
+    #[test]
+    fn v2_saved_at_ms_roundtrip_and_zero_omits_ext() {
+        let mut s = sample();
+        s.saved_at_ms = 0;
+        let zero_bytes = to_bytes(&s);
+        let back_zero = from_bytes(&zero_bytes).expect("decodes");
+        assert_eq!(back_zero.saved_at_ms, 0);
+
+        s.saved_at_ms = 1_766_300_000_123;
+        let ts_bytes = to_bytes(&s);
+        // Extension 2 adds exactly id(4) + len(4) + u64(8) = 16 bytes.
+        assert_eq!(ts_bytes.len(), zero_bytes.len() + 16);
+        let back_ts = from_bytes(&ts_bytes).expect("decodes");
+        assert_eq!(back_ts.saved_at_ms, 1_766_300_000_123);
+        assert_eq!(back_ts.named_globals, s.named_globals);
+    }
+
+    #[test]
+    fn save_summary_extracts_monkey_stats_and_job() {
+        let s = Save {
+            room: 5,
+            lives: 42.0,
+            score: 1314.0,
+            saved_at_ms: 0,
+            instances: vec![
+                (
+                    0,
+                    10.0,
+                    20.0,
+                    vec![
+                        ("mesos".into(), 2500.413, String::new()),
+                        ("firstjob".into(), 1.0, String::new()),
+                        ("atk".into(), 80.0, String::new()),
+                        ("magic".into(), 30.0, String::new()),
+                    ],
+                ),
+                (
+                    125,
+                    0.0,
+                    0.0,
+                    vec![("name".into(), 0.0, "BananaHero".into())],
+                ),
+            ],
+            ..Save::default()
+        };
+        let sum = SaveSummary::from_save(&s, 999_000);
+        assert_eq!(sum.name, "BananaHero");
+        assert_eq!(sum.level, 42);
+        assert_eq!(sum.mesos, 2500);
+        assert_eq!(sum.job, "Brigand");
+        assert_eq!(sum.exp, 1000);
+        assert_eq!(sum.room, 5);
+        assert_eq!(sum.saved_at_ms, 999_000);
+        assert_eq!(sum.short_stats(), "BananaHero - Lv.42 Brigand - 2500 mesos");
+    }
+
+    #[test]
+    fn save_age_date_and_latest_side_conservative() {
+        let now = parse_rfc3339_ms("2026-12-21T06:10:00.123Z");
+        assert!(now > 0);
+        assert_eq!(save_date_text(now), "2026-12-21 06:10 UTC");
+        assert_eq!(save_age_text(0, now), "date unknown");
+        assert_eq!(save_age_text(now - 10_000, now), "just now");
+        assert_eq!(save_age_text(now - 5 * 60_000, now), "5 min ago");
+        assert_eq!(save_age_text(now - 3 * 3_600_000, now), "3 h ago");
+        assert_eq!(save_age_text(now - 2 * 86_400_000, now), "2 days ago");
+        assert_eq!(
+            save_age_text(now - 40 * 86_400_000, now),
+            "2026-11-11 06:10 UTC"
+        );
+
+        assert_eq!(latest_side(0, 100), None);
+        assert_eq!(latest_side(100, 0), None);
+        assert_eq!(latest_side(100, 100), None);
+        assert_eq!(latest_side(200, 100), Some(0));
+        assert_eq!(latest_side(100, 200), Some(1));
     }
 
     /// Kills: the transfer slot pick naming a non-save file (the

@@ -21,6 +21,7 @@ pub mod render;
 pub mod resolution;
 pub mod save;
 pub mod settings;
+pub mod slots;
 pub mod timing;
 pub mod view;
 pub mod world;

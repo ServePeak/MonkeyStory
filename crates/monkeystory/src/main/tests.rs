@@ -386,6 +386,7 @@ fn loading_a_save_does_not_run_the_rooms_creation_code() {
         string_globals: Vec::new(),
         string_vars: Vec::new(),
         bool_flags: Vec::new(),
+        saved_at_ms: 0,
     };
     let scene = Scene::enter_loaded(
         &game,

@@ -10,17 +10,45 @@ persistent data directory exactly as before):
 | Transfer code | everywhere | `MSAVX/1` text (see below) |
 | Google Drive cloud | native + web | the raw bytes as one hidden Drive file |
 
-## Slots
+## Slots (0.4.0)
 
-The game names its save slots after whatever name the player types at
-the save prompt, so there is no fixed slot list. Helpers that act
-without asking (cloud upload/download, the web toolbar's default)
-use **the newest slot by modification time**; the web page remembers
-the last slot it exported/imported per browser
-(`localStorage[monkeystory-slot]`). The native data directory is the
-same one the game uses: `~/Library/Application Support/MonkeyStory`
-(macOS), `%APPDATA%\MonkeyStory` (Windows),
-`~/.local/share/monkeystory` (Linux).
+Interactive shells manage **three independent local save slots** and
+**three independent Google Drive cloud save slots** (modelled on
+HunterStory's slot bank and compare-and-choose conflict flow), rendered
+inside MonkeyStory's own `Dialoger` parchment UI:
+
+- **Local slots:** `slot1.msav`, `slot2.msav`, `slot3.msav` in the
+  persistent data directory (on web, the in-memory store mirrored to
+  IndexedDB), with the active autosave slot persisted in
+  `monkeystory-active-slot.txt`.
+- **Legacy migration:** when all three local slots are empty on boot,
+  the newest existing valid save file is copied into `slot1.msav`
+  (original file untouched).
+- **Title Screen `Load`:** clicking `Load` opens the 3-slot chooser
+  with `Load` / `New Game` plus a `Settings / Cloud` button.
+- **In-game `Settings` -> `Save Slots`:** offers per-slot `Save` and
+  `Load` / `New` actions; in-game autosaves write directly to the
+  active local slot.
+- **Cloud slots:** Google Drive's hidden `appDataFolder` stores
+  `monkeystory_cloud_slot_1.msav`, `monkeystory_cloud_slot_2.msav`,
+  and `monkeystory_cloud_slot_3.msav`. If Cloud Slot 1 does not exist
+  yet and a legacy `monkeystory.sav` is present, Cloud Slot 1 reads
+  from it while keeping its write id unset so uploading creates the new
+  slot file without mutating the legacy backup.
+- **Compare-and-Choose:** importing a file, transfer code, or cloud
+  save into an occupied local slot opens a side-by-side chooser showing
+  name, job, level, mesos, EXP, and save dates (MSV2 extension id 2,
+  with native file mtime / Drive `modifiedTime` fallback). A
+  `LATEST SAVE` badge appears only when both timestamps are known and
+  strictly unequal. The player must explicitly click **Keep Current**
+  or **Use Incoming** (Esc and outside clicks are ignored).
+
+The native data directory is `~/Library/Application Support/MonkeyStory`
+(macOS), `%APPDATA%\MonkeyStory` (Windows), or
+`~/.local/share/monkeystory` (Linux). Headless/parity runs leave
+`world.active_save_slot = None` and never patch `Load` or inject
+`settingsgg`, preserving the original single-filename behavior
+byte-identically.
 
 ## Local export (file + code)
 

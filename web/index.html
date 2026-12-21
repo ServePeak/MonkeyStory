@@ -104,6 +104,7 @@ async function boot() {
     return;
   }
   // Restore mirrored saves before init (game_load reads them via mem files).
+  try { wasm.set_wall_clock_ms(Date.now()); } catch {}
   const saved = await idbGetAll();
   if (saved.length) {
     try { wasm.restore_save_bytes(concatBytes(saved.map(s => new Uint8Array(s)))); } catch {}
@@ -210,6 +211,7 @@ function hideStatus() {
 }
 function tick(now) {
   if (!booted) return;
+  try { wasm.set_wall_clock_ms(Date.now()); } catch {}
   const packed = wasm.frame(now);
   if (packed === 0n) {
     // Confirmed in-game Quit reloads to a fresh title screen.
@@ -229,9 +231,11 @@ function tick(now) {
     ctx.putImageData(img, 0, 0);
   }
   try { settingsOpenJs = wasm.settings_is_open(); } catch {}
-  if (!settingsOpenJs && document.activeElement === pasteInput) {
-    pasteInput.blur();
-  }
+  try {
+    if (!wasm.settings_paste_is_open() && !wasm.settings_copy_is_open() && document.activeElement === pasteInput) {
+      pasteInput.blur();
+    }
+  } catch {}
   syncPromptInput();
   try {
     const rev = wasm.save_revision();
@@ -399,7 +403,7 @@ pasteInput.addEventListener('keydown', (e) => {
     try {
       if (booted && wasm.settings_paste_is_open()) {
         e.preventDefault();
-        runSettingsClick(11);
+        wasm.settings_confirm_paste_import();
       }
     } catch {}
   }
@@ -429,21 +433,20 @@ function settingsPanelOpen() { return settingsOpenJs; }
 function showNotice(title, body, busy) {
   try { wasm.settings_show_notice(title, body, !!busy); } catch {}
 }
-function reloadAfterImport(title, body) {
-  pasteInput.blur();
-  showNotice(title, body, true);
-  setTimeout(() => location.reload(), 350);
-}
 function runSettingsClick(id) {
-  // ids mirror gmrt::settings::SettingsAction (see settings_click ABI).
+  // ids mirror monkeystory-web settings_click ABI.
   if (id === 0) return;
   if (id === 1) { cycleResolution(); return; }
   if (id === 2) { handleExportSave(); return; }
   if (id === 3) { filePicker.click(); return; }
-  if (id === 4) { handleExportCode(); return; }
-  if (id === 5) { handleOpenPasteCode(); return; }
-  if (id === 6) { handleCloudUpload(); return; }
-  if (id === 7) { handleCloudDownload(); return; }
+  if (id === 4) { handleExportCodeFromWasm(); return; }
+  if (id === 5) {
+    pasteInput.value = '';
+    pasteInput.focus({ preventScroll: true });
+    return;
+  }
+  if (id === 6) { handleCloudUploadFetch(); return; }
+  if (id === 7) { handleCloudDownloadFetch(); return; }
   if (id === 8) {
     cloudOpId++;
     settingsOpenJs = false;
@@ -453,71 +456,39 @@ function runSettingsClick(id) {
   }
   if (id === 9) { handleCopyCodeAgain(); return; }
   if (id === 10) { handlePasteFromClipboard(); return; }
-  if (id === 11) { handleConfirmPasteImport(); return; }
   if (id === 12) {
     cloudOpId++;
     pasteInput.blur();
     return;
   }
+  if (id === 13) { handleCloudUploadCommit(); return; }
 }
 
 // ---- save export / import / transfer code / cloud (Google Drive appDataFolder)
-const SLOT_KEY = 'monkeystory-slot';
-function saveSlots() {
-  try { return wasm.save_slots(); } catch { return []; }
-}
-function currentSlot() {
-  const slots = saveSlots();
-  const pref = localStorage.getItem(SLOT_KEY);
-  if (pref && slots.includes(pref)) return pref;
-  return slots[0] || 'save.msav';
-}
 function download(name, bytes, type) {
   const url = URL.createObjectURL(new Blob([bytes], { type: type || 'application/octet-stream' }));
   const a = document.createElement('a');
   a.href = url; a.download = name; a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
-function slotBytes(slot) {
-  const all = wasm.take_save_bytes();
-  let at = 0;
-  const dv = new DataView(all.buffer, all.byteOffset, all.byteLength);
-  while (at < all.length) {
-    const nl = dv.getUint32(at, true); at += 4;
-    const name = new TextDecoder().decode(all.subarray(at, at + nl)); at += nl;
-    const dl = dv.getUint32(at, true); at += 4;
-    const data = all.subarray(at, at + dl); at += dl;
-    if (name === slot) return new Uint8Array(data);
-  }
-  return null;
-}
 function handleExportSave() {
   if (!booted) return;
-  const slot = currentSlot();
-  const bytes = slotBytes(slot);
-  if (!bytes) {
-    showNotice('Export save', 'No save in slot ' + slot + ' yet — save in game first.', false);
+  const slot = wasm.settings_selected_slot();
+  const bytes = wasm.read_slot_bytes(slot);
+  if (!bytes || !bytes.length) {
+    showNotice('Export save', 'No save in Slot ' + (slot + 1) + ' yet.', false);
     return;
   }
-  download(slot, bytes);
-  showNotice('Export save', 'Downloaded ' + slot + ' (' + bytes.length + ' bytes).', false);
+  const name = wasm.save_slot_filename(slot);
+  download(name, bytes);
+  showNotice('Export save', 'Downloaded ' + name + ' (' + bytes.length + ' bytes).', false);
 }
-function handleExportCode() {
+function handleExportCodeFromWasm() {
   if (!booted) return;
-  const slot = currentSlot();
-  const bytes = slotBytes(slot);
-  if (!bytes) {
-    showNotice('Copy transfer code', 'No save in slot ' + slot + ' yet — save in game first.', false);
-    return;
-  }
-  const code = wasm.bytes_to_code(bytes);
-  if (!code) {
-    showNotice('Copy transfer code', 'Could not encode slot ' + slot + '.', false);
-    return;
-  }
+  const code = wasm.settings_last_copy_code();
+  if (!code) return;
   lastCopyCode = code;
   pasteInput.value = code;
-  try { wasm.settings_show_copy(code, 'Copying…'); } catch {}
   copyTextToClipboard(code).then((ok) => {
     try {
       if (!wasm.settings_copy_is_open()) return;
@@ -542,11 +513,6 @@ function handleCopyCodeAgain() {
     } catch {}
   });
 }
-function handleOpenPasteCode() {
-  pasteInput.value = '';
-  try { wasm.settings_show_paste('', 'Press Ctrl+V / Cmd+V or click Paste.'); } catch {}
-  pasteInput.focus({ preventScroll: true });
-}
 async function handlePasteFromClipboard() {
   try {
     if (navigator.clipboard && navigator.clipboard.readText) {
@@ -568,20 +534,6 @@ async function handlePasteFromClipboard() {
     }
   } catch {}
 }
-async function handleConfirmPasteImport() {
-  let text = '';
-  try { text = wasm.settings_paste_input(); } catch {}
-  const bytes = wasm.code_to_bytes(text);
-  if (!bytes || !bytes.length) {
-    try { wasm.settings_set_status('That code is not valid (corrupted or truncated?).'); } catch {}
-    return;
-  }
-  const slot = currentSlot();
-  wasm.restore_save_bytes(wasm.pack_for_restore(slot, bytes));
-  localStorage.setItem(SLOT_KEY, slot);
-  await mirrorSaves();
-  reloadAfterImport('Import code', 'Transfer code imported into slot ' + slot + '.\nReturning to title…');
-}
 filePicker.addEventListener('change', async (e) => {
   const file = e.target.files[0];
   e.target.value = '';
@@ -592,21 +544,17 @@ filePicker.addEventListener('change', async (e) => {
     const decoded = wasm.code_to_bytes(new TextDecoder().decode(buf));
     if (decoded && decoded.length) bytes = decoded;
   }
-  if (!wasm.bytes_are_save(bytes)) {
-    showNotice('Import save', file.name + ' is not a valid MonkeyStory save.', false);
-    return;
+  const problem = wasm.settings_begin_import_bytes(bytes, 'SAVE FILE');
+  if (problem) {
+    showNotice('Import save', file.name + ': ' + problem, false);
   }
-  const slot = currentSlot();
-  wasm.restore_save_bytes(wasm.pack_for_restore(slot, bytes));
-  localStorage.setItem(SLOT_KEY, slot);
-  await mirrorSaves();
-  reloadAfterImport('Import save', 'Imported ' + file.name + ' into slot ' + slot + '.\nReturning to title…');
 });
 
-// Google Drive appDataFolder cloud saves (GIS token flow). The client id
-// is embedded by build.sh from GOOGLE_CLIENT_ID.
+// Google Drive appDataFolder cloud saves (GIS token flow, 3 independent slots).
+// The client id is embedded by build.sh from GOOGLE_CLIENT_ID.
 const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
 const DRIVE_CLIENT_ID = window.MONKEYSTORY_GOOGLE_CLIENT_ID || '';
+const LEGACY_CLOUD_FILE = 'monkeystory.sav';
 let driveToken = null, driveReady = null, gsiReady = null;
 function loadGsi() {
   if (window.google && window.google.accounts && window.google.accounts.oauth2) {
@@ -666,79 +614,130 @@ async function driveFetch(path, opts) {
   if (!r.ok) throw new Error('HTTP ' + r.status);
   return r;
 }
-async function driveFindSave() {
+async function driveFetchCloudSlots(active) {
   const list = await (await driveFetch('https://www.googleapis.com/drive/v3/files?' + new URLSearchParams({
-    spaces: 'appDataFolder', fields: 'files(id,name,modifiedTime)', q: "name = 'monkeystory.sav' and trashed = false",
+    spaces: 'appDataFolder',
+    fields: 'files(id,name,modifiedTime)',
+    q: "'appDataFolder' in parents and trashed = false",
   }))).json();
-  return (list.files && list.files[0]) || null;
+  if (!active()) return false;
+  const files = (list && list.files) || [];
+  const slotNames = [
+    wasm.cloud_slot_filename(0),
+    wasm.cloud_slot_filename(1),
+    wasm.cloud_slot_filename(2),
+  ];
+  const readIds = [null, null, null];
+  const writeIds = ['', '', ''];
+  const modMs = [0, 0, 0];
+  let legacy = null;
+  for (const f of files) {
+    if (!f || !f.id) continue;
+    const ms = f.modifiedTime ? (Date.parse(f.modifiedTime) || 0) : 0;
+    if (f.name === LEGACY_CLOUD_FILE) {
+      legacy = { id: f.id, ms };
+      continue;
+    }
+    const idx = slotNames.indexOf(f.name);
+    if (idx >= 0) {
+      readIds[idx] = f.id;
+      writeIds[idx] = f.id;
+      modMs[idx] = ms;
+    }
+  }
+  if (!readIds[0] && legacy) {
+    readIds[0] = legacy.id;
+    modMs[0] = legacy.ms;
+  }
+  wasm.settings_cloud_reset_bank();
+  for (let i = 0; i < 3; i++) {
+    if (!readIds[i]) {
+      wasm.settings_cloud_set_slot(i, new Uint8Array(0), writeIds[i], 0);
+      continue;
+    }
+    const r = await driveFetch('https://www.googleapis.com/drive/v3/files/' + readIds[i] + '?alt=media');
+    const bytes = new Uint8Array(await r.arrayBuffer());
+    if (!active()) return false;
+    wasm.settings_cloud_set_slot(i, bytes, writeIds[i], modMs[i]);
+  }
+  return true;
 }
-async function handleCloudUpload() {
+async function handleCloudUploadFetch() {
   if (!booted) return;
   const myOp = ++cloudOpId;
   const active = () => myOp === cloudOpId && settingsPanelOpen();
-  const slot = currentSlot();
-  const bytes = slotBytes(slot);
-  if (!bytes) {
-    showNotice('Upload cloud', 'No save in slot ' + slot + ' yet — save in game first.', false);
-    return;
-  }
-  showNotice('Upload cloud', 'Connecting to Google Drive…', true);
+  showNotice('Cloud Upload', 'Connecting to Google Drive...', true);
   try {
     await driveSignIn();
     if (!active()) return;
-    showNotice('Upload cloud', 'Uploading save to Google Drive…', true);
-    const meta = { name: 'monkeystory.sav', parents: ['appDataFolder'] };
-    const form = new FormData();
-    form.append('metadata', new Blob([JSON.stringify(meta)], { type: 'application/json' }));
-    form.append('file', new Blob([bytes], { type: 'application/octet-stream' }));
-    const existing = await driveFindSave();
-    if (!active()) return;
-    const url = existing
-      ? 'https://www.googleapis.com/upload/drive/v3/files/' + existing.id + '?uploadType=media'
-      : 'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart';
-    await driveFetch(url, { method: existing ? 'PATCH' : 'POST', body: existing ? bytes : form });
-    if (!active()) return;
-    showNotice('Upload cloud', 'Cloud save uploaded at ' + new Date().toLocaleTimeString() + '.', false);
+    showNotice('Cloud Upload', 'Reading cloud save slots...', true);
+    const ok = await driveFetchCloudSlots(active);
+    if (!ok || !active()) return;
+    wasm.settings_cloud_open_upload_target();
   } catch (e) {
     if (!active()) return;
-    showNotice('Upload cloud', 'Cloud upload failed: ' + e.message, false);
+    showNotice('Cloud Upload', 'Cloud upload failed: ' + e.message, false);
   }
 }
-async function handleCloudDownload() {
+async function handleCloudUploadCommit() {
   if (!booted) return;
   const myOp = ++cloudOpId;
   const active = () => myOp === cloudOpId && settingsPanelOpen();
-  showNotice('Download cloud', 'Connecting to Google Drive…', true);
+  const localSlot = wasm.settings_selected_slot();
+  const cloudSlot = wasm.settings_selected_cloud_slot();
+  const writeId = wasm.settings_selected_cloud_write_id();
+  const bytes = wasm.read_slot_bytes(localSlot);
+  if (!bytes || !bytes.length) {
+    showNotice('Cloud Upload', 'Local Slot ' + (localSlot + 1) + ' is empty.', false);
+    return;
+  }
+  showNotice(
+    'Cloud Upload',
+    'Uploading Local Slot ' + (localSlot + 1) + ' to Cloud Slot ' + (cloudSlot + 1) + '...',
+    true,
+  );
   try {
-    await driveSignIn();
-    if (!active()) return;
-    showNotice('Download cloud', 'Checking Google Drive…', true);
-    const found = await driveFindSave();
-    if (!active()) return;
-    if (!found) {
-      showNotice('Download cloud', 'No cloud save found yet.', false);
-      return;
+    if (writeId) {
+      await driveFetch(
+        'https://www.googleapis.com/upload/drive/v3/files/' + writeId + '?uploadType=media',
+        { method: 'PATCH', body: bytes },
+      );
+    } else {
+      const meta = { name: wasm.cloud_slot_filename(cloudSlot), parents: ['appDataFolder'] };
+      const form = new FormData();
+      form.append('metadata', new Blob([JSON.stringify(meta)], { type: 'application/json' }));
+      form.append('file', new Blob([bytes], { type: 'application/octet-stream' }));
+      await driveFetch(
+        'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart',
+        { method: 'POST', body: form },
+      );
     }
-    showNotice('Download cloud', 'Downloading cloud save…', true);
-    const r = await driveFetch('https://www.googleapis.com/drive/v3/files/' + found.id + '?alt=media');
-    const bytes = new Uint8Array(await r.arrayBuffer());
     if (!active()) return;
-    if (!wasm.bytes_are_save(bytes)) {
-      showNotice('Download cloud', 'The cloud file is not a valid save.', false);
-      return;
-    }
-    const slot = currentSlot();
-    wasm.restore_save_bytes(wasm.pack_for_restore(slot, bytes));
-    localStorage.setItem(SLOT_KEY, slot);
-    await mirrorSaves();
-    if (!active()) return;
-    reloadAfterImport(
-      'Download cloud',
-      'Cloud save downloaded into slot ' + slot + '.\nReturning to title…',
+    showNotice(
+      'Cloud Upload',
+      'Uploaded Local Slot ' + (localSlot + 1) + ' to Cloud Slot ' + (cloudSlot + 1) + ' at ' + new Date().toLocaleTimeString() + '.',
+      false,
     );
   } catch (e) {
     if (!active()) return;
-    showNotice('Download cloud', 'Cloud download failed: ' + e.message, false);
+    showNotice('Cloud Upload', 'Cloud upload failed: ' + e.message, false);
+  }
+}
+async function handleCloudDownloadFetch() {
+  if (!booted) return;
+  const myOp = ++cloudOpId;
+  const active = () => myOp === cloudOpId && settingsPanelOpen();
+  showNotice('Cloud Download', 'Connecting to Google Drive...', true);
+  try {
+    await driveSignIn();
+    if (!active()) return;
+    showNotice('Cloud Download', 'Checking cloud save slots...', true);
+    const ok = await driveFetchCloudSlots(active);
+    if (!ok || !active()) return;
+    wasm.settings_cloud_open_download_source();
+  } catch (e) {
+    if (!active()) return;
+    showNotice('Cloud Download', 'Cloud download failed: ' + e.message, false);
   }
 }
 

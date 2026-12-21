@@ -355,6 +355,21 @@ impl World {
                 bucket.sort_unstable();
             }
         }
+        // Also route the Title Screen `Load` button (slot 94) to the 3-slot
+        // chooser when interactive settings/slots are enabled: replace only
+        // its Alarm 0 code action (`get_string('Username:', ...)`) with the
+        // shell signal, keeping `action_kill_object` (target 22) and
+        // `action_sprite_set` (sprite 67) intact so the button and cursor
+        // reset identically.
+        if let Some(loader) = self.objects.iter_mut().find(|o| o.name == "Load") {
+            for ev in loader.events.as_mut_slice() {
+                if ev.group == 2 && ev.kind == 0 {
+                    if let Some(act) = ev.actions.iter_mut().find(|a| a.f0c == 7) {
+                        *act = code_action("global.ms_load_slots_open = 1;");
+                    }
+                }
+            }
+        }
         // The resolved action lists are cached per (object, group,
         // kind); the menu's Create may already be cached from the
         // boot frames. Drop the cache so the injected create/kill

@@ -603,6 +603,11 @@ pub struct World {
     /// `gmrt::settings`): the shell opens the Settings panel. The
     /// frame loop's caller polls and clears it, like `quit`.
     pub settings_requested: bool,
+    /// When `Some(0..3)`, interactive shells route `game_save` calls to
+    /// `slots::local_slot_path(&self.audio_dir, slot)` so in-game autosaves
+    /// update the active local save slot. `None` (default, headless/tests)
+    /// keeps the original filename behavior byte-identical.
+    pub active_save_slot: Option<u8>,
     /// The relative flag of the action being run (CAction+0x4c through the
     /// runner's global at 0x0058f93c). Position-taking actions add the caller's
     /// position when it is set.
@@ -743,6 +748,7 @@ impl Default for World {
             restart: false,
             quit: false,
             settings_requested: false,
+            active_save_slot: None,
             action_relative: false,
             action_checkbox: false,
             action_param_resource: false,

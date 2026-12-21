@@ -34,22 +34,24 @@
 //! presented pixels stay byte-identical. When enabled, the only
 //! instance added is the menu sibling while the menu is open.
 
+use crate::save::SaveSummary;
+
 /// What a Settings-panel click asks the shell to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsAction {
     /// Cycle presentation resolution 1x -> 2x -> Dynamic.
     CycleResolution,
-    /// Download/copy the current save slot file.
+    /// Download/copy a save slot file (via slot picker).
     ExportSave,
-    /// Import a save file (file picker / shell dialog).
+    /// Import a save file (file picker -> destination slot picker -> optional compare).
     ImportSave,
-    /// Copy a transfer code for the current slot.
+    /// Copy a transfer code for a chosen slot.
     ExportCode,
     /// Import a pasted transfer code.
     ImportCode,
-    /// Upload the current slot to the cloud app folder.
+    /// Upload a chosen local slot to a chosen cloud slot.
     CloudUpload,
-    /// Download the cloud save into the current slot.
+    /// Download a chosen cloud slot into a chosen local slot.
     CloudDownload,
     /// Close the panel (also Esc / click outside).
     Close,
@@ -59,8 +61,68 @@ pub enum SettingsAction {
     PasteFromClipboard,
     /// Decode and import the transfer code currently in `PasteCode`.
     ConfirmPasteImport,
-    /// Return from a sub-view (`CopyCode`/`PasteCode`/`Notice`) to `Main`.
+    /// Return from a sub-view (`CopyCode`/`PasteCode`/`Notice`/`SlotPicker`) to `Main`.
     BackToMain,
+    /// Open the 3-slot Save/Load chooser from the Settings main menu.
+    OpenSaveSlots,
+    /// Primary action on slot card `0..3` in `SlotPicker`.
+    PickSlot(u8),
+    /// Save the live game into local slot `0..3` (`ManageLocal`).
+    SaveToSlot(u8),
+    /// Load occupied local slot `0..3` (`ManageLocal` / `TitleLoad`).
+    LoadFromSlot(u8),
+    /// Start a new game in empty local slot `0..3` (`ManageLocal` / `TitleLoad`).
+    NewGameSlot(u8),
+    /// Open the Settings `Main` menu from the Title Screen `Load` chooser.
+    OpenSettingsFromTitle,
+    /// Keep the existing save in `Compare`.
+    CompareKeepCurrent,
+    /// Overwrite the destination slot with the incoming save in `Compare`.
+    CompareUseIncoming,
+}
+
+/// Which 3-slot chooser flow is currently active inside `SettingsView::SlotPicker`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SlotPickerFlow {
+    /// Title Screen Load button: Load occupied slot, New Game empty slot,
+    /// footer has `Settings / Cloud` and `Cancel`.
+    TitleLoad,
+    /// In-game Settings -> Save Slots: Save + Load/New on each card.
+    ManageLocal,
+    /// Choose an occupied local slot to export as a `.msav` file.
+    ExportFile,
+    /// Choose an occupied local slot to export as a transfer code.
+    ExportCode,
+    /// Choose a destination local slot for an incoming save (`source` label).
+    ImportDest { source: String },
+    /// Cloud Upload Step 1: choose an occupied local source slot.
+    CloudUploadLocal,
+    /// Cloud Upload Step 2: choose one of the 3 Google Drive cloud slots.
+    CloudUploadTarget {
+        local_slot: u8,
+        local_summary: String,
+    },
+    /// Cloud Download Step 1: choose an occupied Google Drive cloud slot.
+    CloudDownloadSource,
+}
+
+impl SlotPickerFlow {
+    pub fn is_cloud(&self) -> bool {
+        matches!(
+            self,
+            SlotPickerFlow::CloudUploadTarget { .. } | SlotPickerFlow::CloudDownloadSource
+        )
+    }
+
+    pub fn is_source_only(&self) -> bool {
+        matches!(
+            self,
+            SlotPickerFlow::ExportFile
+                | SlotPickerFlow::ExportCode
+                | SlotPickerFlow::CloudUploadLocal
+                | SlotPickerFlow::CloudDownloadSource
+        )
+    }
 }
 
 /// Which view the in-game Settings panel is currently showing.
@@ -80,6 +142,20 @@ pub enum SettingsView {
         title: String,
         body: String,
         busy: bool,
+    },
+    SlotPicker {
+        flow: SlotPickerFlow,
+        slots: [Option<SaveSummary>; 3],
+        active_slot: u8,
+        status: String,
+        now_ms: u64,
+    },
+    Compare {
+        slot: u8,
+        source: String,
+        current: SaveSummary,
+        incoming: SaveSummary,
+        now_ms: u64,
     },
 }
 
@@ -120,7 +196,11 @@ pub struct Settings {
 /// whatever box the game names, so a taller settings box is the same
 /// scroll, taller.
 pub const PANEL_W: f64 = 356.0;
-pub const PANEL_H: f64 = 300.0;
+pub const PANEL_H: f64 = 324.0;
+pub const SLOT_PANEL_W: f64 = 540.0;
+pub const SLOT_PANEL_H: f64 = 340.0;
+pub const COMPARE_PANEL_W: f64 = 540.0;
+pub const COMPARE_PANEL_H: f64 = 310.0;
 /// Generic in-game message / Load-save / NPC-chat scroll the panel
 /// paints: `Dialoger` (resource id 86; NPC dialogue resolves the name
 /// through `message_background`). NOT 87 — that is the login
@@ -133,9 +213,11 @@ pub const PANEL_BACKGROUND: u32 = 86;
 pub const TEXT_PAD_X: f64 = 24.0;
 pub const TEXT_PAD_Y: f64 = 16.0;
 /// Top of the parchment body area below the `Dialoger` top scroll roller
-/// (where `Notice` body text starts, and now where the main Settings
+/// (where `Notice` body text starts, and where the main Settings
 /// buttons and `CopyCode`/`PasteCode` boxes begin).
-pub const BODY_TOP_Y: f64 = 48.0;
+pub const BODY_TOP_Y: f64 = 50.0;
+/// Gap between main Settings action buttons.
+pub const BUTTON_GAP: f64 = 5.0;
 /// Height reserved at the panel bottom for the button strip.
 pub const BUTTON_STRIP_H: f64 = 44.0;
 /// One prompt-style button's height (`draw_box` strip buttons).
@@ -186,6 +268,7 @@ pub const MENU_ENTRY_ART_MAP: &[(i32, i32)] = &[
 /// Arial-10 record at prompt-button width).
 pub fn rows(res_label: &str) -> Vec<(String, SettingsAction)> {
     vec![
+        ("Save Slots".into(), SettingsAction::OpenSaveSlots),
         (
             format!("Resolution: {res_label}"),
             SettingsAction::CycleResolution,
@@ -200,12 +283,23 @@ pub fn rows(res_label: &str) -> Vec<(String, SettingsAction)> {
     ]
 }
 
-/// Panel rect centred on a `(w, h)` surface, clamped like the
-/// message boxes (`message_bounds`: at least 40px, at most the
-/// surface minus a 16px margin).
+/// Panel rect centred on a `(w, h)` surface for the standard Settings panel.
 pub fn panel_rect(w: f64, h: f64) -> Rect {
-    let pw = PANEL_W.min((w - 16.0).max(40.0).min(w.max(1.0)));
-    let ph = PANEL_H.min((h - 16.0).max(40.0).min(h.max(1.0)));
+    centered_rect(PANEL_W, PANEL_H, w, h)
+}
+
+/// Panel rect centred on a `(w, h)` surface sized for `view`.
+pub fn panel_rect_for(view: &SettingsView, w: f64, h: f64) -> Rect {
+    match view {
+        SettingsView::SlotPicker { .. } => centered_rect(SLOT_PANEL_W, SLOT_PANEL_H, w, h),
+        SettingsView::Compare { .. } => centered_rect(COMPARE_PANEL_W, COMPARE_PANEL_H, w, h),
+        _ => panel_rect(w, h),
+    }
+}
+
+fn centered_rect(target_w: f64, target_h: f64, w: f64, h: f64) -> Rect {
+    let pw = target_w.min((w - 16.0).max(40.0).min(w.max(1.0)));
+    let ph = target_h.min((h - 16.0).max(40.0).min(h.max(1.0)));
     Rect {
         x: (w - pw) / 2.0,
         y: (h - ph) / 2.0,
@@ -221,14 +315,102 @@ pub fn panel_rect(w: f64, h: f64) -> Rect {
 pub fn button_rect(panel: Rect, i: usize, count: usize) -> Rect {
     let w = (panel.w - 2.0 * TEXT_PAD_X).max(24.0);
     let rows_n = count.max(1) as f64;
-    let total_h = rows_n * BUTTON_H + (rows_n - 1.0) * 6.0;
+    let total_h = rows_n * BUTTON_H + (rows_n - 1.0) * BUTTON_GAP;
     let top = (panel.y + BODY_TOP_Y)
         .min(panel.y + panel.h - 12.0 - total_h)
         .max(panel.y);
     Rect {
         x: panel.x + TEXT_PAD_X,
-        y: top + i as f64 * (BUTTON_H + 6.0),
+        y: top + i as f64 * (BUTTON_H + BUTTON_GAP),
         w,
+        h: BUTTON_H,
+    }
+}
+
+/// Slot card rect inside `SettingsView::SlotPicker` (`i` in `0..3`).
+pub fn slot_card_rect(panel: Rect, i: usize) -> Rect {
+    let x = panel.x + 28.0;
+    let w = (panel.w - 56.0).max(40.0);
+    Rect {
+        x,
+        y: panel.y + 70.0 + i as f64 * 68.0,
+        w,
+        h: 62.0,
+    }
+}
+
+/// Single right-aligned action button on a slot card.
+pub fn slot_card_primary_button(card: Rect) -> Rect {
+    let bw = 96.0_f64.min((card.w - 20.0).max(24.0));
+    let bh = 24.0;
+    Rect {
+        x: card.x + card.w - 10.0 - bw,
+        y: card.y + (card.h - bh) / 2.0,
+        w: bw,
+        h: bh,
+    }
+}
+
+/// Dual right-aligned action buttons `(Save, Load/New)` for `ManageLocal`.
+pub fn slot_card_dual_buttons(card: Rect) -> (Rect, Rect) {
+    let bw = 72.0;
+    let bh = 24.0;
+    let gap = 6.0;
+    let by = card.y + (card.h - bh) / 2.0;
+    let right_x = card.x + card.w - 10.0 - bw;
+    let left_x = right_x - gap - bw;
+    (
+        Rect {
+            x: left_x,
+            y: by,
+            w: bw,
+            h: bh,
+        },
+        Rect {
+            x: right_x,
+            y: by,
+            w: bw,
+            h: bh,
+        },
+    )
+}
+
+/// Side-by-side card rect inside `SettingsView::Compare` (`side` 0 = current, 1 = incoming).
+pub fn compare_card_rect(panel: Rect, side: usize) -> Rect {
+    let gap = 16.0;
+    let w = ((panel.w - 56.0 - gap) / 2.0).max(40.0);
+    Rect {
+        x: panel.x + 28.0 + side as f64 * (w + gap),
+        y: panel.y + 72.0,
+        w,
+        h: 196.0,
+    }
+}
+
+/// Centered action button inside a `Compare` card.
+pub fn compare_use_button(card: Rect) -> Rect {
+    let bw = 112.0_f64.min((card.w - 16.0).max(24.0));
+    let bh = 24.0;
+    Rect {
+        x: card.x + (card.w - bw) / 2.0,
+        y: card.y + card.h - 32.0,
+        w: bw,
+        h: bh,
+    }
+}
+
+/// One footer button rect for `CopyCode`, `PasteCode`, `Notice`, or `SlotPicker`.
+pub fn subview_button_rect(panel: Rect, i: usize, count: usize) -> Rect {
+    let gap = 8.0;
+    let avail = (panel.w - 2.0 * TEXT_PAD_X).max(24.0);
+    let gaps = gap * count.saturating_sub(1) as f64;
+    let bw = ((avail - gaps) / count.max(1) as f64).clamp(44.0, 128.0);
+    let total = bw * count as f64 + gaps;
+    let left = panel.x + (panel.w - total) / 2.0;
+    Rect {
+        x: left + i as f64 * (bw + gap),
+        y: panel.y + panel.h - 20.0 - BUTTON_H,
+        w: bw,
         h: BUTTON_H,
     }
 }
@@ -240,22 +422,6 @@ pub fn subview_box_rect(panel: Rect) -> Rect {
         y: panel.y + BODY_TOP_Y,
         w: (panel.w - 2.0 * TEXT_PAD_X).max(24.0),
         h: (panel.h - BODY_TOP_Y - 80.0).max(40.0),
-    }
-}
-
-/// One bottom-strip button rect for `CopyCode`, `PasteCode`, or `Notice`.
-pub fn subview_button_rect(panel: Rect, i: usize, count: usize) -> Rect {
-    let gap = 8.0;
-    let avail = (panel.w - 2.0 * TEXT_PAD_X).max(24.0);
-    let gaps = gap * count.saturating_sub(1) as f64;
-    let bw = ((avail - gaps) / count.max(1) as f64).clamp(44.0, 100.0);
-    let total = bw * count as f64 + gaps;
-    let left = panel.x + (panel.w - total) / 2.0;
-    Rect {
-        x: left + i as f64 * (bw + gap),
-        y: panel.y + panel.h - 20.0 - BUTTON_H,
-        w: bw,
-        h: BUTTON_H,
     }
 }
 
@@ -294,17 +460,66 @@ impl Settings {
     }
 
     /// Return to `Main` from a sub-view (leaving the panel open), or close
-    /// the panel from `Main`. Returns `true` if the panel remains open.
+    /// the panel from `Main` / `TitleLoad`. `Compare` requires an explicit
+    /// Keep/Use button click and ignores Esc. Returns `true` if open.
     pub fn back_or_close(&mut self) -> bool {
         if !self.is_open() {
             return false;
         }
-        if self.view != SettingsView::Main {
-            self.view = SettingsView::Main;
-            true
-        } else {
-            self.close();
-            false
+        match &self.view {
+            SettingsView::Compare { .. } => true,
+            SettingsView::SlotPicker {
+                flow: SlotPickerFlow::TitleLoad,
+                ..
+            }
+            | SettingsView::Main => {
+                self.close();
+                false
+            }
+            _ => {
+                self.view = SettingsView::Main;
+                true
+            }
+        }
+    }
+
+    pub fn show_slot_picker(
+        &mut self,
+        flow: SlotPickerFlow,
+        slots: [Option<SaveSummary>; 3],
+        active_slot: u8,
+        status: impl Into<String>,
+        now_ms: u64,
+    ) {
+        if self.enabled {
+            self.open = true;
+            self.view = SettingsView::SlotPicker {
+                flow,
+                slots,
+                active_slot,
+                status: status.into(),
+                now_ms,
+            };
+        }
+    }
+
+    pub fn show_compare(
+        &mut self,
+        slot: u8,
+        source: impl Into<String>,
+        current: SaveSummary,
+        incoming: SaveSummary,
+        now_ms: u64,
+    ) {
+        if self.enabled {
+            self.open = true;
+            self.view = SettingsView::Compare {
+                slot,
+                source: source.into(),
+                current,
+                incoming,
+                now_ms,
+            };
         }
     }
 
@@ -387,7 +602,7 @@ impl Settings {
         if !self.is_open() {
             return None;
         }
-        let panel = panel_rect(w, h);
+        let panel = panel_rect_for(&self.view, w, h);
         match &self.view {
             SettingsView::Main => {
                 let all = rows(&self.res_label);
@@ -451,6 +666,73 @@ impl Settings {
                 }
                 None
             }
+            SettingsView::SlotPicker { flow, slots, .. } => {
+                let is_title = matches!(flow, SlotPickerFlow::TitleLoad);
+                let is_manage = matches!(flow, SlotPickerFlow::ManageLocal);
+                let is_source_only = flow.is_source_only();
+                for i in 0..3 {
+                    let card = slot_card_rect(panel, i);
+                    let occupied = slots[i].is_some();
+                    if is_manage {
+                        let (save_r, second_r) = slot_card_dual_buttons(card);
+                        if save_r.contains(px, py) {
+                            return Some(SettingsAction::SaveToSlot(i as u8));
+                        }
+                        if second_r.contains(px, py) {
+                            return Some(if occupied {
+                                SettingsAction::LoadFromSlot(i as u8)
+                            } else {
+                                SettingsAction::NewGameSlot(i as u8)
+                            });
+                        }
+                    } else if is_source_only && !occupied {
+                        continue;
+                    } else if slot_card_primary_button(card).contains(px, py) {
+                        if is_title {
+                            return Some(if occupied {
+                                SettingsAction::LoadFromSlot(i as u8)
+                            } else {
+                                SettingsAction::NewGameSlot(i as u8)
+                            });
+                        }
+                        return Some(SettingsAction::PickSlot(i as u8));
+                    }
+                }
+                if is_title {
+                    if subview_button_rect(panel, 0, 2).contains(px, py) {
+                        self.view = SettingsView::Main;
+                        return Some(SettingsAction::OpenSettingsFromTitle);
+                    }
+                    if subview_button_rect(panel, 1, 2).contains(px, py) {
+                        self.close();
+                        return Some(SettingsAction::Close);
+                    }
+                    if !panel.contains(px, py) {
+                        self.close();
+                        return Some(SettingsAction::Close);
+                    }
+                } else {
+                    if subview_button_rect(panel, 0, 1).contains(px, py) {
+                        self.view = SettingsView::Main;
+                        return Some(SettingsAction::BackToMain);
+                    }
+                    if !panel.contains(px, py) {
+                        self.close();
+                        return Some(SettingsAction::Close);
+                    }
+                }
+                None
+            }
+            SettingsView::Compare { .. } => {
+                if compare_use_button(compare_card_rect(panel, 0)).contains(px, py) {
+                    return Some(SettingsAction::CompareKeepCurrent);
+                }
+                if compare_use_button(compare_card_rect(panel, 1)).contains(px, py) {
+                    return Some(SettingsAction::CompareUseIncoming);
+                }
+                // Explicit choice required: outside clicks are ignored.
+                None
+            }
         }
     }
 
@@ -474,7 +756,7 @@ mod tests {
     #[test]
     fn panel_is_the_load_box_width() {
         let p = panel_rect(640.0, 480.0);
-        assert_eq!((p.w, p.h), (356.0, 300.0));
+        assert_eq!((p.w, p.h), (356.0, 324.0));
         assert!((p.x - (640.0 - p.w) / 2.0).abs() < 0.01);
         assert!((p.y - (480.0 - p.h) / 2.0).abs() < 0.01);
     }
@@ -485,7 +767,7 @@ mod tests {
         s.open();
         let p = panel_rect(640.0, 480.0);
         let all = rows("Dynamic");
-        assert_eq!(all.len(), 8);
+        assert_eq!(all.len(), 9);
         for (i, (label, _)) in all.iter().enumerate() {
             let r = button_rect(p, i, all.len());
             assert!(
@@ -493,14 +775,19 @@ mod tests {
                 "button {i} ({label}) escapes the panel: {r:?} in {p:?}"
             );
         }
+        let slots = button_rect(p, 0, all.len());
+        assert_eq!(
+            s.click(slots.x + 1.0, slots.y + 1.0, 640.0, 480.0),
+            Some(SettingsAction::OpenSaveSlots)
+        );
         // Resolution stays open; Close closes; outside click closes.
-        let res = button_rect(p, 0, all.len());
+        let res = button_rect(p, 1, all.len());
         assert_eq!(
             s.click(res.x + 1.0, res.y + 1.0, 640.0, 480.0),
             Some(SettingsAction::CycleResolution)
         );
         assert!(s.is_open());
-        let close = button_rect(p, 7, all.len());
+        let close = button_rect(p, 8, all.len());
         assert_eq!(
             s.click(close.x + 1.0, close.y + 1.0, 640.0, 480.0),
             Some(SettingsAction::Close)
@@ -517,16 +804,15 @@ mod tests {
         s.open();
         let p = panel_rect(640.0, 480.0);
         let all = rows("Dynamic");
-        // Rows 1..=6 are the save/code/cloud data actions (0 resolution,
-        // 7 Close). Resolution already stays open; Close is the only
-        // button that dismisses.
+        // Rows 2..=7 are the save/code/cloud data actions (0 slots,
+        // 1 resolution, 8 Close).
         let data_rows = [
-            (1, SettingsAction::ExportSave),
-            (2, SettingsAction::ImportSave),
-            (3, SettingsAction::ExportCode),
-            (4, SettingsAction::ImportCode),
-            (5, SettingsAction::CloudUpload),
-            (6, SettingsAction::CloudDownload),
+            (2, SettingsAction::ExportSave),
+            (3, SettingsAction::ImportSave),
+            (4, SettingsAction::ExportCode),
+            (5, SettingsAction::ImportCode),
+            (6, SettingsAction::CloudUpload),
+            (7, SettingsAction::CloudDownload),
         ];
         for (i, expected) in data_rows {
             s.open();
@@ -647,5 +933,99 @@ mod tests {
         s.show_notice("Export", "Done", false);
         assert_eq!(s.click(2.0, 2.0, 640.0, 480.0), Some(SettingsAction::Close));
         assert!(!s.is_open());
+    }
+
+    #[test]
+    fn slot_picker_and_compare_geometry_and_modal_rules() {
+        let mut s = Settings::new(true, "Dynamic");
+        let sum = SaveSummary {
+            name: "Alpha".into(),
+            level: 10,
+            mesos: 500,
+            job: "Monkey".into(),
+            exp: 120,
+            room: 1,
+            saved_at_ms: 1_000_000,
+        };
+        let slots = [Some(sum.clone()), None, None];
+
+        // TitleLoad: occupied -> Load, empty -> New Game, footer -> Settings/Cloud & Cancel.
+        s.show_slot_picker(SlotPickerFlow::TitleLoad, slots.clone(), 0, "", 2_000_000);
+        let sp = panel_rect_for(&s.view, 640.0, 480.0);
+        for i in 0..3 {
+            let c = slot_card_rect(sp, i);
+            assert!(
+                c.x >= sp.x && c.y >= sp.y && c.x + c.w <= sp.x + sp.w && c.y + c.h <= sp.y + sp.h
+            );
+        }
+        let b0 = slot_card_primary_button(slot_card_rect(sp, 0));
+        let b1 = slot_card_primary_button(slot_card_rect(sp, 1));
+        assert_eq!(
+            s.click(b0.x + 1.0, b0.y + 1.0, 640.0, 480.0),
+            Some(SettingsAction::LoadFromSlot(0))
+        );
+        assert_eq!(
+            s.click(b1.x + 1.0, b1.y + 1.0, 640.0, 480.0),
+            Some(SettingsAction::NewGameSlot(1))
+        );
+        let settings_btn = subview_button_rect(sp, 0, 2);
+        assert_eq!(
+            s.click(settings_btn.x + 1.0, settings_btn.y + 1.0, 640.0, 480.0),
+            Some(SettingsAction::OpenSettingsFromTitle)
+        );
+        assert_eq!(s.view, SettingsView::Main);
+
+        // TitleLoad Esc closes.
+        s.show_slot_picker(SlotPickerFlow::TitleLoad, slots.clone(), 0, "", 2_000_000);
+        assert!(!s.back_or_close());
+        assert!(!s.is_open());
+
+        // ManageLocal: Save + Load on occupied, Save + New on empty.
+        s.show_slot_picker(SlotPickerFlow::ManageLocal, slots.clone(), 0, "", 2_000_000);
+        let (sv0, ld0) = slot_card_dual_buttons(slot_card_rect(sp, 0));
+        let (sv1, nw1) = slot_card_dual_buttons(slot_card_rect(sp, 1));
+        assert_eq!(
+            s.click(sv0.x + 1.0, sv0.y + 1.0, 640.0, 480.0),
+            Some(SettingsAction::SaveToSlot(0))
+        );
+        assert_eq!(
+            s.click(ld0.x + 1.0, ld0.y + 1.0, 640.0, 480.0),
+            Some(SettingsAction::LoadFromSlot(0))
+        );
+        assert_eq!(
+            s.click(sv1.x + 1.0, sv1.y + 1.0, 640.0, 480.0),
+            Some(SettingsAction::SaveToSlot(1))
+        );
+        assert_eq!(
+            s.click(nw1.x + 1.0, nw1.y + 1.0, 640.0, 480.0),
+            Some(SettingsAction::NewGameSlot(1))
+        );
+
+        // Source-only flow ignores empty slots.
+        s.show_slot_picker(SlotPickerFlow::CloudDownloadSource, slots, 0, "", 2_000_000);
+        assert_eq!(
+            s.click(b0.x + 1.0, b0.y + 1.0, 640.0, 480.0),
+            Some(SettingsAction::PickSlot(0))
+        );
+        assert_eq!(s.click(b1.x + 1.0, b1.y + 1.0, 640.0, 480.0), None);
+        assert!(s.back_or_close());
+        assert_eq!(s.view, SettingsView::Main);
+
+        // Compare ignores outside click and Esc; explicit buttons win.
+        s.show_compare(0, "SAVE CODE", sum.clone(), sum, 2_000_000);
+        let cp = panel_rect_for(&s.view, 640.0, 480.0);
+        assert_eq!(s.click(2.0, 2.0, 640.0, 480.0), None);
+        assert!(s.back_or_close());
+        assert!(matches!(s.view, SettingsView::Compare { .. }));
+        let keep = compare_use_button(compare_card_rect(cp, 0));
+        let take = compare_use_button(compare_card_rect(cp, 1));
+        assert_eq!(
+            s.click(keep.x + 1.0, keep.y + 1.0, 640.0, 480.0),
+            Some(SettingsAction::CompareKeepCurrent)
+        );
+        assert_eq!(
+            s.click(take.x + 1.0, take.y + 1.0, 640.0, 480.0),
+            Some(SettingsAction::CompareUseIncoming)
+        );
     }
 }

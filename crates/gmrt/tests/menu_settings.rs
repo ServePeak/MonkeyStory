@@ -94,3 +94,35 @@ fn settings_entry_spawns_with_menu_and_signals_on_click() {
         "the alarm closed the menu panel like quit does"
     );
 }
+
+#[test]
+fn title_load_button_signals_slot_picker_when_enabled() {
+    let game = common::game();
+    let title_slot = *game.room_order.first().expect("title slot") as usize;
+    let room = game.rooms[title_slot].as_ref().expect("title room");
+    let mut w = mkboot::booted_world(&game, room).expect("world");
+    w.current_room = Some(title_slot as i32);
+    w.enable_settings_menu();
+    mkboot::start(&mut w, room).expect("start");
+    w.audio = Box::new(gmsnd::backend::NullBackend::new());
+    let mut rec = Recording::default();
+    let size = (w.room_width, w.room_height);
+    for _ in 0..3 {
+        frame(&mut w, &mut rec, &Input::empty(), size).expect("frame");
+    }
+    let loader = w
+        .live()
+        .find(|i| w.objects[i.object].name == "Load")
+        .map(|i| i.id)
+        .expect("Load button");
+    click(&mut w, &mut rec, loader);
+    for _ in 0..25 {
+        frame(&mut w, &mut rec, &Input::empty(), size).expect("alarm frame");
+    }
+    assert_eq!(
+        w.globals.get("ms_load_slots_open"),
+        Some(&Value::Real(1.0)),
+        "clicking Title Load with settings enabled signals ms_load_slots_open"
+    );
+    assert!(!w.dialog_pending(), "no Username prompt opened");
+}

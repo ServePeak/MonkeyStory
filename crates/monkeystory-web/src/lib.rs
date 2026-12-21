@@ -275,6 +275,7 @@ mod shell {
             audio: &mut Option<Box<dyn gmrt::audio::Backend>>,
             host: &WebHost,
             load: Option<(gmrt::save::Save, u32)>,
+            active_save_slot: u8,
         ) -> Result<Scene, Box<dyn std::error::Error>> {
             let room = game
                 .rooms
@@ -284,6 +285,7 @@ mod shell {
                 .clone();
             let mut world = mkboot::world_with(game, &room, carried)?;
             world.current_room = Some(slot as i32);
+            world.active_save_slot = Some(active_save_slot);
             if let Some(draw) = draw {
                 world.draw.state = draw;
             }
@@ -398,6 +400,7 @@ mod shell {
             first_boot: bool,
             audio: &mut Option<Box<dyn gmrt::audio::Backend>>,
             host: &WebHost,
+            active_save_slot: u8,
         ) -> bool {
             let pending = self.world.pending_load.take();
             let loaded = pending.filter(|save| save.room == slot as i32);
@@ -422,6 +425,7 @@ mod shell {
                     audio,
                     host,
                     Some((save, self.world.rng)),
+                    active_save_slot,
                 )
             } else {
                 // The runner's restart (`FUN_0053e270(1)` -> `FUN_0053e404`)
@@ -458,6 +462,7 @@ mod shell {
                     audio,
                     host,
                     None,
+                    active_save_slot,
                 )
             };
             match next {
@@ -546,6 +551,18 @@ mod shell {
         frozen_base: Option<Vec<u8>>,
         /// Reusable RGBA present buffer.
         rgba: Vec<u8>,
+        /// Active local save slot (0..3), mirrored to `monkeystory-active-slot.txt`.
+        active_slot: u8,
+        /// State shared across multi-step slot/cloud/compare flows.
+        selected_local_slot: u8,
+        selected_cloud_slot: u8,
+        selected_cloud_write_id: String,
+        last_copy_code: String,
+        pending_import_bytes: Option<Vec<u8>>,
+        pending_import_summary: Option<gmrt::save::SaveSummary>,
+        pending_import_source: String,
+        pending_import_slot: u8,
+        cloud_bank: gmrt::slots::CloudSlotBank,
     }
 
     impl App {
@@ -577,10 +594,23 @@ mod shell {
                 presented_once: false,
                 frozen_base: None,
                 rgba: Vec::new(),
+                active_slot: 0,
+                selected_local_slot: 0,
+                selected_cloud_slot: 0,
+                selected_cloud_write_id: String::new(),
+                last_copy_code: String::new(),
+                pending_import_bytes: None,
+                pending_import_summary: None,
+                pending_import_source: String::new(),
+                pending_import_slot: 0,
+                cloud_bank: gmrt::slots::CloudSlotBank::default(),
             }
         }
 
         fn boot(&mut self, files: &HashMap<String, Arc<[u8]>>) -> Result<(), String> {
+            let dir = gmrt::world::persistent_data_dir();
+            gmrt::slots::migrate_legacy_save_if_needed(&dir);
+            self.active_slot = gmrt::slots::active_slot(&dir);
             let read = |path: &str| files.get(path).map(Arc::clone);
             let mut game = mkboot::tree::load_tree_from(&read).map_err(|e| e.to_string())?;
             let mut textures: gmgfx::texture::SpriteTable = mkboot::textures(&game).into();
@@ -608,6 +638,7 @@ mod shell {
                 &mut audio,
                 &self.host,
                 None,
+                self.active_slot,
             )
             .map_err(|e| e.to_string())?;
             self.audio = audio;
@@ -633,6 +664,399 @@ mod shell {
 
         fn surface_size(&self) -> (u32, u32) {
             self.scene.as_ref().map(|s| s.surface).unwrap_or((640, 480))
+        }
+
+        fn is_on_title(&self) -> bool {
+            let (Some(game), Some(scene)) = (self.game.as_ref(), self.scene.as_ref()) else {
+                return true;
+            };
+            let first = game.room_order.first().copied().unwrap_or(0) as usize;
+            if scene.slot == first {
+                return true;
+            }
+            game.rooms
+                .get(scene.slot)
+                .and_then(|r| r.as_ref())
+                .map(|r| r.name == "Monkey Story" || r.name == "Inputname")
+                .unwrap_or(false)
+        }
+
+        fn open_local_slot_picker(
+            &mut self,
+            flow: gmrt::settings::SlotPickerFlow,
+            status: impl Into<String>,
+        ) {
+            let dir = gmrt::world::persistent_data_dir();
+            let summaries = gmrt::slots::read_local_summaries(&dir);
+            let now = gmrt::save::wall_now_ms();
+            self.settings
+                .show_slot_picker(flow, summaries, self.active_slot, status, now);
+        }
+
+        fn save_live_to_slot(&mut self, slot: u8) -> Result<(), String> {
+            let Some(scene) = self.scene.as_mut() else {
+                return Err("No active game session.".into());
+            };
+            let save = scene.world.capture_save();
+            let bytes = gmrt::save::to_bytes(&save);
+            let dir = gmrt::world::persistent_data_dir();
+            gmrt::slots::write_local_slot(&dir, slot, &bytes).map_err(|e| e.to_string())?;
+            gmrt::slots::set_active_slot(&dir, slot);
+            self.active_slot = slot;
+            scene.world.active_save_slot = Some(slot);
+            Ok(())
+        }
+
+        fn load_local_slot_live(&mut self, slot: u8) -> Result<(), String> {
+            let dir = gmrt::world::persistent_data_dir();
+            let Some(bytes) = gmrt::slots::read_local_slot(&dir, slot) else {
+                return Err(format!("Slot {} is empty.", slot + 1));
+            };
+            let Some(save) = gmrt::save::from_bytes(&bytes) else {
+                return Err(format!("Slot {} is corrupted.", slot + 1));
+            };
+            let (Some(game), Some(assets), Some(scene)) = (
+                self.game.as_ref(),
+                self.assets.as_ref(),
+                self.scene.as_mut(),
+            ) else {
+                return Err("Game not ready.".into());
+            };
+            if save.game_id != scene.world.game_id {
+                return Err("That save is for a different game version.".into());
+            }
+            let target = save.room;
+            if target < 0 || !scene.world.room_order.contains(&target) {
+                return Err("That save points to an invalid room.".into());
+            }
+            gmrt::slots::set_active_slot(&dir, slot);
+            self.active_slot = slot;
+            scene.world.pending_load = Some(save);
+            let mut audio = self.audio.take();
+            let ok = scene.handover(
+                game,
+                assets,
+                target as usize,
+                false,
+                &mut audio,
+                &self.host,
+                slot,
+            );
+            self.audio = audio;
+            if !ok {
+                return Err(format!("Failed to load Slot {}.", slot + 1));
+            }
+            self.clear_input();
+            self.settings.close();
+            self.frozen_base = None;
+            self.next_step_ms = 0.0;
+            Ok(())
+        }
+
+        fn start_new_game_in_slot(&mut self, slot: u8) -> Result<(), String> {
+            let dir = gmrt::world::persistent_data_dir();
+            gmrt::slots::set_active_slot(&dir, slot);
+            self.active_slot = slot;
+            let (Some(game), Some(assets), Some(scene)) = (
+                self.game.as_ref(),
+                self.assets.as_ref(),
+                self.scene.as_mut(),
+            ) else {
+                return Err("Game not ready.".into());
+            };
+            let first = game.room_order.first().copied().unwrap_or(0) as usize;
+            let inputname = game
+                .rooms
+                .iter()
+                .position(|r| r.as_ref().map(|r| r.name == "Inputname").unwrap_or(false))
+                .ok_or("Inputname room not found.")?;
+            let mut audio = self.audio.take();
+            if scene.slot != first {
+                // Clean restart through the Title room first so persistent
+                // HUD drops and Prep/cursorobject initialize freshly.
+                let _ = scene.handover(game, assets, first, true, &mut audio, &self.host, slot);
+            }
+            let ok = scene.handover(game, assets, inputname, false, &mut audio, &self.host, slot);
+            self.audio = audio;
+            if !ok {
+                return Err("Failed to start new game.".into());
+            }
+            self.clear_input();
+            self.settings.close();
+            self.frozen_base = None;
+            self.next_step_ms = 0.0;
+            Ok(())
+        }
+
+        fn begin_import_bytes(&mut self, bytes: Vec<u8>, source: String) -> Result<(), String> {
+            let Some(summary) = gmrt::save::SaveSummary::from_bytes(&bytes, 0) else {
+                return Err("That is not a valid MonkeyStory save.".into());
+            };
+            self.pending_import_bytes = Some(bytes);
+            self.pending_import_summary = Some(summary);
+            self.pending_import_source = source.clone();
+            self.open_local_slot_picker(gmrt::settings::SlotPickerFlow::ImportDest { source }, "");
+            Ok(())
+        }
+
+        fn commit_import_to_slot(&mut self, slot: u8, bytes: Vec<u8>) -> Result<(), String> {
+            let dir = gmrt::world::persistent_data_dir();
+            gmrt::slots::write_local_slot(&dir, slot, &bytes).map_err(|e| e.to_string())?;
+            let on_title = self.is_on_title();
+            if !on_title && slot == self.active_slot && self.load_local_slot_live(slot).is_ok() {
+                return Ok(());
+            }
+            if on_title {
+                self.open_local_slot_picker(
+                    gmrt::settings::SlotPickerFlow::TitleLoad,
+                    format!("Imported into Slot {}. Click Load to play!", slot + 1),
+                );
+            } else {
+                self.settings.show_notice(
+                    "Import complete",
+                    format!("Saved to Slot {}. Use Save Slots to load it.", slot + 1),
+                    false,
+                );
+            }
+            Ok(())
+        }
+
+        fn handle_settings_click(&mut self, x: f64, y: f64) -> u8 {
+            use gmrt::settings::{SettingsAction, SettingsView, SlotPickerFlow};
+            if !self.settings.is_open() {
+                return 0;
+            }
+            let (w, h) = self.surface_size();
+            let flow_before = match &self.settings.view {
+                SettingsView::SlotPicker { flow, .. } => Some(flow.clone()),
+                _ => None,
+            };
+            let action = self.settings.click(x, y, w as f64, h as f64);
+            if !self.settings.is_open() {
+                self.next_step_ms = 0.0;
+            }
+            let Some(action) = action else {
+                return 0;
+            };
+            match action {
+                SettingsAction::CycleResolution => 1,
+                SettingsAction::OpenSaveSlots => {
+                    let flow = if self.is_on_title() {
+                        SlotPickerFlow::TitleLoad
+                    } else {
+                        SlotPickerFlow::ManageLocal
+                    };
+                    self.open_local_slot_picker(flow, "");
+                    0
+                }
+                SettingsAction::SaveToSlot(slot) => {
+                    match self.save_live_to_slot(slot) {
+                        Ok(()) => self.open_local_slot_picker(
+                            SlotPickerFlow::ManageLocal,
+                            format!("Saved to Slot {}!", slot + 1),
+                        ),
+                        Err(e) => self.open_local_slot_picker(
+                            SlotPickerFlow::ManageLocal,
+                            format!("Save failed: {e}"),
+                        ),
+                    }
+                    0
+                }
+                SettingsAction::LoadFromSlot(slot) => {
+                    if let Err(e) = self.load_local_slot_live(slot) {
+                        self.settings.show_notice("Load failed", e, false);
+                    }
+                    0
+                }
+                SettingsAction::NewGameSlot(slot) => {
+                    if let Err(e) = self.start_new_game_in_slot(slot) {
+                        self.settings.show_notice("New Game failed", e, false);
+                    }
+                    0
+                }
+                SettingsAction::OpenSettingsFromTitle => 0,
+                SettingsAction::ExportSave => {
+                    self.open_local_slot_picker(SlotPickerFlow::ExportFile, "");
+                    0
+                }
+                SettingsAction::ExportCode => {
+                    self.open_local_slot_picker(SlotPickerFlow::ExportCode, "");
+                    0
+                }
+                SettingsAction::ImportSave => 3,
+                SettingsAction::ImportCode => {
+                    self.settings
+                        .show_paste_code("", "Press Ctrl+V / Cmd+V or click Paste.");
+                    5
+                }
+                SettingsAction::CloudUpload => {
+                    self.open_local_slot_picker(SlotPickerFlow::CloudUploadLocal, "");
+                    0
+                }
+                SettingsAction::CloudDownload => 7,
+                SettingsAction::Close => 8,
+                SettingsAction::CopyCodeAgain => 9,
+                SettingsAction::PasteFromClipboard => 10,
+                SettingsAction::ConfirmPasteImport => {
+                    let text = self.settings.paste_input().to_string();
+                    let Some(bytes) = gmrt::save::import_code(&text) else {
+                        self.settings
+                            .set_status("That code is not valid (corrupted or truncated?).");
+                        return 0;
+                    };
+                    if let Err(e) = self.begin_import_bytes(bytes, "SAVE CODE".into()) {
+                        self.settings.set_status(e);
+                    }
+                    0
+                }
+                SettingsAction::BackToMain => 12,
+                SettingsAction::PickSlot(slot) => {
+                    let Some(flow) = flow_before else {
+                        return 0;
+                    };
+                    let dir = gmrt::world::persistent_data_dir();
+                    match flow {
+                        SlotPickerFlow::ExportFile => {
+                            self.selected_local_slot = slot;
+                            2
+                        }
+                        SlotPickerFlow::ExportCode => {
+                            let Some(bytes) = gmrt::slots::read_local_slot(&dir, slot) else {
+                                return 0;
+                            };
+                            let Some(code) = gmrt::save::export_code(&bytes) else {
+                                self.settings.show_notice(
+                                    "Copy transfer code",
+                                    format!("Could not encode Slot {}.", slot + 1),
+                                    false,
+                                );
+                                return 0;
+                            };
+                            self.selected_local_slot = slot;
+                            self.last_copy_code = code.clone();
+                            self.settings.show_copy_code(code, "Copying...");
+                            4
+                        }
+                        SlotPickerFlow::CloudUploadLocal => {
+                            if gmrt::slots::read_local_slot(&dir, slot).is_none() {
+                                return 0;
+                            }
+                            self.selected_local_slot = slot;
+                            6
+                        }
+                        SlotPickerFlow::CloudUploadTarget { local_slot, .. } => {
+                            self.selected_local_slot = local_slot;
+                            self.selected_cloud_slot = slot;
+                            self.selected_cloud_write_id = self
+                                .cloud_bank
+                                .write_ids
+                                .get(slot as usize)
+                                .and_then(|o| o.clone())
+                                .unwrap_or_default();
+                            13
+                        }
+                        SlotPickerFlow::CloudDownloadSource => {
+                            let Some(bytes) = self
+                                .cloud_bank
+                                .bytes
+                                .get(slot as usize)
+                                .and_then(|o| o.clone())
+                            else {
+                                return 0;
+                            };
+                            let fallback_ms = self
+                                .cloud_bank
+                                .summaries
+                                .get(slot as usize)
+                                .and_then(|s| s.as_ref())
+                                .map(|s| s.saved_at_ms)
+                                .unwrap_or(0);
+                            let Some(summary) =
+                                gmrt::save::SaveSummary::from_bytes(&bytes, fallback_ms)
+                            else {
+                                self.settings.show_notice(
+                                    "Cloud Download",
+                                    format!("Cloud Slot {} is not a valid save.", slot + 1),
+                                    false,
+                                );
+                                return 0;
+                            };
+                            let source = format!("CLOUD SLOT {}", slot + 1);
+                            self.pending_import_bytes = Some(bytes);
+                            self.pending_import_summary = Some(summary);
+                            self.pending_import_source = source.clone();
+                            self.open_local_slot_picker(SlotPickerFlow::ImportDest { source }, "");
+                            0
+                        }
+                        SlotPickerFlow::ImportDest { source } => {
+                            let Some(bytes) = self.pending_import_bytes.clone() else {
+                                self.settings.view = SettingsView::Main;
+                                return 0;
+                            };
+                            let Some(incoming) = self.pending_import_summary.clone() else {
+                                self.settings.view = SettingsView::Main;
+                                return 0;
+                            };
+                            if let Some(existing_bytes) = gmrt::slots::read_local_slot(&dir, slot) {
+                                let current = gmrt::save::SaveSummary::from_bytes(
+                                    &existing_bytes,
+                                    gmrt::save::file_mtime_ms(&gmrt::slots::local_slot_path(
+                                        &dir, slot,
+                                    )),
+                                )
+                                .unwrap_or_default();
+                                self.pending_import_slot = slot;
+                                self.settings.show_compare(
+                                    slot,
+                                    source,
+                                    current,
+                                    incoming,
+                                    gmrt::save::wall_now_ms(),
+                                );
+                            } else {
+                                self.pending_import_bytes = None;
+                                self.pending_import_summary = None;
+                                if let Err(e) = self.commit_import_to_slot(slot, bytes) {
+                                    self.settings.show_notice("Import failed", e, false);
+                                }
+                            }
+                            0
+                        }
+                        _ => 0,
+                    }
+                }
+                SettingsAction::CompareKeepCurrent => {
+                    let slot = self.pending_import_slot;
+                    self.pending_import_bytes = None;
+                    self.pending_import_summary = None;
+                    if self.is_on_title() {
+                        self.open_local_slot_picker(
+                            SlotPickerFlow::TitleLoad,
+                            format!("Kept existing Slot {} save.", slot + 1),
+                        );
+                    } else {
+                        self.settings.show_notice(
+                            "Import cancelled",
+                            format!("Kept existing Slot {} save.", slot + 1),
+                            false,
+                        );
+                    }
+                    0
+                }
+                SettingsAction::CompareUseIncoming => {
+                    let slot = self.pending_import_slot;
+                    let bytes = self.pending_import_bytes.take();
+                    self.pending_import_summary = None;
+                    if let Some(bytes) = bytes {
+                        if let Err(e) = self.commit_import_to_slot(slot, bytes) {
+                            self.settings.show_notice("Import failed", e, false);
+                        }
+                    } else {
+                        self.settings.view = SettingsView::Main;
+                    }
+                    0
+                }
+            }
         }
 
         /// Drop every held/edge key and mouse button (blur / handover reset).
@@ -741,7 +1165,7 @@ mod shell {
                 // Pass-23 pre-raster skip, armed only with no message open
                 // (mobile/desktop parity; the overlay paints into the
                 // canvas after the frame, outside the signature).
-                scene.world.skip_signature = !self.host.open();
+                scene.world.skip_signature = !self.host.open() && !self.settings.is_open();
                 let target = scene.step(&input);
                 let restart = scene.world.restart;
                 let quit = scene.world.quit;
@@ -764,13 +1188,29 @@ mod shell {
                     if game.rooms.get(slot).and_then(|r| r.as_ref()).is_none() {
                         // Empty slot: skip (desktop/mobile behaviour).
                     } else {
-                        if scene.handover(game, assets, slot, false, &mut audio, &self.host) {
+                        if scene.handover(
+                            game,
+                            assets,
+                            slot,
+                            false,
+                            &mut audio,
+                            &self.host,
+                            self.active_slot,
+                        ) {
                             handover_happened = true;
                         }
                     }
                 } else if restart {
                     let first = game.room_order.first().copied().unwrap_or(0) as usize;
-                    if scene.handover(game, assets, first, true, &mut audio, &self.host) {
+                    if scene.handover(
+                        game,
+                        assets,
+                        first,
+                        true,
+                        &mut audio,
+                        &self.host,
+                        self.active_slot,
+                    ) {
                         handover_happened = true;
                     }
                 }
@@ -841,6 +1281,24 @@ mod shell {
                         .globals
                         .insert("ms_settings_open".into(), gmvm::value::Value::Real(0.0));
                     self.settings.open();
+                }
+            }
+            if let Some(gmvm::value::Value::Real(n)) = scene.world.globals.get("ms_load_slots_open")
+            {
+                if *n != 0.0 {
+                    scene
+                        .world
+                        .globals
+                        .insert("ms_load_slots_open".into(), gmvm::value::Value::Real(0.0));
+                    let dir = gmrt::world::persistent_data_dir();
+                    let summaries = gmrt::slots::read_local_summaries(&dir);
+                    self.settings.show_slot_picker(
+                        gmrt::settings::SlotPickerFlow::TitleLoad,
+                        summaries,
+                        self.active_slot,
+                        "",
+                        gmrt::save::wall_now_ms(),
+                    );
                 }
             }
             let message_open = self.host.open();
@@ -1100,40 +1558,153 @@ mod shell {
         with_app(|app| app.settings.res_label = label.to_string());
     }
 
-    /// Panel click at surface coords → action id the page executes:
-    /// 0 none, 1 cycle-resolution, 2 export-save, 3 import-save,
-    /// 4 export-code, 5 import-code, 6 cloud-upload,
-    /// 7 cloud-download, 8 close, 9 copy-code-again,
-    /// 10 paste-from-clipboard, 11 confirm-paste-import, 12 back-to-main.
-    /// Mirrors `gmrt::settings::SettingsAction`.
+    /// Feed the browser's `Date.now()` wall clock into `gmrt::save` so
+    /// saved timestamps and relative age strings work on wasm32.
+    #[wasm_bindgen]
+    pub fn set_wall_clock_ms(ms: f64) {
+        if ms.is_finite() && ms > 0.0 {
+            gmrt::save::set_wall_clock_ms(ms as u64);
+        }
+    }
+
+    #[wasm_bindgen]
+    pub fn read_slot_bytes(slot: u8) -> Vec<u8> {
+        gmrt::slots::read_local_slot(&gmrt::world::persistent_data_dir(), slot).unwrap_or_default()
+    }
+
+    #[wasm_bindgen]
+    pub fn save_slot_filename(slot: u8) -> String {
+        format!("monkeystory_slot{}.msav", (slot as usize).min(2) + 1)
+    }
+
+    #[wasm_bindgen]
+    pub fn cloud_slot_filename(slot: u8) -> String {
+        gmrt::slots::cloud_slot_name(slot).to_string()
+    }
+
+    #[wasm_bindgen]
+    pub fn settings_selected_slot() -> u8 {
+        with_app(|app| app.selected_local_slot).unwrap_or(0)
+    }
+
+    #[wasm_bindgen]
+    pub fn settings_selected_cloud_slot() -> u8 {
+        with_app(|app| app.selected_cloud_slot).unwrap_or(0)
+    }
+
+    #[wasm_bindgen]
+    pub fn settings_selected_cloud_write_id() -> String {
+        with_app(|app| app.selected_cloud_write_id.clone()).unwrap_or_default()
+    }
+
+    #[wasm_bindgen]
+    pub fn settings_last_copy_code() -> String {
+        with_app(|app| app.last_copy_code.clone()).unwrap_or_default()
+    }
+
+    #[wasm_bindgen]
+    pub fn settings_begin_import_bytes(bytes: &[u8], source: &str) -> String {
+        with_app(
+            |app| match app.begin_import_bytes(bytes.to_vec(), source.to_string()) {
+                Ok(()) => String::new(),
+                Err(e) => e,
+            },
+        )
+        .unwrap_or_else(|| "Game not ready.".into())
+    }
+
+    #[wasm_bindgen]
+    pub fn settings_cloud_reset_bank() {
+        with_app(|app| {
+            app.cloud_bank = gmrt::slots::CloudSlotBank::default();
+        });
+    }
+
+    #[wasm_bindgen]
+    pub fn settings_cloud_set_slot(slot: u8, bytes: &[u8], write_id: &str, modified_ms: f64) {
+        let idx = slot as usize;
+        if idx >= gmrt::slots::CLOUD_SLOT_COUNT {
+            return;
+        }
+        with_app(|app| {
+            let wid = if write_id.trim().is_empty() {
+                None
+            } else {
+                Some(write_id.trim().to_string())
+            };
+            app.cloud_bank.write_ids[idx] = wid;
+            if !bytes.is_empty() {
+                let fallback_ms = if modified_ms.is_finite() && modified_ms > 0.0 {
+                    modified_ms as u64
+                } else {
+                    0
+                };
+                if let Some(sum) = gmrt::save::SaveSummary::from_bytes(bytes, fallback_ms) {
+                    app.cloud_bank.bytes[idx] = Some(bytes.to_vec());
+                    app.cloud_bank.summaries[idx] = Some(sum);
+                }
+            }
+        });
+    }
+
+    #[wasm_bindgen]
+    pub fn settings_cloud_open_upload_target() {
+        with_app(|app| {
+            let local_slot = app.selected_local_slot;
+            let dir = gmrt::world::persistent_data_dir();
+            let local_summary = gmrt::slots::read_local_slot(&dir, local_slot)
+                .and_then(|b| gmrt::save::SaveSummary::from_bytes(&b, 0))
+                .map(|s| s.short_stats())
+                .unwrap_or_else(|| "Unknown save".into());
+            let slots = app.cloud_bank.summaries.clone();
+            let now = gmrt::save::wall_now_ms();
+            app.settings.show_slot_picker(
+                gmrt::settings::SlotPickerFlow::CloudUploadTarget {
+                    local_slot,
+                    local_summary,
+                },
+                slots,
+                0,
+                "",
+                now,
+            );
+        });
+    }
+
+    #[wasm_bindgen]
+    pub fn settings_cloud_open_download_source() -> bool {
+        with_app(|app| {
+            if app.cloud_bank.summaries.iter().all(Option::is_none) {
+                app.settings.show_notice(
+                    "Cloud Download",
+                    "No cloud saves found in Google Drive yet. Upload first.",
+                    false,
+                );
+                return false;
+            }
+            let slots = app.cloud_bank.summaries.clone();
+            let now = gmrt::save::wall_now_ms();
+            app.settings.show_slot_picker(
+                gmrt::settings::SlotPickerFlow::CloudDownloadSource,
+                slots,
+                0,
+                "",
+                now,
+            );
+            true
+        })
+        .unwrap_or(false)
+    }
+
+    /// Panel click at surface coords -> action id the page executes:
+    /// 0 handled/none, 1 cycle-resolution, 2 export-save, 3 import-save,
+    /// 4 export-code, 5 import-code, 6 cloud-upload-fetch,
+    /// 7 cloud-download-fetch, 8 close, 9 copy-code-again,
+    /// 10 paste-from-clipboard, 11 confirm-paste-import, 12 back-to-main,
+    /// 13 cloud-upload-commit.
     #[wasm_bindgen]
     pub fn settings_click(x: f64, y: f64) -> u8 {
-        with_app(|app| {
-            if !app.settings.is_open() {
-                return 0;
-            }
-            let (w, h) = app.surface_size();
-            let action = app.settings.click(x, y, w as f64, h as f64);
-            if !app.settings.is_open() {
-                app.next_step_ms = 0.0;
-            }
-            match action {
-                None => 0,
-                Some(gmrt::settings::SettingsAction::CycleResolution) => 1,
-                Some(gmrt::settings::SettingsAction::ExportSave) => 2,
-                Some(gmrt::settings::SettingsAction::ImportSave) => 3,
-                Some(gmrt::settings::SettingsAction::ExportCode) => 4,
-                Some(gmrt::settings::SettingsAction::ImportCode) => 5,
-                Some(gmrt::settings::SettingsAction::CloudUpload) => 6,
-                Some(gmrt::settings::SettingsAction::CloudDownload) => 7,
-                Some(gmrt::settings::SettingsAction::Close) => 8,
-                Some(gmrt::settings::SettingsAction::CopyCodeAgain) => 9,
-                Some(gmrt::settings::SettingsAction::PasteFromClipboard) => 10,
-                Some(gmrt::settings::SettingsAction::ConfirmPasteImport) => 11,
-                Some(gmrt::settings::SettingsAction::BackToMain) => 12,
-            }
-        })
-        .unwrap_or(0)
+        with_app(|app| app.handle_settings_click(x, y)).unwrap_or(0)
     }
 
     #[wasm_bindgen]
@@ -1197,6 +1768,21 @@ mod shell {
             app.settings.paste_box_contains(x, y, sw as f64, sh as f64)
         })
         .unwrap_or(false)
+    }
+
+    #[wasm_bindgen]
+    pub fn settings_confirm_paste_import() {
+        with_app(|app| {
+            let text = app.settings.paste_input().to_string();
+            let Some(bytes) = gmrt::save::import_code(&text) else {
+                app.settings
+                    .set_status("That code is not valid (corrupted or truncated?).");
+                return;
+            };
+            if let Err(e) = app.begin_import_bytes(bytes, "SAVE CODE".into()) {
+                app.settings.set_status(e);
+            }
+        });
     }
 
     /// Is the Settings panel open? The page mirrors this into its
@@ -1597,9 +2183,13 @@ mod shell {
 
 #[cfg(target_arch = "wasm32")]
 pub use shell::{
-    bytes_are_save, bytes_to_code, code_to_bytes, frame, init, on_key, on_mouse, on_wheel,
-    pack_for_restore, present_rgba, resolution_factor, resolution_name, resolution_normalise,
-    restore_save_bytes, save_slots, take_save_bytes, unlock_audio,
+    bytes_are_save, bytes_to_code, cloud_slot_filename, code_to_bytes, frame, init, on_key,
+    on_mouse, on_wheel, pack_for_restore, present_rgba, read_slot_bytes, resolution_factor,
+    resolution_name, resolution_normalise, restore_save_bytes, save_slot_filename, save_slots,
+    set_wall_clock_ms, settings_begin_import_bytes, settings_cloud_open_download_source,
+    settings_cloud_open_upload_target, settings_cloud_reset_bank, settings_cloud_set_slot,
+    settings_last_copy_code, settings_selected_cloud_slot, settings_selected_cloud_write_id,
+    settings_selected_slot, take_save_bytes, unlock_audio,
 };
 
 #[cfg(test)]

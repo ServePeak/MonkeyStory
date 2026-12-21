@@ -44,6 +44,7 @@ fn m7_save_round_trip_bit_exact() {
         string_globals: Vec::new(),
         string_vars: Vec::new(),
         bool_flags: Vec::new(),
+        saved_at_ms: 0,
     };
 
     write(&path, &save).expect("write");

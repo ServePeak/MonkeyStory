@@ -38,6 +38,7 @@ fn click_button_load_save_and_reach_stat_screen() {
         string_globals: Vec::new(),
         string_vars: Vec::new(),
         bool_flags: Vec::new(),
+        saved_at_ms: 0,
     };
     gmrt::save::write(&dir.join("0"), &save).expect("write save");
     // The round-trip check: what does the reader see?

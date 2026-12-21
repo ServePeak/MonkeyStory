@@ -338,6 +338,8 @@ impl Scene {
         // Settings lives inside the game menu (0.3.1): inject its
         // entry before Create/Room Start run.
         world.enable_settings_menu();
+        world.active_save_slot =
+            Some(gmrt::slots::active_slot(&gmrt::world::persistent_data_dir()));
         if let Some((save, rng)) = load {
             // DAT_00589008 is process-global: the save has no RNG field and the
             // runner's reload path never writes the seed, so a load keeps the
@@ -742,6 +744,117 @@ fn show_status(host: &mut MobileHost, pending: &mut Option<TransferCompletion>, 
 /// bridge (the user picks the destination/source; no storage
 /// permission is needed or requested — scoped storage grants access
 /// to exactly the chosen URI). Codes go through the clipboard.
+/// Run a slot-targeted mobile file/code export action.
+fn export_slot_action(
+    host: &mut MobileHost,
+    pending: &mut Option<TransferCompletion>,
+    _mailbox: &Option<std::path::PathBuf>,
+    #[cfg(target_os = "android")] android_app: &Option<
+        winit::platform::android::activity::AndroidApp,
+    >,
+    slot: u8,
+    as_code: bool,
+) {
+    let dir = gmrt::world::persistent_data_dir();
+    let Some(bytes) = gmrt::slots::read_local_slot(&dir, slot) else {
+        show_status(
+            host,
+            pending,
+            &format!("Slot {} is empty - save in game first.", slot + 1),
+        );
+        return;
+    };
+    let _name = format!("monkeystory_slot{}.msav", slot + 1);
+    if !as_code {
+        #[cfg(target_os = "android")]
+        {
+            if android_export(android_app, _mailbox, &_name, &bytes) {
+                show_status(host, pending, &format!("Exporting {_name}..."));
+            } else {
+                show_status(host, pending, "Export unavailable on this device.");
+            }
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            let _ = bytes;
+            show_status(
+                host,
+                pending,
+                "File export is Android-only here; use a transfer code.",
+            );
+        }
+    } else {
+        match gmrt::save::export_code(&bytes) {
+            Some(code) => {
+                #[cfg(target_os = "android")]
+                let copied = android_clipboard_set(android_app, &code);
+                #[cfg(not(target_os = "android"))]
+                let copied = false;
+                #[cfg(not(target_os = "android"))]
+                let _ = &code;
+                if copied {
+                    show_status(
+                        host,
+                        pending,
+                        &format!("Transfer code for Slot {} copied to clipboard.", slot + 1),
+                    );
+                } else {
+                    show_status(
+                        host,
+                        pending,
+                        "Clipboard unavailable; use Export save instead.",
+                    );
+                }
+            }
+            None => show_status(host, pending, "That save cannot be coded."),
+        }
+    }
+}
+
+/// Decode a completed mobile SAF/paste import into raw save bytes + source label.
+fn decode_transfer_result(result: TransferResult) -> Result<(Vec<u8>, &'static str), String> {
+    let (bytes, source) = match result {
+        TransferResult::FileImport(bytes) => (bytes, "SAVE FILE"),
+        TransferResult::CodeImport(text) => match gmrt::save::import_code(&text) {
+            Some(bytes) => (bytes, "SAVE CODE"),
+            None => return Err("That code is not valid (corrupted or truncated?).".into()),
+        },
+    };
+    if !gmrt::save::looks_like_save(&bytes) {
+        return Err("That file is not a MonkeyStory save.".into());
+    }
+    Ok((bytes, source))
+}
+
+fn mobile_open_local_picker(
+    settings: &mut gmrt::settings::Settings,
+    active_slot: u8,
+    flow: gmrt::settings::SlotPickerFlow,
+    status: impl Into<String>,
+) {
+    let dir = gmrt::world::persistent_data_dir();
+    let summaries = gmrt::slots::read_local_summaries(&dir);
+    settings.show_slot_picker(
+        flow,
+        summaries,
+        active_slot,
+        status,
+        gmrt::save::wall_now_ms(),
+    );
+}
+
+fn mobile_is_on_title(game: &mkboot::Game, scene: &Scene) -> bool {
+    let first = game.room_order.first().copied().unwrap_or(0) as usize;
+    if scene.slot == first {
+        return true;
+    }
+    game.rooms
+        .get(scene.slot)
+        .and_then(|r| r.as_ref())
+        .map(|r| r.name == "Monkey Story" || r.name == "Inputname")
+        .unwrap_or(false)
+}
+
 /// Cloud has no mobile sign-in flow yet and says so in a dialog
 /// instead of silently doing nothing.
 fn save_action(
@@ -1197,6 +1310,10 @@ struct App {
     #[cfg(target_os = "android")]
     android_app: Option<winit::platform::android::activity::AndroidApp>,
     transfer_mailbox: Option<std::path::PathBuf>,
+    active_slot: u8,
+    pending_import_bytes: Option<Vec<u8>>,
+    pending_import_summary: Option<gmrt::save::SaveSummary>,
+    pending_import_slot: u8,
 }
 
 impl App {
@@ -1229,6 +1346,10 @@ impl App {
             #[cfg(target_os = "android")]
             android_app: None,
             transfer_mailbox: None,
+            active_slot: 0,
+            pending_import_bytes: None,
+            pending_import_summary: None,
+            pending_import_slot: 0,
         }
     }
 
@@ -1344,6 +1465,9 @@ impl App {
             // so its raw payloads never sit beside the decoded game.
             match mkboot::boot_game(self.exe.as_deref(), &[]) {
                 Ok(game) => {
+                    let dir = gmrt::world::persistent_data_dir();
+                    gmrt::slots::migrate_legacy_save_if_needed(&dir);
+                    self.active_slot = gmrt::slots::active_slot(&dir);
                     let mut textures: gmgfx::texture::SpriteTable = mkboot::textures(&game).into();
                     let backgrounds: gmgfx::texture::BackgroundTable =
                         mkboot::backgrounds(&game).into();
@@ -1466,63 +1590,310 @@ impl App {
             wheel_up: std::mem::take(&mut self.wheel_up),
             wheel_down: std::mem::take(&mut self.wheel_down),
         };
-        // Settings (0.3.1): taps route to button/panel first; while
-        // open the sim is suspended (message-panel parity). Save
-        // actions run the mobile transfer surface (SAF file pickers,
-        // clipboard codes); cloud has no mobile sign-in yet and says
-        // so instead of silently closing. Resolution is always-fit.
+        // Settings (0.4.0): 3 local save slots, compare-and-choose on
+        // occupied import destination, SAF file pickers & clipboard codes.
+        // Cloud sign-in is not wired on mobile yet and explains honestly.
         if self.settings.enabled {
+            use gmrt::settings::{SettingsAction, SettingsView, SlotPickerFlow};
             let (sw, sh) = (scene.surface.0 as f64, scene.surface.1 as f64);
             if self.settings.is_open() {
                 if input.mouse_pressed.contains(&0) {
                     input.mouse_pressed.retain(|k| *k != 0);
-                    match self.settings.click(input.mouse_x, input.mouse_y, sw, sh) {
-                        Some(gmrt::settings::SettingsAction::CycleResolution) => {}
-                        Some(
-                            a @ (gmrt::settings::SettingsAction::ExportSave
-                            | gmrt::settings::SettingsAction::ImportSave
-                            | gmrt::settings::SettingsAction::ExportCode
-                            | gmrt::settings::SettingsAction::ImportCode
-                            | gmrt::settings::SettingsAction::CloudUpload
-                            | gmrt::settings::SettingsAction::CloudDownload),
-                        ) => {
-                            save_action(
-                                &mut self.host,
-                                &mut self.transfer_pending,
-                                &self.transfer_mailbox,
-                                #[cfg(target_os = "android")]
-                                &self.android_app,
-                                a,
-                            );
+                    let flow_before = match &self.settings.view {
+                        SettingsView::SlotPicker { flow, .. } => Some(flow.clone()),
+                        _ => None,
+                    };
+                    if let Some(action) = self.settings.click(input.mouse_x, input.mouse_y, sw, sh)
+                    {
+                        let dir = gmrt::world::persistent_data_dir();
+                        match action {
+                            SettingsAction::CycleResolution => {}
+                            SettingsAction::OpenSaveSlots => {
+                                let flow = if mobile_is_on_title(game, scene) {
+                                    SlotPickerFlow::TitleLoad
+                                } else {
+                                    SlotPickerFlow::ManageLocal
+                                };
+                                mobile_open_local_picker(
+                                    &mut self.settings,
+                                    self.active_slot,
+                                    flow,
+                                    "",
+                                );
+                            }
+                            SettingsAction::SaveToSlot(slot) => {
+                                let save = scene.world.capture_save();
+                                let bytes = gmrt::save::to_bytes(&save);
+                                match gmrt::slots::write_local_slot(&dir, slot, &bytes) {
+                                    Ok(()) => {
+                                        gmrt::slots::set_active_slot(&dir, slot);
+                                        self.active_slot = slot;
+                                        scene.world.active_save_slot = Some(slot);
+                                        mobile_open_local_picker(
+                                            &mut self.settings,
+                                            slot,
+                                            SlotPickerFlow::ManageLocal,
+                                            format!("Saved to Slot {}!", slot + 1),
+                                        );
+                                    }
+                                    Err(e) => mobile_open_local_picker(
+                                        &mut self.settings,
+                                        self.active_slot,
+                                        SlotPickerFlow::ManageLocal,
+                                        format!("Save failed: {e}"),
+                                    ),
+                                }
+                            }
+                            SettingsAction::LoadFromSlot(slot) => {
+                                match gmrt::slots::read_local_slot(&dir, slot)
+                                    .and_then(|b| gmrt::save::from_bytes(&b))
+                                {
+                                    Some(save) => {
+                                        if scene.world.request_load_save(save) {
+                                            gmrt::slots::set_active_slot(&dir, slot);
+                                            self.active_slot = slot;
+                                            scene.world.active_save_slot = Some(slot);
+                                            self.settings.close();
+                                        } else {
+                                            self.settings.show_notice(
+                                                "Load failed",
+                                                "That save is invalid or for a different game.",
+                                                false,
+                                            );
+                                        }
+                                    }
+                                    None => self.settings.show_notice(
+                                        "Load failed",
+                                        format!("Slot {} is empty.", slot + 1),
+                                        false,
+                                    ),
+                                }
+                            }
+                            SettingsAction::NewGameSlot(slot) => {
+                                gmrt::slots::set_active_slot(&dir, slot);
+                                self.active_slot = slot;
+                                scene.world.active_save_slot = Some(slot);
+                                let inputname = game.rooms.iter().position(|r| {
+                                    r.as_ref().map(|r| r.name == "Inputname").unwrap_or(false)
+                                });
+                                if let Some(target) = inputname {
+                                    if mobile_is_on_title(game, scene) {
+                                        scene.world.room_change = Some(target as i32);
+                                    } else {
+                                        scene.world.restart = true;
+                                    }
+                                }
+                                self.settings.close();
+                            }
+                            SettingsAction::ExportSave => mobile_open_local_picker(
+                                &mut self.settings,
+                                self.active_slot,
+                                SlotPickerFlow::ExportFile,
+                                "",
+                            ),
+                            SettingsAction::ExportCode => mobile_open_local_picker(
+                                &mut self.settings,
+                                self.active_slot,
+                                SlotPickerFlow::ExportCode,
+                                "",
+                            ),
+                            a @ (SettingsAction::ImportSave | SettingsAction::ImportCode) => {
+                                save_action(
+                                    &mut self.host,
+                                    &mut self.transfer_pending,
+                                    &self.transfer_mailbox,
+                                    #[cfg(target_os = "android")]
+                                    &self.android_app,
+                                    a,
+                                );
+                            }
+                            SettingsAction::CloudUpload | SettingsAction::CloudDownload => {
+                                self.settings.show_notice(
+                                    "Cloud Saves",
+                                    "Cloud saves are not wired on mobile yet. Use Save Slots, Export save, or transfer codes.",
+                                    false,
+                                );
+                            }
+                            SettingsAction::PickSlot(slot) => {
+                                if let Some(flow) = flow_before {
+                                    match flow {
+                                        SlotPickerFlow::ExportFile => export_slot_action(
+                                            &mut self.host,
+                                            &mut self.transfer_pending,
+                                            &self.transfer_mailbox,
+                                            #[cfg(target_os = "android")]
+                                            &self.android_app,
+                                            slot,
+                                            false,
+                                        ),
+                                        SlotPickerFlow::ExportCode => export_slot_action(
+                                            &mut self.host,
+                                            &mut self.transfer_pending,
+                                            &self.transfer_mailbox,
+                                            #[cfg(target_os = "android")]
+                                            &self.android_app,
+                                            slot,
+                                            true,
+                                        ),
+                                        SlotPickerFlow::ImportDest { source } => {
+                                            if let (Some(bytes), Some(incoming)) = (
+                                                self.pending_import_bytes.clone(),
+                                                self.pending_import_summary.clone(),
+                                            ) {
+                                                if let Some(cur_bytes) =
+                                                    gmrt::slots::read_local_slot(&dir, slot)
+                                                {
+                                                    let cur_path =
+                                                        gmrt::slots::local_slot_path(&dir, slot);
+                                                    let current =
+                                                        gmrt::save::SaveSummary::from_bytes(
+                                                            &cur_bytes,
+                                                            gmrt::save::file_mtime_ms(&cur_path),
+                                                        )
+                                                        .unwrap_or_default();
+                                                    self.pending_import_slot = slot;
+                                                    self.settings.show_compare(
+                                                        slot,
+                                                        source,
+                                                        current,
+                                                        incoming,
+                                                        gmrt::save::wall_now_ms(),
+                                                    );
+                                                } else {
+                                                    self.pending_import_bytes = None;
+                                                    self.pending_import_summary = None;
+                                                    let _ = gmrt::slots::write_local_slot(
+                                                        &dir, slot, &bytes,
+                                                    );
+                                                    if mobile_is_on_title(game, scene) {
+                                                        mobile_open_local_picker(
+                                                            &mut self.settings,
+                                                            self.active_slot,
+                                                            SlotPickerFlow::TitleLoad,
+                                                            format!(
+                                                                "Imported into Slot {}. Tap Load!",
+                                                                slot + 1
+                                                            ),
+                                                        );
+                                                    } else {
+                                                        self.settings.show_notice(
+                                                            "Import complete",
+                                                            format!(
+                                                                "Saved to Slot {}. Use Save Slots to load it.",
+                                                                slot + 1
+                                                            ),
+                                                            false,
+                                                        );
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        _ => {}
+                                    }
+                                }
+                            }
+                            SettingsAction::CompareKeepCurrent => {
+                                let slot = self.pending_import_slot;
+                                self.pending_import_bytes = None;
+                                self.pending_import_summary = None;
+                                if mobile_is_on_title(game, scene) {
+                                    mobile_open_local_picker(
+                                        &mut self.settings,
+                                        self.active_slot,
+                                        SlotPickerFlow::TitleLoad,
+                                        format!("Kept existing Slot {} save.", slot + 1),
+                                    );
+                                } else {
+                                    self.settings.show_notice(
+                                        "Import cancelled",
+                                        format!("Kept existing Slot {} save.", slot + 1),
+                                        false,
+                                    );
+                                }
+                            }
+                            SettingsAction::CompareUseIncoming => {
+                                let slot = self.pending_import_slot;
+                                self.pending_import_summary = None;
+                                if let Some(bytes) = self.pending_import_bytes.take() {
+                                    let _ = gmrt::slots::write_local_slot(&dir, slot, &bytes);
+                                    let mut live_loaded = false;
+                                    if !mobile_is_on_title(game, scene) && slot == self.active_slot
+                                    {
+                                        if let Some(save) = gmrt::save::from_bytes(&bytes) {
+                                            if scene.world.request_load_save(save) {
+                                                self.settings.close();
+                                                live_loaded = true;
+                                            }
+                                        }
+                                    }
+                                    if !live_loaded {
+                                        if mobile_is_on_title(game, scene) {
+                                            mobile_open_local_picker(
+                                                &mut self.settings,
+                                                self.active_slot,
+                                                SlotPickerFlow::TitleLoad,
+                                                format!(
+                                                    "Imported into Slot {}. Tap Load!",
+                                                    slot + 1
+                                                ),
+                                            );
+                                        } else {
+                                            self.settings.show_notice(
+                                                "Import complete",
+                                                format!(
+                                                    "Saved to Slot {}. Use Save Slots to load it.",
+                                                    slot + 1
+                                                ),
+                                                false,
+                                            );
+                                        }
+                                    }
+                                }
+                            }
+                            _ => {}
                         }
-                        _ => {}
                     }
                 }
                 if input.pressed.contains(&27) {
                     input.pressed.retain(|k| *k != 27);
-                    self.settings.close();
+                    self.settings.back_or_close();
                 }
             }
             // No floating affordance: the panel opens only from the
-            // in-game menu entry (polled after the frame).
+            // in-game menu entry or Title Load (polled after the frame).
         }
         // Mobile save transfers: harvest a finished SAF result from
-        // the mailbox, then act on any completed transfer (write the
-        // slot for imports). Runs before the frame so a finished
-        // import lands before the next `game_load` reads it. Field
-        // borrows only: `scene` above holds `self.scene` mutably.
+        // the mailbox, then route any completed import into the 3-slot
+        // destination chooser (and Compare dialog if occupied).
         poll_mailbox(&self.transfer_mailbox, &mut self.transfer_result);
-        // Apply a completed import once no dialog is on screen. Not
-        // gated on `transfer_pending`: the pre-bridge status dialog
-        // ("Choose a save file…") dismisses through `dismiss_with`,
-        // which clears the pending marker — gating on it stranded
-        // the result (verified on device).
         if !self.host.open() {
             self.transfer_pending = None;
             if let Some(result) = self.transfer_result.take() {
-                let message = apply_transfer_result(result);
-                self.host.ask(&Message::message(message));
-                self.transfer_pending = Some(TransferCompletion::Status(String::new()));
+                match decode_transfer_result(result) {
+                    Ok((bytes, source)) => {
+                        if let Some(summary) = gmrt::save::SaveSummary::from_bytes(&bytes, 0) {
+                            self.pending_import_bytes = Some(bytes);
+                            self.pending_import_summary = Some(summary);
+                            mobile_open_local_picker(
+                                &mut self.settings,
+                                self.active_slot,
+                                gmrt::settings::SlotPickerFlow::ImportDest {
+                                    source: source.into(),
+                                },
+                                "",
+                            );
+                        } else {
+                            self.settings.show_notice(
+                                "Import failed",
+                                "That file is not a valid MonkeyStory save.",
+                                false,
+                            );
+                        }
+                    }
+                    Err(msg) => {
+                        self.settings.show_notice("Import failed", msg, false);
+                    }
+                }
             }
         }
         // Pass-23 pre-raster skip, armed only with no message open
@@ -1644,6 +2015,21 @@ impl App {
                         .globals
                         .insert("ms_settings_open".into(), gmvm::value::Value::Real(0.0));
                     self.settings.open();
+                }
+            }
+            if let Some(gmvm::value::Value::Real(n)) = scene.world.globals.get("ms_load_slots_open")
+            {
+                if *n != 0.0 {
+                    scene
+                        .world
+                        .globals
+                        .insert("ms_load_slots_open".into(), gmvm::value::Value::Real(0.0));
+                    mobile_open_local_picker(
+                        &mut self.settings,
+                        self.active_slot,
+                        gmrt::settings::SlotPickerFlow::TitleLoad,
+                        "",
+                    );
                 }
             }
             if self.settings.is_open() {

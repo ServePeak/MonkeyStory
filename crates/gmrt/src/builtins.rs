@@ -510,115 +510,15 @@ pub fn call(world: &mut World, name: &str, args: &[Value]) -> Result<Value, Erro
             if name.trim().is_empty() {
                 return Ok(Value::Real(0.0));
             }
-            let path = world.audio_dir.join(&name);
+            let path = match world.active_save_slot {
+                Some(slot) => crate::slots::local_slot_path(&world.audio_dir, slot),
+                None => world.audio_dir.join(&name),
+            };
             #[cfg(not(target_arch = "wasm32"))]
             if let Some(dir) = path.parent() {
                 let _ = std::fs::create_dir_all(dir);
             }
-            let score = world.score;
-            let lives = world.lives;
-            let health = world.health;
-            let room = world.current_room.unwrap_or(0);
-            let mut instances = Vec::new();
-            let mut instance_state = Vec::new();
-            let mut string_vars = Vec::new();
-            for (instance_index, i) in world.live().enumerate() {
-                for (var_index, (_, v)) in i.vars.iter().enumerate() {
-                    if matches!(v, Value::Str(s) if s.is_empty()) {
-                        string_vars.push((instance_index, var_index));
-                    }
-                }
-                instances.push((
-                    i.object,
-                    i.x,
-                    i.y,
-                    i.vars
-                        .iter()
-                        .map(|(k, v)| {
-                            let (value, text) = match v {
-                                Value::Real(n) => (*n, String::new()),
-                                Value::Str(s) => (0.0, s.to_string()),
-                            };
-                            (k.clone(), value, text)
-                        })
-                        .collect(),
-                ));
-                // FUN_004ab990 writes the built-in fields before the user
-                // variables; keep them parallel to `instances` so a loaded
-                // game resumes mid-jump with its alarms and sprite intact.
-                instance_state.push(crate::save::InstanceState {
-                    sprite_index: i.sprite_index,
-                    image_index: i.image_index,
-                    image_speed: i.image_speed,
-                    image_xscale: i.image_xscale,
-                    image_yscale: i.image_yscale,
-                    angle: i.angle,
-                    depth: i.depth,
-                    xstart: i.xstart,
-                    ystart: i.ystart,
-                    xprevious: i.xprevious,
-                    yprevious: i.yprevious,
-                    hspeed: i.hspeed,
-                    vspeed: i.vspeed,
-                    last_direction: i.last_direction,
-                    gravity: i.gravity,
-                    gravity_direction: i.gravity_direction,
-                    friction: i.friction,
-                    visible: i.visible,
-                    solid: i.solid,
-                    persistent: i.persistent,
-                    alarms: i.alarms,
-                });
-            }
-            let save = crate::save::Save {
-                game_id: world.game_id,
-                room,
-                transition: world.room_change.unwrap_or(0),
-                score,
-                lives,
-                health,
-                frame: world.clock,
-                // The globals block: the world's global variable table
-                // (the runner's DAT_0058f124 list).
-                globals: world
-                    .globals
-                    .iter()
-                    .map(|(k, v)| {
-                        let id = world.resources.get(k).copied().unwrap_or(0.0) as u32;
-                        (
-                            id,
-                            match v {
-                                Value::Real(r) => *r,
-                                Value::Str(_) => 0.0,
-                            },
-                        )
-                    })
-                    .collect(),
-                trailing: [777, 888],
-                room_count: 1,
-                instances,
-                named_globals: world
-                    .globals
-                    .iter()
-                    .map(|(k, v)| {
-                        let (value, text) = match v {
-                            Value::Real(n) => (*n, String::new()),
-                            Value::Str(s) => (0.0, s.to_string()),
-                        };
-                        (k.clone(), value, text)
-                    })
-                    .collect(),
-                string_globals: world
-                    .globals
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, (_, v))| matches!(v, Value::Str(s) if s.is_empty()))
-                    .map(|(i, _)| i)
-                    .collect(),
-                string_vars,
-                bool_flags: Vec::new(),
-                instance_state,
-            };
+            let save = world.capture_save();
             Ok(Value::Real(if crate::save::write(&path, &save).is_ok() {
                 1.0
             } else {

@@ -25,17 +25,29 @@
 use crate::canvas::Canvas;
 use crate::texture::{BackgroundTable, SpriteTable};
 use gmdata::font::Font;
+use gmrt::save::{latest_side, save_age_text, save_date_text};
 use gmrt::settings::{
-    button_rect, panel_rect, rows, subview_box_rect, subview_button_rect, Rect, Settings,
-    SettingsView, BODY_TOP_Y, BUTTON_H, BUTTON_STRIP_H, PANEL_BACKGROUND, TEXT_PAD_X, TEXT_PAD_Y,
+    button_rect, compare_card_rect, compare_use_button, panel_rect_for, rows,
+    slot_card_dual_buttons, slot_card_primary_button, slot_card_rect, subview_box_rect,
+    subview_button_rect, Rect, Settings, SettingsView, SlotPickerFlow, BODY_TOP_Y, BUTTON_H,
+    BUTTON_STRIP_H, PANEL_BACKGROUND, TEXT_PAD_X, TEXT_PAD_Y,
 };
 
 /// GM button face/edge (`draw_box`'s constants, as BGRA).
 const BORDER: [u8; 4] = [0x20, 0x20, 0x20, 255];
 const BUTTON_FACE: [u8; 4] = [0xD8, 0xD8, 0xD8, 255];
+const BUTTON_GREEN: [u8; 4] = [0xBE, 0xE2, 0xBF, 255];
+const BUTTON_ORANGE: [u8; 4] = [0xA8, 0xCA, 0xED, 255];
 const BLACK: [u8; 4] = [0, 0, 0, 255];
 const WHITE: [u8; 4] = [255, 255, 255, 255];
-const MUTED: [u8; 4] = [0x70, 0x70, 0x70, 255];
+const MUTED: [u8; 4] = [0x60, 0x60, 0x60, 255];
+const LOCAL_CARD_FILL: [u8; 4] = [0xEC, 0xF4, 0xF8, 255];
+const CLOUD_CARD_FILL: [u8; 4] = [0xF6, 0xF0, 0xE2, 255];
+const LOCAL_BORDER: [u8; 4] = [0x38, 0x48, 0x58, 255];
+const CLOUD_BORDER: [u8; 4] = [0x88, 0x6E, 0x18, 255];
+const ACTIVE_GOLD: [u8; 4] = [0x20, 0xA8, 0xE8, 255];
+const DATE_BAR_NAVY: [u8; 4] = [0x6E, 0x3C, 0x1E, 255];
+const LATEST_TEXT: [u8; 4] = [0x00, 0x28, 0xA0, 255];
 /// Flat fallback panel fill when the shell has no background table
 /// (unit tests without game data): the Load form's light ground.
 const FALLBACK_PANEL: [u8; 4] = [0xF0, 0xF0, 0xF0, 255];
@@ -91,7 +103,7 @@ pub fn paint_settings(
         return;
     }
     let (w, h) = (canvas.width as f64, canvas.height as f64);
-    let panel = panel_rect(w, h);
+    let panel = panel_rect_for(&settings.view, w, h);
     paint_background(canvas, panel, backgrounds);
     match &settings.view {
         SettingsView::Main => {
@@ -229,6 +241,44 @@ pub fn paint_settings(
                 button_font,
                 subview_button_rect(panel, 0, 1),
                 btn_label,
+            );
+        }
+        SettingsView::SlotPicker {
+            flow,
+            slots,
+            active_slot,
+            status,
+            now_ms,
+        } => {
+            paint_slot_picker(
+                canvas,
+                text_font,
+                button_font,
+                panel,
+                flow,
+                slots,
+                *active_slot,
+                status,
+                *now_ms,
+            );
+        }
+        SettingsView::Compare {
+            slot,
+            source,
+            current,
+            incoming,
+            now_ms,
+        } => {
+            paint_compare(
+                canvas,
+                text_font,
+                button_font,
+                panel,
+                *slot,
+                source,
+                current,
+                incoming,
+                *now_ms,
             );
         }
     }
@@ -481,15 +531,392 @@ fn paint_background(canvas: &mut Canvas, panel: Rect, backgrounds: Option<&Backg
 
 /// One `draw_box` prompt button at `r` with its centred caption.
 fn paint_prompt_button(canvas: &mut Canvas, font: &Font, r: Rect, label: &str) {
+    paint_prompt_button_tinted(canvas, font, r, label, BUTTON_FACE);
+}
+
+fn paint_prompt_button_tinted(
+    canvas: &mut Canvas,
+    font: &Font,
+    r: Rect,
+    label: &str,
+    face: [u8; 4],
+) {
     let (x0, y0) = (r.x as i64, r.y as i64);
     let (x1, y1) = (x0 + r.w as i64, y0 + r.h as i64);
     for y in y0..y1 {
         for x in x0..x1 {
             let edge = x < x0 + 2 || y < y0 + 2 || x + 2 >= x1 || y + 2 >= y1;
-            canvas.set(x, y, if edge { BORDER } else { BUTTON_FACE });
+            canvas.set(x, y, if edge { BORDER } else { face });
         }
     }
     paint_centered(canvas, font, r, label, BLACK);
+}
+
+fn stroke_rect_thick(canvas: &mut Canvas, r: Rect, edge: [u8; 4], thick: i64) {
+    let (x0, y0) = (r.x as i64, r.y as i64);
+    let (x1, y1) = (x0 + r.w as i64, y0 + r.h as i64);
+    for t in 0..thick {
+        for x in x0..x1 {
+            canvas.set(x, y0 + t, edge);
+            canvas.set(x, y1 - 1 - t, edge);
+        }
+        for y in y0..y1 {
+            canvas.set(x0 + t, y, edge);
+            canvas.set(x1 - 1 - t, y, edge);
+        }
+    }
+}
+
+fn truncate_to_width(font: &Font, text: &str, max_w: f64) -> String {
+    if crate::text::text_width(font, text) <= max_w {
+        return text.to_string();
+    }
+    let ellipsis = "...";
+    let mut out = String::new();
+    for ch in text.chars() {
+        let mut next = out.clone();
+        next.push(ch);
+        if crate::text::text_width(font, &format!("{next}{ellipsis}")) > max_w {
+            break;
+        }
+        out.push(ch);
+    }
+    out.push_str(ellipsis);
+    out
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_slot_picker(
+    canvas: &mut Canvas,
+    text_font: &Font,
+    button_font: &Font,
+    panel: Rect,
+    flow: &SlotPickerFlow,
+    slots: &[Option<gmrt::save::SaveSummary>; 3],
+    active_slot: u8,
+    status: &str,
+    now_ms: u64,
+) {
+    let is_cloud = flow.is_cloud();
+    let is_source_only = flow.is_source_only();
+    let is_manage = matches!(flow, SlotPickerFlow::ManageLocal);
+    let is_title = matches!(flow, SlotPickerFlow::TitleLoad);
+
+    let title = match flow {
+        SlotPickerFlow::TitleLoad => "Load Save Slot",
+        SlotPickerFlow::ManageLocal => "Save Slots",
+        SlotPickerFlow::ExportFile => "Export Save - Choose Local Slot",
+        SlotPickerFlow::ExportCode => "Export Code - Choose Local Slot",
+        SlotPickerFlow::ImportDest { .. } => "Import - Choose Destination Slot",
+        SlotPickerFlow::CloudUploadLocal => "Cloud Upload - Local Slot",
+        SlotPickerFlow::CloudUploadTarget { .. } => "Cloud Upload - Cloud Slot",
+        SlotPickerFlow::CloudDownloadSource => "Cloud Download - Cloud Slot",
+    };
+    draw_text_at(
+        canvas,
+        text_font,
+        title,
+        panel.x + 28.0,
+        panel.y + 18.0,
+        BLACK,
+    );
+
+    let default_sub = match flow {
+        SlotPickerFlow::TitleLoad => "Choose a slot to load or start a new game.".to_string(),
+        SlotPickerFlow::ManageLocal => format!("Active autosave slot: Slot {}", active_slot + 1),
+        SlotPickerFlow::ImportDest { source } => format!("Incoming: {source}"),
+        SlotPickerFlow::CloudUploadLocal => "Step 1 of 2: Pick a local save to upload.".to_string(),
+        SlotPickerFlow::CloudUploadTarget {
+            local_slot,
+            local_summary,
+        } => format!("From Local Slot {}: {local_summary}", local_slot + 1),
+        SlotPickerFlow::CloudDownloadSource => {
+            "Google Drive - 3 independent cloud slots".to_string()
+        }
+        SlotPickerFlow::ExportFile | SlotPickerFlow::ExportCode => {
+            "Pick an occupied local slot to export.".to_string()
+        }
+    };
+    let sub = if status.is_empty() {
+        default_sub.as_str()
+    } else {
+        status
+    };
+    let sub_line = truncate_to_width(text_font, sub, (panel.w - 56.0).max(40.0));
+    draw_text_at(
+        canvas,
+        text_font,
+        &sub_line,
+        panel.x + 28.0,
+        panel.y + 49.0,
+        MUTED,
+    );
+
+    for (i, slot_sum) in slots.iter().enumerate() {
+        let card = slot_card_rect(panel, i);
+        let is_active = !is_cloud && i as u8 == active_slot;
+        let fill = if is_cloud {
+            CLOUD_CARD_FILL
+        } else {
+            LOCAL_CARD_FILL
+        };
+        let border = if is_active {
+            ACTIVE_GOLD
+        } else if is_cloud {
+            CLOUD_BORDER
+        } else {
+            LOCAL_BORDER
+        };
+        fill_rect(canvas, card, fill);
+        stroke_rect_thick(canvas, card, border, if is_active { 3 } else { 2 });
+
+        let head = if is_cloud {
+            format!("CLOUD SLOT {}", i + 1)
+        } else if is_active {
+            format!("SLOT {} (ACTIVE)", i + 1)
+        } else {
+            format!("SLOT {}", i + 1)
+        };
+        draw_text_at(canvas, text_font, &head, card.x + 12.0, card.y + 7.0, BLACK);
+
+        let right_reserve = if is_manage { 166.0 } else { 116.0 };
+        let text_w = (card.w - 12.0 - right_reserve).max(40.0);
+
+        match slot_sum {
+            Some(sum) => {
+                let stats = truncate_to_width(text_font, &sum.short_stats(), text_w);
+                draw_text_at(
+                    canvas,
+                    text_font,
+                    &stats,
+                    card.x + 12.0,
+                    card.y + 24.0,
+                    BLACK,
+                );
+                let age = format!("Saved {}", save_age_text(sum.saved_at_ms, now_ms));
+                draw_text_at(
+                    canvas,
+                    text_font,
+                    &truncate_to_width(text_font, &age, text_w),
+                    card.x + 12.0,
+                    card.y + 41.0,
+                    MUTED,
+                );
+            }
+            None => {
+                let empty_label = if is_cloud {
+                    "Empty cloud slot"
+                } else {
+                    "Empty slot"
+                };
+                draw_text_at(
+                    canvas,
+                    text_font,
+                    empty_label,
+                    card.x + 12.0,
+                    card.y + 25.0,
+                    MUTED,
+                );
+                if is_source_only {
+                    let hint = if matches!(flow, SlotPickerFlow::CloudDownloadSource) {
+                        "(no cloud save)"
+                    } else {
+                        "(no save to select)"
+                    };
+                    draw_text_at(canvas, text_font, hint, card.x + 12.0, card.y + 42.0, MUTED);
+                }
+            }
+        }
+
+        if is_manage {
+            let (save_r, second_r) = slot_card_dual_buttons(card);
+            paint_prompt_button_tinted(canvas, button_font, save_r, "Save", BUTTON_FACE);
+            let label = if slot_sum.is_some() { "Load" } else { "New" };
+            paint_prompt_button_tinted(canvas, button_font, second_r, label, BUTTON_GREEN);
+        } else if !(is_source_only && slot_sum.is_none()) {
+            let btn_r = slot_card_primary_button(card);
+            let (label, tint) = match (flow, slot_sum.is_some()) {
+                (SlotPickerFlow::TitleLoad, true) => ("Load", BUTTON_GREEN),
+                (SlotPickerFlow::TitleLoad, false) => ("New Game", BUTTON_GREEN),
+                (SlotPickerFlow::ExportFile | SlotPickerFlow::ExportCode, true) => {
+                    ("Export", BUTTON_GREEN)
+                }
+                (SlotPickerFlow::ImportDest { .. }, true) => ("Use slot", BUTTON_GREEN),
+                (SlotPickerFlow::ImportDest { .. }, false) => ("Import here", BUTTON_GREEN),
+                (SlotPickerFlow::CloudUploadLocal, true) => ("Back up", BUTTON_GREEN),
+                (SlotPickerFlow::CloudUploadTarget { .. }, true) => ("Overwrite", BUTTON_ORANGE),
+                (SlotPickerFlow::CloudUploadTarget { .. }, false) => ("Upload here", BUTTON_GREEN),
+                (SlotPickerFlow::CloudDownloadSource, true) => ("Download", BUTTON_GREEN),
+                _ => ("Select", BUTTON_FACE),
+            };
+            paint_prompt_button_tinted(canvas, button_font, btn_r, label, tint);
+        }
+    }
+
+    if is_title {
+        paint_prompt_button(
+            canvas,
+            button_font,
+            subview_button_rect(panel, 0, 2),
+            "Settings / Cloud",
+        );
+        paint_prompt_button(
+            canvas,
+            button_font,
+            subview_button_rect(panel, 1, 2),
+            "Cancel",
+        );
+    } else {
+        let back_label = if matches!(flow, SlotPickerFlow::ImportDest { .. }) {
+            "Cancel"
+        } else {
+            "Back"
+        };
+        paint_prompt_button(
+            canvas,
+            button_font,
+            subview_button_rect(panel, 0, 1),
+            back_label,
+        );
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_compare(
+    canvas: &mut Canvas,
+    text_font: &Font,
+    button_font: &Font,
+    panel: Rect,
+    slot: u8,
+    source: &str,
+    current: &gmrt::save::SaveSummary,
+    incoming: &gmrt::save::SaveSummary,
+    now_ms: u64,
+) {
+    draw_text_at(
+        canvas,
+        text_font,
+        "Choose a Save",
+        panel.x + 28.0,
+        panel.y + 18.0,
+        BLACK,
+    );
+    let sub = format!(
+        "Slot {} already has a save. Choose which to keep:",
+        slot + 1
+    );
+    draw_text_at(
+        canvas,
+        text_font,
+        &truncate_to_width(text_font, &sub, (panel.w - 56.0).max(40.0)),
+        panel.x + 28.0,
+        panel.y + 49.0,
+        MUTED,
+    );
+
+    let newer = latest_side(current.saved_at_ms, incoming.saved_at_ms);
+    let titles = [
+        format!("THIS DEVICE / SLOT {}", slot + 1),
+        source.to_string(),
+    ];
+    let saves = [current, incoming];
+    let btn_labels = ["Keep Current", "Use Incoming"];
+
+    for i in 0..2 {
+        let card = compare_card_rect(panel, i);
+        let s = saves[i];
+        let is_newer = newer == Some(i);
+        fill_rect(canvas, card, LOCAL_CARD_FILL);
+        stroke_rect_thick(
+            canvas,
+            card,
+            if is_newer { ACTIVE_GOLD } else { LOCAL_BORDER },
+            if is_newer { 3 } else { 2 },
+        );
+
+        let max_inner = (card.w - 20.0).max(40.0);
+        draw_text_at(
+            canvas,
+            text_font,
+            &truncate_to_width(text_font, &titles[i], max_inner),
+            card.x + 10.0,
+            card.y + 10.0,
+            BLACK,
+        );
+
+        // Date bar (matches HunterStory compare card styling).
+        let bar = Rect {
+            x: card.x + 8.0,
+            y: card.y + 30.0,
+            w: (card.w - 16.0).max(24.0),
+            h: 20.0,
+        };
+        fill_rect(canvas, bar, DATE_BAR_NAVY);
+        let age = save_age_text(s.saved_at_ms, now_ms);
+        let age_line = format!("Saved {age}");
+        draw_text_at(
+            canvas,
+            text_font,
+            &truncate_to_width(text_font, &age_line, bar.w - 12.0),
+            bar.x + 6.0,
+            bar.y + 4.0,
+            WHITE,
+        );
+
+        let date = save_date_text(s.saved_at_ms);
+        if age != date {
+            draw_text_at(
+                canvas,
+                text_font,
+                &truncate_to_width(text_font, &date, max_inner),
+                card.x + 10.0,
+                card.y + 56.0,
+                MUTED,
+            );
+        }
+
+        let name_line = format!("{} ({})", s.name, s.job);
+        draw_text_at(
+            canvas,
+            text_font,
+            &truncate_to_width(text_font, &name_line, max_inner),
+            card.x + 10.0,
+            card.y + 80.0,
+            BLACK,
+        );
+        let stats_line = format!("Lv.{} - {} mesos", s.level, s.mesos);
+        draw_text_at(
+            canvas,
+            text_font,
+            &truncate_to_width(text_font, &stats_line, max_inner),
+            card.x + 10.0,
+            card.y + 98.0,
+            BLACK,
+        );
+        let exp_line = format!("{} EXP", s.exp);
+        draw_text_at(
+            canvas,
+            text_font,
+            &truncate_to_width(text_font, &exp_line, max_inner),
+            card.x + 10.0,
+            card.y + 116.0,
+            MUTED,
+        );
+
+        if is_newer {
+            let badge = Rect {
+                x: card.x + card.w - 98.0,
+                y: card.y + 136.0,
+                w: 90.0,
+                h: 18.0,
+            };
+            fill_rect(canvas, badge, ACTIVE_GOLD);
+            paint_centered(canvas, text_font, badge, "LATEST SAVE", LATEST_TEXT);
+        }
+
+        let btn_r = compare_use_button(card);
+        paint_prompt_button_tinted(canvas, button_font, btn_r, btn_labels[i], BUTTON_GREEN);
+    }
 }
 
 fn paint_status_lines(canvas: &mut Canvas, font: &Font, panel: Rect, box_r: Rect, status: &str) {
@@ -666,8 +1093,8 @@ mod tests {
         let mut s = Settings::new(true, "Dynamic");
         s.open();
         paint_settings(&mut canvas, &font, &font, &s, None);
-        let p = panel_rect(640.0, 480.0);
-        assert_eq!((p.w, p.h), (356.0, 300.0));
+        let p = panel_rect_for(&s.view, 640.0, 480.0);
+        assert_eq!((p.w, p.h), (356.0, 324.0));
         let corner = canvas.get(p.x as i64, p.y as i64);
         assert_eq!(corner, BORDER, "panel border is the form edge");
         let inside = canvas.get(p.x as i64 + 30, p.y as i64 + 30);
@@ -852,7 +1279,7 @@ mod tests {
     #[test]
     fn subviews_paint_cleanly_for_copy_paste_and_notice() {
         let font = test_font();
-        let p = panel_rect(640.0, 480.0);
+        let p = panel_rect_for(&SettingsView::Main, 640.0, 480.0);
         let box_r = subview_box_rect(p);
 
         // CopyCode with a very long string (truncation branch).
@@ -890,5 +1317,68 @@ mod tests {
             let nb = subview_button_rect(p, 0, 1);
             assert_eq!(canvas.get(nb.x as i64, nb.y as i64), BORDER);
         }
+    }
+
+    #[test]
+    fn slot_picker_and_compare_views_paint_cleanly() {
+        let font = test_font();
+        let mut s = Settings::new(true, "Dynamic");
+        let cur = gmrt::save::SaveSummary {
+            name: "LocalHero".into(),
+            level: 15,
+            mesos: 1200,
+            job: "Brigand".into(),
+            exp: 400,
+            room: 1,
+            saved_at_ms: 1_000_000,
+        };
+        let inc = gmrt::save::SaveSummary {
+            name: "CloudHero".into(),
+            level: 30,
+            mesos: 9000,
+            job: "Hero".into(),
+            exp: 5000,
+            room: 2,
+            saved_at_ms: 2_000_000,
+        };
+        for flow in [
+            SlotPickerFlow::TitleLoad,
+            SlotPickerFlow::ManageLocal,
+            SlotPickerFlow::CloudUploadTarget {
+                local_slot: 0,
+                local_summary: "LocalHero - Lv.15".into(),
+            },
+            SlotPickerFlow::CloudDownloadSource,
+        ] {
+            let is_cloud = flow.is_cloud();
+            let mut canvas = Canvas::new(640, 480);
+            s.show_slot_picker(
+                flow,
+                [Some(cur.clone()), None, Some(inc.clone())],
+                0,
+                "",
+                3_000_000,
+            );
+            paint_settings(&mut canvas, &font, &font, &s, None);
+            let sp = panel_rect_for(&s.view, 640.0, 480.0);
+            let c0 = slot_card_rect(sp, 0);
+            let want_fill = if is_cloud {
+                CLOUD_CARD_FILL
+            } else {
+                LOCAL_CARD_FILL
+            };
+            assert_eq!(canvas.get(c0.x as i64 + 6, c0.y as i64 + 6), want_fill);
+        }
+
+        let mut canvas = Canvas::new(640, 480);
+        s.show_compare(0, "CLOUD SLOT 1", cur, inc, 3_000_000);
+        paint_settings(&mut canvas, &font, &font, &s, None);
+        let cp = panel_rect_for(&s.view, 640.0, 480.0);
+        let right = compare_card_rect(cp, 1);
+        assert_eq!(
+            canvas.get(right.x as i64, right.y as i64),
+            ACTIVE_GOLD,
+            "newer side gets gold border"
+        );
     }
 }

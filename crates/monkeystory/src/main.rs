@@ -88,6 +88,114 @@ fn displayed_title(caption: &str, cloud_status: &str) -> String {
     }
 }
 
+/// Async cloud events for the desktop 3-slot Settings UI.
+enum DesktopCloudEvent {
+    SlotsForUpload {
+        local_slot: u8,
+        result: Result<gmrt::slots::CloudSlotBank, String>,
+    },
+    SlotsForDownload(Result<gmrt::slots::CloudSlotBank, String>),
+    Uploaded {
+        local_slot: u8,
+        cloud_slot: u8,
+        result: Result<String, String>,
+    },
+}
+
+/// Interactive desktop slot/cloud/compare state (kept separate from `World`
+/// so headless/parity runs never allocate or touch it).
+#[derive(Default)]
+struct DesktopSlotState {
+    active_slot: u8,
+    pending_import_bytes: Option<Vec<u8>>,
+    pending_import_summary: Option<gmrt::save::SaveSummary>,
+    pending_import_slot: u8,
+    last_copy_code: String,
+    cloud_bank: gmrt::slots::CloudSlotBank,
+    cloud_rx: Option<std::sync::mpsc::Receiver<DesktopCloudEvent>>,
+    cloud_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+}
+
+impl DesktopSlotState {
+    fn cancel_cloud(&mut self) {
+        if let Some(c) = self.cloud_cancel.take() {
+            c.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        self.cloud_rx = None;
+    }
+
+    fn spawn_fetch(&mut self, upload_for_local_slot: Option<u8>) {
+        self.cancel_cloud();
+        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let cancel_bg = std::sync::Arc::clone(&cancel);
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.cloud_cancel = Some(cancel);
+        self.cloud_rx = Some(rx);
+        std::thread::spawn(move || {
+            let res = drive::fetch_cloud_slots_cancellable(&cancel_bg).map_err(|e| e.to_string());
+            let ev = match upload_for_local_slot {
+                Some(local_slot) => DesktopCloudEvent::SlotsForUpload {
+                    local_slot,
+                    result: res,
+                },
+                None => DesktopCloudEvent::SlotsForDownload(res),
+            };
+            let _ = tx.send(ev);
+        });
+    }
+
+    fn spawn_upload(
+        &mut self,
+        local_slot: u8,
+        cloud_slot: u8,
+        existing_write_id: Option<String>,
+        bytes: Vec<u8>,
+    ) {
+        self.cancel_cloud();
+        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let cancel_bg = std::sync::Arc::clone(&cancel);
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.cloud_cancel = Some(cancel);
+        self.cloud_rx = Some(rx);
+        std::thread::spawn(move || {
+            let res = drive::upload_slot_cancellable(
+                cloud_slot,
+                existing_write_id.as_deref(),
+                &bytes,
+                &cancel_bg,
+            )
+            .map_err(|e| e.to_string());
+            let _ = tx.send(DesktopCloudEvent::Uploaded {
+                local_slot,
+                cloud_slot,
+                result: res,
+            });
+        });
+    }
+}
+
+fn desktop_is_on_title(game: &mkboot::Game, scene: &Scene) -> bool {
+    let first = game.room_order.first().copied().unwrap_or(0) as usize;
+    scene.slot == first || scene.name == "Monkey Story" || scene.name == "Inputname"
+}
+
+fn desktop_open_local_picker(
+    settings: &mut gmrt::settings::Settings,
+    dir: &std::path::Path,
+    active_slot: u8,
+    flow: gmrt::settings::SlotPickerFlow,
+    status: impl Into<String>,
+) {
+    let summaries = gmrt::slots::read_local_summaries(dir);
+    settings.show_slot_picker(
+        flow,
+        summaries,
+        active_slot,
+        status,
+        gmrt::save::wall_now_ms(),
+    );
+}
+
 /// Run a Drive cloud op off the frame loop (sign-in can wait on the
 /// browser; the game must not freeze for it). A press while a job is
 /// running cancels that job and starts fresh. Errors are reported
@@ -2285,6 +2393,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         headless.is_none(),
         gmrt::resolution::res_scale_name(res_mode).to_string(),
     );
+    let mut desktop_slots = DesktopSlotState::default();
+    if settings.enabled {
+        gmrt::slots::migrate_legacy_save_if_needed(&res_dir);
+        desktop_slots.active_slot = gmrt::slots::active_slot(&res_dir);
+        scene.world.active_save_slot = Some(desktop_slots.active_slot);
+    }
     let window = match headless {
         Some(_) => None,
         None => {
@@ -2595,6 +2709,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 match next {
                     Ok(next) => {
                         scene = next;
+                        if settings.enabled {
+                            scene.world.active_save_slot = Some(desktop_slots.active_slot);
+                        }
                         scene.world.stale_held_input(&outgoing_input);
                         *shared.size.lock() = scene.surface;
                         last_presented = None;
@@ -2640,6 +2757,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             ) {
                 Ok(next) => {
                     scene = next;
+                    if settings.enabled {
+                        scene.world.active_save_slot = Some(desktop_slots.active_slot);
+                    }
                     scene.world.stale_held_input(&outgoing_input);
                     *shared.size.lock() = scene.surface;
                     shared.buffer.lock().clear();
@@ -2905,52 +3025,573 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 res_mode,
             );
         }
-        // Settings panel clicks (0.3.1): the in-canvas button opens it;
-        // while open, clicks route here instead of the game (the press
-        // edge is consumed so the game never sees it). Actions reuse
-        // the F8/F9/F10 paths above; save export/import on native mean
-        // flushing slots via the CLI/web surface (see save-transfer.md).
+        // Settings panel clicks & background cloud events (0.4.0):
+        // while open, clicks/keys route here instead of the game.
         if settings.enabled {
-            use gmrt::settings::SettingsAction;
-            let (sw, sh) = (scene.surface.0 as f64, scene.surface.1 as f64);
-            if settings.is_open() {
-                if input.mouse_pressed.contains(&0) {
-                    input.mouse_pressed.retain(|k| *k != 0);
-                    match settings.click(input.mouse_x, input.mouse_y, sw, sh) {
-                        Some(SettingsAction::CycleResolution) => {
-                            res_mode = gmrt::resolution::res_cycle(res_mode);
-                            gmrt::resolution::store_res_scale_at(&res_dir, res_mode);
-                            settings.res_label =
-                                gmrt::resolution::res_scale_name(res_mode).to_string();
-                            last_presented = None;
-                            let _ = apply_scene_window(
-                                window,
-                                &scene.caption,
-                                scene.surface,
-                                &scene.renderer.canvas,
-                                res_mode,
+            use gmrt::settings::{SettingsAction, SettingsView, SlotPickerFlow};
+            // Poll completed background cloud slot jobs.
+            let mut cloud_event = None;
+            if let Some(rx) = desktop_slots.cloud_rx.as_ref() {
+                if let Ok(ev) = rx.try_recv() {
+                    cloud_event = Some(ev);
+                }
+            }
+            if let Some(ev) = cloud_event {
+                desktop_slots.cloud_rx = None;
+                desktop_slots.cloud_cancel = None;
+                match ev {
+                    DesktopCloudEvent::SlotsForUpload { local_slot, result } => match result {
+                        Ok(bank) => {
+                            let local_summary = gmrt::slots::read_local_slot(&res_dir, local_slot)
+                                .and_then(|b| gmrt::save::SaveSummary::from_bytes(&b, 0))
+                                .map(|s| s.short_stats())
+                                .unwrap_or_else(|| "Unknown save".into());
+                            let slots = bank.summaries.clone();
+                            desktop_slots.cloud_bank = bank;
+                            settings.show_slot_picker(
+                                SlotPickerFlow::CloudUploadTarget {
+                                    local_slot,
+                                    local_summary,
+                                },
+                                slots,
+                                0,
+                                "",
+                                gmrt::save::wall_now_ms(),
                             );
                         }
-                        Some(SettingsAction::CloudUpload) => spawn_cloud(&cloud, true),
-                        Some(SettingsAction::CloudDownload) => spawn_cloud(&cloud, false),
-                        Some(
-                            SettingsAction::ExportSave
-                            | SettingsAction::ImportSave
-                            | SettingsAction::ExportCode
-                            | SettingsAction::ImportCode,
-                        ) => {
-                            eprintln!("settings: save action via panel (native: use --export-save / web toolbar for files)");
+                        Err(e) => settings.show_notice(
+                            "Cloud Upload",
+                            format!("Cloud upload failed: {e}"),
+                            false,
+                        ),
+                    },
+                    DesktopCloudEvent::SlotsForDownload(result) => match result {
+                        Ok(bank) => {
+                            if bank.summaries.iter().all(Option::is_none) {
+                                settings.show_notice(
+                                    "Cloud Download",
+                                    "No cloud saves found in Google Drive yet. Upload first.",
+                                    false,
+                                );
+                            } else {
+                                let slots = bank.summaries.clone();
+                                desktop_slots.cloud_bank = bank;
+                                settings.show_slot_picker(
+                                    SlotPickerFlow::CloudDownloadSource,
+                                    slots,
+                                    0,
+                                    "",
+                                    gmrt::save::wall_now_ms(),
+                                );
+                            }
                         }
-                        _ => {}
+                        Err(e) => settings.show_notice(
+                            "Cloud Download",
+                            format!("Cloud download failed: {e}"),
+                            false,
+                        ),
+                    },
+                    DesktopCloudEvent::Uploaded {
+                        local_slot,
+                        cloud_slot,
+                        result,
+                    } => match result {
+                        Ok(_) => settings.show_notice(
+                            "Cloud Upload",
+                            format!(
+                                "Uploaded Local Slot {} to Cloud Slot {}.",
+                                local_slot + 1,
+                                cloud_slot + 1
+                            ),
+                            false,
+                        ),
+                        Err(e) => settings.show_notice(
+                            "Cloud Upload",
+                            format!("Cloud upload failed: {e}"),
+                            false,
+                        ),
+                    },
+                }
+            }
+
+            let (sw, sh) = (scene.surface.0 as f64, scene.surface.1 as f64);
+            if settings.is_open() {
+                // Route keyboard typing when PasteCode is open.
+                if settings.is_paste_open() {
+                    let mut buf = settings.paste_input().to_string();
+                    let mut changed = false;
+                    for ch in std::mem::take(&mut input.chars) {
+                        if let Some(c) = char::from_u32(ch) {
+                            if !c.is_control() {
+                                buf.push(c);
+                                changed = true;
+                            }
+                        }
+                    }
+                    if input.pressed.contains(&8) {
+                        input.pressed.retain(|k| *k != 8);
+                        buf.pop();
+                        changed = true;
+                    }
+                    if changed {
+                        settings.set_paste_input(buf);
+                    }
+                    input.pressed.retain(|k| *k == 27 || *k == 13);
+                    if input.pressed.contains(&13) {
+                        input.pressed.retain(|k| *k != 13);
+                        let text = settings.paste_input().to_string();
+                        if let Some(bytes) = gmrt::save::import_code(&text) {
+                            if let Some(sum) = gmrt::save::SaveSummary::from_bytes(&bytes, 0) {
+                                desktop_slots.pending_import_bytes = Some(bytes);
+                                desktop_slots.pending_import_summary = Some(sum);
+                                desktop_open_local_picker(
+                                    &mut settings,
+                                    &res_dir,
+                                    desktop_slots.active_slot,
+                                    SlotPickerFlow::ImportDest {
+                                        source: "SAVE CODE".into(),
+                                    },
+                                    "",
+                                );
+                            } else {
+                                settings.set_status("That code is not a valid MonkeyStory save.");
+                            }
+                        } else {
+                            settings
+                                .set_status("That code is not valid (corrupted or truncated?).");
+                        }
+                    }
+                }
+                if input.mouse_pressed.contains(&0) {
+                    input.mouse_pressed.retain(|k| *k != 0);
+                    let flow_before = match &settings.view {
+                        SettingsView::SlotPicker { flow, .. } => Some(flow.clone()),
+                        _ => None,
+                    };
+                    if let Some(action) = settings.click(input.mouse_x, input.mouse_y, sw, sh) {
+                        match action {
+                            SettingsAction::CycleResolution => {
+                                res_mode = gmrt::resolution::res_cycle(res_mode);
+                                gmrt::resolution::store_res_scale_at(&res_dir, res_mode);
+                                settings.res_label =
+                                    gmrt::resolution::res_scale_name(res_mode).to_string();
+                                last_presented = None;
+                                let _ = apply_scene_window(
+                                    window,
+                                    &scene.caption,
+                                    scene.surface,
+                                    &scene.renderer.canvas,
+                                    res_mode,
+                                );
+                            }
+                            SettingsAction::OpenSaveSlots => {
+                                let flow = if desktop_is_on_title(&game, &scene) {
+                                    SlotPickerFlow::TitleLoad
+                                } else {
+                                    SlotPickerFlow::ManageLocal
+                                };
+                                desktop_open_local_picker(
+                                    &mut settings,
+                                    &res_dir,
+                                    desktop_slots.active_slot,
+                                    flow,
+                                    "",
+                                );
+                            }
+                            SettingsAction::SaveToSlot(slot) => {
+                                let save = scene.world.capture_save();
+                                let bytes = gmrt::save::to_bytes(&save);
+                                match gmrt::slots::write_local_slot(&res_dir, slot, &bytes) {
+                                    Ok(()) => {
+                                        gmrt::slots::set_active_slot(&res_dir, slot);
+                                        desktop_slots.active_slot = slot;
+                                        scene.world.active_save_slot = Some(slot);
+                                        desktop_open_local_picker(
+                                            &mut settings,
+                                            &res_dir,
+                                            slot,
+                                            SlotPickerFlow::ManageLocal,
+                                            format!("Saved to Slot {}!", slot + 1),
+                                        );
+                                    }
+                                    Err(e) => desktop_open_local_picker(
+                                        &mut settings,
+                                        &res_dir,
+                                        desktop_slots.active_slot,
+                                        SlotPickerFlow::ManageLocal,
+                                        format!("Save failed: {e}"),
+                                    ),
+                                }
+                            }
+                            SettingsAction::LoadFromSlot(slot) => {
+                                match gmrt::slots::read_local_slot(&res_dir, slot)
+                                    .and_then(|b| gmrt::save::from_bytes(&b))
+                                {
+                                    Some(save) => {
+                                        if scene.world.request_load_save(save) {
+                                            gmrt::slots::set_active_slot(&res_dir, slot);
+                                            desktop_slots.active_slot = slot;
+                                            scene.world.active_save_slot = Some(slot);
+                                            settings.close();
+                                        } else {
+                                            settings.show_notice(
+                                                "Load failed",
+                                                "That save is invalid or for a different game.",
+                                                false,
+                                            );
+                                        }
+                                    }
+                                    None => settings.show_notice(
+                                        "Load failed",
+                                        format!("Slot {} is empty.", slot + 1),
+                                        false,
+                                    ),
+                                }
+                            }
+                            SettingsAction::NewGameSlot(slot) => {
+                                gmrt::slots::set_active_slot(&res_dir, slot);
+                                desktop_slots.active_slot = slot;
+                                scene.world.active_save_slot = Some(slot);
+                                let inputname = game.rooms.iter().position(|r| {
+                                    r.as_ref().map(|r| r.name == "Inputname").unwrap_or(false)
+                                });
+                                if let Some(target) = inputname {
+                                    if desktop_is_on_title(&game, &scene) {
+                                        scene.world.room_change = Some(target as i32);
+                                    } else {
+                                        scene.world.restart = true;
+                                    }
+                                }
+                                settings.close();
+                            }
+                            SettingsAction::ExportSave => desktop_open_local_picker(
+                                &mut settings,
+                                &res_dir,
+                                desktop_slots.active_slot,
+                                SlotPickerFlow::ExportFile,
+                                "",
+                            ),
+                            SettingsAction::ExportCode => desktop_open_local_picker(
+                                &mut settings,
+                                &res_dir,
+                                desktop_slots.active_slot,
+                                SlotPickerFlow::ExportCode,
+                                "",
+                            ),
+                            SettingsAction::ImportSave => settings.show_notice(
+                                "Import save",
+                                "Use Paste code here, or run:\nmonkeystory --import-save=<path>:<slot>",
+                                false,
+                            ),
+                            SettingsAction::ImportCode => settings.show_paste_code(
+                                "",
+                                "Type code or paste via CLI (--import-save).",
+                            ),
+                            SettingsAction::CloudUpload => desktop_open_local_picker(
+                                &mut settings,
+                                &res_dir,
+                                desktop_slots.active_slot,
+                                SlotPickerFlow::CloudUploadLocal,
+                                "",
+                            ),
+                            SettingsAction::CloudDownload => {
+                                settings.show_notice(
+                                    "Cloud Download",
+                                    "Connecting to Google Drive...",
+                                    true,
+                                );
+                                desktop_slots.spawn_fetch(None);
+                            }
+                            SettingsAction::CopyCodeAgain => {
+                                eprintln!(
+                                    "transfer code:\n{}",
+                                    desktop_slots.last_copy_code
+                                );
+                                settings.set_status("Printed full code to stderr.");
+                            }
+                            SettingsAction::PasteFromClipboard => {
+                                settings.set_status("Type code or use --import-save on desktop.");
+                            }
+                            SettingsAction::ConfirmPasteImport => {
+                                let text = settings.paste_input().to_string();
+                                if let Some(bytes) = gmrt::save::import_code(&text) {
+                                    if let Some(sum) = gmrt::save::SaveSummary::from_bytes(&bytes, 0)
+                                    {
+                                        desktop_slots.pending_import_bytes = Some(bytes);
+                                        desktop_slots.pending_import_summary = Some(sum);
+                                        desktop_open_local_picker(
+                                            &mut settings,
+                                            &res_dir,
+                                            desktop_slots.active_slot,
+                                            SlotPickerFlow::ImportDest {
+                                                source: "SAVE CODE".into(),
+                                            },
+                                            "",
+                                        );
+                                    } else {
+                                        settings.set_status(
+                                            "That code is not a valid MonkeyStory save.",
+                                        );
+                                    }
+                                } else {
+                                    settings.set_status(
+                                        "That code is not valid (corrupted or truncated?).",
+                                    );
+                                }
+                            }
+                            SettingsAction::BackToMain | SettingsAction::Close => {
+                                desktop_slots.cancel_cloud();
+                            }
+                            SettingsAction::PickSlot(slot) => {
+                                if let Some(flow) = flow_before {
+                                    match flow {
+                                        SlotPickerFlow::ExportFile => {
+                                            if let Some(bytes) =
+                                                gmrt::slots::read_local_slot(&res_dir, slot)
+                                            {
+                                                let out_path = res_dir.join(format!(
+                                                    "monkeystory_export_slot{}.msav",
+                                                    slot + 1
+                                                ));
+                                                match gmrt::save::write_bytes_at(&out_path, &bytes)
+                                                {
+                                                    Ok(()) => settings.show_notice(
+                                                        "Export save",
+                                                        format!(
+                                                            "Exported Slot {} to:\n{}",
+                                                            slot + 1,
+                                                            out_path.display()
+                                                        ),
+                                                        false,
+                                                    ),
+                                                    Err(e) => settings.show_notice(
+                                                        "Export failed",
+                                                        e.to_string(),
+                                                        false,
+                                                    ),
+                                                }
+                                            }
+                                        }
+                                        SlotPickerFlow::ExportCode => {
+                                            if let Some(bytes) =
+                                                gmrt::slots::read_local_slot(&res_dir, slot)
+                                            {
+                                                if let Some(code) = gmrt::save::export_code(&bytes)
+                                                {
+                                                    eprintln!("transfer code:\n{code}");
+                                                    desktop_slots.last_copy_code = code.clone();
+                                                    settings.show_copy_code(
+                                                        code,
+                                                        "Printed full code to stderr.",
+                                                    );
+                                                }
+                                            }
+                                        }
+                                        SlotPickerFlow::CloudUploadLocal => {
+                                            if gmrt::slots::read_local_slot(&res_dir, slot)
+                                                .is_some()
+                                            {
+                                                settings.show_notice(
+                                                    "Cloud Upload",
+                                                    "Connecting to Google Drive...",
+                                                    true,
+                                                );
+                                                desktop_slots.spawn_fetch(Some(slot));
+                                            }
+                                        }
+                                        SlotPickerFlow::CloudUploadTarget {
+                                            local_slot, ..
+                                        } => {
+                                            if let Some(bytes) =
+                                                gmrt::slots::read_local_slot(&res_dir, local_slot)
+                                            {
+                                                let write_id = desktop_slots
+                                                    .cloud_bank
+                                                    .write_ids
+                                                    .get(slot as usize)
+                                                    .and_then(|o| o.clone());
+                                                settings.show_notice(
+                                                    "Cloud Upload",
+                                                    format!(
+                                                        "Uploading Local Slot {} to Cloud Slot {}...",
+                                                        local_slot + 1,
+                                                        slot + 1
+                                                    ),
+                                                    true,
+                                                );
+                                                desktop_slots.spawn_upload(
+                                                    local_slot, slot, write_id, bytes,
+                                                );
+                                            }
+                                        }
+                                        SlotPickerFlow::CloudDownloadSource => {
+                                            if let Some(bytes) = desktop_slots
+                                                .cloud_bank
+                                                .bytes
+                                                .get(slot as usize)
+                                                .and_then(|o| o.clone())
+                                            {
+                                                let fb = desktop_slots
+                                                    .cloud_bank
+                                                    .summaries
+                                                    .get(slot as usize)
+                                                    .and_then(|s| s.as_ref())
+                                                    .map(|s| s.saved_at_ms)
+                                                    .unwrap_or(0);
+                                                if let Some(sum) =
+                                                    gmrt::save::SaveSummary::from_bytes(&bytes, fb)
+                                                {
+                                                    desktop_slots.pending_import_bytes =
+                                                        Some(bytes);
+                                                    desktop_slots.pending_import_summary =
+                                                        Some(sum);
+                                                    desktop_open_local_picker(
+                                                        &mut settings,
+                                                        &res_dir,
+                                                        desktop_slots.active_slot,
+                                                        SlotPickerFlow::ImportDest {
+                                                            source: format!(
+                                                                "CLOUD SLOT {}",
+                                                                slot + 1
+                                                            ),
+                                                        },
+                                                        "",
+                                                    );
+                                                }
+                                            }
+                                        }
+                                        SlotPickerFlow::ImportDest { source } => {
+                                            if let (Some(bytes), Some(incoming)) = (
+                                                desktop_slots.pending_import_bytes.clone(),
+                                                desktop_slots.pending_import_summary.clone(),
+                                            ) {
+                                                if let Some(cur_bytes) =
+                                                    gmrt::slots::read_local_slot(&res_dir, slot)
+                                                {
+                                                    let cur_path = gmrt::slots::local_slot_path(
+                                                        &res_dir, slot,
+                                                    );
+                                                    let current =
+                                                        gmrt::save::SaveSummary::from_bytes(
+                                                            &cur_bytes,
+                                                            gmrt::save::file_mtime_ms(&cur_path),
+                                                        )
+                                                        .unwrap_or_default();
+                                                    desktop_slots.pending_import_slot = slot;
+                                                    settings.show_compare(
+                                                        slot,
+                                                        source,
+                                                        current,
+                                                        incoming,
+                                                        gmrt::save::wall_now_ms(),
+                                                    );
+                                                } else {
+                                                    desktop_slots.pending_import_bytes = None;
+                                                    desktop_slots.pending_import_summary = None;
+                                                    let _ = gmrt::slots::write_local_slot(
+                                                        &res_dir, slot, &bytes,
+                                                    );
+                                                    if desktop_is_on_title(&game, &scene) {
+                                                        desktop_open_local_picker(
+                                                            &mut settings,
+                                                            &res_dir,
+                                                            desktop_slots.active_slot,
+                                                            SlotPickerFlow::TitleLoad,
+                                                            format!(
+                                                                "Imported into Slot {}. Click Load!",
+                                                                slot + 1
+                                                            ),
+                                                        );
+                                                    } else {
+                                                        settings.show_notice(
+                                                            "Import complete",
+                                                            format!(
+                                                                "Saved to Slot {}. Use Save Slots to load it.",
+                                                                slot + 1
+                                                            ),
+                                                            false,
+                                                        );
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        _ => {}
+                                    }
+                                }
+                            }
+                            SettingsAction::CompareKeepCurrent => {
+                                let slot = desktop_slots.pending_import_slot;
+                                desktop_slots.pending_import_bytes = None;
+                                desktop_slots.pending_import_summary = None;
+                                if desktop_is_on_title(&game, &scene) {
+                                    desktop_open_local_picker(
+                                        &mut settings,
+                                        &res_dir,
+                                        desktop_slots.active_slot,
+                                        SlotPickerFlow::TitleLoad,
+                                        format!("Kept existing Slot {} save.", slot + 1),
+                                    );
+                                } else {
+                                    settings.show_notice(
+                                        "Import cancelled",
+                                        format!("Kept existing Slot {} save.", slot + 1),
+                                        false,
+                                    );
+                                }
+                            }
+                            SettingsAction::CompareUseIncoming => {
+                                let slot = desktop_slots.pending_import_slot;
+                                desktop_slots.pending_import_summary = None;
+                                if let Some(bytes) = desktop_slots.pending_import_bytes.take() {
+                                    let _ = gmrt::slots::write_local_slot(&res_dir, slot, &bytes);
+                                    let mut live_loaded = false;
+                                    if !desktop_is_on_title(&game, &scene)
+                                        && slot == desktop_slots.active_slot
+                                    {
+                                        if let Some(save) = gmrt::save::from_bytes(&bytes) {
+                                            if scene.world.request_load_save(save) {
+                                                settings.close();
+                                                live_loaded = true;
+                                            }
+                                        }
+                                    }
+                                    if !live_loaded {
+                                        if desktop_is_on_title(&game, &scene) {
+                                            desktop_open_local_picker(
+                                                &mut settings,
+                                                &res_dir,
+                                                desktop_slots.active_slot,
+                                                SlotPickerFlow::TitleLoad,
+                                                format!(
+                                                    "Imported into Slot {}. Click Load!",
+                                                    slot + 1
+                                                ),
+                                            );
+                                        } else {
+                                            settings.show_notice(
+                                                "Import complete",
+                                                format!(
+                                                    "Saved to Slot {}. Use Save Slots to load it.",
+                                                    slot + 1
+                                                ),
+                                                false,
+                                            );
+                                        }
+                                    }
+                                }
+                            }
+                            SettingsAction::OpenSettingsFromTitle => {}
+                        }
                     }
                 }
                 if input.pressed.contains(&27) {
                     input.pressed.retain(|k| *k != 27);
-                    settings.close();
+                    desktop_slots.cancel_cloud();
+                    settings.back_or_close();
                 }
             }
             // No floating affordance any more: the panel opens only
-            // from the in-game menu entry (polled after the frame).
+            // from the in-game menu entry or Title Load (polled after the frame).
         }
         // Publish cloud status in the title the same frame the press
         // lands (and when the worker finishes), so feedback is visible
@@ -3017,7 +3658,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         // only post-present work, never baked into the signature, so a
         // skip under --debug would freeze the numbers). Set every frame
         // so toggling the overlay takes effect immediately.
-        scene.world.skip_signature = hud.is_none();
+        scene.world.skip_signature = hud.is_none() && !settings.is_open();
         {
             // Settings open (0.3.1): the sim keeps running behind the
             // panel (cursor follows the mouse, world stays alive);
@@ -3058,6 +3699,22 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         .insert("ms_settings_open".into(), gmvm::value::Value::Real(0.0));
                     scene.world.settings_requested = true;
                     settings.open();
+                }
+            }
+            if let Some(gmvm::value::Value::Real(n)) = scene.world.globals.get("ms_load_slots_open")
+            {
+                if *n != 0.0 {
+                    scene
+                        .world
+                        .globals
+                        .insert("ms_load_slots_open".into(), gmvm::value::Value::Real(0.0));
+                    desktop_open_local_picker(
+                        &mut settings,
+                        &res_dir,
+                        desktop_slots.active_slot,
+                        gmrt::settings::SlotPickerFlow::TitleLoad,
+                        "",
+                    );
                 }
             }
             if settings.is_open() {

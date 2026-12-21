@@ -35,6 +35,7 @@ fn writer_emits_v2_and_twin_fixture_still_loads() {
         string_globals: Vec::new(),
         string_vars: Vec::new(),
         bool_flags: Vec::new(),
+        saved_at_ms: 0,
     };
 
     let dir = std::env::temp_dir().join("monkeystory-m7-bytes");

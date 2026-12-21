@@ -432,6 +432,159 @@ fn find_cloud_file(
     Ok(json_str(&text, "id"))
 }
 
+/// Extract `(id, name, modified_ms)` entries from a Drive `files.list` JSON response.
+/// Minimal zero-dependency parser matching this module's style.
+pub(crate) fn parse_drive_files_list(text: &str) -> Vec<(String, String, u64)> {
+    let mut out = Vec::new();
+    let Some(arr_at) = text.find("\"files\"") else {
+        return out;
+    };
+    let Some(open_br) = text[arr_at..].find('[').map(|i| arr_at + i) else {
+        return out;
+    };
+    let mut i = open_br + 1;
+    let bytes = text.as_bytes();
+    while i < bytes.len() {
+        let Some(obj_start) = text[i..].find('{').map(|d| i + d) else {
+            break;
+        };
+        if let Some(close_br) = text[i..obj_start].find(']') {
+            let _ = close_br;
+            break;
+        }
+        // Walk object respecting quoted strings.
+        let mut depth = 0usize;
+        let mut in_str = false;
+        let mut esc = false;
+        let mut obj_end = obj_start;
+        for (off, &b) in bytes[obj_start..].iter().enumerate() {
+            if in_str {
+                if esc {
+                    esc = false;
+                } else if b == b'\\' {
+                    esc = true;
+                } else if b == b'"' {
+                    in_str = false;
+                }
+                continue;
+            }
+            match b {
+                b'"' => in_str = true,
+                b'{' => depth += 1,
+                b'}' => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        obj_end = obj_start + off;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if obj_end <= obj_start {
+            break;
+        }
+        let obj = &text[obj_start..=obj_end];
+        let id = json_str(obj, "id").unwrap_or_default();
+        let name = json_str(obj, "name").unwrap_or_default();
+        let modified_ms = json_str(obj, "modifiedTime")
+            .map(|s| gmrt::save::parse_rfc3339_ms(&s))
+            .unwrap_or(0);
+        if !id.is_empty() && !name.is_empty() {
+            out.push((id, name, modified_ms));
+        }
+        i = obj_end + 1;
+    }
+    out
+}
+
+/// Fetch all 3 independent cloud save slots from Google Drive `appDataFolder`
+/// (with read-only fallback on Cloud Slot 1 for legacy `monkeystory.sav`).
+pub fn fetch_cloud_slots_cancellable(
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<gmrt::slots::CloudSlotBank, Box<dyn std::error::Error>> {
+    let token = access_token_cancellable(cancel)?;
+    let agent = http_agent();
+    let q = format!(
+        "{DRIVE_FILES}?spaces=appDataFolder&fields=files(id,name,modifiedTime)&q={}",
+        form_encode("'appDataFolder' in parents and trashed = false")
+    );
+    let text = drive_query(&agent, &token, &q)?;
+    let entries = parse_drive_files_list(&text);
+    let files = gmrt::slots::resolve_drive_slot_files(&entries);
+    let mut bank = gmrt::slots::CloudSlotBank {
+        write_ids: files.write_ids,
+        ..gmrt::slots::CloudSlotBank::default()
+    };
+    for i in 0..gmrt::slots::CLOUD_SLOT_COUNT {
+        if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err("cancelled".into());
+        }
+        let Some(id) = files.read_ids[i].as_deref() else {
+            continue;
+        };
+        let url = format!("{DRIVE_FILES}/{id}?alt=media");
+        let mut resp = agent
+            .get(&url)
+            .header("authorization", &format!("Bearer {token}"))
+            .call()?;
+        let bytes = resp.body_mut().read_to_vec()?;
+        if let Some(sum) = gmrt::save::SaveSummary::from_bytes(&bytes, files.modified_ms[i]) {
+            bank.bytes[i] = Some(bytes);
+            bank.summaries[i] = Some(sum);
+        }
+    }
+    Ok(bank)
+}
+
+/// Upload raw save bytes to a specific independent cloud slot (`0..3`).
+/// Uses `PATCH` when `existing_write_id` is present, otherwise multipart `POST`
+/// into `appDataFolder`.
+pub fn upload_slot_cancellable(
+    cloud_slot: u8,
+    existing_write_id: Option<&str>,
+    bytes: &[u8],
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<String, Box<dyn std::error::Error>> {
+    let token = access_token_cancellable(cancel)?;
+    let agent = http_agent();
+    let auth = format!("Bearer {token}");
+    let target_id = existing_write_id.filter(|s| !s.trim().is_empty());
+    if let Some(id) = target_id {
+        let url = format!("https://www.googleapis.com/upload/drive/v3/files/{id}?uploadType=media");
+        let mut resp = agent
+            .patch(&url)
+            .header("authorization", &auth)
+            .header("content-type", "application/octet-stream")
+            .send(bytes)?;
+        let _ = resp.body_mut().read_to_vec();
+        return Ok(id.to_string());
+    }
+    let name = gmrt::slots::cloud_slot_name(cloud_slot);
+    const BOUNDARY: &str = "monkeystory-save-boundary";
+    let mut body: Vec<u8> = Vec::new();
+    body.extend_from_slice(
+        format!(
+            "--{BOUNDARY}\r\ncontent-type: application/json; charset=UTF-8\r\n\r\n{{\"name\":\"{name}\",\"parents\":[\"appDataFolder\"]}}\r\n--{BOUNDARY}\r\ncontent-type: application/octet-stream\r\n\r\n"
+        )
+        .as_bytes(),
+    );
+    body.extend_from_slice(bytes);
+    body.extend_from_slice(format!("\r\n--{BOUNDARY}--\r\n").as_bytes());
+    let mut resp = agent
+        .post("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart")
+        .header("authorization", &auth)
+        .header(
+            "content-type",
+            &format!("multipart/related; boundary={BOUNDARY}"),
+        )
+        .send(body.as_slice())?;
+    let text = resp.body_mut().read_to_string()?;
+    let id = json_str(&text, "id")
+        .ok_or_else(|| format!("Drive create replied without an id: {text}"))?;
+    Ok(id)
+}
+
 /// Upload `bytes` as the cloud save, replacing any previous one.
 /// Returns the Drive file id.
 pub fn upload(bytes: &[u8]) -> Result<String, Box<dyn std::error::Error>> {
@@ -607,5 +760,21 @@ mod drive_tests {
             err.to_string().contains("cancelled"),
             "unexpected error: {err}"
         );
+    }
+
+    #[test]
+    fn parse_drive_files_list_extracts_multiple_entries() {
+        let json = r#"{"files":[
+            {"id":"id-leg","name":"monkeystory.sav","modifiedTime":"2026-12-20T01:02:03.456Z"},
+            {"id":"id-2","name":"monkeystory_cloud_slot_2.msav","modifiedTime":"2026-12-21T06:10:00.000Z"}
+        ]}"#;
+        let entries = parse_drive_files_list(json);
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].0, "id-leg");
+        assert_eq!(entries[0].1, "monkeystory.sav");
+        assert!(entries[0].2 > 0);
+        assert_eq!(entries[1].0, "id-2");
+        assert_eq!(entries[1].1, "monkeystory_cloud_slot_2.msav");
+        assert!(entries[1].2 > entries[0].2);
     }
 }

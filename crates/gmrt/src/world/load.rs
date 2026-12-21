@@ -3,6 +3,128 @@
 use super::*;
 
 impl World {
+    /// Capture the current world state into a `Save` (single source of truth
+    /// shared by `game_save` and interactive shell Save-to-slot buttons).
+    pub fn capture_save(&self) -> crate::save::Save {
+        let mut instances = Vec::new();
+        let mut instance_state = Vec::new();
+        let mut string_vars = Vec::new();
+        for (instance_index, i) in self.live().enumerate() {
+            for (var_index, (_, v)) in i.vars.iter().enumerate() {
+                if matches!(v, Value::Str(s) if s.is_empty()) {
+                    string_vars.push((instance_index, var_index));
+                }
+            }
+            instances.push((
+                i.object,
+                i.x,
+                i.y,
+                i.vars
+                    .iter()
+                    .map(|(k, v)| {
+                        let (value, text) = match v {
+                            Value::Real(n) => (*n, String::new()),
+                            Value::Str(s) => (0.0, s.to_string()),
+                        };
+                        (k.clone(), value, text)
+                    })
+                    .collect(),
+            ));
+            // FUN_004ab990 writes the built-in fields before the user
+            // variables; keep them parallel to `instances` so a loaded
+            // game resumes mid-jump with its alarms and sprite intact.
+            instance_state.push(crate::save::InstanceState {
+                sprite_index: i.sprite_index,
+                image_index: i.image_index,
+                image_speed: i.image_speed,
+                image_xscale: i.image_xscale,
+                image_yscale: i.image_yscale,
+                angle: i.angle,
+                depth: i.depth,
+                xstart: i.xstart,
+                ystart: i.ystart,
+                xprevious: i.xprevious,
+                yprevious: i.yprevious,
+                hspeed: i.hspeed,
+                vspeed: i.vspeed,
+                last_direction: i.last_direction,
+                gravity: i.gravity,
+                gravity_direction: i.gravity_direction,
+                friction: i.friction,
+                visible: i.visible,
+                solid: i.solid,
+                persistent: i.persistent,
+                alarms: i.alarms,
+            });
+        }
+        crate::save::Save {
+            game_id: self.game_id,
+            room: self.current_room.unwrap_or(0),
+            transition: self.room_change.unwrap_or(0),
+            score: self.score,
+            lives: self.lives,
+            health: self.health,
+            frame: self.clock,
+            globals: self
+                .globals
+                .iter()
+                .map(|(k, v)| {
+                    let id = self.resources.get(k).copied().unwrap_or(0.0) as u32;
+                    (
+                        id,
+                        match v {
+                            Value::Real(r) => *r,
+                            Value::Str(_) => 0.0,
+                        },
+                    )
+                })
+                .collect(),
+            trailing: [777, 888],
+            room_count: 1,
+            instances,
+            named_globals: self
+                .globals
+                .iter()
+                .map(|(k, v)| {
+                    let (value, text) = match v {
+                        Value::Real(n) => (*n, String::new()),
+                        Value::Str(s) => (0.0, s.to_string()),
+                    };
+                    (k.clone(), value, text)
+                })
+                .collect(),
+            string_globals: self
+                .globals
+                .iter()
+                .enumerate()
+                .filter(|(_, (_, v))| matches!(v, Value::Str(s) if s.is_empty()))
+                .map(|(i, _)| i)
+                .collect(),
+            string_vars,
+            bool_flags: Vec::new(),
+            instance_state,
+            saved_at_ms: crate::save::wall_now_ms(),
+        }
+    }
+
+    /// Validate and stage a decoded `Save` for handover (shared by shells
+    /// loading directly from a slot picker without bouncing through a filename).
+    pub fn request_load_save(&mut self, save: crate::save::Save) -> bool {
+        if save.game_id != self.game_id {
+            return false;
+        }
+        if save.room < 0 || !self.room_order.contains(&save.room) {
+            return false;
+        }
+        self.score = save.score;
+        self.lives = save.lives;
+        self.health = save.health;
+        self.clock = save.frame;
+        self.room_change = Some(save.room);
+        self.pending_load = Some(save);
+        true
+    }
+
     /// Finish a `game_load` once the target room exists. `game_load` can only
     /// ask for the room; the binary rebuilds it and then calls this before the
     /// next frame. Restoring here, after Room Start, is what makes a save
