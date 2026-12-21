@@ -122,9 +122,11 @@ pub fn draw_text_opt(
             pen += if fallback == 0 { 1.0 } else { fallback as f64 };
             continue;
         }
-        // The runner adds the glyph's left bearing (+0x141c) to the pen
-        // before drawing; ignoring it shifted every glyph one pixel left.
-        let bearing = Table::of(font, Table::Bearing, b) as i64;
+        // The runner adds the glyph's left bearing (+0x141c, signed i32 from
+        // GDI's GetCharABCWidths) to the pen before drawing. Sign-extend via
+        // `i32` so negative bearings (e.g. 'V' and 'j' in Arial 10 = -1 =
+        // 0xFFFF_FFFF) shift 1px left instead of +4.29B px off-canvas.
+        let bearing = Table::of(font, Table::Bearing, b) as i32 as i64;
         let gx = Table::of(font, Table::X, b);
         let gy = Table::of(font, Table::Y, b);
         let gw = Table::of(font, Table::Width, b);
@@ -264,5 +266,19 @@ mod tests {
         assert_eq!(c.get(3, 1), [0, 0, 0, 0]);
         assert_eq!(c.get(4, 1), [255, 255, 255, 255]);
         assert_eq!(end, 7.0, "1 + 3 + 3");
+    }
+
+    #[test]
+    fn negative_left_bearing_sign_extends_instead_of_clipping() {
+        let mut f = toy();
+        // GDI stores negative left bearings (like 'V' and 'j' in Arial 10)
+        // as two's-complement u32 (0xFFFF_FFFF == -1i32).
+        f.tables[Table::Bearing as usize][b'V' as usize] = (-1i32) as u32;
+        let mut c = Canvas::new(16, 8);
+        draw_text(&mut c, &f, "V", 4.0, 1.0, [255, 255, 255, 255]);
+        // Drawn at 4 + (-1) = 3, width 2 -> columns 3 and 4 inked.
+        assert_eq!(c.get(3, 1), [255, 255, 255, 255]);
+        assert_eq!(c.get(4, 1), [255, 255, 255, 255]);
+        assert_eq!(c.get(5, 1), [0, 0, 0, 0]);
     }
 }
