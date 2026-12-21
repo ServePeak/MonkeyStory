@@ -1348,7 +1348,7 @@ impl App {
                     let backgrounds: gmgfx::texture::BackgroundTable =
                         mkboot::backgrounds(&game).into();
                     let fonts = mkboot::fonts(&game);
-                    gmgfx::settings_paint::install_menu_entry_art(&mut textures, &fonts);
+                    gmgfx::settings_paint::install_menu_entry_art(&mut textures);
                     self.assets = Some(Assets {
                         textures: std::sync::Arc::new(textures),
                         backgrounds: std::sync::Arc::new(backgrounds),

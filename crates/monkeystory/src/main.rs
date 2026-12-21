@@ -2213,8 +2213,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     // payloads never sit beside the decoded game.
     let mut game = game(&explicit_path)?;
     let mut textures: gmgfx::texture::SpriteTable = mkboot::textures(&game).into();
-    let menu_fonts = mkboot::fonts(&game);
-    gmgfx::settings_paint::install_menu_entry_art(&mut textures, &menu_fonts);
+    gmgfx::settings_paint::install_menu_entry_art(&mut textures);
     let textures = std::sync::Arc::new(textures);
     let backgrounds = std::sync::Arc::new(mkboot::backgrounds(&game).into());
     let slot = if room_arg.is_empty() {

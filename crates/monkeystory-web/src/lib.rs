@@ -569,7 +569,7 @@ mod shell {
             let mut textures: gmgfx::texture::SpriteTable = mkboot::textures(&game).into();
             let backgrounds: gmgfx::texture::BackgroundTable = mkboot::backgrounds(&game).into();
             let fonts = mkboot::fonts(&game);
-            gmgfx::settings_paint::install_menu_entry_art(&mut textures, &fonts);
+            gmgfx::settings_paint::install_menu_entry_art(&mut textures);
             let mut audio: Option<Box<dyn gmrt::audio::Backend>> =
                 Some(Box::new(audio::WebAudioBackend::new(&game)));
             self.assets = Some(Assets {

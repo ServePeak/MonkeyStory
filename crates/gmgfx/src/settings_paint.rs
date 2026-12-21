@@ -145,119 +145,183 @@ pub fn paint_cursor(
 /// The cloned `Keyconfiggg` Draw event draws the native blue menu buttons
 /// (743 normal / 745 hover / 744 pressed) with "KEY CONFIG" baked into the
 /// pixels; `gmrt` rewrites that Draw event to the custom ids
-/// (`MENU_ENTRY_ART_MAP`). This generates those textures by copying the
-/// native frames, repainting the label interior (the baked caption and the
-/// small left icon are covered by a matched ground), and drawing "SETTINGS"
-/// in the game font; the outer chrome and the normal/hover/pressed colour
-/// states are preserved. Interactive shells call this once after building
-/// their sprite
-/// table + fonts; headless/parity shells never do, so their frames and
-/// fingerprints stay byte-identical. No-op when the native sprites or the
-/// Arial-10 font record are absent.
-pub fn install_menu_entry_art(
-    table: &mut SpriteTable,
-    fonts: &std::collections::BTreeMap<i32, std::sync::Arc<Font>>,
-) {
-    let Some(font) = pick_font(fonts, "Arial", 10, false) else {
-        return;
-    };
+/// (`MENU_ENTRY_ART_MAP`). This generates those textures by copying each
+/// native 83×27 frame, erasing the baked caption/halo band (`x=9..=62`,
+/// `y=8..=19`) from the clean reference gradient column (`x=70`), and
+/// rendering `"SETTINGS"` in the native 7px pixel font at `(12, 10)` with
+/// its 1px 2-tone halo across normal, hover, and pressed states. The outer
+/// chrome, multi-band horizontal blue gradient, bottom dither row, and left
+/// rounded vertical pill icon are preserved pixel-for-pixel.
+///
+/// Interactive shells call this once after building their sprite table;
+/// headless/parity shells never do, so their frames and fingerprints stay
+/// byte-identical. No-op when the native sprites are absent.
+pub fn install_menu_entry_art(table: &mut SpriteTable) {
     for &(native, custom) in gmrt::settings::MENU_ENTRY_ART_MAP {
         let Some(src) = table.get(&native).and_then(|f| f.first()).cloned() else {
             continue;
         };
-        let tex = relabel_menu_button(&src, font);
+        let palette = menu_button_palette(custom);
+        let tex = relabel_menu_button(&src, palette);
         table.insert(custom, vec![tex]);
     }
 }
 
-/// Copy one native 83×27 menu button and repaint its label area as a clean
-/// "SETTINGS" button. The baked "KEY CONFIG" caption and left icon are
-/// removed by filling the interior with the button's own dominant face
-/// blue (a robust median of the non-glyph, non-outline pixels), keeping the
-/// native rounded border, gloss edges and the normal/hover/pressed colour
-/// states while guaranteeing no ghost text or stripe artifacts. The new
-/// caption is centred in the full interior with a small dark shadow.
-fn relabel_menu_button(src: &crate::texture::Texture, font: &Font) -> crate::texture::Texture {
-    let (w, h) = (src.width, src.height);
-    let px = src.pixels();
-    let mut canvas = Canvas {
-        width: w,
-        height: h,
-        pixels: px.to_vec(),
+/// Exact BGRA `[b, g, r, a]` text and 2-tone halo palette for one native
+/// menu button state, measured directly from `Quiterr` (570), `Quitover`
+/// (571), and `Quitclick` (572).
+#[derive(Clone, Copy)]
+struct MenuButtonPalette {
+    text: [u8; 4],
+    halo_4: [u8; 4],
+    halo_diag: [u8; 4],
+}
+
+fn menu_button_palette(custom_id: i32) -> MenuButtonPalette {
+    match custom_id {
+        gmrt::settings::MENU_ENTRY_ART_HOVER => MenuButtonPalette {
+            text: [0xFF, 0xFF, 0xFF, 0xFF],      // RGB(255, 255, 255)
+            halo_4: [0xC8, 0x80, 0x00, 0xFF],    // RGB(0, 128, 200)
+            halo_diag: [0xDE, 0x9A, 0x00, 0xFF], // RGB(0, 154, 222)
+        },
+        gmrt::settings::MENU_ENTRY_ART_PRESSED => MenuButtonPalette {
+            text: [0xFF, 0xEF, 0xCE, 0xFF],      // RGB(206, 239, 255)
+            halo_4: [0x9C, 0x6C, 0x10, 0xFF],    // RGB(16, 108, 156)
+            halo_diag: [0xA5, 0x75, 0x10, 0xFF], // RGB(16, 117, 165)
+        },
+        _ => MenuButtonPalette {
+            // MENU_ENTRY_ART_NORMAL
+            text: [0xFF, 0xEF, 0xCE, 0xFF],      // RGB(206, 239, 255)
+            halo_4: [0xAD, 0x8A, 0x21, 0xFF],    // RGB(33, 138, 173)
+            halo_diag: [0xBD, 0x8A, 0x21, 0xFF], // RGB(33, 138, 189)
+        },
+    }
+}
+
+/// 7px-tall pixel glyphs matching the baked `QUIT GAME` (570/571/572) and
+/// `KEY CONFIG` (743/745/744) button captions pixel-for-pixel.
+fn menu_glyph(ch: char) -> &'static [&'static str] {
+    match ch {
+        'S' => &[".##.", "#..#", "#...", ".##.", "...#", "#..#", ".##."],
+        'E' => &["####", "#...", "#...", "###.", "#...", "#...", "####"],
+        'T' => &["###", ".#.", ".#.", ".#.", ".#.", ".#.", ".#."],
+        'I' => &["#", "#", "#", "#", "#", "#", "#"],
+        'N' => &["#..#", "#..#", "##.#", "#.##", "#..#", "#..#", "#..#"],
+        'G' => &[".##.", "#..#", "#...", "#.##", "#..#", "#..#", ".##."],
+        _ => &[],
+    }
+}
+
+/// Copy one native 83×27 menu button, erase its baked caption/halo band
+/// from clean column `x=70` (preserving the left pill, borders, top gloss,
+/// multi-band gradient, and `y=20` dither row), and render `"SETTINGS"` at
+/// `(12, 10)` in the native 7px pixel font with a 1px 8-connected 2-tone
+/// halo.
+fn relabel_menu_button(
+    src: &crate::texture::Texture,
+    palette: MenuButtonPalette,
+) -> crate::texture::Texture {
+    if src.width < 72 || src.height < 22 {
+        return src.clone();
+    }
+    let (w, h) = (src.width as usize, src.height as usize);
+    let src_px = src.pixels();
+    let mut pixels = src_px.to_vec();
+
+    // Scanline erase across x=9..=62, y=8..=19 using clean column x=70.
+    // Preserves the left vertical pill (x=4..=8), outer chrome, and y=20 dither.
+    let ref_x = 70usize;
+    for y in 8usize..=19 {
+        let ref_at = (y * w + ref_x) * 4;
+        let bg = [
+            src_px[ref_at],
+            src_px[ref_at + 1],
+            src_px[ref_at + 2],
+            src_px[ref_at + 3],
+        ];
+        for x in 9usize..=62 {
+            let at = (y * w + x) * 4;
+            pixels[at..at + 4].copy_from_slice(&bg);
+        }
+    }
+
+    // Rasterize "SETTINGS" starting at (12, 10) with 1px inter-letter spacing.
+    let mut lit = vec![false; w * h];
+    let mut cx = 12usize;
+    let cy = 10usize;
+    for ch in "SETTINGS".chars() {
+        let rows = menu_glyph(ch);
+        let gw = rows.first().map(|r| r.len()).unwrap_or(0);
+        for (dy, row) in rows.iter().enumerate() {
+            for (dx, byte) in row.bytes().enumerate() {
+                if byte == b'#' {
+                    let x = cx + dx;
+                    let y = cy + dy;
+                    if x < w && y < h {
+                        lit[y * w + x] = true;
+                    }
+                }
+            }
+        }
+        cx += gw + 1;
+    }
+
+    let is_lit = |x: isize, y: isize| -> bool {
+        if x < 0 || y < 0 || x >= w as isize || y >= h as isize {
+            return false;
+        }
+        lit[y as usize * w + x as usize]
     };
 
-    // Interior inside the ~3px rounded border / top gloss / bottom strip.
-    let x0 = 4u32;
-    let x1 = w.saturating_sub(4);
-    let y0 = 5u32;
-    let y1 = h.saturating_sub(5);
-
-    // Dominant face/plate colour: median of interior pixels that are neither
-    // the bright glyph/icon/highlight nor the dark navy outline/border.
-    let (mut bv, mut gv, mut rv) = (Vec::new(), Vec::new(), Vec::new());
-    for y in y0..y1 {
-        for x in x0..x1 {
-            let i = ((y * w + x) * 4) as usize;
-            let (b, g, r, a) = (px[i], px[i + 1], px[i + 2], px[i + 3]);
-            if a < 200 {
+    // Pass 1: diagonal-only 8-connected halo.
+    for y in 0..h {
+        for x in 0..w {
+            if lit[y * w + x] {
                 continue;
             }
-            let bright = r > 165 && g > 165 && b > 165;
-            let dark = r < 90 && g < 90 && b < 110;
-            if !bright && !dark {
-                bv.push(b);
-                gv.push(g);
-                rv.push(r);
+            let (xi, yi) = (x as isize, y as isize);
+            let diag = is_lit(xi - 1, yi - 1)
+                || is_lit(xi + 1, yi - 1)
+                || is_lit(xi - 1, yi + 1)
+                || is_lit(xi + 1, yi + 1);
+            if diag {
+                let at = (y * w + x) * 4;
+                pixels[at..at + 4].copy_from_slice(&palette.halo_diag);
             }
         }
     }
-    bv.sort_unstable();
-    gv.sort_unstable();
-    rv.sort_unstable();
-    // BGRA of the v400 menu face blue (~RGB 46,155,232), only a fallback.
-    let (mb, mg, mr) = if bv.is_empty() {
-        (0xE8u8, 0x9Bu8, 0x2Eu8)
-    } else {
-        let n = bv.len();
-        (bv[n / 2], gv[n / 2], rv[n / 2])
-    };
-
-    // Opaque uniform label ground over the whole interior: erases the old
-    // caption, its outline and the icon without touching the outer chrome.
-    for y in y0..y1 {
-        for x in x0..x1 {
-            let i = ((y * w + x) * 4) as usize;
-            canvas.pixels[i] = mb;
-            canvas.pixels[i + 1] = mg;
-            canvas.pixels[i + 2] = mr;
-            canvas.pixels[i + 3] = 255;
+    // Pass 2: 4-connected halo (overrides diagonal where both apply).
+    for y in 0..h {
+        for x in 0..w {
+            if lit[y * w + x] {
+                continue;
+            }
+            let (xi, yi) = (x as isize, y as isize);
+            let card = is_lit(xi - 1, yi)
+                || is_lit(xi + 1, yi)
+                || is_lit(xi, yi - 1)
+                || is_lit(xi, yi + 1);
+            if card {
+                let at = (y * w + x) * 4;
+                pixels[at..at + 4].copy_from_slice(&palette.halo_4);
+            }
+        }
+    }
+    // Pass 3: lit glyph pixels.
+    for y in 0..h {
+        for x in 0..w {
+            if lit[y * w + x] {
+                let at = (y * w + x) * 4;
+                pixels[at..at + 4].copy_from_slice(&palette.text);
+            }
         }
     }
 
-    // Centred caption with a 1px dark shadow for the native outline feel.
-    let tw = crate::text::text_width(font, "SETTINGS");
-    let th = crate::text::line_height(font);
-    let (ix, iy, iw, ih) = (x0 as f64, y0 as f64, (x1 - x0) as f64, (y1 - y0) as f64);
-    let tx = ix + ((iw - tw) / 2.0).max(0.0);
-    let ty = iy + ((ih - th) / 2.0).max(0.0);
-    crate::text::draw_text(
-        &mut canvas,
-        font,
-        "SETTINGS",
-        tx + 1.0,
-        ty + 1.0,
-        [0x5A, 0x28, 0x14, 255],
-    );
-    crate::text::draw_text(
-        &mut canvas,
-        font,
-        "SETTINGS",
-        tx,
-        ty,
-        [0xFF, 0xFF, 0xFF, 255],
-    );
-
-    crate::texture::Texture::raw(w, h, std::sync::Arc::from(canvas.pixels.into_boxed_slice()))
+    crate::texture::Texture::raw(
+        src.width,
+        src.height,
+        std::sync::Arc::from(pixels.into_boxed_slice()),
+    )
 }
 
 fn paint_background(canvas: &mut Canvas, panel: Rect, backgrounds: Option<&BackgroundTable>) {
@@ -414,5 +478,150 @@ mod tests {
         // Arial bold -> slot 2.
         let got = pick_font(&fonts, "Arial", 14, true).unwrap();
         assert_eq!(got.bold, 1);
+    }
+
+    fn make_synthetic_menu_button(
+        w: u32,
+        h: u32,
+        pill: [u8; 4],
+        dirty: [u8; 4],
+        gloss: [u8; 4],
+        dither: [u8; 4],
+    ) -> crate::texture::Texture {
+        let mut px = vec![0u8; (w * h * 4) as usize];
+        let set = |px: &mut [u8], x: u32, y: u32, c: [u8; 4]| {
+            let at = ((y * w + x) * 4) as usize;
+            px[at..at + 4].copy_from_slice(&c);
+        };
+        for y in 0..h {
+            // Distinct per-row gradient so any flat-fill regression fails.
+            let row_bg = [
+                200u8.wrapping_sub(y as u8 * 3),
+                120 + y as u8 * 4,
+                y as u8 * 2,
+                255,
+            ];
+            for x in 0..w {
+                set(&mut px, x, y, row_bg);
+            }
+        }
+        if h > 2 {
+            for x in 0..w {
+                set(&mut px, x, 2, gloss);
+            }
+        }
+        if h > 20 {
+            for x in 0..w {
+                set(&mut px, x, 20, dither);
+            }
+        }
+        // Left vertical pill at x=4..=8, y=9..=17.
+        for y in 9..=17.min(h.saturating_sub(1)) {
+            for x in 4..=8.min(w.saturating_sub(1)) {
+                set(&mut px, x, y, pill);
+            }
+        }
+        // Simulated baked "KEY CONFIG" pixels inside x=12..=58, y=9..=18.
+        for y in 9..=18.min(h.saturating_sub(1)) {
+            for x in 12..=58.min(w.saturating_sub(1)) {
+                set(&mut px, x, y, dirty);
+            }
+        }
+        crate::texture::Texture::raw(w, h, std::sync::Arc::from(px.into_boxed_slice()))
+    }
+
+    fn px_at(tex: &crate::texture::Texture, x: u32, y: u32) -> [u8; 4] {
+        let px = tex.pixels();
+        let at = ((y * tex.width + x) * 4) as usize;
+        [px[at], px[at + 1], px[at + 2], px[at + 3]]
+    }
+
+    #[test]
+    fn menu_entry_art_preserves_pill_gradient_and_draws_pixel_settings() {
+        use gmrt::settings as st;
+        let dirty = [1, 2, 3, 255];
+        let gloss = [250, 240, 230, 255];
+        let dither = [10, 20, 30, 255];
+        let sky_pill = [255, 200, 150, 255];
+        let white_pill = [255, 255, 255, 255];
+
+        let mut table = SpriteTable::new();
+        table.insert(
+            st::MENU_ENTRY_SPRITE_NORMAL,
+            vec![make_synthetic_menu_button(
+                83, 27, sky_pill, dirty, gloss, dither,
+            )],
+        );
+        table.insert(
+            st::MENU_ENTRY_SPRITE_HOVER,
+            vec![make_synthetic_menu_button(
+                83, 27, white_pill, dirty, gloss, dither,
+            )],
+        );
+        table.insert(
+            st::MENU_ENTRY_SPRITE_PRESSED,
+            vec![make_synthetic_menu_button(
+                83, 27, sky_pill, dirty, gloss, dither,
+            )],
+        );
+
+        install_menu_entry_art(&mut table);
+
+        let expected = [
+            (st::MENU_ENTRY_ART_NORMAL, sky_pill),
+            (st::MENU_ENTRY_ART_HOVER, white_pill),
+            (st::MENU_ENTRY_ART_PRESSED, sky_pill),
+        ];
+        for (custom_id, expected_pill) in expected {
+            let tex = table
+                .get(&custom_id)
+                .and_then(|f| f.first())
+                .expect("custom art installed");
+            assert_eq!((tex.width, tex.height), (83, 27));
+            assert_eq!(px_at(tex, 6, 13), expected_pill, "left pill preserved");
+            assert_eq!(px_at(tex, 30, 2), gloss, "top gloss preserved");
+            assert_eq!(px_at(tex, 30, 20), dither, "y=20 dither row preserved");
+
+            // Erased area past "SETTINGS" matches reference gradient column x=70 per row.
+            for y in 8..=19 {
+                let want_bg = px_at(tex, 70, y);
+                assert_eq!(
+                    px_at(tex, 55, y),
+                    want_bg,
+                    "row {y} gradient preserved without dirty residue"
+                );
+            }
+
+            let pal = menu_button_palette(custom_id);
+            assert_eq!(px_at(tex, 13, 10), pal.text, "'S' lit pixel colour");
+            assert_eq!(px_at(tex, 13, 9), pal.halo_4, "4-connected halo colour");
+            assert_eq!(px_at(tex, 12, 9), pal.halo_diag, "diagonal halo colour");
+        }
+    }
+
+    #[test]
+    fn menu_entry_art_noop_when_missing_and_clones_small_textures() {
+        use gmrt::settings as st;
+        let mut empty = SpriteTable::new();
+        install_menu_entry_art(&mut empty);
+        assert!(empty.get(&st::MENU_ENTRY_ART_NORMAL).is_none());
+
+        let small = make_synthetic_menu_button(
+            40,
+            20,
+            [255, 255, 255, 255],
+            [9, 9, 9, 255],
+            [8, 8, 8, 255],
+            [7, 7, 7, 255],
+        );
+        let mut table = SpriteTable::new();
+        table.insert(st::MENU_ENTRY_SPRITE_NORMAL, vec![small.clone()]);
+        install_menu_entry_art(&mut table);
+        let out = table
+            .get(&st::MENU_ENTRY_ART_NORMAL)
+            .and_then(|f| f.first())
+            .expect("small texture cloned");
+        assert_eq!((out.width, out.height), (40, 20));
+        assert_eq!(out.pixels(), small.pixels());
     }
 }
