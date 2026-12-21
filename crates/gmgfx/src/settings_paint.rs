@@ -27,7 +27,7 @@ use crate::texture::{BackgroundTable, SpriteTable};
 use gmdata::font::Font;
 use gmrt::settings::{
     button_rect, panel_rect, rows, subview_box_rect, subview_button_rect, Rect, Settings,
-    SettingsView, BUTTON_H, BUTTON_STRIP_H, PANEL_BACKGROUND, TEXT_PAD_X, TEXT_PAD_Y,
+    SettingsView, BODY_TOP_Y, BUTTON_H, BUTTON_STRIP_H, PANEL_BACKGROUND, TEXT_PAD_X, TEXT_PAD_Y,
 };
 
 /// GM button face/edge (`draw_box`'s constants, as BGRA).
@@ -209,8 +209,8 @@ pub fn paint_settings(
             );
             let line_h = crate::text::line_height(text_font).max(12.0) + 2.0;
             let max_w = (panel.w - 2.0 * TEXT_PAD_X).max(24.0);
-            let top = panel.y + 48.0;
-            let bottom = panel.y + panel.h - 14.0 - BUTTON_H - 8.0;
+            let top = panel.y + BODY_TOP_Y;
+            let bottom = panel.y + panel.h - 20.0 - BUTTON_H - 8.0;
             let max_lines = (((bottom - top) / line_h).floor() as usize).max(1);
             let lines = wrap_words_with_char_break(text_font, body, max_w);
             for (i, line) in lines.iter().take(max_lines).enumerate() {

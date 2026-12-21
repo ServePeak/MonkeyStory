@@ -132,6 +132,10 @@ pub const PANEL_BACKGROUND: u32 = 86;
 /// the same constants the message host draws with.
 pub const TEXT_PAD_X: f64 = 24.0;
 pub const TEXT_PAD_Y: f64 = 16.0;
+/// Top of the parchment body area below the `Dialoger` top scroll roller
+/// (where `Notice` body text starts, and now where the main Settings
+/// buttons and `CopyCode`/`PasteCode` boxes begin).
+pub const BODY_TOP_Y: f64 = 48.0;
 /// Height reserved at the panel bottom for the button strip.
 pub const BUTTON_STRIP_H: f64 = 44.0;
 /// One prompt-style button's height (`draw_box` strip buttons).
@@ -211,15 +215,16 @@ pub fn panel_rect(w: f64, h: f64) -> Rect {
 }
 
 /// One prompt button's rect: a full-width row (panel width minus
-/// the form insets), stacked from the bottom strip upward — the
-/// Load prompt's single OK button is centred in this strip; eight
-/// actions stack eight rows, each caption centred and fully
-/// inside (the longest caption measures 142px in Arial 10).
+/// the form insets), starting at the top of the parchment body
+/// ([`BODY_TOP_Y`], matching where `Upload cloud` / `Notice` body
+/// text starts) and clamping upward only on very short panels.
 pub fn button_rect(panel: Rect, i: usize, count: usize) -> Rect {
     let w = (panel.w - 2.0 * TEXT_PAD_X).max(24.0);
     let rows_n = count.max(1) as f64;
     let total_h = rows_n * BUTTON_H + (rows_n - 1.0) * 6.0;
-    let top = panel.y + panel.h - 12.0 - total_h;
+    let top = (panel.y + BODY_TOP_Y)
+        .min(panel.y + panel.h - 12.0 - total_h)
+        .max(panel.y);
     Rect {
         x: panel.x + TEXT_PAD_X,
         y: top + i as f64 * (BUTTON_H + 6.0),
@@ -232,9 +237,9 @@ pub fn button_rect(panel: Rect, i: usize, count: usize) -> Rect {
 pub fn subview_box_rect(panel: Rect) -> Rect {
     Rect {
         x: panel.x + TEXT_PAD_X,
-        y: panel.y + 42.0,
+        y: panel.y + BODY_TOP_Y,
         w: (panel.w - 2.0 * TEXT_PAD_X).max(24.0),
-        h: (panel.h - 42.0 - 74.0).max(40.0),
+        h: (panel.h - BODY_TOP_Y - 80.0).max(40.0),
     }
 }
 
@@ -248,7 +253,7 @@ pub fn subview_button_rect(panel: Rect, i: usize, count: usize) -> Rect {
     let left = panel.x + (panel.w - total) / 2.0;
     Rect {
         x: left + i as f64 * (bw + gap),
-        y: panel.y + panel.h - 14.0 - BUTTON_H,
+        y: panel.y + panel.h - 20.0 - BUTTON_H,
         w: bw,
         h: BUTTON_H,
     }
@@ -549,6 +554,16 @@ mod tests {
         let mut s = Settings::new(true, "Dynamic");
         let p = panel_rect(640.0, 480.0);
         let box_r = subview_box_rect(p);
+        assert_eq!(
+            button_rect(p, 0, rows("Dynamic").len()).y,
+            p.y + BODY_TOP_Y,
+            "main Settings buttons start at BODY_TOP_Y (same top as Notice text)"
+        );
+        assert_eq!(
+            box_r.y,
+            p.y + BODY_TOP_Y,
+            "subview box starts at BODY_TOP_Y"
+        );
         assert!(
             box_r.x >= p.x
                 && box_r.y >= p.y
