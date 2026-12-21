@@ -478,6 +478,22 @@ mod shell {
         }
     }
 
+    fn quit_dialog_message_and_style() -> (Message, Style) {
+        let msg = Message::extended(
+            "Quit the current session and\nreturn to the title screen?",
+            vec!["Quit".into(), "Cancel".into()],
+        );
+        let style = Style {
+            background: Some(gmrt::settings::PANEL_BACKGROUND as i32),
+            width: 356,
+            height: 150,
+            text_font: ("Discriptionfont".into(), 10, 0, 0),
+            button_font: ("Discriptionfont".into(), 10, 0, 0),
+            alpha: 1.0,
+        };
+        (msg, style)
+    }
+
     // ---------------------------------------------------------------- app
 
     struct App {
@@ -501,15 +517,15 @@ mod shell {
         /// rAF accumulator deadline.
         next_step_ms: f64,
         quit: bool,
-        /// The game asked to quit but the page has not confirmed yet
-        /// (web quit modal): `tick` is suspended, `frame` packs
-        /// `u64::MAX`. Set instead of `quit` when the quit lands;
-        /// `confirm_quit` resolves it (see the exported ABI below).
+        /// The game asked to quit and the in-canvas confirmation box
+        /// (`quit_dialog_message_and_style`) is open. The sim is paused
+        /// until the player clicks Quit (sets `quit = true` -> frame 0
+        /// reloads to title) or Cancel / Esc (resumes live).
         quit_pending: bool,
+        quit_was_pending: bool,
         /// In-game Settings panel (0.3.1): state/geometry in
         /// `gmrt::settings`, paint in `gmgfx::settings_paint`. While
-        /// open the sim is suspended (like `quit_pending`) and the
-        /// panel paints over the last frame; clicks arrive via
+        /// open the sim keeps running behind it; clicks arrive via
         /// `settings_click` and return an action id for the page.
         settings: gmrt::settings::Settings,
         /// Opening-press gate for the suspended dialog (mirrors the
@@ -554,6 +570,7 @@ mod shell {
                 next_step_ms: 0.0,
                 quit: false,
                 quit_pending: false,
+                quit_was_pending: false,
                 settings: gmrt::settings::Settings::new(true, "Dynamic"),
                 dialog_gate: gmgfx::message_paint::ClickGate::new(false),
                 dialog_was_open: false,
@@ -670,7 +687,7 @@ mod shell {
         /// handle room change/restart/quit, paint the message overlay, and
         /// refill the RGBA present buffer. Returns false once quit.
         fn tick(&mut self, now_ms: f64) -> bool {
-            if self.quit_pending {
+            if self.quit {
                 return false;
             }
             let (Some(game), Some(assets), Some(scene)) = (
@@ -689,12 +706,12 @@ mod shell {
                 self.next_step_ms = now_ms + seat;
             }
             let mut steps = 0;
-            // A suspended dialog (deferring host) pauses the sim: the box
-            // stays up and typing/clicks collect until dismissal resumes
-            // the asking statement. Re-anchor so no catch-up burst fires,
-            // and drain queued edges so they cannot replay as fresh
-            // presses after resume (held state and typed chars stay).
-            if scene.world.dialog_pending() {
+            // A suspended dialog (deferring host) or quit confirmation
+            // pauses the sim: the box stays up until dismissed. Re-anchor
+            // so no catch-up burst fires, and drain queued edges so they
+            // cannot replay as fresh presses after resume.
+            let modal_paused = scene.world.dialog_pending() || self.quit_pending;
+            if modal_paused {
                 self.next_step_ms = now_ms + seat;
                 self.pressed.clear();
                 self.released.clear();
@@ -703,7 +720,11 @@ mod shell {
                 self.wheel_up = false;
                 self.wheel_down = false;
             }
-            while now_ms >= self.next_step_ms && steps < 3 && !scene.world.dialog_pending() {
+            while now_ms >= self.next_step_ms
+                && steps < 3
+                && !scene.world.dialog_pending()
+                && !self.quit_pending
+            {
                 let input = Input {
                     keys: self.keys.iter().copied().collect(),
                     pressed: std::mem::take(&mut self.pressed),
@@ -781,15 +802,16 @@ mod shell {
             // the press that opened this box, still held, must not
             // answer the dialog it just opened.
             let open_now = self.host.open();
-            if open_now && !self.dialog_was_open {
+            let quit_now = self.quit_pending;
+            if (open_now && !self.dialog_was_open) || (quit_now && !self.quit_was_pending) {
                 self.dialog_gate = gmgfx::message_paint::ClickGate::new(!self.mouse.is_empty());
                 // Re-rasterize the last presented frame WITHOUT the trailing
                 // cursorobject ops before capturing the frozen modal base: the
-                // dialog suspends on frame 15 before present, so the canvas still
-                // holds frame 14 with the engine cursor baked at the click spot.
-                // present_without_cursor replays world+overlay minus the cursor
-                // tail (no native/parity draw path changes), so the frozen
-                // background has no baked hand under the live modal cursor.
+                // dialog suspends before present, so the canvas still holds
+                // the previous frame with the engine cursor baked at the click
+                // spot. present_without_cursor replays world+overlay minus the
+                // cursor tail so the frozen background has no baked hand under
+                // the live modal cursor.
                 let background = FrameBackground {
                     colour: scene.colour,
                     layers: &scene.room.backgrounds,
@@ -804,22 +826,14 @@ mod shell {
                 self.frozen_base = Some(scene.renderer.canvas.pixels.clone());
             }
             self.dialog_was_open = open_now;
+            self.quit_was_pending = quit_now;
             if now_ms >= self.next_step_ms {
                 // Fell behind by more than the cap: re-anchor (Review Focus 1).
                 self.next_step_ms = now_ms + seat;
             }
-            // Message + Settings overlays painted into the canvas before
-            // present (mobile parity; never into the recorded draw list).
-            // Zero-step present skip (P142 gate design, landed): a tick
-            // that ran no simulation step cannot have changed the canvas,
-            // and with no message open the overlay paints nothing, so the
-            // RGBA swizzle + JS re-upload would be byte-identical work.
-            // The canvas only changes inside `scene.step` or an open
-            // message's overlay, so both gates are exact; after the first
-            // real present the stale `rgba` bytes are the correct frame.
-            // The Settings panel paints here too (open only): idle
-            // frames re-present while it is open so mouse motion
-            // (cursor) and the panel stay live.
+            // Message + Settings + Quit overlays painted into the canvas
+            // before present (mobile parity; never into the recorded draw
+            // list).
             if let Some(gmvm::value::Value::Real(n)) = scene.world.globals.get("ms_settings_open") {
                 if *n != 0.0 {
                     scene
@@ -831,22 +845,12 @@ mod shell {
             }
             let message_open = self.host.open();
             let settings_open = self.settings.is_open();
-            if steps > 0 && !message_open {
-                // A fresh stepped frame with no message supersedes any
-                // frozen base. While a message is open the opening tick also
-                // steps; keep the clean transition-captured base (clearing it
-                // let the first suspended capture bake the opening
-                // overlay+cursor blits into the frozen frame).
+            if steps > 0 && !message_open && !quit_now {
+                // A fresh stepped frame with no modal supersedes any frozen base.
                 self.frozen_base = None;
             }
-            if steps > 0 || message_open || settings_open || !self.presented_once {
-                if message_open || steps == 0 {
-                    // Message open (including the opening tick, which still
-                    // ran the step that raised it) or a fully suspended
-                    // present: restore the clean frozen base before painting
-                    // overlay+live cursor, so blits never accumulate into
-                    // trails. frozen_prepare captures the pure frame on first
-                    // use if the transition capture above was unavailable.
+            if steps > 0 || message_open || quit_now || settings_open || !self.presented_once {
+                if message_open || quit_now || steps == 0 {
                     frozen_prepare(&mut self.frozen_base, &mut scene.renderer.canvas.pixels);
                 }
                 self.host.overlay(
@@ -855,19 +859,21 @@ mod shell {
                     &assets.backgrounds,
                 );
                 if message_open {
-                    // The sim is suspended behind the box, so the
-                    // cursor instance never follows the mouse (its
-                    // Step does not run) and the sprite baked into
-                    // the frozen frame sits wherever it was — users
-                    // read that as a lost cursor. Re-blit at the live
-                    // mouse position over the box, like the Settings
-                    // panel below. The restore above erases each
-                    // tick's blit, so no trail; the baked sprite at
-                    // the prompt-open spot remains until dismissal
-                    // (nothing underneath it is recoverable).
                     Self::paint_web_cursor_at(scene, assets, self.mouse_pos);
                 }
-                if settings_open {
+                if quit_now {
+                    let (qmsg, qstyle) = quit_dialog_message_and_style();
+                    gmgfx::message_paint::paint_box(
+                        &mut scene.renderer.canvas,
+                        &qmsg,
+                        &qstyle,
+                        &scene.renderer.fonts,
+                        Some(&assets.backgrounds),
+                        None,
+                    );
+                    Self::paint_web_cursor_at(scene, assets, self.mouse_pos);
+                }
+                if settings_open && !quit_now {
                     if let Some(f) =
                         gmgfx::settings_paint::pick_font(&scene.renderer.fonts, "Arial", 10, false)
                     {
@@ -1026,15 +1032,12 @@ mod shell {
     }
 
     /// One rAF tick. Returns the surface `(w, h)` packed as `w<<32|h`, or 0
-    /// when there is nothing to present / the game quit. Exit encoding:
-    /// a quit the page has not yet confirmed packs as `u64::MAX`
-    /// (suspended — see `confirm_quit`); a confirmed quit returns 0.
+    /// when there is nothing to present / the game quit (page reloads to
+    /// title). While `quit_pending` is true, the in-canvas confirmation
+    /// dialog is painted and `frame` keeps returning `(w, h)`.
     #[wasm_bindgen]
     pub fn frame(now_ms: f64) -> u64 {
         with_app(|app| {
-            if app.quit_pending {
-                return u64::MAX;
-            }
             if !app.tick(now_ms) {
                 return 0;
             }
@@ -1045,18 +1048,15 @@ mod shell {
     }
 
     /// The game asked to quit (in-game Quit button / `game_end`): true
-    /// while the page must confirm with the player before the shell
-    /// closes (web quit modal, 0.3.1). The sim is suspended — `frame`
-    /// returns `u64::MAX` and steps nothing — until `confirm_quit`.
+    /// while the in-canvas confirmation dialog is open.
     #[wasm_bindgen]
     pub fn quit_pending() -> bool {
         with_app(|app| app.quit_pending).unwrap_or(false)
     }
 
     /// Resolve a pending quit: `true` confirms (the next `frame`
-    /// returns 0 and the page closes); `false` cancels (the sim
-    /// resumes exactly where it suspended — the in-game quit never
-    /// landed). No-op when nothing is pending.
+    /// returns 0 and the page reloads to title); `false` cancels (the
+    /// sim resumes cleanly). No-op when nothing is pending.
     #[wasm_bindgen]
     pub fn confirm_quit(confirm: bool) {
         with_app(|app| {
@@ -1064,6 +1064,7 @@ mod shell {
                 return;
             }
             app.quit_pending = false;
+            app.frozen_base = None;
             if confirm {
                 app.quit = true;
             } else {
@@ -1102,7 +1103,9 @@ mod shell {
     /// Panel click at surface coords → action id the page executes:
     /// 0 none, 1 cycle-resolution, 2 export-save, 3 import-save,
     /// 4 export-code, 5 import-code, 6 cloud-upload,
-    /// 7 cloud-download, 8 close. Mirrors `gmrt::settings::SettingsAction`.
+    /// 7 cloud-download, 8 close, 9 copy-code-again,
+    /// 10 paste-from-clipboard, 11 confirm-paste-import, 12 back-to-main.
+    /// Mirrors `gmrt::settings::SettingsAction`.
     #[wasm_bindgen]
     pub fn settings_click(x: f64, y: f64) -> u8 {
         with_app(|app| {
@@ -1124,9 +1127,76 @@ mod shell {
                 Some(gmrt::settings::SettingsAction::CloudUpload) => 6,
                 Some(gmrt::settings::SettingsAction::CloudDownload) => 7,
                 Some(gmrt::settings::SettingsAction::Close) => 8,
+                Some(gmrt::settings::SettingsAction::CopyCodeAgain) => 9,
+                Some(gmrt::settings::SettingsAction::PasteFromClipboard) => 10,
+                Some(gmrt::settings::SettingsAction::ConfirmPasteImport) => 11,
+                Some(gmrt::settings::SettingsAction::BackToMain) => 12,
             }
         })
         .unwrap_or(0)
+    }
+
+    #[wasm_bindgen]
+    pub fn settings_show_copy(code: &str, status: &str) {
+        with_app(|app| app.settings.show_copy_code(code, status));
+    }
+
+    #[wasm_bindgen]
+    pub fn settings_show_paste(input: &str, status: &str) {
+        with_app(|app| app.settings.show_paste_code(input, status));
+    }
+
+    #[wasm_bindgen]
+    pub fn settings_set_paste_input(input: &str) {
+        with_app(|app| app.settings.set_paste_input(input));
+    }
+
+    #[wasm_bindgen]
+    pub fn settings_paste_input() -> String {
+        with_app(|app| app.settings.paste_input().to_string()).unwrap_or_default()
+    }
+
+    #[wasm_bindgen]
+    pub fn settings_set_status(status: &str) {
+        with_app(|app| app.settings.set_status(status));
+    }
+
+    #[wasm_bindgen]
+    pub fn settings_show_notice(title: &str, body: &str, busy: bool) {
+        with_app(|app| app.settings.show_notice(title, body, busy));
+    }
+
+    /// Return from a sub-view to `Main`, or close the panel from `Main`.
+    /// Returns `true` if the panel remains open.
+    #[wasm_bindgen]
+    pub fn settings_back_or_close() -> bool {
+        with_app(|app| {
+            let still_open = app.settings.back_or_close();
+            if !still_open {
+                app.next_step_ms = 0.0;
+            }
+            still_open
+        })
+        .unwrap_or(false)
+    }
+
+    #[wasm_bindgen]
+    pub fn settings_paste_is_open() -> bool {
+        with_app(|app| app.settings.is_paste_open()).unwrap_or(false)
+    }
+
+    #[wasm_bindgen]
+    pub fn settings_copy_is_open() -> bool {
+        with_app(|app| app.settings.is_copy_open()).unwrap_or(false)
+    }
+
+    #[wasm_bindgen]
+    pub fn settings_paste_box_at(x: f64, y: f64) -> bool {
+        with_app(|app| {
+            let (sw, sh) = app.surface_size();
+            app.settings.paste_box_contains(x, y, sw as f64, sh as f64)
+        })
+        .unwrap_or(false)
     }
 
     /// Is the Settings panel open? The page mirrors this into its
@@ -1219,6 +1289,18 @@ mod shell {
             return;
         };
         with_app(|app| {
+            if down && vk == 27 && app.quit_pending {
+                app.quit_pending = false;
+                app.frozen_base = None;
+                app.next_step_ms = 0.0;
+                return;
+            }
+            if app.quit_pending || app.settings.is_open() {
+                if !down {
+                    app.keys.remove(&vk);
+                }
+                return;
+            }
             if down {
                 if app.keys.insert(vk) {
                     app.pressed.push(vk);
@@ -1279,6 +1361,32 @@ mod shell {
             if button >= 0 {
                 let b = button as u32;
                 if down {
+                    if app.quit_pending {
+                        if !app.dialog_gate.accepts_press() {
+                            return;
+                        }
+                        let (sw, sh) = app.surface_size();
+                        let (_, qstyle) = quit_dialog_message_and_style();
+                        let rect = gmgfx::message_paint::box_rect(sw, sh, &qstyle);
+                        let rects = gmgfx::message_paint::button_rects(rect, 2);
+                        let hit = |r: (u32, u32, u32, u32)| {
+                            let (px, py) = app.mouse_pos;
+                            px >= r.0 as f64
+                                && px < (r.0 + r.2) as f64
+                                && py >= r.1 as f64
+                                && py < (r.1 + r.3) as f64
+                        };
+                        if hit(rects[0]) {
+                            app.quit_pending = false;
+                            app.frozen_base = None;
+                            app.quit = true;
+                        } else if hit(rects[1]) {
+                            app.quit_pending = false;
+                            app.frozen_base = None;
+                            app.next_step_ms = 0.0;
+                        }
+                        return;
+                    }
                     if app.dialog_press(app.mouse_pos.0, app.mouse_pos.1) {
                         return;
                     }

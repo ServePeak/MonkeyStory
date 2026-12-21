@@ -851,7 +851,7 @@ fn save_action(
                 "Cloud saves are not wired on mobile yet — export the save file or a transfer code instead.",
             );
         }
-        SettingsAction::CycleResolution | SettingsAction::Close => {}
+        _ => {}
     }
 }
 

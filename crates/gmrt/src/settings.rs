@@ -53,6 +53,34 @@ pub enum SettingsAction {
     CloudDownload,
     /// Close the panel (also Esc / click outside).
     Close,
+    /// Re-copy the transfer code currently shown in `CopyCode`.
+    CopyCodeAgain,
+    /// Attempt to read the system clipboard into `PasteCode`.
+    PasteFromClipboard,
+    /// Decode and import the transfer code currently in `PasteCode`.
+    ConfirmPasteImport,
+    /// Return from a sub-view (`CopyCode`/`PasteCode`/`Notice`) to `Main`.
+    BackToMain,
+}
+
+/// Which view the in-game Settings panel is currently showing.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum SettingsView {
+    #[default]
+    Main,
+    CopyCode {
+        code: String,
+        status: String,
+    },
+    PasteCode {
+        input: String,
+        status: String,
+    },
+    Notice {
+        title: String,
+        body: String,
+        busy: bool,
+    },
 }
 
 /// Axis-aligned rectangle in surface pixels.
@@ -82,6 +110,8 @@ pub struct Settings {
     /// Current presentation-resolution label ("1x"/"2x"/"Dynamic"),
     /// supplied by the shell from `gmrt::resolution`.
     pub res_label: String,
+    /// Active panel view (`Main` menu or an in-game sub-view).
+    pub view: SettingsView,
 }
 
 /// Panel width mirrors the message box (`message_size` width, 356);
@@ -198,16 +228,43 @@ pub fn button_rect(panel: Rect, i: usize, count: usize) -> Rect {
     }
 }
 
+/// Text box rect shared by `CopyCode` and `PasteCode` sub-views.
+pub fn subview_box_rect(panel: Rect) -> Rect {
+    Rect {
+        x: panel.x + TEXT_PAD_X,
+        y: panel.y + 42.0,
+        w: (panel.w - 2.0 * TEXT_PAD_X).max(24.0),
+        h: (panel.h - 42.0 - 74.0).max(40.0),
+    }
+}
+
+/// One bottom-strip button rect for `CopyCode`, `PasteCode`, or `Notice`.
+pub fn subview_button_rect(panel: Rect, i: usize, count: usize) -> Rect {
+    let gap = 8.0;
+    let avail = (panel.w - 2.0 * TEXT_PAD_X).max(24.0);
+    let gaps = gap * count.saturating_sub(1) as f64;
+    let bw = ((avail - gaps) / count.max(1) as f64).clamp(44.0, 100.0);
+    let total = bw * count as f64 + gaps;
+    let left = panel.x + (panel.w - total) / 2.0;
+    Rect {
+        x: left + i as f64 * (bw + gap),
+        y: panel.y + panel.h - 14.0 - BUTTON_H,
+        w: bw,
+        h: BUTTON_H,
+    }
+}
+
 impl Settings {
     pub fn new(enabled: bool, res_label: impl Into<String>) -> Self {
         Settings {
             enabled,
             open: false,
             res_label: res_label.into(),
+            view: SettingsView::Main,
         }
     }
 
-    /// Whether theshell should paint the panel. The sim is *not*
+    /// Whether the shell should paint the panel. The sim is *not*
     /// suspended while open (see module doc).
     pub fn is_open(&self) -> bool {
         self.enabled && self.open
@@ -222,11 +279,93 @@ impl Settings {
     pub fn open(&mut self) {
         if self.enabled {
             self.open = true;
+            self.view = SettingsView::Main;
         }
     }
 
     pub fn close(&mut self) {
         self.open = false;
+        self.view = SettingsView::Main;
+    }
+
+    /// Return to `Main` from a sub-view (leaving the panel open), or close
+    /// the panel from `Main`. Returns `true` if the panel remains open.
+    pub fn back_or_close(&mut self) -> bool {
+        if !self.is_open() {
+            return false;
+        }
+        if self.view != SettingsView::Main {
+            self.view = SettingsView::Main;
+            true
+        } else {
+            self.close();
+            false
+        }
+    }
+
+    pub fn show_copy_code(&mut self, code: impl Into<String>, status: impl Into<String>) {
+        if self.enabled {
+            self.open = true;
+            self.view = SettingsView::CopyCode {
+                code: code.into(),
+                status: status.into(),
+            };
+        }
+    }
+
+    pub fn show_paste_code(&mut self, input: impl Into<String>, status: impl Into<String>) {
+        if self.enabled {
+            self.open = true;
+            self.view = SettingsView::PasteCode {
+                input: input.into(),
+                status: status.into(),
+            };
+        }
+    }
+
+    pub fn set_paste_input(&mut self, new_input: impl Into<String>) {
+        if let SettingsView::PasteCode { input, .. } = &mut self.view {
+            *input = new_input.into();
+        }
+    }
+
+    pub fn paste_input(&self) -> &str {
+        match &self.view {
+            SettingsView::PasteCode { input, .. } => input.as_str(),
+            _ => "",
+        }
+    }
+
+    pub fn set_status(&mut self, new_status: impl Into<String>) {
+        match &mut self.view {
+            SettingsView::CopyCode { status, .. } | SettingsView::PasteCode { status, .. } => {
+                *status = new_status.into();
+            }
+            _ => {}
+        }
+    }
+
+    pub fn show_notice(&mut self, title: impl Into<String>, body: impl Into<String>, busy: bool) {
+        if self.enabled {
+            self.open = true;
+            self.view = SettingsView::Notice {
+                title: title.into(),
+                body: body.into(),
+                busy,
+            };
+        }
+    }
+
+    pub fn is_paste_open(&self) -> bool {
+        self.is_open() && matches!(self.view, SettingsView::PasteCode { .. })
+    }
+
+    pub fn is_copy_open(&self) -> bool {
+        self.is_open() && matches!(self.view, SettingsView::CopyCode { .. })
+    }
+
+    pub fn paste_box_contains(&self, px: f64, py: f64, w: f64, h: f64) -> bool {
+        self.is_paste_open() && subview_box_rect(panel_rect(w, h)).contains(px, py)
     }
 
     /// Click at surface coords → action to execute, if any. A click on
@@ -236,27 +375,78 @@ impl Settings {
     /// pickers, the code/cloud dialogs, cancel, failure and status leave
     /// the player in the panel; a successful in-game import leaves for
     /// the title via the shell's own reload. A click elsewhere on the
-    /// panel is swallowed; a click outside closes. Only meaningful
-    /// while open.
+    /// panel is swallowed; a click outside closes (except while a busy
+    /// `Notice` is active, which requires clicking Cancel). Only
+    /// meaningful while open.
     pub fn click(&mut self, px: f64, py: f64, w: f64, h: f64) -> Option<SettingsAction> {
         if !self.is_open() {
             return None;
         }
         let panel = panel_rect(w, h);
-        let all = rows(&self.res_label);
-        for (i, (_, action)) in all.iter().enumerate() {
-            if button_rect(panel, i, all.len()).contains(px, py) {
-                if *action == SettingsAction::Close {
-                    self.close();
+        match &self.view {
+            SettingsView::Main => {
+                let all = rows(&self.res_label);
+                for (i, (_, action)) in all.iter().enumerate() {
+                    if button_rect(panel, i, all.len()).contains(px, py) {
+                        if *action == SettingsAction::Close {
+                            self.close();
+                        }
+                        return Some(*action);
+                    }
                 }
-                return Some(*action);
+                if !panel.contains(px, py) {
+                    self.close();
+                    return Some(SettingsAction::Close);
+                }
+                None
+            }
+            SettingsView::CopyCode { .. } => {
+                if subview_button_rect(panel, 0, 2).contains(px, py) {
+                    return Some(SettingsAction::CopyCodeAgain);
+                }
+                if subview_button_rect(panel, 1, 2).contains(px, py) {
+                    self.view = SettingsView::Main;
+                    return Some(SettingsAction::BackToMain);
+                }
+                if !panel.contains(px, py) {
+                    self.close();
+                    return Some(SettingsAction::Close);
+                }
+                None
+            }
+            SettingsView::PasteCode { .. } => {
+                if subview_button_rect(panel, 0, 3).contains(px, py) {
+                    return Some(SettingsAction::PasteFromClipboard);
+                }
+                if subview_button_rect(panel, 1, 3).contains(px, py) {
+                    return Some(SettingsAction::ConfirmPasteImport);
+                }
+                if subview_button_rect(panel, 2, 3).contains(px, py) {
+                    self.view = SettingsView::Main;
+                    return Some(SettingsAction::BackToMain);
+                }
+                if !panel.contains(px, py) {
+                    self.close();
+                    return Some(SettingsAction::Close);
+                }
+                None
+            }
+            SettingsView::Notice { busy, .. } => {
+                let is_busy = *busy;
+                if subview_button_rect(panel, 0, 1).contains(px, py) {
+                    self.view = SettingsView::Main;
+                    return Some(SettingsAction::BackToMain);
+                }
+                if !panel.contains(px, py) {
+                    if is_busy {
+                        return None;
+                    }
+                    self.close();
+                    return Some(SettingsAction::Close);
+                }
+                None
             }
         }
-        if !panel.contains(px, py) {
-            self.close();
-            return Some(SettingsAction::Close);
-        }
-        None
     }
 
     // Paint is `gmgfx::settings_paint::paint_settings` (gmrt cannot
@@ -352,5 +542,95 @@ mod tests {
         assert_eq!(MENU_ENTRY_Y, MENU_ENTRY_TEMPLATE_Y - 26.0);
         assert_eq!(MENU_ENTRY_TEMPLATE, 787);
         assert!(MENU_ENTRY_CODE.contains("ms_settings_open"));
+    }
+
+    #[test]
+    fn subviews_fit_and_route_clicks_and_back() {
+        let mut s = Settings::new(true, "Dynamic");
+        let p = panel_rect(640.0, 480.0);
+        let box_r = subview_box_rect(p);
+        assert!(
+            box_r.x >= p.x
+                && box_r.y >= p.y
+                && box_r.x + box_r.w <= p.x + p.w
+                && box_r.y + box_r.h <= p.y + p.h
+        );
+        for count in 1..=3 {
+            for i in 0..count {
+                let r = subview_button_rect(p, i, count);
+                assert!(
+                    r.x >= p.x && r.y >= p.y && r.x + r.w <= p.x + p.w && r.y + r.h <= p.y + p.h,
+                    "subview button {i}/{count} escapes panel: {r:?} in {p:?}"
+                );
+            }
+        }
+
+        // CopyCode: Copy stays in CopyCode, Back returns to Main, outside closes.
+        s.show_copy_code("CODE123", "Copied");
+        assert!(s.is_copy_open());
+        let b0 = subview_button_rect(p, 0, 2);
+        assert_eq!(
+            s.click(b0.x + 1.0, b0.y + 1.0, 640.0, 480.0),
+            Some(SettingsAction::CopyCodeAgain)
+        );
+        assert!(s.is_copy_open());
+        let b1 = subview_button_rect(p, 1, 2);
+        assert_eq!(
+            s.click(b1.x + 1.0, b1.y + 1.0, 640.0, 480.0),
+            Some(SettingsAction::BackToMain)
+        );
+        assert_eq!(s.view, SettingsView::Main);
+        assert!(s.is_open());
+
+        s.show_copy_code("CODE123", "");
+        assert_eq!(s.click(2.0, 2.0, 640.0, 480.0), Some(SettingsAction::Close));
+        assert!(!s.is_open());
+
+        // PasteCode: paste box hit-test, Paste/Import stay open, Back/Esc return to Main.
+        s.show_paste_code("", "Ready");
+        assert!(s.is_paste_open());
+        assert!(s.paste_box_contains(box_r.x + 5.0, box_r.y + 5.0, 640.0, 480.0));
+        assert!(!s.paste_box_contains(2.0, 2.0, 640.0, 480.0));
+        s.set_paste_input("MSAV-ABC");
+        assert_eq!(s.paste_input(), "MSAV-ABC");
+        s.set_status("Checking");
+        assert_eq!(
+            s.view,
+            SettingsView::PasteCode {
+                input: "MSAV-ABC".into(),
+                status: "Checking".into()
+            }
+        );
+        let p0 = subview_button_rect(p, 0, 3);
+        let p1 = subview_button_rect(p, 1, 3);
+        assert_eq!(
+            s.click(p0.x + 1.0, p0.y + 1.0, 640.0, 480.0),
+            Some(SettingsAction::PasteFromClipboard)
+        );
+        assert_eq!(
+            s.click(p1.x + 1.0, p1.y + 1.0, 640.0, 480.0),
+            Some(SettingsAction::ConfirmPasteImport)
+        );
+        assert!(s.is_paste_open());
+        assert!(s.back_or_close());
+        assert_eq!(s.view, SettingsView::Main);
+        assert!(!s.back_or_close());
+        assert!(!s.is_open());
+
+        // Busy Notice ignores outside clicks; Cancel button returns to Main.
+        s.show_notice("Cloud", "Uploading...", true);
+        assert_eq!(s.click(2.0, 2.0, 640.0, 480.0), None);
+        assert!(s.is_open());
+        let n0 = subview_button_rect(p, 0, 1);
+        assert_eq!(
+            s.click(n0.x + 1.0, n0.y + 1.0, 640.0, 480.0),
+            Some(SettingsAction::BackToMain)
+        );
+        assert_eq!(s.view, SettingsView::Main);
+
+        // Non-busy Notice closes on outside click.
+        s.show_notice("Export", "Done", false);
+        assert_eq!(s.click(2.0, 2.0, 640.0, 480.0), Some(SettingsAction::Close));
+        assert!(!s.is_open());
     }
 }

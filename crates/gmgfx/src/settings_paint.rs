@@ -26,14 +26,16 @@ use crate::canvas::Canvas;
 use crate::texture::{BackgroundTable, SpriteTable};
 use gmdata::font::Font;
 use gmrt::settings::{
-    button_rect, panel_rect, rows, Rect, Settings, BUTTON_STRIP_H, PANEL_BACKGROUND, TEXT_PAD_X,
-    TEXT_PAD_Y,
+    button_rect, panel_rect, rows, subview_box_rect, subview_button_rect, Rect, Settings,
+    SettingsView, BUTTON_H, BUTTON_STRIP_H, PANEL_BACKGROUND, TEXT_PAD_X, TEXT_PAD_Y,
 };
 
 /// GM button face/edge (`draw_box`'s constants, as BGRA).
 const BORDER: [u8; 4] = [0x20, 0x20, 0x20, 255];
 const BUTTON_FACE: [u8; 4] = [0xD8, 0xD8, 0xD8, 255];
 const BLACK: [u8; 4] = [0, 0, 0, 255];
+const WHITE: [u8; 4] = [255, 255, 255, 255];
+const MUTED: [u8; 4] = [0x70, 0x70, 0x70, 255];
 /// Flat fallback panel fill when the shell has no background table
 /// (unit tests without game data): the Load form's light ground.
 const FALLBACK_PANEL: [u8; 4] = [0xF0, 0xF0, 0xF0, 255];
@@ -91,21 +93,144 @@ pub fn paint_settings(
     let (w, h) = (canvas.width as f64, canvas.height as f64);
     let panel = panel_rect(w, h);
     paint_background(canvas, panel, backgrounds);
-    // Label at the form inset, like the Load prompt's "Username:".
-    let title = "Settings"; // panel title, form label position
-    draw_text_at(
-        canvas,
-        text_font,
-        title,
-        panel.x + TEXT_PAD_X,
-        panel.y + TEXT_PAD_Y,
-        BLACK,
-    );
-    // Prompt buttons along the bottom strip, `draw_box`'s look.
-    let all = rows(&settings.res_label);
-    for (i, (label, _)) in all.iter().enumerate() {
-        let r = button_rect(panel, i, all.len());
-        paint_prompt_button(canvas, button_font, r, label);
+    match &settings.view {
+        SettingsView::Main => {
+            // Label at the form inset, like the Load prompt's "Username:".
+            draw_text_at(
+                canvas,
+                text_font,
+                "Settings",
+                panel.x + TEXT_PAD_X,
+                panel.y + TEXT_PAD_Y,
+                BLACK,
+            );
+            // Prompt buttons along the bottom strip, `draw_box`'s look.
+            let all = rows(&settings.res_label);
+            for (i, (label, _)) in all.iter().enumerate() {
+                let r = button_rect(panel, i, all.len());
+                paint_prompt_button(canvas, button_font, r, label);
+            }
+        }
+        SettingsView::CopyCode { code, status } => {
+            draw_text_at(
+                canvas,
+                text_font,
+                "Copy transfer code",
+                panel.x + TEXT_PAD_X,
+                panel.y + TEXT_PAD_Y,
+                BLACK,
+            );
+            let box_r = subview_box_rect(panel);
+            fill_rect(canvas, box_r, WHITE);
+            stroke_rect(canvas, box_r, BORDER);
+            let line_h = crate::text::line_height(text_font).max(12.0) + 2.0;
+            let inner_w = (box_r.w - 12.0).max(16.0);
+            let max_lines = (((box_r.h - 12.0) / line_h).floor() as usize).max(1);
+            let mut lines = wrap_chars(text_font, code, inner_w);
+            if lines.len() > max_lines {
+                lines.truncate(max_lines);
+                if let Some(last) = lines.last_mut() {
+                    while !last.is_empty()
+                        && crate::text::text_width(text_font, &format!("{last}...")) > inner_w
+                    {
+                        last.pop();
+                    }
+                    last.push_str("...");
+                }
+            }
+            for (i, line) in lines.iter().enumerate() {
+                draw_text_at(
+                    canvas,
+                    text_font,
+                    line,
+                    box_r.x + 6.0,
+                    box_r.y + 6.0 + i as f64 * line_h,
+                    BLACK,
+                );
+            }
+            paint_status_lines(canvas, text_font, panel, box_r, status);
+            for (i, label) in ["Copy", "Back"].iter().enumerate() {
+                paint_prompt_button(canvas, button_font, subview_button_rect(panel, i, 2), label);
+            }
+        }
+        SettingsView::PasteCode { input, status } => {
+            draw_text_at(
+                canvas,
+                text_font,
+                "Paste transfer code",
+                panel.x + TEXT_PAD_X,
+                panel.y + TEXT_PAD_Y,
+                BLACK,
+            );
+            let box_r = subview_box_rect(panel);
+            fill_rect(canvas, box_r, WHITE);
+            stroke_rect(canvas, box_r, BORDER);
+            let line_h = crate::text::line_height(text_font).max(12.0) + 2.0;
+            let inner_w = (box_r.w - 12.0).max(16.0);
+            let max_lines = (((box_r.h - 12.0) / line_h).floor() as usize).max(1);
+            if input.is_empty() {
+                draw_text_at(
+                    canvas,
+                    text_font,
+                    "Ctrl+V / Cmd+V or click Paste",
+                    box_r.x + 6.0,
+                    box_r.y + 6.0,
+                    MUTED,
+                );
+            } else {
+                let with_caret = format!("{input}|");
+                let lines = wrap_chars(text_font, &with_caret, inner_w);
+                // Show the tail so newly typed/pasted characters and the caret stay visible.
+                let start = lines.len().saturating_sub(max_lines);
+                for (i, line) in lines[start..].iter().enumerate() {
+                    draw_text_at(
+                        canvas,
+                        text_font,
+                        line,
+                        box_r.x + 6.0,
+                        box_r.y + 6.0 + i as f64 * line_h,
+                        BLACK,
+                    );
+                }
+            }
+            paint_status_lines(canvas, text_font, panel, box_r, status);
+            for (i, label) in ["Paste", "Import", "Back"].iter().enumerate() {
+                paint_prompt_button(canvas, button_font, subview_button_rect(panel, i, 3), label);
+            }
+        }
+        SettingsView::Notice { title, body, busy } => {
+            draw_text_at(
+                canvas,
+                text_font,
+                title,
+                panel.x + TEXT_PAD_X,
+                panel.y + TEXT_PAD_Y,
+                BLACK,
+            );
+            let line_h = crate::text::line_height(text_font).max(12.0) + 2.0;
+            let max_w = (panel.w - 2.0 * TEXT_PAD_X).max(24.0);
+            let top = panel.y + 48.0;
+            let bottom = panel.y + panel.h - 14.0 - BUTTON_H - 8.0;
+            let max_lines = (((bottom - top) / line_h).floor() as usize).max(1);
+            let lines = wrap_words_with_char_break(text_font, body, max_w);
+            for (i, line) in lines.iter().take(max_lines).enumerate() {
+                draw_text_at(
+                    canvas,
+                    text_font,
+                    line,
+                    panel.x + TEXT_PAD_X,
+                    top + i as f64 * line_h,
+                    BLACK,
+                );
+            }
+            let btn_label = if *busy { "Cancel" } else { "OK" };
+            paint_prompt_button(
+                canvas,
+                button_font,
+                subview_button_rect(panel, 0, 1),
+                btn_label,
+            );
+        }
     }
     let _ = BUTTON_STRIP_H; // strip height is layout-owned by gmrt
 }
@@ -367,6 +492,105 @@ fn paint_prompt_button(canvas: &mut Canvas, font: &Font, r: Rect, label: &str) {
     paint_centered(canvas, font, r, label, BLACK);
 }
 
+fn paint_status_lines(canvas: &mut Canvas, font: &Font, panel: Rect, box_r: Rect, status: &str) {
+    if status.is_empty() {
+        return;
+    }
+    let line_h = crate::text::line_height(font).max(12.0) + 2.0;
+    let max_w = (panel.w - 2.0 * TEXT_PAD_X).max(24.0);
+    let y0 = box_r.y + box_r.h + 6.0;
+    for (i, line) in wrap_words_with_char_break(font, status, max_w)
+        .iter()
+        .take(2)
+        .enumerate()
+    {
+        draw_text_at(
+            canvas,
+            font,
+            line,
+            panel.x + TEXT_PAD_X,
+            y0 + i as f64 * line_h,
+            BLACK,
+        );
+    }
+}
+
+/// Break text strictly by character width (respecting `\n`, stripping `\r`)
+/// for unbroken transfer codes.
+fn wrap_chars(font: &Font, text: &str, max_width: f64) -> Vec<String> {
+    let mut out = Vec::new();
+    for para in text.split('\n') {
+        let para = para.trim_end_matches('\r');
+        if para.is_empty() {
+            out.push(String::new());
+            continue;
+        }
+        let mut line = String::new();
+        for ch in para.chars() {
+            let mut next = line.clone();
+            next.push(ch);
+            if !line.is_empty() && crate::text::text_width(font, &next) > max_width {
+                out.push(std::mem::take(&mut line));
+            }
+            line.push(ch);
+        }
+        if !line.is_empty() {
+            out.push(line);
+        }
+    }
+    if out.is_empty() {
+        out.push(String::new());
+    }
+    out
+}
+
+/// Word-wrap respecting `\n`, falling back to character breaks for single
+/// tokens wider than `max_width` (e.g. long filenames or URLs).
+fn wrap_words_with_char_break(font: &Font, text: &str, max_width: f64) -> Vec<String> {
+    let mut out = Vec::new();
+    for para in text.split('\n') {
+        let para = para.trim_end_matches('\r');
+        if para.is_empty() {
+            out.push(String::new());
+            continue;
+        }
+        let mut line = String::new();
+        for word in para.split(' ') {
+            if word.is_empty() {
+                continue;
+            }
+            let candidate = if line.is_empty() {
+                word.to_string()
+            } else {
+                format!("{line} {word}")
+            };
+            if crate::text::text_width(font, &candidate) <= max_width {
+                line = candidate;
+            } else {
+                if !line.is_empty() {
+                    out.push(std::mem::take(&mut line));
+                }
+                if crate::text::text_width(font, word) <= max_width {
+                    line = word.to_string();
+                } else {
+                    let mut chunks = wrap_chars(font, word, max_width);
+                    if let Some(last) = chunks.pop() {
+                        out.extend(chunks);
+                        line = last;
+                    }
+                }
+            }
+        }
+        if !line.is_empty() {
+            out.push(line);
+        }
+    }
+    if out.is_empty() {
+        out.push(String::new());
+    }
+    out
+}
+
 fn fill_rect(canvas: &mut Canvas, r: Rect, fill: [u8; 4]) {
     let (x0, y0) = (r.x as i64, r.y as i64);
     let (x1, y1) = (x0 + r.w as i64, y0 + r.h as i64);
@@ -623,5 +847,48 @@ mod tests {
             .expect("small texture cloned");
         assert_eq!((out.width, out.height), (40, 20));
         assert_eq!(out.pixels(), small.pixels());
+    }
+
+    #[test]
+    fn subviews_paint_cleanly_for_copy_paste_and_notice() {
+        let font = test_font();
+        let p = panel_rect(640.0, 480.0);
+        let box_r = subview_box_rect(p);
+
+        // CopyCode with a very long string (truncation branch).
+        let mut canvas = Canvas::new(640, 480);
+        let mut s = Settings::new(true, "Dynamic");
+        s.show_copy_code("A".repeat(2000), "Copied to clipboard!");
+        paint_settings(&mut canvas, &font, &font, &s, None);
+        assert_eq!(
+            canvas.get(box_r.x as i64 + 1, box_r.y as i64 + 1),
+            WHITE,
+            "CopyCode paints white box interior"
+        );
+        let cb = subview_button_rect(p, 0, 2);
+        assert_eq!(canvas.get(cb.x as i64, cb.y as i64), BORDER);
+
+        // PasteCode empty + populated (tail branch).
+        for input in ["", &"B".repeat(2000)] {
+            let mut canvas = Canvas::new(640, 480);
+            s.show_paste_code(input, "Press Ctrl+V / Cmd+V");
+            paint_settings(&mut canvas, &font, &font, &s, None);
+            assert_eq!(canvas.get(box_r.x as i64 + 1, box_r.y as i64 + 1), WHITE);
+            let pb = subview_button_rect(p, 2, 3);
+            assert_eq!(canvas.get(pb.x as i64, pb.y as i64), BORDER);
+        }
+
+        // Notice busy & non-busy.
+        for busy in [true, false] {
+            let mut canvas = Canvas::new(640, 480);
+            s.show_notice(
+                "Cloud upload",
+                "Uploading save to Google Drive...\nPlease wait for sign-in.",
+                busy,
+            );
+            paint_settings(&mut canvas, &font, &font, &s, None);
+            let nb = subview_button_rect(p, 0, 1);
+            assert_eq!(canvas.get(nb.x as i64, nb.y as i64), BORDER);
+        }
     }
 }
