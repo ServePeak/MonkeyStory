@@ -298,8 +298,8 @@ pub fn save_age_text(at_ms: u64, now_ms: u64) -> String {
     let secs = (now_ms - at_ms) / 1000;
     match secs {
         0..=59 => "just now".to_string(),
-        60..=3599 => format!("{} min ago", secs / 60),
-        3600..=86_399 => format!("{} h ago", secs / 3600),
+        60..=3599 => format!("{}m ago", secs / 60),
+        3600..=86_399 => format!("{}h ago", secs / 3600),
         86_400..=2_592_000 => {
             let d = secs / 86_400;
             format!("{d} day{} ago", if d == 1 { "" } else { "s" })
@@ -1681,8 +1681,8 @@ mod bytes_tests {
         assert_eq!(save_date_text(now), "2026-12-21 06:10 UTC");
         assert_eq!(save_age_text(0, now), "date unknown");
         assert_eq!(save_age_text(now - 10_000, now), "just now");
-        assert_eq!(save_age_text(now - 5 * 60_000, now), "5 min ago");
-        assert_eq!(save_age_text(now - 3 * 3_600_000, now), "3 h ago");
+        assert_eq!(save_age_text(now - 5 * 60_000, now), "5m ago");
+        assert_eq!(save_age_text(now - 3 * 3_600_000, now), "3h ago");
         assert_eq!(save_age_text(now - 2 * 86_400_000, now), "2 days ago");
         assert_eq!(
             save_age_text(now - 40 * 86_400_000, now),

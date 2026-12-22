@@ -671,11 +671,11 @@ fn paint_slot_picker(
         stroke_rect_thick(canvas, card, border, if is_active { 3 } else { 2 });
 
         let head = if is_cloud {
-            format!("CLOUD SLOT {}", i + 1)
+            format!("Cloud Slot {}", i + 1)
         } else if is_active {
-            format!("SLOT {} (ACTIVE)", i + 1)
+            format!("Slot {} (Active)", i + 1)
         } else {
-            format!("SLOT {}", i + 1)
+            format!("Slot {}", i + 1)
         };
         draw_text_at(canvas, text_font, &head, card.x + 12.0, card.y + 7.0, BLACK);
 
@@ -714,7 +714,7 @@ fn paint_slot_picker(
                     text_font,
                     empty_label,
                     card.x + 12.0,
-                    card.y + 25.0,
+                    card.y + 24.0,
                     MUTED,
                 );
                 if is_source_only {
@@ -723,7 +723,7 @@ fn paint_slot_picker(
                     } else {
                         "(no save to select)"
                     };
-                    draw_text_at(canvas, text_font, hint, card.x + 12.0, card.y + 42.0, MUTED);
+                    draw_text_at(canvas, text_font, hint, card.x + 12.0, card.y + 41.0, MUTED);
                 }
             }
         }
@@ -816,7 +816,7 @@ fn paint_compare(
 
     let newer = latest_side(current.saved_at_ms, incoming.saved_at_ms);
     let titles = [
-        format!("THIS DEVICE / SLOT {}", slot + 1),
+        format!("This Device / Slot {}", slot + 1),
         source.to_string(),
     ];
     let saves = [current, incoming];
@@ -911,7 +911,7 @@ fn paint_compare(
                 h: 18.0,
             };
             fill_rect(canvas, badge, ACTIVE_GOLD);
-            paint_centered(canvas, text_font, badge, "LATEST SAVE", LATEST_TEXT);
+            paint_centered(canvas, text_font, badge, "Latest Save", LATEST_TEXT);
         }
 
         let btn_r = compare_use_button(card);
@@ -1042,7 +1042,16 @@ fn stroke_rect(canvas: &mut Canvas, r: Rect, edge: [u8; 4]) {
 }
 
 fn draw_text_at(canvas: &mut Canvas, font: &Font, text: &str, x: f64, y: f64, colour: [u8; 4]) {
-    crate::text::draw_text(canvas, font, text, x, y, colour);
+    // Compensate for the first glyph's GDI left bearing so stacked Settings
+    // rows line up at the exact same visual left edge regardless of whether a
+    // row starts with 'S' (+1), 'A' (0), or 'j' (-1).
+    let lead_shift = text
+        .bytes()
+        .next()
+        .filter(|&b| (b as u32) >= font.first_char && (b as u32) <= font.last_char)
+        .map(|b| crate::text::Table::of(font, crate::text::Table::Bearing, b) as i32 as f64)
+        .unwrap_or(0.0);
+    crate::text::draw_text(canvas, font, text, x - lead_shift, y, colour);
 }
 
 fn paint_centered(canvas: &mut Canvas, font: &Font, r: Rect, text: &str, colour: [u8; 4]) {
